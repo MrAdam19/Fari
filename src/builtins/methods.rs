@@ -1,0 +1,346 @@
+use std::rc::Rc;
+use std::cell::RefCell;
+use indexmap::IndexMap;
+use crate::error::{FariError, FariResult};
+use crate::value::{Value, FariList, FariDict, FariSet, FariQueue, FariStack};
+
+pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
+    if let Value::List(l) = obj {
+        match method {
+            "ajouter" | "append" => {
+                let v = args.into_iter().next().unwrap_or(Value::Null);
+                l.0.borrow_mut().push(v);
+                Ok(Value::Null)
+            }
+            "inserer" | "insert" => {
+                let i = args.get(0).and_then(|v| v.to_int()).unwrap_or(1) - 1;
+                let v = args.into_iter().nth(1).unwrap_or(Value::Null);
+                let idx = (i.max(0)) as usize;
+                let mut list = l.0.borrow_mut();
+                if idx >= list.len() { list.push(v); } else { list.insert(idx, v); }
+                Ok(Value::Null)
+            }
+            "retirer" | "remove" => {
+                let v = args.into_iter().next().unwrap_or(Value::Null);
+                let mut list = l.0.borrow_mut();
+                if let Some(pos) = list.iter().position(|x| x.compare_eq(&v)) {
+                    list.remove(pos);
+                }
+                Ok(Value::Null)
+            }
+            "pop" | "depiler" => {
+                let i = args.get(0).and_then(|v| v.to_int());
+                let mut list = l.0.borrow_mut();
+                if list.is_empty() { return Err(FariError::new("pop(): liste vide.")); }
+                let idx = i.map(|n| (n - 1) as usize).unwrap_or(list.len() - 1);
+                Ok(list.remove(idx))
+            }
+            "trier" | "sort" => {
+                let mut list = l.0.borrow_mut();
+                list.sort_by(|a, b| match a.compare_lt(b) {
+                    Ok(true) => std::cmp::Ordering::Less,
+                    _ => match b.compare_lt(a) {
+                        Ok(true) => std::cmp::Ordering::Greater,
+                        _ => std::cmp::Ordering::Equal,
+                    }
+                });
+                Ok(Value::Null)
+            }
+            "inverser" | "reverse" => { l.0.borrow_mut().reverse(); Ok(Value::Null) }
+            "longueur" | "len" => Ok(Value::Int(l.0.borrow().len() as i64)),
+            "contient" | "contains" => {
+                let v = args.into_iter().next().unwrap_or(Value::Null);
+                Ok(Value::Bool(l.0.borrow().iter().any(|x| x.compare_eq(&v))))
+            }
+            "vider" | "clear" => { l.0.borrow_mut().clear(); Ok(Value::Null) }
+            "copier" | "copy" => {
+                Ok(Value::List(FariList(Rc::new(RefCell::new(l.0.borrow().clone())))))
+            }
+            "index" | "trouver" => {
+                let v = args.into_iter().next().unwrap_or(Value::Null);
+                match l.0.borrow().iter().position(|x| x.compare_eq(&v)) {
+                    Some(i) => Ok(Value::Int(i as i64 + 1)),
+                    None => Ok(Value::Int(-1)),
+                }
+            }
+            "compter" | "count" => {
+                let v = args.into_iter().next().unwrap_or(Value::Null);
+                Ok(Value::Int(l.0.borrow().iter().filter(|x| x.compare_eq(&v)).count() as i64))
+            }
+            "etendre" | "extend" => {
+                if let Some(Value::List(other)) = args.into_iter().next() {
+                    l.0.borrow_mut().extend(other.0.borrow().clone());
+                }
+                Ok(Value::Null)
+            }
+            "premier" | "head" => l.0.borrow().first().cloned().ok_or_else(|| FariError::new("premier(): liste vide.")),
+            "dernier" | "last" => l.0.borrow().last().cloned().ok_or_else(|| FariError::new("dernier(): liste vide.")),
+            "sous_liste" | "slice" => {
+                let a = args.get(0).and_then(|v| v.to_int()).unwrap_or(1) as usize;
+                let list = l.0.borrow();
+                let b = args.get(1).and_then(|v| v.to_int()).unwrap_or(list.len() as i64) as usize;
+                let start = (a.saturating_sub(1)).min(list.len());
+                let end = b.min(list.len());
+                Ok(Value::List(FariList(Rc::new(RefCell::new(list[start..end].to_vec())))))
+            }
+            "joindre" | "join" => {
+                let sep = args.first().map(|v| v.to_display()).unwrap_or_default();
+                let s = l.0.borrow().iter().map(|v| v.to_display()).collect::<Vec<_>>().join(&sep);
+                Ok(Value::Str(s))
+            }
+            _ => Err(FariError::new(format!("Méthode '{}' inconnue sur liste.", method))),
+        }
+    } else {
+        Err(FariError::new("list_method: pas une liste."))
+    }
+}
+
+// ─── Méthodes sur Dict ────────────────────────────────────────────────────────
+
+pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
+    if let Value::Dict(d) = obj {
+        match method {
+            "cles" | "keys" => {
+                let keys: Vec<Value> = d.0.borrow().keys().cloned().map(Value::Str).collect();
+                Ok(Value::List(FariList(Rc::new(RefCell::new(keys)))))
+            }
+            "valeurs" | "values" => {
+                let vals: Vec<Value> = d.0.borrow().values().cloned().collect();
+                Ok(Value::List(FariList(Rc::new(RefCell::new(vals)))))
+            }
+            "items" | "paires" => {
+                let pairs: Vec<Value> = d.0.borrow().iter().map(|(k, v)| {
+                    Value::List(FariList(Rc::new(RefCell::new(vec![Value::Str(k.clone()), v.clone()]))))
+                }).collect();
+                Ok(Value::List(FariList(Rc::new(RefCell::new(pairs)))))
+            }
+            "contient" | "contains" | "a_cle" => {
+                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
+                Ok(Value::Bool(d.0.borrow().contains_key(&k)))
+            }
+            "retirer" | "supprimer" => {
+                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
+                Ok(d.0.borrow_mut().shift_remove(&k).unwrap_or(Value::Null))
+            }
+            "obtenir" | "get" => {
+                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
+                let default = args.into_iter().nth(1).unwrap_or(Value::Null);
+                Ok(d.0.borrow().get(&k).cloned().unwrap_or(default))
+            }
+            "mettre_a_jour" | "update" => {
+                if let Some(Value::Dict(other)) = args.into_iter().next() {
+                    for (k, v) in other.0.borrow().iter() {
+                        d.0.borrow_mut().insert(k.clone(), v.clone());
+                    }
+                }
+                Ok(Value::Null)
+            }
+            "vider" | "clear" => { d.0.borrow_mut().clear(); Ok(Value::Null) }
+            "copier" | "copy" => {
+                Ok(Value::Dict(FariDict(Rc::new(RefCell::new(d.0.borrow().clone())))))
+            }
+            "longueur" | "len" => Ok(Value::Int(d.0.borrow().len() as i64)),
+            "definir" | "set" => {
+                let k = args.get(0).map(|v| v.to_display()).unwrap_or_default();
+                let v = args.into_iter().nth(1).unwrap_or(Value::Null);
+                d.0.borrow_mut().insert(k, v);
+                Ok(Value::Null)
+            }
+            _ => Err(FariError::new(format!("Méthode '{}' inconnue sur dict.", method))),
+        }
+    } else {
+        Err(FariError::new("dict_method: pas un dict."))
+    }
+}
+
+// ─── Méthodes sur Str ─────────────────────────────────────────────────────────
+
+pub fn str_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
+    if let Value::Str(s) = obj {
+        match method {
+            "majuscule" | "upper" => Ok(Value::Str(s.to_uppercase())),
+            "minuscule" | "lower" => Ok(Value::Str(s.to_lowercase())),
+            "capitaliser" | "capitalize" => {
+                let mut c = s.chars();
+                Ok(Value::Str(match c.next() {
+                    None => String::new(),
+                    Some(f) => f.to_uppercase().to_string() + c.as_str(),
+                }))
+            }
+            "remplacer" | "replace" => {
+                let old = args.get(0).map(|v| v.to_display()).unwrap_or_default();
+                let new = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+                Ok(Value::Str(s.replace(&old, &new)))
+            }
+            "diviser" | "split" => {
+                let sep = args.first().map(|v| v.to_display());
+                let parts: Vec<Value> = match sep {
+                    None => s.split_whitespace().map(|p| Value::Str(p.to_string())).collect(),
+                    Some(ref d) => s.split(d.as_str()).map(|p| Value::Str(p.to_string())).collect(),
+                };
+                Ok(Value::List(FariList(Rc::new(RefCell::new(parts)))))
+            }
+            "commence_par" | "starts_with" => {
+                let p = args.first().map(|v| v.to_display()).unwrap_or_default();
+                Ok(Value::Bool(s.starts_with(p.as_str())))
+            }
+            "finit_par" | "ends_with" => {
+                let p = args.first().map(|v| v.to_display()).unwrap_or_default();
+                Ok(Value::Bool(s.ends_with(p.as_str())))
+            }
+            "contient" | "contains" => {
+                let p = args.first().map(|v| v.to_display()).unwrap_or_default();
+                Ok(Value::Bool(s.contains(p.as_str())))
+            }
+            "supprimer_espaces" | "strip" | "trim" => Ok(Value::Str(s.trim().to_string())),
+            "supprimer_espaces_debut" | "lstrip" => Ok(Value::Str(s.trim_start().to_string())),
+            "supprimer_espaces_fin" | "rstrip" => Ok(Value::Str(s.trim_end().to_string())),
+            "longueur" | "len" => Ok(Value::Int(s.chars().count() as i64)),
+            "trouver" | "find" | "index" => {
+                let p = args.first().map(|v| v.to_display()).unwrap_or_default();
+                Ok(match s.find(p.as_str()) {
+                    Some(i) => Value::Int(s[..i].chars().count() as i64 + 1),
+                    None => Value::Int(-1),
+                })
+            }
+            "compter" | "count" => {
+                let p = args.first().map(|v| v.to_display()).unwrap_or_default();
+                Ok(Value::Int(s.matches(p.as_str()).count() as i64))
+            }
+            "repeter" | "repeat" => {
+                let n = args.first().and_then(|v| v.to_int()).unwrap_or(1);
+                Ok(Value::Str(s.repeat(n.max(0) as usize)))
+            }
+            "rembourrer" | "pad_left" | "zfill" => {
+                let n = args.first().and_then(|v| v.to_int()).unwrap_or(0) as usize;
+                let c = args.get(1).map(|v| v.to_display()).unwrap_or_else(|| " ".to_string());
+                let pad_char = c.chars().next().unwrap_or(' ');
+                let len = s.chars().count();
+                if len >= n { Ok(Value::Str(s)) }
+                else { Ok(Value::Str(std::iter::repeat(pad_char).take(n - len).collect::<String>() + &s)) }
+            }
+            "sous_chaine" | "substring" | "slice" => {
+                let chars: Vec<char> = s.chars().collect();
+                let a = (args.get(0).and_then(|v| v.to_int()).unwrap_or(1) - 1).max(0) as usize;
+                let b = args.get(1).and_then(|v| v.to_int()).unwrap_or(chars.len() as i64) as usize;
+                Ok(Value::Str(chars[a.min(chars.len())..b.min(chars.len())].iter().collect()))
+            }
+            "est_numerique" | "is_numeric" => Ok(Value::Bool(s.trim().parse::<f64>().is_ok())),
+            "est_vide" | "is_empty" => Ok(Value::Bool(s.trim().is_empty())),
+            "inverser" | "reverse" => Ok(Value::Str(s.chars().rev().collect())),
+            "encoder_url" => Ok(Value::Str(
+                s.chars().map(|c| if c.is_alphanumeric() || "-_.~".contains(c) {
+                    c.to_string()
+                } else {
+                    format!("%{:02X}", c as u32)
+                }).collect()
+            )),
+            _ => Err(FariError::new(format!("Méthode '{}' inconnue sur texte.", method))),
+        }
+    } else {
+        Err(FariError::new("str_method: pas un texte."))
+    }
+}
+
+// ─── Méthodes sur Set ─────────────────────────────────────────────────────────
+
+pub fn set_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
+    if let Value::Set(s) = obj {
+        match method {
+            "ajouter" | "add" => {
+                let v = args.into_iter().next().unwrap_or(Value::Null);
+                s.0.borrow_mut().insert(v.to_display(), v);
+                Ok(Value::Null)
+            }
+            "retirer" | "remove" | "supprimer" => {
+                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
+                s.0.borrow_mut().shift_remove(&k);
+                Ok(Value::Null)
+            }
+            "contient" | "contains" => {
+                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
+                Ok(Value::Bool(s.0.borrow().contains_key(&k)))
+            }
+            "longueur" | "len" => Ok(Value::Int(s.0.borrow().len() as i64)),
+            "union" => {
+                if let Some(Value::Set(other)) = args.into_iter().next() {
+                    let mut map = s.0.borrow().clone();
+                    for (k, v) in other.0.borrow().iter() { map.insert(k.clone(), v.clone()); }
+                    Ok(Value::Set(FariSet(Rc::new(RefCell::new(map)))))
+                } else { Err(FariError::new("union(): ensemble requis.")) }
+            }
+            "intersection" => {
+                if let Some(Value::Set(other)) = args.into_iter().next() {
+                    let ob = other.0.borrow();
+                    let map: IndexMap<String, Value> = s.0.borrow().iter()
+                        .filter(|(k, _)| ob.contains_key(k.as_str()))
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    Ok(Value::Set(FariSet(Rc::new(RefCell::new(map)))))
+                } else { Err(FariError::new("intersection(): ensemble requis.")) }
+            }
+            "difference" => {
+                if let Some(Value::Set(other)) = args.into_iter().next() {
+                    let ob = other.0.borrow();
+                    let map: IndexMap<String, Value> = s.0.borrow().iter()
+                        .filter(|(k, _)| !ob.contains_key(k.as_str()))
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    Ok(Value::Set(FariSet(Rc::new(RefCell::new(map)))))
+                } else { Err(FariError::new("difference(): ensemble requis.")) }
+            }
+            "liste" | "to_list" => {
+                let vals: Vec<Value> = s.0.borrow().values().cloned().collect();
+                Ok(Value::List(FariList(Rc::new(RefCell::new(vals)))))
+            }
+            "vider" => { s.0.borrow_mut().clear(); Ok(Value::Null) }
+            _ => Err(FariError::new(format!("Méthode '{}' inconnue sur ensemble.", method))),
+        }
+    } else { Err(FariError::new("set_method: pas un ensemble.")) }
+}
+
+// ─── Méthodes sur Queue ───────────────────────────────────────────────────────
+
+pub fn queue_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
+    if let Value::Queue(q) = obj {
+        match method {
+            "enfiler" | "enqueue" | "ajouter" => {
+                q.0.borrow_mut().push_back(args.into_iter().next().unwrap_or(Value::Null));
+                Ok(Value::Null)
+            }
+            "defiler" | "dequeue" | "retirer" => {
+                q.0.borrow_mut().pop_front().ok_or_else(|| FariError::new("defiler(): file vide."))
+            }
+            "peek" | "premier" => {
+                q.0.borrow().front().cloned().ok_or_else(|| FariError::new("peek(): file vide."))
+            }
+            "vide" | "est_vide" => Ok(Value::Bool(q.0.borrow().is_empty())),
+            "longueur" | "len" => Ok(Value::Int(q.0.borrow().len() as i64)),
+            "vider" => { q.0.borrow_mut().clear(); Ok(Value::Null) }
+            _ => Err(FariError::new(format!("Méthode '{}' inconnue sur file.", method))),
+        }
+    } else { Err(FariError::new("queue_method: pas une file.")) }
+}
+
+// ─── Méthodes sur Stack ───────────────────────────────────────────────────────
+
+pub fn stack_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
+    if let Value::Stack(s) = obj {
+        match method {
+            "empiler" | "push" | "ajouter" => {
+                s.0.borrow_mut().push(args.into_iter().next().unwrap_or(Value::Null));
+                Ok(Value::Null)
+            }
+            "depiler" | "pop" | "retirer" => {
+                s.0.borrow_mut().pop().ok_or_else(|| FariError::new("depiler(): pile vide."))
+            }
+            "peek" | "sommet" => {
+                s.0.borrow().last().cloned().ok_or_else(|| FariError::new("peek(): pile vide."))
+            }
+            "vide" | "est_vide" => Ok(Value::Bool(s.0.borrow().is_empty())),
+            "longueur" | "len" => Ok(Value::Int(s.0.borrow().len() as i64)),
+            "vider" => { s.0.borrow_mut().clear(); Ok(Value::Null) }
+            _ => Err(FariError::new(format!("Méthode '{}' inconnue sur pile.", method))),
+        }
+    } else { Err(FariError::new("stack_method: pas une pile.")) }
+}

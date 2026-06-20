@@ -1,0 +1,968 @@
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::cell::RefCell;
+use indexmap::IndexMap;
+
+use crate::ast::{Stmt, Expr, BinOp, UnOp, AssignTarget, MethodDef};
+use crate::error::{FariError, FariResult, Signal};
+use crate::value::{Value, FariList, FariDict, FariSet, FariQueue, FariStack, FariInstance, FariFunc};
+use crate::builtins;
+extern crate rusqlite;
+
+// ─── Environment ──────────────────────────────────────────────────────────────
+
+pub struct Env {
+    scopes: Vec<HashMap<String, Value>>,
+    // Noms déclarés `global` — parallèle à `scopes`, un set par cadre
+    global_marks: Vec<std::collections::HashSet<String>>,
+    // Index de cadre où commence chaque appel de fonction — les marques `global`
+    // d'un appelant ne s'appliquent pas dans l'appelé
+    fn_barriers: Vec<usize>,
+    globals: HashMap<String, Value>,
+    pub classes: HashMap<String, ClassDef>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClassDef {
+    pub name: String,
+    pub methods: Vec<MethodDef>,
+    pub parent: Option<String>,
+}
+
+impl Env {
+    pub fn new() -> Self {
+        Env {
+            scopes: vec![HashMap::new()],
+            global_marks: vec![std::collections::HashSet::new()],
+            fn_barriers: vec![],
+            globals: HashMap::new(),
+            classes: HashMap::new(),
+        }
+    }
+
+    pub fn push(&mut self) {
+        self.scopes.push(HashMap::new());
+        self.global_marks.push(std::collections::HashSet::new());
+    }
+    pub fn pop(&mut self) {
+        self.scopes.pop();
+        self.global_marks.pop();
+    }
+
+    pub fn mark_global(&mut self, name: &str) {
+        if let Some(marks) = self.global_marks.last_mut() {
+            marks.insert(name.to_string());
+        }
+        // Retire toute copie locale (ex. capturée par closure) qui masquerait la globale
+        if self.scopes.len() > 1 {
+            self.scopes.last_mut().unwrap().remove(name);
+        }
+    }
+
+    pub fn push_fn(&mut self) {
+        self.push();
+        self.fn_barriers.push(self.scopes.len() - 1);
+    }
+    pub fn pop_fn(&mut self) {
+        self.fn_barriers.pop();
+        self.pop();
+    }
+
+    fn is_marked_global(&self, name: &str) -> bool {
+        let floor = self.fn_barriers.last().copied().unwrap_or(1);
+        self.global_marks[floor.min(self.global_marks.len())..]
+            .iter().any(|m| m.contains(name))
+    }
+
+    pub fn get(&self, name: &str) -> Option<Value> {
+        if self.is_marked_global(name) {
+            return self.scopes[0].get(name).cloned().or_else(|| self.globals.get(name).cloned());
+        }
+        for scope in self.scopes.iter().rev() {
+            if let Some(v) = scope.get(name) { return Some(v.clone()); }
+        }
+        self.globals.get(name).cloned()
+    }
+
+    pub fn set(&mut self, name: &str, val: Value) {
+        if self.is_marked_global(name) {
+            self.scopes[0].insert(name.to_string(), val);
+            return;
+        }
+        for scope in self.scopes.iter_mut().rev() {
+            if scope.contains_key(name) {
+                scope.insert(name.to_string(), val);
+                return;
+            }
+        }
+        self.scopes.last_mut().unwrap().insert(name.to_string(), val);
+    }
+
+    pub fn set_local(&mut self, name: &str, val: Value) {
+        if self.is_marked_global(name) {
+            self.scopes[0].insert(name.to_string(), val);
+            return;
+        }
+        self.scopes.last_mut().unwrap().insert(name.to_string(), val);
+    }
+
+    pub fn define_class(&mut self, name: &str, def: ClassDef) {
+        self.classes.insert(name.to_string(), def);
+    }
+
+    pub fn scope_len(&self) -> usize {
+        self.scopes.last().map(|s| s.len()).unwrap_or(0)
+    }
+
+    pub fn all_vars(&self) -> IndexMap<String, Value> {
+        let mut m = IndexMap::new();
+        for scope in &self.scopes { for (k, v) in scope { m.insert(k.clone(), v.clone()); } }
+        m
+    }
+
+    pub fn set_global(&mut self, name: &str, val: Value) {
+        self.globals.insert(name.to_string(), val);
+    }
+
+    pub fn get_global(&self, name: &str) -> Option<Value> {
+        self.globals.get(name).cloned()
+    }
+
+    pub fn remove_global(&mut self, name: &str) {
+        self.globals.remove(name);
+    }
+
+    pub fn list_globals(&self) -> Vec<String> {
+        self.globals.keys().cloned().collect()
+    }
+}
+
+// ─── Interpreter ──────────────────────────────────────────────────────────────
+
+pub struct Interpreter {
+    pub env: Env,
+    pub db_connections: HashMap<i64, rusqlite::Connection>,
+    pub db_next_id: i64,
+}
+
+impl Interpreter {
+    pub fn new() -> Self {
+        Interpreter { env: Env::new(), db_connections: HashMap::new(), db_next_id: 1 }
+    }
+
+    pub fn exec_program(&mut self, stmts: &[Stmt]) -> FariResult<()> {
+        match self.exec_block(stmts)? {
+            Some(Signal::Return(_)) | None => Ok(()),
+            Some(Signal::Break) => Err(FariError::new("'cessar' en dehors d'une boucle.")),
+            Some(Signal::Continue) => Err(FariError::new("'avant' en dehors d'une boucle.")),
+        }
+    }
+
+    fn exec_block(&mut self, stmts: &[Stmt]) -> FariResult<Option<Signal>> {
+        for stmt in stmts {
+            if let Some(sig) = self.exec_stmt(stmt)? {
+                return Ok(Some(sig));
+            }
+        }
+        Ok(None)
+    }
+
+    fn exec_stmt(&mut self, stmt: &Stmt) -> FariResult<Option<Signal>> {
+        let line = stmt.line();
+        self.exec_stmt_inner(stmt).map_err(|mut e| {
+            if e.line.is_none() {
+                e.line = Some(line);
+            }
+            e
+        })
+    }
+
+    fn exec_stmt_inner(&mut self, stmt: &Stmt) -> FariResult<Option<Signal>> {
+        match stmt {
+            Stmt::Print { expr, .. } => {
+                let val = self.eval_expr(expr)?;
+                let s = self.display_value(&val);
+                println!("{}", s);
+                Ok(None)
+            }
+
+            Stmt::VarDecl { name, value, .. } => {
+                let val = match value {
+                    Some(expr) => self.eval_expr(expr)?,
+                    None => Value::Null,
+                };
+                self.env.set_local(name, val);
+                Ok(None)
+            }
+
+            Stmt::Assign { target, value, line } => {
+                let val = self.eval_expr(value)?;
+                self.do_assign(target, val, *line)?;
+                Ok(None)
+            }
+
+            Stmt::If { branches, else_body, .. } => {
+                for (cond, body) in branches {
+                    let c = self.eval_expr(cond)?;
+                    if c.is_truthy() {
+                        self.env.push();
+                        let sig = self.exec_block(body)?;
+                        self.env.pop();
+                        return Ok(sig);
+                    }
+                }
+                if let Some(body) = else_body {
+                    self.env.push();
+                    let sig = self.exec_block(body)?;
+                    self.env.pop();
+                    return Ok(sig);
+                }
+                Ok(None)
+            }
+
+            Stmt::While { cond, body, .. } => {
+                loop {
+                    let c = self.eval_expr(cond)?;
+                    if !c.is_truthy() { break; }
+                    self.env.push();
+                    let sig = self.exec_block(body)?;
+                    self.env.pop();
+                    match sig {
+                        Some(Signal::Break) => break,
+                        Some(Signal::Continue) => continue,
+                        Some(s) => return Ok(Some(s)),
+                        None => {}
+                    }
+                }
+                Ok(None)
+            }
+
+            Stmt::ForEach { vars, iter_expr, body, line } => {
+                let iterable = self.eval_expr(iter_expr)?;
+                // Multi-variables sur un dict : itère sur les paires (clé, valeur)
+                let items = if vars.len() > 1 {
+                    if let Value::Dict(d) = &iterable {
+                        d.0.borrow().iter()
+                            .map(|(k, v)| Value::List(FariList(Rc::new(RefCell::new(
+                                vec![Value::Str(k.clone()), v.clone()]
+                            )))))
+                            .collect()
+                    } else {
+                        self.to_iter(iterable, *line)?
+                    }
+                } else {
+                    self.to_iter(iterable, *line)?
+                };
+                for item in items {
+                    self.env.push();
+                    if vars.len() == 1 {
+                        self.env.set_local(&vars[0], item);
+                    } else {
+                        let parts = self.to_iter(item, *line).map_err(|_| FariError::at(
+                            "por cadhuna multi-variables : chaque élément doit être une collection.", *line
+                        ))?;
+                        for (i, v) in vars.iter().enumerate() {
+                            self.env.set_local(v, parts.get(i).cloned().unwrap_or(Value::Null));
+                        }
+                    }
+                    let sig = self.exec_block(body)?;
+                    self.env.pop();
+                    match sig {
+                        Some(Signal::Break) => break,
+                        Some(Signal::Continue) => continue,
+                        Some(s) => return Ok(Some(s)),
+                        None => {}
+                    }
+                }
+                Ok(None)
+            }
+
+            Stmt::ForRange { var, start, end, step, body, line } => {
+                let s = self.eval_expr(start)?
+                    .to_int().ok_or_else(|| FariError::at("Début du 'de' doit être un entier.", *line))?;
+                let e = self.eval_expr(end)?
+                    .to_int().ok_or_else(|| FariError::at("Fin du 'de' doit être un entier.", *line))?;
+                let st = match step {
+                    Some(expr) => self.eval_expr(expr)?
+                        .to_int().ok_or_else(|| FariError::at("Le pas doit être un entier.", *line))?,
+                    None => 1,
+                };
+                if st == 0 { return Err(FariError::at("Le pas ne peut pas être zéro.", *line)); }
+                let mut i = s;
+                loop {
+                    if st > 0 && i > e { break; }
+                    if st < 0 && i < e { break; }
+                    self.env.push();
+                    self.env.set_local(var, Value::Int(i));
+                    let sig = self.exec_block(body)?;
+                    self.env.pop();
+                    match sig {
+                        Some(Signal::Break) => break,
+                        Some(Signal::Continue) => {}
+                        Some(s) => return Ok(Some(s)),
+                        None => {}
+                    }
+                    i += st;
+                }
+                Ok(None)
+            }
+
+            Stmt::FuncDef { name, params, body, .. } => {
+                let mut defaults = IndexMap::new();
+                let param_names: Vec<String> = params.iter().map(|(n, d)| {
+                    if let Some(def_expr) = d {
+                        defaults.insert(n.clone(), def_expr.clone());
+                    }
+                    n.clone()
+                }).collect();
+                let captured = self.env.all_vars();
+                let func = Value::Func(Rc::new(FariFunc {
+                    params: param_names,
+                    defaults,
+                    body: body.clone(),
+                    captured,
+                }));
+                self.env.set_local(name, func);
+                Ok(None)
+            }
+
+            Stmt::ClassDef { name, methods, .. } => {
+                let def = ClassDef { name: name.clone(), methods: methods.clone(), parent: None };
+                self.env.define_class(name, def);
+                Ok(None)
+            }
+
+            Stmt::Return { value, .. } => {
+                let val = match value {
+                    Some(expr) => self.eval_expr(expr)?,
+                    None => Value::Null,
+                };
+                Ok(Some(Signal::Return(val)))
+            }
+
+            Stmt::Break { .. } => Ok(Some(Signal::Break)),
+            Stmt::Continue { .. } => Ok(Some(Signal::Continue)),
+
+            Stmt::Try { body, handlers, finally_body, .. } => {
+                let result = {
+                    self.env.push();
+                    let r = self.exec_block(body);
+                    self.env.pop();
+                    r
+                };
+                let outcome = match result {
+                    Ok(sig) => Ok(sig),
+                    Err(err) => {
+                        let mut handled = None;
+                        for handler in handlers {
+                            self.env.push();
+                            if let Some(var) = &handler.err_var {
+                                self.env.set_local(var, Value::Str(err.message.clone()));
+                            }
+                            let r = self.exec_block(&handler.body);
+                            self.env.pop();
+                            handled = Some(r);
+                            break;
+                        }
+                        match handled {
+                            Some(r) => r,
+                            None => Err(err),
+                        }
+                    }
+                };
+                // finalement s'exécute toujours ; son erreur/signal éventuel prime
+                if let Some(fin) = finally_body {
+                    self.env.push();
+                    let fin_result = self.exec_block(fin);
+                    self.env.pop();
+                    match fin_result? {
+                        Some(sig) => return Ok(Some(sig)),
+                        None => {}
+                    }
+                }
+                outcome
+            }
+
+            Stmt::Unpack { names, value, line } => {
+                let val = self.eval_expr(value)?;
+                let items = self.to_iter(val, *line).unwrap_or_default();
+                for (i, name) in names.iter().enumerate() {
+                    let v = items.get(i).cloned().unwrap_or(Value::Null);
+                    self.env.set_local(name, v);
+                }
+                Ok(None)
+            }
+
+            Stmt::Global { names, .. } => {
+                for name in names {
+                    self.env.mark_global(name);
+                }
+                Ok(None)
+            }
+
+            Stmt::Raise { expr, .. } => {
+                let val = self.eval_expr(expr)?;
+                Err(FariError::new(val.to_display()))
+            }
+
+            Stmt::Import { module, line } => {
+                // Try loading module as a .fari file
+                let path = if module.ends_with(".fari") {
+                    module.clone()
+                } else {
+                    format!("{}.fari", module)
+                };
+                let source = std::fs::read_to_string(&path)
+                    .map_err(|_| FariError::at(format!("'querre': impossible de lire '{}'.", path), *line))?;
+                let raw: Vec<String> = source.lines().map(|l| l.to_string()).collect();
+                let lines = crate::parser::preprocess_lines(&raw);
+                let mut parser = crate::parser::Parser::new(&lines, &path);
+                let ast = parser.parse_program()
+                    .map_err(|e| FariError::at(format!("'querre' erreur dans '{}': {}", path, e.message), *line))?;
+                self.exec_block(&ast)?;
+                Ok(None)
+            }
+
+            Stmt::Expr { expr, .. } => {
+                self.eval_expr(expr)?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn do_assign(&mut self, target: &AssignTarget, val: Value, line: usize) -> FariResult<()> {
+        match target {
+            AssignTarget::Variable(name) => {
+                self.env.set(name, val);
+            }
+            AssignTarget::Index { obj, index } => {
+                let idx = self.eval_expr(index)?;
+                // `obj` évalué donne le conteneur (List/Dict… partagé par Rc),
+                // donc `index_set` mute la donnée partagée et la mutation
+                // remonte jusqu'à la variable/attribut d'origine.
+                let container = self.eval_expr(obj)?;
+                container.index_set(&idx, val).map_err(|mut e| {
+                    if e.line.is_none() { e.line = Some(line); }
+                    e
+                })?;
+            }
+            AssignTarget::Attribute { obj, attr } => {
+                let container = self.eval_expr(obj)?;
+                if let Value::Instance(inst) = container {
+                    inst.attrs.borrow_mut().insert(attr.clone(), val);
+                } else {
+                    return Err(FariError::at(
+                        format!("Affectation d'attribut '.{}' sur une valeur qui n'est pas une instance.", attr),
+                        line,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // ─── Expression evaluation ────────────────────────────────────────────────
+
+    pub fn eval_expr(&mut self, expr: &Expr) -> FariResult<Value> {
+        match expr {
+            Expr::Null => Ok(Value::Null),
+            Expr::Bool(b) => Ok(Value::Bool(*b)),
+            Expr::Int(n) => Ok(Value::Int(*n)),
+            Expr::Float(f) => Ok(Value::Float(*f)),
+            Expr::Str(s) => Ok(Value::Str(s.clone())),
+
+            Expr::Ident(name) => {
+                self.env.get(name)
+                    .ok_or_else(|| FariError::new(format!("Variable '{}' inconnue.", name)))
+            }
+
+            Expr::List(elems) => {
+                let vals: FariResult<Vec<Value>> = elems.iter().map(|e| self.eval_expr(e)).collect();
+                Ok(Value::List(FariList(Rc::new(RefCell::new(vals?)))))
+            }
+
+            Expr::Dict(pairs) => {
+                let mut map = IndexMap::new();
+                for (k, v) in pairs {
+                    let key = self.eval_expr(k)?.to_display();
+                    let val = self.eval_expr(v)?;
+                    map.insert(key, val);
+                }
+                Ok(Value::Dict(FariDict(Rc::new(RefCell::new(map)))))
+            }
+
+            Expr::BinOp { left, op, right } => {
+                self.eval_binop(left, op, right)
+            }
+
+            Expr::UnaryOp { op, expr } => {
+                let val = self.eval_expr(expr)?;
+                match op {
+                    UnOp::Neg => val.neg(),
+                    UnOp::Not => Ok(Value::Bool(!val.is_truthy())),
+                }
+            }
+
+            Expr::Call { name, args } => {
+                let arg_vals: FariResult<Vec<Value>> = args.iter().map(|a| self.eval_expr(a)).collect();
+                let arg_vals = arg_vals?;
+                self.call_function(name, arg_vals, 0)
+            }
+
+            Expr::CallExpr { callee, args } => {
+                let callee_val = self.eval_expr(callee)?;
+                let arg_vals: FariResult<Vec<Value>> = args.iter().map(|a| self.eval_expr(a)).collect();
+                self.call_value(callee_val, arg_vals?)
+            }
+
+            Expr::New { class, args } => {
+                let arg_vals: FariResult<Vec<Value>> = args.iter().map(|a| self.eval_expr(a)).collect();
+                self.instantiate(class, arg_vals?)
+            }
+
+            Expr::MethodCall { obj, method, args } => {
+                let obj_val = self.eval_expr(obj)?;
+                let arg_vals: FariResult<Vec<Value>> = args.iter().map(|a| self.eval_expr(a)).collect();
+                let arg_vals = arg_vals?;
+                self.call_method(obj_val, method, arg_vals)
+            }
+
+            Expr::Index { obj, index } => {
+                let obj_val = self.eval_expr(obj)?;
+                let idx_val = self.eval_expr(index)?;
+                obj_val.index_get(&idx_val)
+            }
+
+            Expr::Attr { obj, attr } => {
+                let obj_val = self.eval_expr(obj)?;
+                if let Value::Instance(inst) = &obj_val {
+                    inst.attrs.borrow().get(attr).cloned()
+                        .ok_or_else(|| FariError::new(format!("Attribut '{}' introuvable.", attr)))
+                } else {
+                    Err(FariError::new(format!("'{}' n'est pas une instance.", obj_val.type_name())))
+                }
+            }
+
+            Expr::Ternary { cond, then_val, else_val } => {
+                let c = self.eval_expr(cond)?;
+                if c.is_truthy() { self.eval_expr(then_val) } else { self.eval_expr(else_val) }
+            }
+
+            Expr::Slice { obj, start, end, step } => {
+                let o  = self.eval_expr(obj)?;
+                let sv = start.as_ref().map(|e| self.eval_expr(e)).transpose()?;
+                let ev = end.as_ref().map(|e| self.eval_expr(e)).transpose()?;
+                let stv = step.as_ref().map(|e| self.eval_expr(e)).transpose()?;
+                let st = stv.as_ref().and_then(|v| v.to_int()).unwrap_or(1);
+                if st == 0 { return Err(FariError::new("Tranche: le pas ne peut pas être zéro.")); }
+                match o {
+                    Value::List(l) => {
+                        let list = l.0.borrow();
+                        let len = list.len() as i64;
+                        let si = sv.as_ref().and_then(|v| v.to_int())
+                            .map(|n| if n >= 0 { (n-1).max(0) } else { (len+n).max(0) } as usize)
+                            .unwrap_or(0);
+                        let ei = ev.as_ref().and_then(|v| v.to_int())
+                            .map(|n| if n >= 0 { n.min(len) } else { (len+n+1).max(0) } as usize)
+                            .unwrap_or(len as usize);
+                        let result: Vec<Value> = if st > 0 {
+                            (si..ei.min(len as usize)).step_by(st as usize).map(|i| list[i].clone()).collect()
+                        } else {
+                            let si2 = ei.saturating_sub(1);
+                            let ei2 = si;
+                            (ei2..=si2).rev().step_by((-st) as usize).map(|i| list[i].clone()).collect()
+                        };
+                        Ok(Value::List(FariList(Rc::new(RefCell::new(result)))))
+                    }
+                    Value::Str(s) => {
+                        let chars: Vec<char> = s.chars().collect();
+                        let len = chars.len() as i64;
+                        let si = sv.as_ref().and_then(|v| v.to_int())
+                            .map(|n| if n >= 0 { (n-1).max(0) } else { (len+n).max(0) } as usize)
+                            .unwrap_or(0);
+                        let ei = ev.as_ref().and_then(|v| v.to_int())
+                            .map(|n| if n >= 0 { n.min(len) } else { (len+n+1).max(0) } as usize)
+                            .unwrap_or(len as usize);
+                        let result: String = if st > 0 {
+                            (si..ei.min(len as usize)).step_by(st as usize).map(|i| chars[i]).collect()
+                        } else {
+                            let si2 = ei.saturating_sub(1);
+                            let ei2 = si;
+                            (ei2..=si2).rev().step_by((-st) as usize).map(|i| chars[i]).collect()
+                        };
+                        Ok(Value::Str(result))
+                    }
+                    _ => Err(FariError::new(format!("'{}' ne supporte pas le slicing [..].", o.type_name()))),
+                }
+            }
+
+            Expr::ListComp { expr, var, iter, cond } => {
+                let iterable = self.eval_expr(iter)?;
+                let items = self.to_iter(iterable, 0)?;
+                let mut result = Vec::new();
+                for item in items {
+                    self.env.push();
+                    self.env.set_local(var, item);
+                    let keep = match cond {
+                        Some(c) => self.eval_expr(c).map(|v| v.is_truthy()),
+                        None => Ok(true),
+                    };
+                    let r = match keep {
+                        Ok(true) => self.eval_expr(expr).map(Some),
+                        Ok(false) => Ok(None),
+                        Err(e) => Err(e),
+                    };
+                    self.env.pop();
+                    if let Some(v) = r? { result.push(v); }
+                }
+                Ok(Value::List(FariList(Rc::new(RefCell::new(result)))))
+            }
+
+            Expr::DictComp { key, val, var, iter, cond } => {
+                let iterable = self.eval_expr(iter)?;
+                let items = self.to_iter(iterable, 0)?;
+                let mut map = IndexMap::new();
+                for item in items {
+                    self.env.push();
+                    self.env.set_local(var, item);
+                    let keep = match cond {
+                        Some(c) => self.eval_expr(c).map(|v| v.is_truthy()),
+                        None => Ok(true),
+                    };
+                    let r = match keep {
+                        Ok(true) => {
+                            let k = self.eval_expr(key).map(|v| v.to_display());
+                            match k {
+                                Ok(k) => self.eval_expr(val).map(|v| Some((k, v))),
+                                Err(e) => Err(e),
+                            }
+                        }
+                        Ok(false) => Ok(None),
+                        Err(e) => Err(e),
+                    };
+                    self.env.pop();
+                    if let Some((k, v)) = r? { map.insert(k, v); }
+                }
+                Ok(Value::Dict(FariDict(Rc::new(RefCell::new(map)))))
+            }
+
+            Expr::Lambda { params, body } => {
+                let mut defaults = IndexMap::new();
+                let param_names: Vec<String> = params.iter().map(|(n, d)| {
+                    if let Some(de) = d { defaults.insert(n.clone(), de.clone()); }
+                    n.clone()
+                }).collect();
+                let captured = self.env.all_vars();
+                Ok(Value::Func(Rc::new(FariFunc {
+                    params: param_names,
+                    defaults,
+                    body: body.clone(),
+                    captured,
+                })))
+            }
+        }
+    }
+
+    fn eval_binop(&mut self, left: &Expr, op: &BinOp, right: &Expr) -> FariResult<Value> {
+        // Short-circuit for logical ops
+        if *op == BinOp::And {
+            let l = self.eval_expr(left)?;
+            if !l.is_truthy() { return Ok(Value::Bool(false)); }
+            let r = self.eval_expr(right)?;
+            return Ok(Value::Bool(r.is_truthy()));
+        }
+        if *op == BinOp::Or {
+            let l = self.eval_expr(left)?;
+            if l.is_truthy() { return Ok(Value::Bool(true)); }
+            let r = self.eval_expr(right)?;
+            return Ok(Value::Bool(r.is_truthy()));
+        }
+
+        let l = self.eval_expr(left)?;
+        let r = self.eval_expr(right)?;
+
+        // Operator overloading for instances
+        if let Value::Instance(inst) = &l {
+            let class_name = inst.class_name.clone();
+            let method_opt = match op {
+                BinOp::Add      => Some("__ajouter__"),
+                BinOp::Sub      => Some("__soustraire__"),
+                BinOp::Mul      => Some("__multiplier__"),
+                BinOp::Div      => Some("__diviser__"),
+                BinOp::Mod      => Some("__modulo__"),
+                BinOp::Pow      => Some("__puissance__"),
+                BinOp::FloorDiv => Some("__div_entier__"),
+                BinOp::Eq       => Some("__egal__"),
+                BinOp::Ne       => Some("__different__"),
+                BinOp::Lt       => Some("__lt__"),
+                BinOp::Gt       => Some("__gt__"),
+                BinOp::Le       => Some("__le__"),
+                BinOp::Ge       => Some("__ge__"),
+                _ => None,
+            };
+            if let Some(m) = method_opt {
+                if self.find_method(&class_name, m).is_some() {
+                    return self.call_instance_method(l, m, vec![r]);
+                }
+            }
+        }
+
+        match op {
+            BinOp::Add => match (&l, &r) {
+                // Concaténation texte ↔ instance : respecte __texte__ (couvre l'interpolation)
+                (Value::Str(s), Value::Instance(_)) => Ok(Value::Str(format!("{}{}", s, self.display_value(&r)))),
+                (Value::Instance(_), Value::Str(s)) => Ok(Value::Str(format!("{}{}", self.display_value(&l), s))),
+                _ => l.add(&r),
+            },
+            BinOp::Sub => l.sub(&r),
+            BinOp::Mul => l.mul(&r),
+            BinOp::Div => l.div(&r),
+            BinOp::FloorDiv => l.floor_div(&r),
+            BinOp::Mod => l.modulo(&r),
+            BinOp::Pow => l.pow(&r),
+            BinOp::Eq => Ok(Value::Bool(l.compare_eq(&r))),
+            BinOp::Ne => Ok(Value::Bool(!l.compare_eq(&r))),
+            BinOp::Lt => Ok(Value::Bool(l.compare_lt(&r)?)),
+            BinOp::Gt => Ok(Value::Bool(r.compare_lt(&l)?)),
+            BinOp::Le => Ok(Value::Bool(!r.compare_lt(&l)?)),
+            BinOp::Ge => Ok(Value::Bool(!l.compare_lt(&r)?)),
+            BinOp::In => {
+                match &r {
+                    Value::List(lst) => Ok(Value::Bool(lst.0.borrow().iter().any(|x| x.compare_eq(&l)))),
+                    Value::Dict(d)   => Ok(Value::Bool(d.0.borrow().contains_key(&l.to_display()))),
+                    Value::Str(s)    => Ok(Value::Bool(s.contains(l.to_display().as_str()))),
+                    Value::Set(set)  => Ok(Value::Bool(set.0.borrow().contains_key(&l.to_display()))),
+                    _ => Err(FariError::new(format!("'in': '{}' n'est pas une collection.", r.type_name()))),
+                }
+            }
+            BinOp::NotIn => {
+                match &r {
+                    Value::List(lst) => Ok(Value::Bool(!lst.0.borrow().iter().any(|x| x.compare_eq(&l)))),
+                    Value::Dict(d)   => Ok(Value::Bool(!d.0.borrow().contains_key(&l.to_display()))),
+                    Value::Str(s)    => Ok(Value::Bool(!s.contains(l.to_display().as_str()))),
+                    Value::Set(set)  => Ok(Value::Bool(!set.0.borrow().contains_key(&l.to_display()))),
+                    _ => Err(FariError::new(format!("'non in': '{}' n'est pas une collection.", r.type_name()))),
+                }
+            }
+            BinOp::And | BinOp::Or => unreachable!(),
+        }
+    }
+
+    // Display using __texte__ if available
+    pub fn display_value(&mut self, v: &Value) -> String {
+        if let Value::Instance(inst) = v {
+            let class_name = inst.class_name.clone();
+            if self.find_method(&class_name, "__texte__").is_some() {
+                if let Ok(result) = self.call_instance_method(v.clone(), "__texte__", vec![]) {
+                    return result.to_display();
+                }
+            }
+        }
+        v.to_display()
+    }
+
+    // ─── Function calls ───────────────────────────────────────────────────────
+
+    pub fn call_function(&mut self, name: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
+        if let Some(val) = self.env.get(name) {
+            match &val {
+                Value::Func(func) => {
+                    let func = func.clone();
+                    return self.call_user_func(&func, args, line);
+                }
+                Value::Instance(inst) => {
+                    let class_name = inst.class_name.clone();
+                    if self.find_method(&class_name, "__appel__").is_some() {
+                        return self.call_instance_method(val, "__appel__", args);
+                    }
+                }
+                _ => {}
+            }
+        }
+        builtins::call(self, name, args, line)
+    }
+
+    /// Invoque une valeur appelable : lambda (`savir`) ou instance avec `__appel__`.
+    pub fn call_value(&mut self, callee: Value, args: Vec<Value>) -> FariResult<Value> {
+        match callee {
+            Value::Func(func) => self.call_user_func(&func, args, 0),
+            Value::Instance(inst) if self.find_method(&inst.class_name, "__appel__").is_some() => {
+                self.call_instance_method(Value::Instance(inst), "__appel__", args)
+            }
+            other => Err(FariError::new(format!("'{}' n'est pas appelable.", other.type_name()))),
+        }
+    }
+
+    pub fn call_user_func(&mut self, func: &Rc<FariFunc>, args: Vec<Value>, line: usize) -> FariResult<Value> {
+        self.env.push_fn();
+
+        // Restore captured closure environment (free variables)
+        for (k, v) in &func.captured {
+            self.env.set_local(k, v.clone());
+        }
+
+        // Bind parameters (override any captured vars with same name)
+        for (i, param) in func.params.iter().enumerate() {
+            let val = if i < args.len() {
+                args[i].clone()
+            } else if let Some(default_expr) = func.defaults.get(param) {
+                let expr = default_expr.clone();
+                self.eval_expr(&expr)?
+            } else {
+                return Err(FariError::at(
+                    format!("Paramètre '{}' manquant.", param), line
+                ));
+            };
+            self.env.set_local(param, val);
+        }
+
+        let result = self.exec_block(&func.body.clone());
+        self.env.pop_fn();
+
+        match result? {
+            Some(Signal::Return(v)) => Ok(v),
+            _ => Ok(Value::Null),
+        }
+    }
+
+    // ─── Method calls ─────────────────────────────────────────────────────────
+
+    pub fn call_method(&mut self, obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
+        match &obj {
+            Value::Instance(_) => self.call_instance_method(obj, method, args),
+            Value::List(_) => builtins::list_method(obj, method, args),
+            Value::Dict(_) => builtins::dict_method(obj, method, args),
+            Value::Str(_) => builtins::str_method(obj, method, args),
+            Value::Set(_) => builtins::set_method(obj, method, args),
+            Value::Queue(_) => builtins::queue_method(obj, method, args),
+            Value::Stack(_) => builtins::stack_method(obj, method, args),
+            _ => Err(FariError::new(format!(
+                "Méthode '.{}()' indisponible sur '{}'.", method, obj.type_name()
+            ))),
+        }
+    }
+
+    pub fn call_instance_method(&mut self, obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
+        if let Value::Instance(inst) = &obj {
+            let class_name = inst.class_name.clone();
+
+            // Look up method in class hierarchy
+            let func_opt = self.find_method(&class_name, method);
+
+            if let Some(func) = func_opt {
+                self.env.push_fn();
+                self.env.set_local("soi", obj.clone());
+
+                // Bind parameters (skip first 'soi' param)
+                let params: Vec<String> = func.params.iter()
+                    .filter(|p| p.as_str() != "soi")
+                    .cloned().collect();
+                for (i, param) in params.iter().enumerate() {
+                    let val = if i < args.len() {
+                        args[i].clone()
+                    } else if let Some(default_expr) = func.defaults.get(param) {
+                        let expr = default_expr.clone();
+                        self.eval_expr(&expr)?
+                    } else {
+                        Value::Null
+                    };
+                    self.env.set_local(param, val);
+                }
+
+                let body = func.body.clone();
+                let result = self.exec_block(&body);
+                // Attrs are shared via Rc — no sync needed
+                self.env.pop_fn();
+
+                return match result? {
+                    Some(Signal::Return(v)) => Ok(v),
+                    _ => Ok(Value::Null),
+                };
+            }
+
+            // Pas de méthode : repli sur un attribut. S'il est appelable, l'invoquer
+            // avec les arguments (lambda stockée en attribut : `obj.f(args)`).
+            let attr_val = inst.attrs.borrow().get(method).cloned();
+            match attr_val {
+                Some(Value::Func(func)) => self.call_user_func(&func, args, 0),
+                Some(Value::Instance(ai)) if self.find_method(&ai.class_name, "__appel__").is_some() => {
+                    self.call_instance_method(Value::Instance(ai), "__appel__", args)
+                }
+                Some(v) => Ok(v),
+                None => Err(FariError::new(format!(
+                    "Méthode ou attribut '{}' introuvable sur '{}'.", method, class_name
+                ))),
+            }
+        } else {
+            unreachable!()
+        }
+    }
+
+    pub fn find_method(&self, class_name: &str, method: &str) -> Option<FariFunc> {
+        let mut current = class_name.to_string();
+        loop {
+            let def = self.env.classes.get(&current)?;
+            for m in &def.methods {
+                if m.name == method {
+                    let mut defaults = IndexMap::new();
+                    let params: Vec<String> = m.params.iter().map(|(n, d)| {
+                        if let Some(de) = d { defaults.insert(n.clone(), de.clone()); }
+                        n.clone()
+                    }).collect();
+                    return Some(FariFunc { params, defaults, body: m.body.clone(), captured: IndexMap::new() });
+                }
+            }
+            let parent = def.parent.clone()?;
+            current = parent;
+        }
+    }
+
+    // ─── Class instantiation ──────────────────────────────────────────────────
+
+    pub fn instantiate(&mut self, class_name: &str, args: Vec<Value>) -> FariResult<Value> {
+        if !self.env.classes.contains_key(class_name) {
+            return Err(FariError::new(format!("Archet '{}' inconnu.", class_name)));
+        }
+
+        let inst = FariInstance {
+            class_name: class_name.to_string(),
+            attrs: Rc::new(RefCell::new(IndexMap::new())),
+        };
+        let val = Value::Instance(inst);
+
+        // Call constructor (__init__ or creer)
+        let ctor = ["__init__", "creer"].iter().find(|n| self.find_method(class_name, n).is_some()).copied();
+        if let Some(ctor_name) = ctor {
+            self.call_instance_method(val.clone(), ctor_name, args)?;
+        }
+
+        Ok(val)
+    }
+
+    // ─── Iteration helper ─────────────────────────────────────────────────────
+
+    fn to_iter(&mut self, val: Value, line: usize) -> FariResult<Vec<Value>> {
+        match val {
+            Value::List(l) => Ok(l.0.borrow().clone()),
+            Value::Str(s) => Ok(s.chars().map(|c| Value::Str(c.to_string())).collect()),
+            Value::Dict(d) => Ok(d.0.borrow().keys().cloned().map(Value::Str).collect()),
+            Value::Set(s) => Ok(s.0.borrow().values().cloned().collect()),
+            Value::Queue(q) => Ok(q.0.borrow().iter().cloned().collect()),
+            Value::Stack(s) => Ok(s.0.borrow().iter().cloned().collect()),
+            Value::Instance(ref inst) => {
+                let class_name = inst.class_name.clone();
+                if self.find_method(&class_name, "__iter__").is_some() {
+                    let result = self.call_instance_method(val, "__iter__", vec![])?;
+                    self.to_iter(result, line)
+                } else {
+                    Err(FariError::at(
+                        format!("'{}' n'est pas itérable (manque __iter__).", inst.class_name), line
+                    ))
+                }
+            }
+            _ => Err(FariError::at(
+                format!("'{}' n'est pas itérable.", val.type_name()), line
+            )),
+        }
+    }
+}

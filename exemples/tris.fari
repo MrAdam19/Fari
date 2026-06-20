@@ -1,0 +1,150 @@
+# ════════════════════════════════════════════════════════════════════════
+#  Algorithmes de tri & de recherche en Fari
+#  ----------------------------------------------------------------------
+#  Quatre tris classiques + la recherche dichotomique, avec un banc de
+#  vérification qui confirme que chacun produit le même résultat trié.
+#
+#  Lancer :  cargo run -- exemples/tris.fari
+# ════════════════════════════════════════════════════════════════════════
+
+# ─── Tri à bulles ───────────────────────────────────────────────────────
+# Compare les voisins et les échange tant que la liste n'est pas ordonnée.
+savir tri_bulles(entree):
+    quet liste <- copie_profonde(entree)
+    quet n <- longueur(liste)
+    de i <- 1 jusques a n - 1:
+        de j <- 1 jusques a n - i:
+            si liste[j] > liste[j + 1]:
+                quet tmp <- liste[j]
+                liste[j] <- liste[j + 1]
+                liste[j + 1] <- tmp
+            ci fine
+        ci fine
+    ci fine
+    rendre liste
+ci fine
+
+# ─── Tri par insertion ──────────────────────────────────────────────────
+# Insère chaque élément à sa place dans la portion déjà triée.
+savir tri_insertion(entree):
+    quet liste <- copie_profonde(entree)
+    de i <- 2 jusques a longueur(liste):
+        quet cle <- liste[i]
+        quet j <- i - 1
+        in quant j >= 1 et liste[j] > cle:
+            liste[j + 1] <- liste[j]
+            j -<- 1
+        ci fine
+        liste[j + 1] <- cle
+    ci fine
+    rendre liste
+ci fine
+
+# ─── Tri rapide (quicksort) ─────────────────────────────────────────────
+# Partitionne autour d'un pivot, trie récursivement chaque moitié.
+savir tri_rapide(liste):
+    si longueur(liste) <= 1:
+        rendre liste
+    ci fine
+    quet pivot <- liste[1]
+    quet petits <- []
+    quet grands <- []
+    de i <- 2 jusques a longueur(liste):
+        si liste[i] < pivot:
+            petits.ajouter(liste[i])
+        altresi:
+            grands.ajouter(liste[i])
+        ci fine
+    ci fine
+    rendre tri_rapide(petits) + [pivot] + tri_rapide(grands)
+ci fine
+
+# ─── Tri fusion (merge sort) ────────────────────────────────────────────
+savir fusionner(a, b):
+    quet res <- []
+    quet i <- 1
+    quet j <- 1
+    in quant i <= longueur(a) et j <= longueur(b):
+        si a[i] <= b[j]:
+            res.ajouter(a[i])
+            i +<- 1
+        altresi:
+            res.ajouter(b[j])
+            j +<- 1
+        ci fine
+    ci fine
+    in quant i <= longueur(a):
+        res.ajouter(a[i])
+        i +<- 1
+    ci fine
+    in quant j <= longueur(b):
+        res.ajouter(b[j])
+        j +<- 1
+    ci fine
+    rendre res
+ci fine
+
+savir tri_fusion(liste):
+    quet n <- longueur(liste)
+    si n <= 1:
+        rendre liste
+    ci fine
+    quet milieu <- n // 2
+    quet gauche <- tri_fusion(liste[1..milieu])
+    quet droite <- tri_fusion(liste[milieu + 1..n])
+    rendre fusionner(gauche, droite)
+ci fine
+
+# ─── Recherche dichotomique (sur liste triée) ───────────────────────────
+# Renvoie l'index base-1 de `cible`, ou -1 si absente.
+savir recherche_dicho(liste, cible):
+    quet bas <- 1
+    quet haut <- longueur(liste)
+    in quant bas <= haut:
+        quet milieu <- (bas + haut) // 2
+        si liste[milieu] = cible:
+            rendre milieu
+        altresi si liste[milieu] < cible:
+            bas <- milieu + 1
+        altresi:
+            haut <- milieu - 1
+        ci fine
+    ci fine
+    rendre -1
+ci fine
+
+# ─── Banc de démonstration ──────────────────────────────────────────────
+quet donnees <- [5, 2, 9, 1, 5, 6, 3, 8, 7, 4, 0]
+quet attendu <- trier(donnees)
+
+dist "Données   : " + texte(donnees)
+dist "Trié (réf): " + texte(attendu)
+dist ""
+
+quet algos <- {
+    "tri à bulles":   tri_bulles(donnees),
+    "tri insertion":  tri_insertion(donnees),
+    "tri rapide":     tri_rapide(donnees),
+    "tri fusion":     tri_fusion(donnees)
+}
+
+quet tous_bons <- vrai
+por cadhuna nom, resultat in algos:
+    quet ok <- resultat = attendu
+    si non ok:
+        tous_bons <- faux
+    ci fine
+    dist "  " + nom + " → " + texte(resultat) + "  " + ("✓" si ok autrement "✗")
+ci fine
+
+dist ""
+si tous_bons:
+    dist "Tous les tris concordent. ✓"
+altresi:
+    dist "Un tri diverge ! ✗"
+ci fine
+
+# Recherche dichotomique
+dist ""
+dist "Recherche de 7 dans la liste triée → index " + texte(recherche_dicho(attendu, 7))
+dist "Recherche de 42 (absent)          → index " + texte(recherche_dicho(attendu, 42))

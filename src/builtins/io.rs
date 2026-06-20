@@ -1,0 +1,665 @@
+use std::rc::Rc;
+use std::cell::RefCell;
+use std::io::{self, Write as IoWrite, Read};
+use std::path::Path;
+use indexmap::IndexMap;
+
+use crate::error::{FariError, FariResult};
+use crate::interpreter::Interpreter;
+use crate::value::{Value, FariList, FariDict};
+
+fn str_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<String> {
+    args.get(i).map(|v| v.to_display())
+        .ok_or_else(|| FariError::at(format!("{}(): argument texte requis.", fname), line))
+}
+
+// ─── I/O Basique ──────────────────────────────────────────────────────────────
+
+pub fn builtin_entree(args: Vec<Value>, _line: usize) -> FariResult<Value> {
+    if let Some(prompt) = args.first() { print!("{}", prompt.to_display()); let _ = io::stdout().flush(); }
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).map_err(|e| FariError::new(e.to_string()))?;
+    Ok(Value::Str(line.trim_end_matches('\n').trim_end_matches('\r').to_string()))
+}
+
+pub fn builtin_ecrire(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "ecrire", line)?;
+    let content = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+    std::fs::write(&path, content).map_err(|e| FariError::at(format!("ecrire '{}': {}", path, e), line))?;
+    Ok(Value::Null)
+}
+
+pub fn builtin_lire_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "lire", line)?;
+    std::fs::read_to_string(&path)
+        .map(Value::Str)
+        .map_err(|e| FariError::at(format!("lire '{}': {}", path, e), line))
+}
+
+pub fn builtin_ajouter_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "ajouter_fichier", line)?;
+    let content = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+    let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&path)
+        .map_err(|e| FariError::at(e.to_string(), line))?;
+    write!(f, "{}", content).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+
+pub fn builtin_existe(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "existe", line)?;
+    Ok(Value::Bool(Path::new(&path).exists()))
+}
+pub fn builtin_est_dossier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "chemin_est_dossier", line)?;
+    Ok(Value::Bool(Path::new(&path).is_dir()))
+}
+pub fn builtin_supprimer_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "supprimer_fichier", line)?;
+    std::fs::remove_file(&path).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+pub fn builtin_supprimer_dossier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "supprimer_dossier", line)?;
+    std::fs::remove_dir_all(&path).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+pub fn builtin_lister_dossier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "lister_dossier", line)?;
+    let entries: Vec<Value> = std::fs::read_dir(&path)
+        .map_err(|e| FariError::at(e.to_string(), line))?
+        .filter_map(|e| e.ok())
+        .map(|e| Value::Str(e.file_name().to_string_lossy().to_string()))
+        .collect();
+    Ok(Value::List(FariList(Rc::new(RefCell::new(entries)))))
+}
+pub fn builtin_lister_recursif(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "chemin_lister_recursif", line)?;
+    let mut results = Vec::new();
+    fn walk(dir: &Path, results: &mut Vec<Value>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.filter_map(|e| e.ok()) {
+                let p = e.path();
+                results.push(Value::Str(p.to_string_lossy().to_string()));
+                if p.is_dir() { walk(&p, results); }
+            }
+        }
+    }
+    walk(Path::new(&path), &mut results);
+    Ok(Value::List(FariList(Rc::new(RefCell::new(results)))))
+}
+pub fn builtin_creer_dossier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "creer_dossier", line)?;
+    std::fs::create_dir_all(&path).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+pub fn builtin_copier_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let src = str_arg(&args, 0, "copier_fichier", line)?;
+    let dst = str_arg(&args, 1, "copier_fichier", line)?;
+    std::fs::copy(&src, &dst).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+pub fn builtin_deplacer(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let src = str_arg(&args, 0, "deplacer", line)?;
+    let dst = str_arg(&args, 1, "deplacer", line)?;
+    std::fs::rename(&src, &dst).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+pub fn builtin_taille_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "taille_fichier", line)?;
+    let meta = std::fs::metadata(&path).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Int(meta.len() as i64))
+}
+pub fn builtin_taille_dossier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "taille_dossier", line)?;
+    fn dir_size(p: &Path) -> u64 {
+        std::fs::read_dir(p).into_iter().flatten()
+            .filter_map(|e| e.ok())
+            .map(|e| { let p2 = e.path(); if p2.is_dir() { dir_size(&p2) } else { std::fs::metadata(&p2).map(|m| m.len()).unwrap_or(0) } })
+            .sum()
+    }
+    Ok(Value::Int(dir_size(Path::new(&path)) as i64))
+}
+pub fn builtin_espace_disque(args: Vec<Value>, _line: usize) -> FariResult<Value> {
+    // Simplified: return total free space
+    Ok(Value::Null)
+}
+
+// ─── Chemins ──────────────────────────────────────────────────────────────────
+
+pub fn builtin_chemin_joindre(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let mut p = std::path::PathBuf::new();
+    for a in &args { p.push(a.to_display()); }
+    Ok(Value::Str(p.to_string_lossy().to_string()))
+}
+pub fn builtin_chemin_parent(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "chemin_parent", line)?;
+    Ok(Value::Str(Path::new(&path).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default()))
+}
+pub fn builtin_chemin_nom(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "chemin_nom", line)?;
+    Ok(Value::Str(Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()))
+}
+pub fn builtin_chemin_extension(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "chemin_extension", line)?;
+    Ok(Value::Str(Path::new(&path).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default()))
+}
+pub fn builtin_chemin_sans_extension(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "chemin_sans_extension", line)?;
+    Ok(Value::Str(Path::new(&path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()))
+}
+pub fn builtin_chemin_absolu(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "chemin_absolu", line)?;
+    std::fs::canonicalize(&path)
+        .map(|p| Value::Str(p.to_string_lossy().to_string()))
+        .or(Ok(Value::Str(path)))
+}
+pub fn builtin_chemin_courant(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    std::env::current_dir()
+        .map(|p| Value::Str(p.to_string_lossy().to_string()))
+        .map_err(|e| FariError::at(e.to_string(), line))
+}
+
+// ─── Octets ───────────────────────────────────────────────────────────────────
+
+pub fn builtin_lire_octets(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "lire_octets", line)?;
+    std::fs::read(&path).map(Value::Bytes)
+        .map_err(|e| FariError::at(format!("lire_octets '{}': {}", path, e), line))
+}
+pub fn builtin_ecrire_octets(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "ecrire_octets", line)?;
+    let bytes = match args.get(1) {
+        Some(Value::Bytes(b)) => b.clone(),
+        Some(v) => v.to_display().into_bytes(),
+        None => vec![],
+    };
+    std::fs::write(&path, &bytes).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+
+// ─── CSV ──────────────────────────────────────────────────────────────────────
+
+pub fn builtin_lire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "lire_csv", line)?;
+    let has_header = args.get(1).map(|v| v.is_truthy()).unwrap_or(true);
+    let sep = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| ",".to_string());
+    let sep_char = sep.chars().next().unwrap_or(',');
+
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| FariError::at(format!("lire_csv '{}': {}", path, e), line))?;
+    let mut rdr = csv::ReaderBuilder::new()
+        .has_headers(has_header)
+        .delimiter(sep_char as u8)
+        .from_reader(content.as_bytes());
+
+    let headers: Vec<String> = if has_header {
+        rdr.headers().map_err(|e| FariError::at(e.to_string(), line))?
+            .iter().map(|s| s.to_string()).collect()
+    } else { vec![] };
+
+    let mut rows = Vec::new();
+    for rec in rdr.records() {
+        let rec = rec.map_err(|e| FariError::at(e.to_string(), line))?;
+        if has_header {
+            let mut m = IndexMap::new();
+            for (h, v) in headers.iter().zip(rec.iter()) {
+                m.insert(h.clone(), Value::Str(v.to_string()));
+            }
+            rows.push(Value::Dict(FariDict(Rc::new(RefCell::new(m)))));
+        } else {
+            let row: Vec<Value> = rec.iter().map(|v| Value::Str(v.to_string())).collect();
+            rows.push(Value::List(FariList(Rc::new(RefCell::new(row)))));
+        }
+    }
+    Ok(Value::List(FariList(Rc::new(RefCell::new(rows)))))
+}
+
+pub fn builtin_ecrire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "ecrire_csv", line)?;
+    let data = match args.get(1) {
+        Some(Value::List(l)) => l.0.borrow().clone(),
+        _ => return Err(FariError::at("ecrire_csv(): liste requise.", line)),
+    };
+    let sep = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| ",".to_string());
+    let sep_char = sep.chars().next().unwrap_or(',');
+    let mut wtr = csv::WriterBuilder::new().delimiter(sep_char as u8).from_path(&path)
+        .map_err(|e| FariError::at(e.to_string(), line))?;
+    let mut header_written = false;
+    for row in &data {
+        match row {
+            Value::Dict(d) => {
+                let b = d.0.borrow();
+                if !header_written {
+                    wtr.write_record(b.keys()).map_err(|e| FariError::at(e.to_string(), line))?;
+                    header_written = true;
+                }
+                wtr.write_record(b.values().map(|v| v.to_display())).map_err(|e| FariError::at(e.to_string(), line))?;
+            }
+            Value::List(l) => {
+                let record: Vec<String> = l.0.borrow().iter().map(|v| v.to_display()).collect();
+                wtr.write_record(&record).map_err(|e| FariError::at(e.to_string(), line))?;
+            }
+            _ => {}
+        }
+    }
+    wtr.flush().map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+
+// ─── JSON ─────────────────────────────────────────────────────────────────────
+
+pub fn builtin_json_analyser(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s = str_arg(&args, 0, "json_analyser", line)?;
+    let jv: serde_json::Value = serde_json::from_str(&s)
+        .map_err(|e| FariError::at(format!("JSON invalide: {}", e), line))?;
+    Ok(json_to_value(jv))
+}
+
+pub fn builtin_json_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let pretty = args.get(1).map(|v| v.is_truthy()).unwrap_or(true);
+    let v = args.into_iter().next().ok_or_else(|| FariError::at("json_texte(): argument requis.", line))?;
+    let jv = value_to_json(v);
+    let s = if pretty { serde_json::to_string_pretty(&jv) } else { serde_json::to_string(&jv) }
+        .map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Str(s))
+}
+pub fn builtin_lire_json(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "lire_json", line)?;
+    let content = std::fs::read_to_string(&path).map_err(|e| FariError::at(e.to_string(), line))?;
+    builtin_json_analyser(vec![Value::Str(content)], line)
+}
+pub fn builtin_ecrire_json(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "ecrire_json", line)?;
+    let v = args.into_iter().nth(1).unwrap_or(Value::Null);
+    let jv = value_to_json(v);
+    let s = serde_json::to_string_pretty(&jv).map_err(|e| FariError::at(e.to_string(), line))?;
+    std::fs::write(&path, s).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+pub fn builtin_valider_json(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s = str_arg(&args, 0, "valider_json", line)?;
+    Ok(Value::Bool(serde_json::from_str::<serde_json::Value>(&s).is_ok()))
+}
+
+pub fn json_to_value(jv: serde_json::Value) -> Value {
+    match jv {
+        serde_json::Value::Null => Value::Null,
+        serde_json::Value::Bool(b) => Value::Bool(b),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() { Value::Int(i) }
+            else { Value::Float(n.as_f64().unwrap_or(0.0)) }
+        }
+        serde_json::Value::String(s) => Value::Str(s),
+        serde_json::Value::Array(arr) => {
+            Value::List(FariList(Rc::new(RefCell::new(arr.into_iter().map(json_to_value).collect()))))
+        }
+        serde_json::Value::Object(obj) => {
+            let mut map = IndexMap::new();
+            for (k, v) in obj { map.insert(k, json_to_value(v)); }
+            Value::Dict(FariDict(Rc::new(RefCell::new(map))))
+        }
+    }
+}
+
+pub fn value_to_json(v: Value) -> serde_json::Value {
+    match v {
+        Value::Null => serde_json::Value::Null,
+        Value::Bool(b) => serde_json::Value::Bool(b),
+        Value::Int(n) => serde_json::json!(n),
+        Value::Float(f) => serde_json::json!(f),
+        Value::Str(s) => serde_json::Value::String(s),
+        Value::List(l) => serde_json::Value::Array(l.0.borrow().iter().cloned().map(value_to_json).collect()),
+        Value::Dict(d) => {
+            let mut obj = serde_json::Map::new();
+            for (k, v) in d.0.borrow().iter() { obj.insert(k.clone(), value_to_json(v.clone())); }
+            serde_json::Value::Object(obj)
+        }
+        other => serde_json::Value::String(other.to_display()),
+    }
+}
+
+// ─── YAML ─────────────────────────────────────────────────────────────────────
+
+pub fn builtin_lire_yaml(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s = if Path::new(&args.get(0).map(|v| v.to_display()).unwrap_or_default()).exists() {
+        let path = str_arg(&args, 0, "lire_yaml", line)?;
+        std::fs::read_to_string(&path).map_err(|e| FariError::at(e.to_string(), line))?
+    } else {
+        str_arg(&args, 0, "lire_yaml", line)?
+    };
+    let jv: serde_json::Value = serde_yaml::from_str(&s)
+        .map_err(|e| FariError::at(format!("YAML invalide: {}", e), line))?;
+    Ok(json_to_value(jv))
+}
+
+pub fn builtin_ecrire_yaml(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let v = args.into_iter().next().ok_or_else(|| FariError::at("ecrire_yaml(): argument requis.", line))?;
+    let jv = value_to_json(v);
+    let s = serde_yaml::to_string(&jv).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Str(s))
+}
+
+// ─── XML (simple) ─────────────────────────────────────────────────────────────
+
+pub fn builtin_lire_xml(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s = if args.get(0).map(|v| Path::new(&v.to_display()).exists()).unwrap_or(false) {
+        let path = str_arg(&args, 0, "lire_xml", line)?;
+        std::fs::read_to_string(&path).map_err(|e| FariError::at(e.to_string(), line))?
+    } else {
+        str_arg(&args, 0, "lire_xml", line)?
+    };
+    // Simple XML to dict representation
+    parse_xml_simple(&s, line)
+}
+
+fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
+    use quick_xml::events::Event;
+    use quick_xml::Reader;
+    let mut reader = Reader::from_str(s);
+    let mut stack: Vec<(String, IndexMap<String, Value>)> = Vec::new();
+    let mut current_text = String::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                let mut attrs = IndexMap::new();
+                for attr in e.attributes().filter_map(|a| a.ok()) {
+                    let k = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+                    let v = String::from_utf8_lossy(&attr.value).to_string();
+                    attrs.insert(format!("@{}", k), Value::Str(v));
+                }
+                stack.push((name, attrs));
+                current_text.clear();
+            }
+            Ok(Event::Text(e)) => {
+                current_text.push_str(&String::from_utf8_lossy(&e));
+            }
+            Ok(Event::End(_)) => {
+                if let Some((name, mut attrs)) = stack.pop() {
+                    if !current_text.trim().is_empty() {
+                        attrs.insert("#text".to_string(), Value::Str(current_text.trim().to_string()));
+                    }
+                    current_text.clear();
+                    let node = Value::Dict(FariDict(Rc::new(RefCell::new(attrs))));
+                    if let Some((_, parent_attrs)) = stack.last_mut() {
+                        match parent_attrs.get_mut(&name) {
+                            Some(Value::List(l)) => { l.0.borrow_mut().push(node); }
+                            Some(existing) => {
+                                let prev = existing.clone();
+                                *existing = Value::List(FariList(Rc::new(RefCell::new(vec![prev, node]))));
+                            }
+                            None => { parent_attrs.insert(name, node); }
+                        }
+                    } else {
+                        let mut root = IndexMap::new();
+                        root.insert("raison".to_string(), node);
+                        return Ok(Value::Dict(FariDict(Rc::new(RefCell::new(root)))));
+                    }
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                let mut attrs = IndexMap::new();
+                for attr in e.attributes().filter_map(|a| a.ok()) {
+                    let k = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+                    let v = String::from_utf8_lossy(&attr.value).to_string();
+                    attrs.insert(format!("@{}", k), Value::Str(v));
+                }
+                let node = Value::Dict(FariDict(Rc::new(RefCell::new(attrs))));
+                if let Some((_, parent_attrs)) = stack.last_mut() {
+                    parent_attrs.insert(name, node);
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+    }
+    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(IndexMap::new())))))
+}
+
+pub fn builtin_creer_xml(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s = str_arg(&args, 0, "creer_xml", line)?;
+    builtin_lire_xml(args, line)
+}
+
+pub fn builtin_xml_vers_chaine(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let v = args.into_iter().next().ok_or_else(|| FariError::at("xml_vers_chaine(): argument requis.", line))?;
+    Ok(Value::Str(format!("{}", v.to_display())))
+}
+
+// ─── Compression ──────────────────────────────────────────────────────────────
+
+pub fn builtin_compresser_gzip(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    use flate2::{Compression, write::GzEncoder};
+    let data = match args.first() {
+        Some(Value::Bytes(b)) => b.clone(),
+        Some(v) => v.to_display().into_bytes(),
+        None => return Err(FariError::at("compresser_gzip(): données requises.", line)),
+    };
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&data).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Bytes(encoder.finish().map_err(|e| FariError::at(e.to_string(), line))?))
+}
+
+pub fn builtin_decompresser_gzip(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    use flate2::read::GzDecoder;
+    let data = match args.first() {
+        Some(Value::Bytes(b)) => b.clone(),
+        _ => return Err(FariError::at("decompresser_gzip(): octets requis.", line)),
+    };
+    let mut decoder = GzDecoder::new(&data[..]);
+    let mut out = Vec::new();
+    decoder.read_to_end(&mut out).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Bytes(out))
+}
+
+pub fn builtin_creer_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "creer_zip", line)?;
+    let files = match args.get(1) {
+        Some(Value::List(l)) => l.0.borrow().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
+        _ => return Err(FariError::at("creer_zip(): liste de fichiers requise.", line)),
+    };
+    let file = std::fs::File::create(&path).map_err(|e| FariError::at(e.to_string(), line))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+    for f in &files {
+        zip.start_file(Path::new(f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), opts)
+            .map_err(|e| FariError::at(e.to_string(), line))?;
+        let data = std::fs::read(f).map_err(|e| FariError::at(format!("creer_zip '{}': {}", f, e), line))?;
+        zip.write_all(&data).map_err(|e| FariError::at(e.to_string(), line))?;
+    }
+    zip.finish().map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+
+pub fn builtin_extraire_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "extraire_zip", line)?;
+    let dest = str_arg(&args, 1, "extraire_zip", line).unwrap_or_else(|_| ".".to_string());
+    let file = std::fs::File::open(&path).map_err(|e| FariError::at(e.to_string(), line))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| FariError::at(e.to_string(), line))?;
+    archive.extract(&dest).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+
+pub fn builtin_lister_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "lister_zip", line)?;
+    let file = std::fs::File::open(&path).map_err(|e| FariError::at(e.to_string(), line))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| FariError::at(e.to_string(), line))?;
+    let names: Vec<Value> = (0..archive.len())
+        .filter_map(|i| archive.by_index_raw(i).ok().map(|f| Value::Str(f.name().to_string())))
+        .collect();
+    Ok(Value::List(FariList(Rc::new(RefCell::new(names)))))
+}
+
+// ─── HTTP ─────────────────────────────────────────────────────────────────────
+
+pub fn builtin_http_get(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let url = str_arg(&args, 0, "http_get", line)?;
+    let response = ureq::get(&url).call()
+        .map_err(|e| FariError::at(format!("http_get '{}': {}", url, e), line))?;
+    let body = response.into_string()
+        .map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Str(body))
+}
+
+pub fn builtin_http_post(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let url = str_arg(&args, 0, "http_post", line)?;
+    let data = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+    let content_type = args.get(2).map(|v| v.to_display())
+        .unwrap_or_else(|| "application/json".to_string());
+    let response = ureq::post(&url)
+        .set("Content-Type", &content_type)
+        .send_string(&data)
+        .map_err(|e| FariError::at(format!("http_post '{}': {}", url, e), line))?;
+    let body = response.into_string()
+        .map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Str(body))
+}
+
+pub fn builtin_telecharger_json(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let url = str_arg(&args, 0, "telecharger_json", line)?;
+    let response = ureq::get(&url).call()
+        .map_err(|e| FariError::at(format!("telecharger_json '{}': {}", url, e), line))?;
+    let body = response.into_string()
+        .map_err(|e| FariError::at(e.to_string(), line))?;
+    builtin_json_analyser(vec![Value::Str(body)], line)
+}
+
+// ─── SQLite ───────────────────────────────────────────────────────────────────
+
+pub fn builtin_ouvrir_bd(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = args.first().map(|v| v.to_display()).unwrap_or_else(|| ":memory:".to_string());
+    let conn = rusqlite::Connection::open(&path)
+        .map_err(|e| FariError::at(format!("ouvrir_bd '{}': {}", path, e), line))?;
+    let id = interp.db_next_id;
+    interp.db_next_id += 1;
+    interp.db_connections.insert(id, conn);
+    Ok(Value::Int(id))
+}
+
+pub fn builtin_fermer_bd(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let id = args.first().and_then(|v| v.to_int()).unwrap_or(0);
+    interp.db_connections.remove(&id);
+    Ok(Value::Null)
+}
+
+pub fn builtin_executer_sql(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let id = args.first().and_then(|v| v.to_int()).unwrap_or(0);
+    let sql = args.get(1).map(|v| v.to_display())
+        .ok_or_else(|| FariError::at("executer_sql(): SQL requis.", line))?;
+    let params: Vec<Value> = args.into_iter().skip(2).collect();
+    let conn = interp.db_connections.get(&id)
+        .ok_or_else(|| FariError::at("executer_sql(): connexion invalide.", line))?;
+    let param_refs: Vec<Box<dyn rusqlite::ToSql>> = params.iter()
+        .map(|v| -> Box<dyn rusqlite::ToSql> {
+            match v {
+                Value::Int(n) => Box::new(*n),
+                Value::Float(f) => Box::new(*f),
+                Value::Null => Box::new(rusqlite::types::Null),
+                other => Box::new(other.to_display()),
+            }
+        }).collect();
+    let refs: Vec<&dyn rusqlite::ToSql> = param_refs.iter().map(|b| b.as_ref()).collect();
+    conn.execute(&sql, refs.as_slice())
+        .map_err(|e| FariError::at(format!("SQL: {}", e), line))?;
+    Ok(Value::Null)
+}
+
+pub fn builtin_requete_sql(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let id = args.first().and_then(|v| v.to_int()).unwrap_or(0);
+    let sql = args.get(1).map(|v| v.to_display())
+        .ok_or_else(|| FariError::at("requete_sql(): SQL requis.", line))?;
+    let params: Vec<Value> = args.into_iter().skip(2).collect();
+    let conn = interp.db_connections.get(&id)
+        .ok_or_else(|| FariError::at("requete_sql(): connexion invalide.", line))?;
+    let param_refs: Vec<Box<dyn rusqlite::ToSql>> = params.iter()
+        .map(|v| -> Box<dyn rusqlite::ToSql> {
+            match v {
+                Value::Int(n) => Box::new(*n),
+                Value::Float(f) => Box::new(*f),
+                Value::Null => Box::new(rusqlite::types::Null),
+                other => Box::new(other.to_display()),
+            }
+        }).collect();
+    let refs: Vec<&dyn rusqlite::ToSql> = param_refs.iter().map(|b| b.as_ref()).collect();
+    let mut stmt = conn.prepare(&sql).map_err(|e| FariError::at(format!("SQL prepare: {}", e), line))?;
+    let col_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+    let rows_result: Result<Vec<Value>, _> = stmt.query_map(refs.as_slice(), |row| {
+        let mut m = IndexMap::new();
+        for (i, name) in col_names.iter().enumerate() {
+            let v: rusqlite::Result<rusqlite::types::Value> = row.get(i);
+            let fv = match v.unwrap_or(rusqlite::types::Value::Null) {
+                rusqlite::types::Value::Null => Value::Null,
+                rusqlite::types::Value::Integer(n) => Value::Int(n),
+                rusqlite::types::Value::Real(f) => Value::Float(f),
+                rusqlite::types::Value::Text(s) => Value::Str(s),
+                rusqlite::types::Value::Blob(b) => Value::Bytes(b),
+            };
+            m.insert(name.clone(), fv);
+        }
+        Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+    }).map_err(|e| FariError::at(format!("SQL query: {}", e), line))?
+    .collect();
+    let rows = rows_result.map_err(|e| FariError::at(format!("SQL row: {}", e), line))?;
+    Ok(Value::List(FariList(Rc::new(RefCell::new(rows)))))
+}
+
+pub fn builtin_requete_une_sql(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let result = builtin_requete_sql(interp, args, line)?;
+    match result {
+        Value::List(l) => Ok(l.0.borrow().first().cloned().unwrap_or(Value::Null)),
+        v => Ok(v),
+    }
+}
+
+// ─── Config (TOML/JSON) ───────────────────────────────────────────────────────
+
+pub fn builtin_config_creer(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
+    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(IndexMap::new())))))
+}
+pub fn builtin_config_charger(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "config_charger", line)?;
+    let content = std::fs::read_to_string(&path).map_err(|e| FariError::at(e.to_string(), line))?;
+    if path.ends_with(".toml") {
+        let v: toml::Value = toml::from_str(&content).map_err(|e| FariError::at(e.to_string(), line))?;
+        let jv: serde_json::Value = serde_json::to_value(&v).map_err(|e| FariError::at(e.to_string(), line))?;
+        Ok(json_to_value(jv))
+    } else {
+        builtin_json_analyser(vec![Value::Str(content)], line)
+    }
+}
+pub fn builtin_config_sauvegarder(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let path = str_arg(&args, 0, "config_sauvegarder", line)?;
+    let v = args.into_iter().nth(1).unwrap_or(Value::Null);
+    let jv = value_to_json(v);
+    let s = serde_json::to_string_pretty(&jv).map_err(|e| FariError::at(e.to_string(), line))?;
+    std::fs::write(&path, s).map_err(|e| FariError::at(e.to_string(), line))?;
+    Ok(Value::Null)
+}
+pub fn builtin_config_definir(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let d = match args.first() {
+        Some(Value::Dict(d)) => d.clone(),
+        _ => return Err(FariError::at("config_definir(): config (dict) requise.", line)),
+    };
+    let key = str_arg(&args, 1, "config_definir", line)?;
+    let val = args.into_iter().nth(2).unwrap_or(Value::Null);
+    d.0.borrow_mut().insert(key, val);
+    Ok(Value::Null)
+}
+pub fn builtin_config_obtenir(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let d = match args.first() {
+        Some(Value::Dict(d)) => d.clone(),
+        _ => return Err(FariError::at("config_obtenir(): config (dict) requise.", line)),
+    };
+    let key = str_arg(&args, 1, "config_obtenir", line)?;
+    let default = args.into_iter().nth(2).unwrap_or(Value::Null);
+    let found = d.0.borrow().get(&key).cloned();
+    Ok(found.unwrap_or(default))
+}
+pub fn builtin_config_cles(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    if let Some(Value::Dict(d)) = args.first() {
+        let keys: Vec<Value> = d.0.borrow().keys().cloned().map(Value::Str).collect();
+        Ok(Value::List(FariList(Rc::new(RefCell::new(keys)))))
+    } else { Err(FariError::at("config_cles(): config (dict) requise.", line)) }
+}

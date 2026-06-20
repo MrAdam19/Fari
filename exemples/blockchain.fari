@@ -1,0 +1,93 @@
+# ════════════════════════════════════════════════════════════════════════
+#  Une blockchain en Fari — preuve de travail (proof of work)
+#  ----------------------------------------------------------------------
+#  Démontre : classes, méthodes, héritage de hash (sha256 natif), boucles,
+#  affectation d'attributs, chaînage, et la minage par preuve de travail.
+#
+#  Lancer :  cargo run -- exemples/blockchain.fari
+# ════════════════════════════════════════════════════════════════════════
+
+# ─── Un bloc de la chaîne ───────────────────────────────────────────────
+archet Bloc:
+    savir __init__(soi, index, donnees, hash_precedent):
+        soi.index <- index
+        soi.donnees <- donnees
+        soi.hash_precedent <- hash_precedent
+        soi.nonce <- 0
+        soi.hash <- soi.calculer_hash()
+    ci fine
+
+    # Empreinte sha256 de tout le contenu du bloc (nonce inclus).
+    savir calculer_hash(soi):
+        quet contenu <- texte(soi.index) + soi.donnees
+                      + soi.hash_precedent + texte(soi.nonce)
+        rendre sha256(contenu)
+    ci fine
+
+    # Preuve de travail : trouver un nonce tel que le hash commence par
+    # `difficulte` zéros.
+    savir miner(soi, difficulte):
+        quet cible <- "0" * difficulte
+        in quant soi.hash[1..difficulte] != cible:
+            soi.nonce +<- 1
+            soi.hash <- soi.calculer_hash()
+        ci fine
+        dist "  Bloc " + texte(soi.index) + " miné"
+           + " (nonce=" + texte(soi.nonce) + ") : " + soi.hash
+    ci fine
+ci fine
+
+# ─── La chaîne ──────────────────────────────────────────────────────────
+archet Chaine:
+    savir __init__(soi, difficulte):
+        soi.difficulte <- difficulte
+        soi.blocs <- []
+        # Bloc de genèse
+        quet genese <- nouveau Bloc(0, "Genèse", "0")
+        genese.miner(soi.difficulte)
+        soi.blocs.ajouter(genese)
+    ci fine
+
+    savir dernier(soi):
+        rendre soi.blocs[-1]
+    ci fine
+
+    savir ajouter(soi, donnees):
+        quet prec <- soi.dernier()
+        quet b <- nouveau Bloc(prec.index + 1, donnees, prec.hash)
+        b.miner(soi.difficulte)
+        soi.blocs.ajouter(b)
+    ci fine
+
+    # La chaîne est valide si chaque bloc a un hash cohérent et pointe bien
+    # vers le hash de son prédécesseur.
+    savir valide(soi):
+        de i <- 2 jusques a longueur(soi.blocs):
+            quet courant <- soi.blocs[i]
+            quet precedent <- soi.blocs[i - 1]
+            si courant.hash != courant.calculer_hash():
+                rendre faux
+            ci fine
+            si courant.hash_precedent != precedent.hash:
+                rendre faux
+            ci fine
+        ci fine
+        rendre vrai
+    ci fine
+ci fine
+
+# ─── Démonstration ──────────────────────────────────────────────────────
+dist "Minage de la chaîne (difficulté 3)..."
+quet chaine <- nouveau Chaine(3)
+chaine.ajouter("Alice paie 10 à Bob")
+chaine.ajouter("Bob paie 5 à Charlie")
+
+dist ""
+dist "Chaîne valide ? " + texte(chaine.valide())
+
+# Falsification : on modifie les données d'un bloc déjà miné.
+dist ""
+dist "→ Falsification du bloc 2..."
+quet bloc <- chaine.blocs[2]
+bloc.donnees <- "Alice paie 1000 à Bob"
+dist "Chaîne valide après falsification ? " + texte(chaine.valide())

@@ -1,0 +1,120 @@
+/// Nœuds de l'AST Fari
+
+#[derive(Debug, Clone)]
+pub struct Span {
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum Stmt {
+    Print { expr: Expr, line: usize },
+    VarDecl { name: String, value: Option<Expr>, line: usize },
+    Assign { target: AssignTarget, value: Expr, line: usize },
+    If { branches: Vec<(Expr, Vec<Stmt>)>, else_body: Option<Vec<Stmt>>, line: usize },
+    While { cond: Expr, body: Vec<Stmt>, line: usize },
+    ForEach { vars: Vec<String>, iter_expr: Expr, body: Vec<Stmt>, line: usize },
+    ForRange { var: String, start: Expr, end: Expr, step: Option<Expr>, body: Vec<Stmt>, line: usize },
+    FuncDef { name: String, params: Vec<(String, Option<Expr>)>, body: Vec<Stmt>, line: usize },
+    ClassDef { name: String, methods: Vec<MethodDef>, line: usize },
+    Return { value: Option<Expr>, line: usize },
+    Break { line: usize },
+    Continue { line: usize },
+    Try { body: Vec<Stmt>, handlers: Vec<CatchHandler>, finally_body: Option<Vec<Stmt>>, line: usize },
+    Import { module: String, line: usize },
+    Unpack { names: Vec<String>, value: Expr, line: usize },
+    Raise { expr: Expr, line: usize },
+    Global { names: Vec<String>, line: usize },
+    Expr { expr: Expr, line: usize },
+}
+
+impl Stmt {
+    /// Numéro de ligne source associé à cette instruction.
+    pub fn line(&self) -> usize {
+        match self {
+            Stmt::Print { line, .. }
+            | Stmt::VarDecl { line, .. }
+            | Stmt::Assign { line, .. }
+            | Stmt::If { line, .. }
+            | Stmt::While { line, .. }
+            | Stmt::ForEach { line, .. }
+            | Stmt::ForRange { line, .. }
+            | Stmt::FuncDef { line, .. }
+            | Stmt::ClassDef { line, .. }
+            | Stmt::Return { line, .. }
+            | Stmt::Break { line, .. }
+            | Stmt::Continue { line, .. }
+            | Stmt::Try { line, .. }
+            | Stmt::Import { line, .. }
+            | Stmt::Unpack { line, .. }
+            | Stmt::Raise { line, .. }
+            | Stmt::Global { line, .. }
+            | Stmt::Expr { line, .. } => *line,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum AssignTarget {
+    Variable(String),
+    /// `obj[index] <- val` — `obj` est une expression quelconque (variable,
+    /// accès d'attribut, indexation imbriquée…), évaluée pour obtenir le
+    /// conteneur (partagé par Rc) à muter.
+    Index { obj: Expr, index: Expr },
+    /// `obj.attr <- val` — `obj` est une expression quelconque évaluée pour
+    /// obtenir l'instance à muter.
+    Attribute { obj: Expr, attr: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct MethodDef {
+    pub name: String,
+    pub params: Vec<(String, Option<Expr>)>,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CatchHandler {
+    pub err_type: Option<String>,
+    pub err_var: Option<String>,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Expr {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Ident(String),
+    List(Vec<Expr>),
+    Dict(Vec<(Expr, Expr)>),
+    BinOp { left: Box<Expr>, op: BinOp, right: Box<Expr> },
+    UnaryOp { op: UnOp, expr: Box<Expr> },
+    Call { name: String, args: Vec<Expr> },
+    /// Appel sur une expression appelable (lambda, valeur de retour, etc.) : `f(a)(b)`
+    CallExpr { callee: Box<Expr>, args: Vec<Expr> },
+    New { class: String, args: Vec<Expr> },
+    MethodCall { obj: Box<Expr>, method: String, args: Vec<Expr> },
+    Index { obj: Box<Expr>, index: Box<Expr> },
+    Attr { obj: Box<Expr>, attr: String },
+    Lambda { params: Vec<(String, Option<Expr>)>, body: Vec<Stmt> },
+    Ternary { cond: Box<Expr>, then_val: Box<Expr>, else_val: Box<Expr> },
+    Slice { obj: Box<Expr>, start: Option<Box<Expr>>, end: Option<Box<Expr>>, step: Option<Box<Expr>> },
+    ListComp { expr: Box<Expr>, var: String, iter: Box<Expr>, cond: Option<Box<Expr>> },
+    DictComp { key: Box<Expr>, val: Box<Expr>, var: String, iter: Box<Expr>, cond: Option<Box<Expr>> },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BinOp {
+    Add, Sub, Mul, Div, FloorDiv, Mod, Pow,
+    Eq, Ne, Lt, Gt, Le, Ge,
+    And, Or,
+    In, NotIn,
+}
+
+#[derive(Debug, Clone)]
+pub enum UnOp {
+    Neg,
+    Not,
+}

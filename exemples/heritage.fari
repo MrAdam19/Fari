@@ -1,0 +1,122 @@
+# ════════════════════════════════════════════════════════════════════════
+#  Héritage de classes & polymorphisme en Fari
+#  ----------------------------------------------------------------------
+#  Une hiérarchie de formes géométriques :
+#
+#                     Forme
+#                    /     \
+#              Rectangle   Cercle
+#                  |
+#                Carré
+#
+#  Démontre : surcharge de méthodes avec dispatch virtuel, héritage de
+#  méthodes et de constructeur, héritage multi-niveaux, méthode spéciale
+#  __texte__ héritée, est_instance / type_de, et polymorphisme.
+#
+#  Lancer :  cargo run -- exemples/heritage.fari
+# ════════════════════════════════════════════════════════════════════════
+
+# ─── Classe de base ─────────────────────────────────────────────────────
+archet Forme:
+    savir __init__(soi, nom):
+        soi.nom <- nom
+    ci fine
+
+    # Méthodes « abstraites » : redéfinies par les sous-classes.
+    savir aire(soi):
+        rendre 0
+    ci fine
+    savir perimetre(soi):
+        rendre 0
+    ci fine
+
+    # Méthode héritée : appelle aire()/perimetre() qui seront dispatchées
+    # dynamiquement vers la version de la sous-classe réelle.
+    savir decrire(soi):
+        rendre soi.nom + " — aire " + texte(soi.aire())
+             + ", périmètre " + texte(soi.perimetre())
+    ci fine
+
+    # __texte__ est appelée par dist et texte() : héritée par toutes les formes.
+    savir __texte__(soi):
+        rendre "<" + soi.nom + ">"
+    ci fine
+ci fine
+
+# ─── Rectangle hérite de Forme ──────────────────────────────────────────
+archet Rectangle:
+    savir __init__(soi, largeur, hauteur):
+        soi.nom <- "Rectangle"
+        soi.largeur <- largeur
+        soi.hauteur <- hauteur
+    ci fine
+    savir aire(soi):
+        rendre soi.largeur * soi.hauteur
+    ci fine
+    savir perimetre(soi):
+        rendre 2 * (soi.largeur + soi.hauteur)
+    ci fine
+ci fine
+heriter("Rectangle", "Forme")
+
+# ─── Carré hérite de Rectangle (donc de Forme) ──────────────────────────
+# Réutilise aire() et perimetre() de Rectangle ; un carré est un rectangle
+# dont la largeur égale la hauteur.
+archet Carre:
+    savir __init__(soi, cote):
+        soi.nom <- "Carré"
+        soi.largeur <- cote
+        soi.hauteur <- cote
+    ci fine
+ci fine
+heriter("Carre", "Rectangle")
+
+# ─── Cercle hérite de Forme ─────────────────────────────────────────────
+archet Cercle:
+    savir __init__(soi, rayon):
+        soi.nom <- "Cercle"
+        soi.rayon <- rayon
+    ci fine
+    savir aire(soi):
+        rendre 3.14159 * soi.rayon * soi.rayon
+    ci fine
+    savir perimetre(soi):
+        rendre 2 * 3.14159 * soi.rayon
+    ci fine
+ci fine
+heriter("Cercle", "Forme")
+
+# ─── Polymorphisme ──────────────────────────────────────────────────────
+# Une même boucle traite des objets de types différents : chaque appel à
+# decrire() (héritée de Forme) dispatche vers le bon aire()/perimetre().
+quet formes <- [
+    nouveau Rectangle(3, 4),
+    nouveau Carre(5),
+    nouveau Cercle(2)
+]
+
+dist "Description polymorphe :"
+por cadhuna f in formes:
+    dist "  " + f.decrire()
+ci fine
+
+# ─── Aire totale ────────────────────────────────────────────────────────
+quet total <- 0
+por cadhuna f in formes:
+    total +<- f.aire()
+ci fine
+dist ""
+dist "Aire totale : " + texte(total)
+
+# ─── Vérification de la hiérarchie ──────────────────────────────────────
+dist ""
+quet carre <- nouveau Carre(5)
+dist "type_de(carré)              : " + type_de(carre)
+dist "est_instance(carré, Carré)  : " + texte(est_instance(carre, "Carre"))
+dist "est_instance(carré, Rectangle): " + texte(est_instance(carre, "Rectangle"))
+dist "est_instance(carré, Forme)  : " + texte(est_instance(carre, "Forme"))
+dist "est_instance(carré, Cercle) : " + texte(est_instance(carre, "Cercle"))
+
+# __texte__ héritée : dist affiche la représentation personnalisée.
+dist ""
+dist "Affichage via __texte__ héritée : " + texte(carre)

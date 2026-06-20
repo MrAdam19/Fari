@@ -1,0 +1,278 @@
+# ════════════════════════════════════════════════════════════════════════
+#  Suite de régression Fari — couvre les corrections 2.6
+#  Lancer :  cargo run -- tests/fari/regression.fari
+#  Sortie  :  « TOUS LES TESTS PASSENT » ou une erreur levée (sortie != 0).
+# ════════════════════════════════════════════════════════════════════════
+
+quet fails <- 0
+savir chk(nom, got, want):
+    partout fails
+    assaier:
+        si got = want:
+            rendre nul
+        ci fine
+        dist("  FAIL " + nom + " : got=" + texte(got) + " want=" + texte(want))
+        fails +<- 1
+    si damno e:
+        dist("  ERR  " + nom + " : " + texte(e))
+        fails +<- 1
+    ci fine
+ci fine
+
+# ─── Égalité structurelle des collections ───────────────────────────────
+chk("liste =", [1,2,3] = [1,2,3], vrai)
+chk("liste !=", [1,2,3] = [1,2,4], faux)
+chk("liste imbriquee =", [[1,2],[3]] = [[1,2],[3]], vrai)
+chk("dict = (ordre indiff)", {"a":1,"b":2} = {"b":2,"a":1}, vrai)
+chk("dict !=", {"a":1} = {"a":2}, faux)
+chk("concat liste =", [1,2] + [3] = [1,2,3], vrai)
+chk("liste in liste", [1,2] in [[1,2],[3,4]], vrai)
+chk("liste < lexico", [1,2] < [1,3], vrai)
+chk("trier listes", trier([[2],[1],[1,5]]), [[1],[1,5],[2]])
+
+# ─── Ensembles : cohérence des clés (texte) ─────────────────────────────
+chk("ensemble dedup", longueur(ensemble([1,2,3,2,1])), 3)
+chk("ensemble in entier", 2 in ensemble([1,2,3]), vrai)
+chk("ensemble in texte", "a" in ensemble(["a","b","a"]), vrai)
+chk("ensemble.contient", ensemble(["x","y"]).contient("y"), vrai)
+chk("unique", unique(["a","a","b"]), ["a","b"])
+chk("frequences cle", frequences(["a","b","a"])["a"], 2)
+
+# ─── selon / cas / autrement inline ─────────────────────────────────────
+savir feu(c):
+    selon c:
+        cas "rouge": rendre "stop"
+        cas "vert": rendre "go"
+        autrement: rendre "?"
+    ci fine
+ci fine
+chk("selon cas", feu("rouge"), "stop")
+chk("selon autrement inline", feu("bleu"), "?")
+
+# ─── Normalisation de l'espacement des opérateurs ───────────────────────
+chk("2*10", 2*10, 20)
+chk("precedence", 3+4*2, 11)
+chk("assoc gauche", 10-2-3, 5)
+chk("puissance neg", 2**-1, 0.5)
+chk("x*x+1", reduire([5], savir(a,b): a, 5)*reduire([5], savir(a,b): a, 5)+1, 26)
+chk("index neg tight", [1,2,3][-1], 3)
+chk("exposant sci", 1e-3, 0.001)
+chk("interp op", "{2*3}", "6")
+chk("string litteral intact", "2*3 reste 2*3", "2*3 reste 2*3")
+chk("paren", (1+2)*3, 9)
+
+# ─── index_de / compter sur listes ──────────────────────────────────────
+chk("index_de liste", index_de([10,20,30], 20), 2)
+chk("index_de absent", index_de([10,20,30], 99), -1)
+chk("index_de texte", index_de("salut", "l"), 3)
+chk("compter liste", compter([1,2,2,3,2], 2), 3)
+chk("compter texte", compter("abracadabra", "a"), 5)
+
+# ─── __texte__ : dist / texte / interpolation / concat ──────────────────
+archet Vec:
+    savir __init__(soi, x, y):
+        soi.x <- x
+        soi.y <- y
+    ci fine
+    savir __ajouter__(soi, o): rendre nouveau Vec(soi.x + o.x, soi.y + o.y)
+    savir __egal__(soi, o): rendre soi.x = o.x et soi.y = o.y
+    savir __texte__(soi): rendre "Vec(" + texte(soi.x) + ", " + texte(soi.y) + ")"
+ci fine
+quet v <- nouveau Vec(1,2) + nouveau Vec(3,4)
+chk("surcharge +", [v.x, v.y], [4, 6])
+chk("surcharge __egal__", nouveau Vec(1,2) = nouveau Vec(1,2), vrai)
+chk("__texte__ via texte()", texte(nouveau Vec(5,6)), "Vec(5, 6)")
+chk("__texte__ via interp", "{nouveau Vec(5,6)}", "Vec(5, 6)")
+chk("__texte__ via concat", "v=" + texte(nouveau Vec(5,6)), "v=Vec(5, 6)")
+
+# ─── Lambdas multi-lignes ───────────────────────────────────────────────
+quet classifier <- savir(n):
+    si n > 0:
+        rendre "positif"
+    altresi si n < 0:
+        rendre "negatif"
+    ci fine
+    rendre "zero"
+ci fine
+chk("lambda ML positif", classifier(5), "positif")
+chk("lambda ML negatif", classifier(-3), "negatif")
+chk("lambda ML zero", classifier(0), "zero")
+
+quet somme_jusqua <- savir(n):
+    quet s <- 0
+    de i <- 1 jusques a n:
+        s +<- i
+    ci fine
+    rendre s
+ci fine
+chk("lambda ML boucle", somme_jusqua(10), 55)
+
+savir creer_ajouteur(n):
+    quet f <- savir(x):
+        rendre x + n
+    ci fine
+    rendre f
+ci fine
+quet add10 <- creer_ajouteur(10)
+chk("lambda ML closure", add10(5), 15)
+
+# ─── Appels sur expression (premier ordre) ──────────────────────────────
+savir add_curry(n): rendre savir(x): x + n
+chk("appel chaine f(a)(b)", add_curry(10)(5), 15)
+chk("lambda invoquee", (savir(x): x * x)(7), 49)
+quet fns <- [savir(x): x + 1, savir(x): x * 2]
+chk("lambda depuis liste", fns[2](10), 20)
+archet Mult:
+    savir __init__(soi, f): soi.f <- f
+    savir __appel__(soi, x): rendre soi.f * x
+ci fine
+chk("instance __appel__", (nouveau Mult(3))(5), 15)
+
+# ─── Méthodes inline dans une classe ────────────────────────────────────
+archet Pt:
+    savir __init__(soi, x): soi.x <- x
+    savir double(soi): rendre soi.x * 2
+    savir __texte__(soi): rendre "Pt(" + texte(soi.x) + ")"
+ci fine
+quet pt <- nouveau Pt(21)
+chk("methode inline", pt.double(), 42)
+chk("__texte__ inline", texte(pt), "Pt(21)")
+
+# Lambda en attribut + appel obj.attr(args)
+archet Boite:
+    savir __init__(soi):
+        soi.op <- savir(x):
+            rendre x * x
+        ci fine
+    ci fine
+ci fine
+chk("lambda attribut appel", (nouveau Boite()).op(7), 49)
+
+# ─── Mutation & affectation augmentée ───────────────────────────────────
+quet l <- [1,2,3]
+l.ajouter(4)
+l[1] +<- 10
+chk("mutation liste", l, [11,2,3,4])
+quet d <- {"a": 1}
+d["a"] +<- 9
+chk("dict augmente", d["a"], 10)
+
+# ─── Opérateur binaire en tête de ligne de continuation (2.12) ──────────
+quet ml2_t <- 10
+            + 20
+            + 30
+chk("operateur + en tete", ml2_t, 60)
+quet ml2_x <- 100
+            - 58
+chk("operateur - en tete", ml2_x, 42)
+
+# ─── Unicode : accents préservés partout (2.11) ─────────────────────────
+chk("longueur unicode", longueur("château"), 7)
+chk("longueur é", longueur("é"), 1)
+chk("concat accents", "Voilà " + "déjà", "Voilà déjà")
+chk("concat litteral é", "é" + "!", "é!")
+chk("index unicode", "café"[4], "é")
+chk("slice unicode", "château"[1..4], "chât")
+chk("majuscule accent", "château".majuscule(), "CHÂTEAU")
+quet clé <- 42
+quet étape <- 3
+chk("identifiants accentues", clé + étape, 45)
+
+# ─── Division plancher & modulo plancher sur négatifs (2.10) ────────────
+chk("// pos", 7 // 2, 3)
+chk("// neg dividende", -7 // 2, -4)
+chk("// neg diviseur", 7 // -2, -4)
+chk("// deux negs", -7 // -2, 3)
+chk("// non exact neg", -8 // 3, -3)
+chk("% neg dividende", -7 % 3, 2)
+chk("% neg diviseur", 7 % -3, -2)
+chk("% deux negs", -7 % -3, -1)
+chk("identite div/mod", (-7 // 3) * 3 + (-7 % 3), -7)
+
+# ─── Cibles d'affectation composées (2.9) ───────────────────────────────
+archet LvBoite:
+    savir __init__(soi):
+        soi.l <- [1, 2, 3]
+        soi.d <- {"a": 1}
+        soi.v <- 0
+    ci fine
+ci fine
+quet lvb <- nouveau LvBoite()
+chk("lecture index attribut", lvb.l[2], 2)
+chk("lecture slice attribut", lvb.l[1..2], [1, 2])
+lvb.l[2] <- 99
+chk("ecriture index attribut", lvb.l, [1, 99, 3])
+lvb.d["a"] <- 42
+chk("ecriture cle attribut", lvb.d["a"], 42)
+lvb.l[1] +<- 100
+chk("augmente index attribut", lvb.l, [101, 99, 3])
+quet grille <- [[1, 2], [3, 4]]
+grille[2][1] <- 77
+chk("index imbrique", grille, [[1, 2], [77, 4]])
+grille[1][2] +<- 1000
+chk("index imbrique augmente", grille, [[1, 1002], [77, 4]])
+quet dd <- {"liste": [0, 0, 0]}
+dd["liste"][2] <- 8
+chk("dict puis index", dd["liste"], [0, 8, 0])
+quet bb <- nouveau LvBoite()
+lvb.v <- bb
+lvb.v.v <- 7
+chk("attribut imbrique", lvb.v.v, 7)
+lvb.l <- [nouveau LvBoite(), nouveau LvBoite()]
+lvb.l[2].v <- 1234
+chk("mutation profonde attr-index-attr", lvb.l[2].v, 1234)
+
+# ─── Lignes logiques multi-lignes & commentaires inline (2.8) ────────────
+quet ml_x <- 5   # commentaire inline ignoré
+quet ml_y <- 12
+quet ml_ok <- 0
+# en-tête de bloc avec opérateur logique en fin de ligne
+si ml_x > 1 et
+   ml_y < 20:
+    ml_ok +<- 1
+ci fine
+# en-tête de bloc avec opérateur logique en tête de la ligne suivante
+si ml_x > 1
+   et ml_y < 20:
+    ml_ok +<- 1
+ci fine
+# parenthèses ouvertes dans l'en-tête
+si (ml_x > 1
+    ou ml_y > 100):
+    ml_ok +<- 1
+ci fine
+chk("entetes multi-lignes", ml_ok, 3)
+# valeur d'assignation étalée sur plusieurs lignes
+quet ml_tot <- ml_x +
+               ml_y +
+               3
+chk("addition multi-lignes", ml_tot, 20)
+# continuation explicite par backslash
+quet ml_z <- ml_x \
+           + ml_y
+chk("continuation backslash", ml_z, 17)
+# littéral liste étalé dans un en-tête de boucle
+quet ml_sum <- 0
+por cadhuna n in [1, 2,
+                  3, 4]:
+    ml_sum +<- n
+ci fine
+chk("liste multi-lignes en-tete", ml_sum, 10)
+# chaînage de méthodes sur plusieurs lignes
+quet ml_s <- "  Bonjour  "
+    .trim()
+    .minuscule()
+chk("chainage methodes multi-lignes", ml_s, "bonjour")
+# le dièse à l'intérieur d'une chaîne n'est pas un commentaire
+chk("diese dans chaine", "a # b", "a # b")
+# une chaîne se terminant par « et » ne déclenche pas de fusion
+quet ml_mot <- "et"
+chk("chaine terminant par et", ml_mot, "et")
+
+# ════════════════════════════════════════════════════════════════════════
+si fails = 0:
+    dist("")
+    dist("✓ TOUS LES TESTS PASSENT")
+altresi:
+    lever "Régression : " + texte(fails) + " test(s) en échec"
+ci fine

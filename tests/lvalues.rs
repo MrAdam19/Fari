@@ -1,0 +1,107 @@
+//! Tests d'intégration des cibles d'affectation composées (Fari 2.9).
+//!
+//! Avant 2.9, seules `var <- v`, `var[i] <- v` et `var.attr <- v` (avec une
+//! base identifiant simple) étaient supportées. `obj.attr[i] <- v`,
+//! `arr[i][j] <- v`, `d[k][i] <- v`, `obj.a.b <- v` étaient soit silencieusement
+//! mal interprétées, soit rejetées. La lecture `obj.attr[i]` était elle aussi
+//! cassée (l'indexation était absorbée dans le nom d'attribut).
+
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+fn run(src: &str) -> String {
+    let exe = env!("CARGO_BIN_EXE_fari");
+    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let path = std::env::temp_dir().join(format!("fari_lv_{}_{}.fari", std::process::id(), id));
+    std::fs::write(&path, src).expect("écriture du fichier temporaire");
+    let output = Command::new(exe).arg(&path).output().expect("échec du lancement de fari");
+    let _ = std::fs::remove_file(&path);
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    )
+}
+
+fn assert_out(src: &str, needle: &str) {
+    let out = run(src);
+    assert!(
+        out.contains(needle),
+        "attendu « {} » absent\n--- source ---\n{}\n--- sortie ---\n{}",
+        needle, src, out,
+    );
+}
+
+const PROLOGUE: &str = "archet C:\n    savir __init__(soi):\n        soi.l <- [1, 2, 3]\n        soi.d <- {\"a\": 1}\n        soi.v <- 0\n    ci fine\nci fine\nquet c <- nouveau C()\n";
+
+#[test]
+fn lecture_index_attribut() {
+    assert_out(&format!("{}dist texte(c.l[2])\n", PROLOGUE), "2");
+}
+
+#[test]
+fn lecture_slice_attribut() {
+    assert_out(&format!("{}dist texte(c.l[1..2])\n", PROLOGUE), "[1, 2]");
+}
+
+#[test]
+fn ecriture_index_attribut_liste() {
+    assert_out(&format!("{}c.l[2] <- 99\ndist texte(c.l)\n", PROLOGUE), "[1, 99, 3]");
+}
+
+#[test]
+fn ecriture_cle_attribut_dict() {
+    assert_out(&format!("{}c.d[\"a\"] <- 42\ndist texte(c.d)\n", PROLOGUE), "{a: 42}");
+}
+
+#[test]
+fn augmente_index_attribut() {
+    assert_out(&format!("{}c.l[1] +<- 100\ndist texte(c.l)\n", PROLOGUE), "[101, 2, 3]");
+}
+
+#[test]
+fn ecriture_index_imbrique() {
+    let src = "quet m <- [[1, 2], [3, 4]]\nm[2][1] <- 77\ndist texte(m)\n";
+    assert_out(src, "[[1, 2], [77, 4]]");
+}
+
+#[test]
+fn augmente_index_imbrique() {
+    let src = "quet m <- [[1, 2], [3, 4]]\nm[1][2] +<- 1000\ndist texte(m)\n";
+    assert_out(src, "[[1, 1002], [3, 4]]");
+}
+
+#[test]
+fn ecriture_dict_puis_index() {
+    let src = "quet d <- {\"liste\": [0, 0, 0]}\nd[\"liste\"][2] <- 8\ndist texte(d)\n";
+    assert_out(src, "{liste: [0, 8, 0]}");
+}
+
+#[test]
+fn ecriture_attribut_imbrique() {
+    let src = format!("{}quet b <- nouveau C()\nc.v <- b\nc.v.v <- 42\ndist texte(c.v.v)\n", PROLOGUE);
+    assert_out(&src, "42");
+}
+
+#[test]
+fn mutation_profonde_attribut_index_attribut() {
+    let src = format!(
+        "{}c.l <- [nouveau C(), nouveau C()]\nc.l[2].v <- 1234\ndist texte(c.l[2].v)\n",
+        PROLOGUE
+    );
+    assert_out(&src, "1234");
+}
+
+#[test]
+fn methode_puis_index() {
+    let src = format!("{}dist texte(c.l[3])\n", PROLOGUE);
+    assert_out(&src, "3");
+}
+
+#[test]
+fn index_puis_methode() {
+    let src = "quet mots <- [\"bonjour\", \"monde\"]\ndist mots[1].majuscule()\n";
+    assert_out(src, "BONJOUR");
+}
