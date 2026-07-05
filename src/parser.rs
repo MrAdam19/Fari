@@ -439,13 +439,24 @@ impl<'a> Parser<'a> {
             if let Some(lb) = find_last_bracket_open(lhs) {
                 if lb > 0 {
                     let idx_str = lhs[lb + 1..lhs.len() - 1].trim();
-                    // L'affectation à une tranche (`obj[a..b] <- …`) n'est pas
-                    // supportée : on retombe sur l'instruction-expression.
-                    if find_str_outside_string(idx_str, "..").is_none() {
-                        let obj = self.parse_primary(lhs[..lb].trim(), line)?;
-                        let index = self.parse_expr(idx_str, line)?;
-                        return Ok(Some(AssignTarget::Index { obj, index }));
+                    let obj = self.parse_primary(lhs[..lb].trim(), line)?;
+                    // Tranche : `obj[start..end] <- …` (avec `pas` optionnel).
+                    // Mêmes bornes que la lecture (cf. parse_primary).
+                    if let Some(dd) = find_str_outside_string(idx_str, "..") {
+                        let start_str = idx_str[..dd].trim();
+                        let after = idx_str[dd + 2..].trim();
+                        let (end_str, step_str) = if let Some(pp) = find_str_outside_string(after, " pas ") {
+                            (after[..pp].trim(), Some(after[pp + 5..].trim()))
+                        } else {
+                            (after, None)
+                        };
+                        let start = if start_str.is_empty() { None } else { Some(self.parse_expr(start_str, line)?) };
+                        let end   = if end_str.is_empty()   { None } else { Some(self.parse_expr(end_str, line)?) };
+                        let step  = step_str.map(|ss| self.parse_expr(ss, line)).transpose()?;
+                        return Ok(Some(AssignTarget::Slice { obj, start, end, step }));
                     }
+                    let index = self.parse_expr(idx_str, line)?;
+                    return Ok(Some(AssignTarget::Index { obj, index }));
                 }
             }
             return Ok(None);
@@ -1074,36 +1085,42 @@ impl<'a> Parser<'a> {
                 return Ok(Expr::BinOp {
                     left: Box::new(self.parse_mul(left, line)?),
                     op: op.clone(),
-                    right: Box::new(self.parse_pow(right, line)?),
+                    right: Box::new(self.parse_unary(right, line)?),
                 });
             }
+        }
+        self.parse_unary(s, line)
+    }
+
+    // Unaire au-dessus de la puissance : `-2 ** 2` == `-(2 ** 2)` == -4
+    // (convention mathématique / Python). Le signe s'applique au résultat de la
+    // puissance, pas à sa base. Le côté droit de `**` autorise un signe
+    // (`2 ** -1`) car `parse_pow` y rappelle `parse_unary`.
+    fn parse_unary(&self, s: &str, line: usize) -> FariResult<Expr> {
+        if let Some(inner) = s.strip_prefix('-') {
+            let inner = inner.trim();
+            // Littéral numérique négatif (accélération, préserve les types).
+            if let Ok(n) = inner.parse::<i64>() { return Ok(Expr::Int(-n)); }
+            if let Ok(f) = inner.parse::<f64>() { return Ok(Expr::Float(-f)); }
+            return Ok(Expr::UnaryOp {
+                op: UnOp::Neg,
+                expr: Box::new(self.parse_unary(inner, line)?),
+            });
         }
         self.parse_pow(s, line)
     }
 
     fn parse_pow(&self, s: &str, line: usize) -> FariResult<Expr> {
-        // Right-associative: find FIRST occurrence
+        // Associatif à droite : première occurrence. La base (`left`) est
+        // postfixe pure (sans signe) ; l'exposant (`right`) passe par
+        // `parse_unary` → autorise `2 ** -1` et `2 ** -3 ** 2`.
         if let Some(pos) = find_str_outside_string(s, " ** ") {
             let left = s[..pos].trim();
             let right = s[pos + 4..].trim();
             return Ok(Expr::BinOp {
-                left: Box::new(self.parse_unary(left, line)?),
+                left: Box::new(self.parse_postfix(left, line)?),
                 op: BinOp::Pow,
-                right: Box::new(self.parse_pow(right, line)?),
-            });
-        }
-        self.parse_unary(s, line)
-    }
-
-    fn parse_unary(&self, s: &str, line: usize) -> FariResult<Expr> {
-        if s.starts_with('-') {
-            let inner = s[1..].trim();
-            // Check if it's a negative literal
-            if let Ok(n) = inner.parse::<i64>() { return Ok(Expr::Int(-n)); }
-            if let Ok(f) = inner.parse::<f64>() { return Ok(Expr::Float(-f)); }
-            return Ok(Expr::UnaryOp {
-                op: UnOp::Neg,
-                expr: Box::new(self.parse_postfix(inner, line)?),
+                right: Box::new(self.parse_unary(right, line)?),
             });
         }
         self.parse_postfix(s, line)

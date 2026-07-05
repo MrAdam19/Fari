@@ -105,3 +105,67 @@ fn index_puis_methode() {
     let src = "quet mots <- [\"bonjour\", \"monde\"]\ndist mots[1].majuscule()\n";
     assert_out(src, "BONJOUR");
 }
+
+// ─── Affectation de tranche (Fari 2.13) ──────────────────────────────────
+
+#[test]
+fn tranche_remplace_taille_variable() {
+    // Splice simple : le remplacement peut grossir la liste.
+    let src = "quet l <- [1, 2, 3, 4, 5]\nl[2..4] <- [20, 30, 40]\ndist texte(l)\n";
+    assert_out(src, "[1, 20, 30, 40, 5]");
+}
+
+#[test]
+fn tranche_splice_retrecit() {
+    let src = "quet l <- [1, 2, 3, 4, 5]\nl[2..4] <- [99]\ndist texte(l)\n";
+    assert_out(src, "[1, 99, 5]");
+}
+
+#[test]
+fn tranche_suppression_rhs_vide() {
+    let src = "quet l <- [1, 2, 3, 4, 5]\nl[2..4] <- []\ndist texte(l)\n";
+    assert_out(src, "[1, 5]");
+}
+
+#[test]
+fn tranche_etendue_avec_pas() {
+    let src = "quet l <- [0, 0, 0, 0, 0]\nl[1..5 pas 2] <- [10, 20, 30]\ndist texte(l)\n";
+    assert_out(src, "[10, 0, 20, 0, 30]");
+}
+
+#[test]
+fn tranche_bornes_negatives() {
+    let src = "quet l <- [1, 2, 3, 4, 5]\nl[-3..-1] <- [8, 9]\ndist texte(l)\n";
+    assert_out(src, "[1, 2, 8, 9]");
+}
+
+#[test]
+fn tranche_bornes_implicites() {
+    let src = "quet l <- [1, 2, 3, 4]\nl[3..] <- [30]\ndist texte(l)\n";
+    assert_out(src, "[1, 2, 30]");
+}
+
+#[test]
+fn tranche_rhs_texte_itere_chars() {
+    let src = "quet l <- [1, 2, 3]\nl[1..3] <- \"XY\"\ndist texte(l)\n";
+    assert_out(src, "[\"X\", \"Y\"]");
+}
+
+#[test]
+fn tranche_sur_attribut() {
+    // Cible composée : obj.attr[a..b] <- val (mutation via Rc partagé).
+    let src = format!("{}c.l[1..2] <- [8, 9, 10]\ndist texte(c.l)\n", PROLOGUE);
+    assert_out(&src, "[8, 9, 10, 3]");
+}
+
+#[test]
+fn tranche_etendue_taille_incoherente_erreur() {
+    let src = "quet l <- [1, 2, 3, 4, 5]\nl[1..5 pas 2] <- [1, 2]\ndist texte(l)\n";
+    assert_out(src, "3 élément(s) attendu(s), 2 fourni(s)");
+}
+
+#[test]
+fn tranche_sur_texte_erreur() {
+    let src = "quet s <- \"abc\"\ns[1..2] <- [1]\ndist s\n";
+    assert_out(src, "non supportée");
+}

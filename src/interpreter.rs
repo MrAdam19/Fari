@@ -457,6 +457,65 @@ impl Interpreter {
                     ));
                 }
             }
+            AssignTarget::Slice { obj, start, end, step } => {
+                // `val` (RHS) est aplati en éléments via le même mécanisme
+                // d'itération que `por cadhuna` (liste, texte, ensemble…) AVANT
+                // d'emprunter la liste cible → pas d'auto-emprunt sur `l[..] <- l`.
+                let repl = self.to_iter(val, line)?;
+                let container = self.eval_expr(obj)?;
+                let sv  = start.as_ref().map(|e| self.eval_expr(e)).transpose()?;
+                let ev  = end.as_ref().map(|e| self.eval_expr(e)).transpose()?;
+                let stv = step.as_ref().map(|e| self.eval_expr(e)).transpose()?;
+                let st  = stv.as_ref().and_then(|v| v.to_int()).unwrap_or(1);
+                if st == 0 {
+                    return Err(FariError::at("Tranche: le pas ne peut pas être zéro.", line));
+                }
+                match container {
+                    Value::List(l) => {
+                        let mut list = l.0.borrow_mut();
+                        let len = list.len() as i64;
+                        // Bornes identiques à la lecture (base-1 positif, fin
+                        // inclusive ; négatif standard).
+                        let si = sv.as_ref().and_then(|v| v.to_int())
+                            .map(|n| if n >= 0 { (n - 1).max(0) } else { (len + n).max(0) } as usize)
+                            .unwrap_or(0);
+                        let ei = ev.as_ref().and_then(|v| v.to_int())
+                            .map(|n| if n >= 0 { n.min(len) } else { (len + n + 1).max(0) } as usize)
+                            .unwrap_or(len as usize);
+                        if st == 1 {
+                            // Splice simple : le remplacement peut changer la taille.
+                            let lo = si.min(list.len());
+                            let hi = ei.min(list.len()).max(lo);
+                            list.splice(lo..hi, repl);
+                        } else {
+                            // Tranche étendue : indices ciblés dans le même ordre
+                            // que la lecture ; taille du remplacement imposée.
+                            let indices: Vec<usize> = if st > 0 {
+                                (si..ei.min(len as usize)).step_by(st as usize).collect()
+                            } else {
+                                let hi = ei.saturating_sub(1);
+                                (si..=hi).rev().step_by((-st) as usize).collect()
+                            };
+                            if indices.len() != repl.len() {
+                                return Err(FariError::at(
+                                    format!("Affectation de tranche étendue (pas {}): {} élément(s) attendu(s), {} fourni(s).",
+                                        st, indices.len(), repl.len()),
+                                    line,
+                                ));
+                            }
+                            for (i, v) in indices.into_iter().zip(repl) {
+                                if i < list.len() { list[i] = v; }
+                            }
+                        }
+                    }
+                    other => {
+                        return Err(FariError::at(
+                            format!("Affectation de tranche non supportée sur '{}' (seules les listes sont mutables).", other.type_name()),
+                            line,
+                        ));
+                    }
+                }
+            }
         }
         Ok(())
     }

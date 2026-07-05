@@ -269,6 +269,41 @@ chk("diese dans chaine", "a # b", "a # b")
 quet ml_mot <- "et"
 chk("chaine terminant par et", ml_mot, "et")
 
+# ─── Précédence puissance / unaire (2.13) ───────────────────────────────
+# Le signe unaire s'applique AU RÉSULTAT de la puissance (convention math).
+chk("neg pow base", -2 ** 2, -4)
+chk("neg pow impair", -2 ** 3, -8)
+chk("pow exposant signe", 2 ** -2, 0.25)
+chk("neg pow paren", -(2 ** 2), -4)
+chk("mul neg pow", 2 * -3 ** 2, -18)
+chk("pow droite assoc", 2 ** 3 ** 2, 512)
+
+# ─── Affectation de tranche (2.13) ──────────────────────────────────────
+quet sa <- [1, 2, 3, 4, 5]
+sa[2..4] <- [20, 30, 40]
+chk("tranche remplace grossit", sa, [1, 20, 30, 40, 5])
+quet sb <- [1, 2, 3, 4, 5]
+sb[2..4] <- [99]
+chk("tranche splice retrecit", sb, [1, 99, 5])
+quet sc <- [1, 2, 3, 4, 5]
+sc[2..4] <- []
+chk("tranche suppression", sc, [1, 5])
+quet sd <- [0, 0, 0, 0, 0]
+sd[1..5 pas 2] <- [10, 20, 30]
+chk("tranche etendue pas", sd, [10, 0, 20, 0, 30])
+quet sg <- [1, 2, 3, 4, 5]
+sg[-3..-1] <- [8, 9]
+chk("tranche bornes negatives", sg, [1, 2, 8, 9])
+quet sf <- [1, 2, 3]
+sf[..2] <- [7, 8, 9]
+chk("tranche debut implicite", sf, [7, 8, 9, 3])
+quet sh <- [1, 2, 3, 4]
+sh[3..] <- [30]
+chk("tranche fin implicite", sh, [1, 2, 30])
+quet si_ <- [[1, 2, 3], [4, 5, 6]]
+si_[1][1..2] <- [99]
+chk("tranche sous-liste (Rc)", si_, [[99, 3], [4, 5, 6]])
+
 # ════════════════════════════════════════════════════════════════════════
 si fails = 0:
     dist("")

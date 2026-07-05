@@ -63,6 +63,11 @@ pub enum AssignTarget {
     /// `obj.attr <- val` — `obj` est une expression quelconque évaluée pour
     /// obtenir l'instance à muter.
     Attribute { obj: Expr, attr: String },
+    /// `obj[start..end] <- val` (avec `pas` optionnel) — remplace la tranche par
+    /// les éléments de `val` (itérable). Bornes en base-1 comme la lecture ; pas
+    /// == 1 → splice (longueur libre), pas ≠ 1 → remplacement 1-à-1 (longueurs
+    /// égales exigées). `obj` doit s'évaluer en liste mutable.
+    Slice { obj: Expr, start: Option<Expr>, end: Option<Expr>, step: Option<Expr> },
 }
 
 #[derive(Debug, Clone)]
