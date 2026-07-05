@@ -46,7 +46,7 @@ Côté Fari, l'URL du serveur est surchargeable via `FARI_NAVIGATOR_URL`
 | Fari                         | Action                                              | Renvoie            |
 |------------------------------|-----------------------------------------------------|--------------------|
 | `visita(url)`                | Navigue vers l'URL                                  | URL finale         |
-| `atende(quoi)`               | `"cargament"` → fin de chargement ; sinon sélecteur | `vrai`/`faux`      |
+| `atende(quoi[, ms])`         | `"cargament"` → fin de chargement ; sinon attend le sélecteur CSS (délai `ms`, défaut 10 000 ; lève si dépassé) | `vrai` |
 | `lit(quoi)`                  | `"titre"`, `"url"`, `"texte"`, ou sélecteur CSS     | texte (ou `nul`)   |
 | `clic(selecteur)`            | Clique le premier élément correspondant             | `vrai`             |
 | `escriu(selecteur, texte)`   | Saisit du texte dans un champ                       | `vrai`             |
@@ -72,6 +72,7 @@ d'arguments (chaîne guillemetée ou mot nu → chaîne) :
 ```fari
 visita "https://example.com"
 atende cargament
+atende "#resultats"       # attend l'apparition d'un élément (contenu dynamique)
 lit titre                 # verbe de requête : lit ET affiche « Example Domain »
 clic "#lien"
 escriu "#recherche" "Fari"

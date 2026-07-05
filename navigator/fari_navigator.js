@@ -72,16 +72,22 @@ async function handle(cmd, args) {
       const what = String(args[0] || 'cargament');
       await waitForLoad();
       if (what && what !== 'cargament' && what !== 'chargement') {
-        // Attend l'apparition d'un sélecteur CSS (max 10 s).
-        return await wc.executeJavaScript(`new Promise((res) => {
+        // Attend l'apparition d'un sélecteur CSS. Délai optionnel (ms) en 2e
+        // argument (défaut 10 s). Échec = erreur (et non `faux` silencieux) :
+        // le script s'arrête là où l'attente a réellement échoué.
+        const timeoutMs = Number(args[1]) > 0 ? Number(args[1]) : 10000;
+        const found = await wc.executeJavaScript(`new Promise((res) => {
           const sel = ${JSON.stringify(what)};
           if (document.querySelector(sel)) return res(true);
           const obs = new MutationObserver(() => {
             if (document.querySelector(sel)) { obs.disconnect(); res(true); }
           });
           obs.observe(document.documentElement, { childList: true, subtree: true });
-          setTimeout(() => { obs.disconnect(); res(false); }, 10000);
+          setTimeout(() => { obs.disconnect(); res(false); }, ${timeoutMs});
         })`);
+        if (!found) {
+          throw new Error('délai dépassé (' + timeoutMs + ' ms) en attendant le sélecteur : ' + what);
+        }
       }
       return true;
     }
