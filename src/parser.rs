@@ -415,6 +415,41 @@ impl<'a> Parser<'a> {
             }
         }
 
+        // ── Navigateur : sucre bareword (visita "url" / atende cargament /
+        //    lit titre / clic "#b" / escriu "#c" "txt") ─────────────────────
+        //    Placé après l'affectation pour ne jamais capturer `lit <- v`.
+        //    Statement-only : pour récupérer une valeur, forme fonction
+        //    `quet t <- lit("titre")`. Argument : token guillemeté → expression
+        //    (chaîne + interpolation) ; bareword nu → littéral chaîne.
+        for kw in &["visita", "atende", "lit", "clic", "escriu"] {
+            if let Some(rest) = l.strip_prefix(kw).and_then(|r| r.strip_prefix(' ')) {
+                let rest = rest.trim();
+                // On n'intercepte que si ça ressemble à une commande (pas le
+                // mot-clé utilisé comme variable dans une expression).
+                let looks_cmd = matches!(rest.chars().next(),
+                    Some(c) if c == '"' || c == '#' || c == '.' || c.is_alphanumeric());
+                if !rest.is_empty() && looks_cmd {
+                    let args = split_bareword_args(rest).into_iter()
+                        .map(|tok| if tok.starts_with('"') {
+                            self.parse_expr(&tok, line_num)
+                        } else {
+                            Ok(Expr::Str(tok))
+                        })
+                        .collect::<FariResult<Vec<_>>>()?;
+                    self.pos = end_pos;
+                    let call = Expr::Call { name: (*kw).to_string(), args };
+                    // `lit` est un verbe de requête : la forme bareword « lit et
+                    // affiche ». Les verbes d'action agissent en silence. (La
+                    // forme fonction `lit("titre")` garde sa valeur composable.)
+                    return Ok(Some(if *kw == "lit" {
+                        Stmt::Print { expr: call, line: line_num }
+                    } else {
+                        Stmt::Expr { expr: call, line: line_num }
+                    }));
+                }
+            }
+        }
+
         // ── expression seule ─────────────────────────────
         self.pos = end_pos;
         Ok(Some(Stmt::Expr {
@@ -1674,6 +1709,36 @@ fn normalize_expr_ops(s: &str) -> String {
     }
 
     out
+}
+
+/// Découpe les arguments d'une commande bareword (`visita "url"`, `escriu "#c" "t"`)
+/// en tokens séparés par des espaces, mais **sans couper à l'intérieur des
+/// guillemets**. Les tokens guillemetés conservent leurs guillemets (l'appelant
+/// les repasse à `parse_expr` → chaîne + interpolation) ; les barewords sont nus.
+fn split_bareword_args(s: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut in_quote = false;
+    let mut has_content = false;
+    for c in s.chars() {
+        if c == '"' {
+            in_quote = !in_quote;
+            cur.push(c);
+            has_content = true;
+        } else if c.is_whitespace() && !in_quote {
+            if has_content {
+                tokens.push(std::mem::take(&mut cur));
+                has_content = false;
+            }
+        } else {
+            cur.push(c);
+            has_content = true;
+        }
+    }
+    if has_content {
+        tokens.push(cur);
+    }
+    tokens
 }
 
 fn split_outside_string(s: &str, sep: &str) -> Vec<String> {

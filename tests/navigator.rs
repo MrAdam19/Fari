@@ -1,0 +1,104 @@
+//! Sucre syntaxique bareword du Navigateur (Fari-Navigator) et ses gardes.
+//!
+//! Le pont Electron n'est PAS requis : on pointe `FARI_NAVIGATOR_URL` vers un
+//! port fermé, si bien qu'une commande bareword correctement parsée en appel
+//! tente une connexion et échoue par « Navigateur injoignable » — ce qui prouve
+//! qu'elle a été reconnue (et non rejetée par le parseur). Les tests de garde
+//! vérifient que les mots-clés restent utilisables comme variables.
+
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+fn run_env(src: &str, url: Option<&str>) -> String {
+    let exe = env!("CARGO_BIN_EXE_fari");
+    let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let path = std::env::temp_dir().join(format!("fari_nav_{}_{}.fari", std::process::id(), id));
+    std::fs::write(&path, src).expect("écriture du fichier temporaire");
+    let mut cmd = Command::new(exe);
+    cmd.arg(&path);
+    if let Some(u) = url {
+        cmd.env("FARI_NAVIGATOR_URL", u);
+    }
+    let output = cmd.output().expect("échec du lancement de fari");
+    let _ = std::fs::remove_file(&path);
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    )
+}
+
+fn assert_out(src: &str, needle: &str) {
+    let out = run_env(src, None);
+    assert!(
+        out.contains(needle),
+        "attendu « {} »\n--- source ---\n{}\n--- sortie ---\n{}",
+        needle, src, out,
+    );
+}
+
+/// Port fermé : une connexion y échoue immédiatement (refusée).
+const DEAD: &str = "ws://127.0.0.1:1";
+
+fn assert_reconnu(src: &str) {
+    let out = run_env(src, Some(DEAD));
+    assert!(
+        out.contains("Navigateur injoignable"),
+        "la forme bareword aurait dû être parsée en appel navigateur\n--- source ---\n{}\n--- sortie ---\n{}",
+        src, out,
+    );
+}
+
+// ─── Formes bareword reconnues comme appels navigateur ───────────────────────
+
+#[test]
+fn bareword_visita_chaine() {
+    assert_reconnu("visita \"http://exemple.invalide\"\n");
+}
+
+#[test]
+fn bareword_atende_mot_nu() {
+    assert_reconnu("atende cargament\n");
+}
+
+#[test]
+fn bareword_lit_mot_nu() {
+    assert_reconnu("lit titre\n");
+}
+
+#[test]
+fn bareword_clic_selecteur() {
+    assert_reconnu("clic \"#bouton\"\n");
+}
+
+#[test]
+fn bareword_escriu_deux_arguments() {
+    assert_reconnu("escriu \"#champ\" \"un texte avec espaces\"\n");
+}
+
+// ─── Gardes : les mots-clés restent des identifiants valides ─────────────────
+
+#[test]
+fn garde_declaration_variable() {
+    // `quet lit <- 5` est une déclaration, pas une commande.
+    assert_out("quet lit <- 5\ndist lit\n", "5");
+}
+
+#[test]
+fn garde_dans_expression() {
+    assert_out("quet clic <- 10\ndist clic + 2\n", "12");
+}
+
+#[test]
+fn garde_reassignation_sans_quet() {
+    // `visita <- 9` (avec flèche) est une affectation, pas une commande.
+    assert_out("quet visita <- 1\nvisita <- 9\ndist visita\n", "9");
+}
+
+#[test]
+fn garde_operateur_apres_mot_cle() {
+    // `lit + 5` (opérateur juste après) reste une expression, pas une commande.
+    assert_out("quet lit <- 2\ndist lit + 5\n", "7");
+}

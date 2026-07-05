@@ -55,7 +55,9 @@ Côté Fari, l'URL du serveur est surchargeable via `FARI_NAVIGATOR_URL`
 Toute erreur (navigateur injoignable, élément introuvable…) est levée comme un
 « Sagrament rompu » attrapable par `assaier / si damno`.
 
-## Exemple
+## Deux syntaxes
+
+**Forme fonction** — composable, renvoie une valeur :
 
 ```fari
 quet u <- visita("https://example.com")
@@ -63,6 +65,22 @@ atende("cargament")
 dist("Titre : " + lit("titre"))
 navigateur_fermer()
 ```
+
+**Forme bareword** (façon Serments) — instruction impérative, un verbe suivi
+d'arguments (chaîne guillemetée ou mot nu → chaîne) :
+
+```fari
+visita "https://example.com"
+atende cargament
+lit titre                 # verbe de requête : lit ET affiche « Example Domain »
+clic "#lien"
+escriu "#recherche" "Fari"
+```
+
+Le bareword `lit` **affiche** le résultat (verbe de requête) ; les autres verbes
+agissent en silence. Pour capturer une valeur, utiliser la forme fonction
+(`quet t <- lit("titre")`). Un mot-clé reste utilisable comme variable dès qu'il
+est suivi d'une flèche (`lit <- 5`) ou d'un opérateur (`lit + 1`).
 
 ## Protocole (pour référence)
 

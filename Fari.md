@@ -105,30 +105,35 @@ Chromium plutôt que de réécrire le moteur de rendu.
 - Electron traduit ces commandes en actions réelles sur la page
   (navigation, lecture du DOM, clics, saisie de texte, etc.).
 
-### Syntaxe Fari envisagée
+### Syntaxe Fari (implémentée)
+Forme bareword (façon Serments) — instruction impérative :
 ```
 visita "https://exemple.com"
 atende cargament
-lit titre
+lit titre                 # verbe de requête : lit ET affiche le titre
 clic "#boton"
 escriu "#camp" "tèxte"
 ```
+Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
+`visita("url")`, etc. Détails et gardes : `navigator/README.md`.
 
-### Fichiers de travail prévus
-- `fari_navigator.js` — côté Electron : serveur + exécution des actions
-- Client dans le Fari Rust — nouveaux builtins/instructions (`visita`,
-  `atende`, `lit`, `clic`, `escriu`) qui parlent au serveur Electron
-  (module `src/builtins/` dédié, p. ex. `navigator.rs`)
+### Fichiers (implémentés)
+- `navigator/fari_navigator.js` — côté Electron : serveur WebSocket + exécution
+  des actions ; `navigator/package.json` + `navigator/README.md`.
+- `src/builtins/navigator.rs` — client WebSocket synchrone (`tungstenite`),
+  builtins `visita`/`atende`/`lit`/`clic`/`escriu`/`navigateur_fermer`.
 
-### Décisions à prendre
-- WebSocket vs HTTP pour la communication Fari ↔ Electron
-- Définition précise du protocole de commandes (format des messages,
-  gestion des erreurs — cohérent avec *Sagrament rompu*)
-- Gestion des sessions multiples (plusieurs onglets/fenêtres ?)
+### Décisions actées
+- Transport : **WebSocket** (bidirectionnel/événementiel > HTTP).
+- Protocole : `{"cmd","args":[…]}` → `{"ok":true,"result":…}` | `{"ok":false,"error":…}` ;
+  erreurs remontées en *Sagrament rompu*.
+- Sessions multiples (onglets/fenêtres) : encore à faire.
 
 ### État actuel
-Phase de conception. Prochaine étape : prototype minimal avec
-`visita` et `lit titre` fonctionnels, avant d'étoffer le protocole.
+Prototype **fonctionnel** de bout en bout (moteur Blink réel) : les 6 verbes
+marchent, en forme fonction ET en sucre bareword. Tests : `tests/navigator.rs`.
+Pistes suivantes : multi-onglets, capture d'écran, attente d'événements réseau,
+`atende` sur sélecteur (déjà supporté côté JS).
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`
