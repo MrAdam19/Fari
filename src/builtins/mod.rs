@@ -4,6 +4,7 @@ pub mod io;
 pub mod algo;
 pub mod system;
 pub mod methods;
+pub mod navigator;
 
 use crate::error::{FariError, FariResult};
 use crate::interpreter::Interpreter;
@@ -629,6 +630,14 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "boite_message" | "boite_question" | "boite_saisie" | "fenetre" | "bouton" |
         "etiquette" | "canvas" | "champ_texte" | "cellule" | "lancer_fenetre" | "ouvrir_fenetre" =>
             return Err(FariError::at("GUI (tkinter): non disponible en Rust.", line)),
+
+        // ── NAVIGATEUR (Fari-Navigator / pont Electron-Blink) ─────────
+        "visita" | "visiter"           => return navigator::visita(args, line),
+        "atende" | "attendre_page"     => return navigator::atende(args, line),
+        "lit"    | "lire_page"         => return navigator::lit(args, line),
+        "clic"   | "cliquer"           => return navigator::clic(args, line),
+        "escriu" | "saisir_champ"      => return navigator::escriu(args, line),
+        "navigateur_fermer" | "fermer_navigateur" => return navigator::fermer(args, line),
 
         // ── INCONNU ───────────────────────────────────────────────────
         _ => return Err(FariError::at(format!("Fonction '{}' inconnue.", name), line)),
