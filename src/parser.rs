@@ -1434,6 +1434,12 @@ impl<'a> Parser<'a> {
                     None => {}
                 }
             } else if c == '{' {
+                // `{{` → accolade littérale (échappement), pas une interpolation.
+                if chars.peek() == Some(&'{') {
+                    chars.next();
+                    current.push('{');
+                    continue;
+                }
                 // Start of interpolation
                 let mut depth = 1;
                 let mut inner = String::new();
@@ -1453,6 +1459,10 @@ impl<'a> Parser<'a> {
                     current.clear();
                 }
                 parts.push(self.parse_expr(&inner, line)?);
+            } else if c == '}' {
+                // `}}` → accolade littérale ; `}` seul → `}` littéral.
+                if chars.peek() == Some(&'}') { chars.next(); }
+                current.push('}');
             } else {
                 current.push(c);
             }

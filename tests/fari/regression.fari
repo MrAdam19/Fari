@@ -59,6 +59,10 @@ chk("index neg tight", [1,2,3][-1], 3)
 chk("exposant sci", 1e-3, 0.001)
 chk("interp op", "{2*3}", "6")
 chk("string litteral intact", "2*3 reste 2*3", "2*3 reste 2*3")
+chk("accolade litterale longueur", longueur("{{litt}}"), 6)
+chk("accolade fermante double", longueur("fin}}"), 4)
+chk("json accolades echappees", longueur("{{\"a\":1}}"), 7)
+chk("interpolation + echappement", "v={2+3}={{x}}", "v=5=" + "{{x}}")
 chk("paren", (1+2)*3, 9)
 
 # ─── index_de / compter sur listes ──────────────────────────────────────

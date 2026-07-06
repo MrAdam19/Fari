@@ -44,9 +44,9 @@ jusqu'à `navigateur_fermer()` (ou la fin du programme).
 | `navigateur_fermer()`        | Ferme tous les onglets et le navigateur              | `nul`              |
 
 > **`executa` et les accolades** : la chaîne passée à `executa` est un littéral
-> Fari, où `{…}` déclenche l'interpolation. Écrivez donc du JS **sans accolades**
-> (`document.title`, `x=>x*10`, `Object.fromEntries([['a',1]])`). `requetes`
-> n'est peuplé que pour les origines `http(s)` (le Resource Timing ignore `file://`).
+> Fari, où `{…}` déclenche l'interpolation. Pour du JS avec accolades, **doublez-les**
+> (`{{` → `{`, `}}` → `}`) : `executa("({{a:1}})")`, `executa("[1].map(x=>{{return x;}})")`.
+> `requetes` n'est peuplé que pour les origines `http(s)` (le Resource Timing ignore `file://`).
 
 Onglets multiples (forme fonction) :
 

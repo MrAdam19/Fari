@@ -126,8 +126,8 @@ Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL resso
 Onglets (forme fonction) : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/
 `onglet_fermer()`. Erreurs → *Sagrament rompu*. `captura(chemin[, pleine])` =
 capture (PNG/JPEG ; `pleine` → toute la page). `escriu` efface avant saisie (setter
-natif). `depausa(sel, chemin…)` = upload de fichiers. ⚠ `executa` : JS **sans
-accolades** (`{}` = interpolation Fari) ; `requetes` : origines http(s) seulement.
+natif). `depausa(sel, chemin…)` = upload de fichiers. `executa` : accolades JS à
+**doubler** (`{{`/`}}`, car `{}` = interpolation Fari) ; `requetes` : http(s) seulement.
 
 ### État actuel
 Backend CDP fonctionnel, **vérifié de bout en bout en live** : verbes de page +
@@ -139,8 +139,8 @@ Crostini crashe au démarrage → on utilise `FARI_NAVIGATOR_CHROME=auto`
 (Chromium-for-Testing auto-téléchargé), qui marche ici. Pistes suivantes :
 attente d'événement réseau (interception CDP), défilement, cookies/localStorage.
 
-⚠ Bug Fari découvert (hors navigateur) : l'échappement `{{`/`}}` dans les chaînes
-mange le contenu (`"{{litt}}"` → `{}`) — à corriger à part.
+Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → `{litt}`,
+`"a {{b}} = {2+3}"` → `a {b} = 5`) — débloque aussi le JS à accolades dans `executa`.
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`
