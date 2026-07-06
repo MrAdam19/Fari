@@ -38,7 +38,15 @@ jusqu'à `navigateur_fermer()` (ou la fin du programme).
 | `clic(selecteur)`            | Clique (événement natif) le premier élément          | `vrai`             |
 | `escriu(selecteur, texte)`   | Efface puis renseigne un champ (setter natif, compatible React/Vue) + événements | `vrai` |
 | `captura(chemin[, pleine])`  | Capture d'écran → fichier (PNG/JPEG selon l'extension) ; `pleine` vrai → toute la page | chemin écrit |
+| `depausa(selecteur, chemin…)`| Dépose un ou plusieurs fichiers dans un `<input type="file">` | `vrai`     |
+| `executa(code)`              | Évalue une **expression** JS et renvoie sa valeur (JSON) | valeur (ou `nul`) |
+| `requetes([filtre])`         | URL des ressources chargées (Resource Timing), filtrées par sous-chaîne | liste |
 | `navigateur_fermer()`        | Ferme tous les onglets et le navigateur              | `nul`              |
+
+> **`executa` et les accolades** : la chaîne passée à `executa` est un littéral
+> Fari, où `{…}` déclenche l'interpolation. Écrivez donc du JS **sans accolades**
+> (`document.title`, `x=>x*10`, `Object.fromEntries([['a',1]])`). `requetes`
+> n'est peuplé que pour les origines `http(s)` (le Resource Timing ignore `file://`).
 
 Onglets multiples (forme fonction) :
 

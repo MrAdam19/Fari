@@ -16,6 +16,7 @@
 use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,7 +24,8 @@ use headless_chrome::{Browser, LaunchOptions, Tab};
 use headless_chrome::protocol::cdp::Page::{CaptureScreenshotFormatOption, Viewport};
 
 use crate::error::{FariError, FariResult};
-use crate::value::Value;
+use crate::value::{Value, FariList};
+use super::io::json_to_value;
 
 /// Session navigateur : le `Browser` maintient Chromium en vie ; on gère nous-
 /// mêmes la liste des onglets et l'onglet actif (base-1 côté Fari).
@@ -233,6 +235,64 @@ pub fn captura(args: Vec<Value>, line: usize) -> FariResult<Value> {
         std::fs::write(&chemin, &data).map_err(|e| FariError::at(
             format!("Navigateur : écriture de la capture '{chemin}' échouée : {e}"), line))?;
         Ok(Value::Str(chemin.clone()))
+    })
+}
+
+/// `depausa(selecteur, chemin[, chemin2…])` — dépose un ou plusieurs fichiers
+/// dans un `<input type="file">` (téléversement). Renvoie `vrai`.
+pub fn depausa(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "depausa(selecteur, chemin)", line)?;
+    if args.len() < 2 {
+        return Err(FariError::at("depausa(selecteur, chemin): au moins un fichier requis.", line));
+    }
+    let paths: Vec<String> = args[1..].iter().map(|v| v.to_display()).collect();
+    with_tab(line, |tab| {
+        let el = tab.find_element(&sel).map_err(|_| FariError::at(
+            format!("Navigateur : élément introuvable : {sel}"), line))?;
+        let refs: Vec<&str> = paths.iter().map(|s| s.as_str()).collect();
+        el.set_input_files(&refs).map_err(|e| FariError::at(
+            format!("Navigateur : dépôt de fichier(s) sur {sel} échoué : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `executa(code)` — évalue une **expression** JavaScript dans la page et renvoie
+/// sa valeur (nombre/texte/booléen/liste/dict via un aller-retour JSON), ou `nul`.
+pub fn executa(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let code = arg_str(&args, 0, "executa(code)", line)?;
+    with_tab(line, |tab| {
+        // Aller-retour JSON : gère uniformément primitives, listes et objets
+        // (l'API `evaluate` ne renvoie `.value` que pour les primitives).
+        let wrapped = format!("JSON.stringify(({code}))");
+        let r = tab.evaluate(&wrapped, true).map_err(|e| FariError::at(
+            format!("Navigateur : exécution JS échouée : {e}"), line))?;
+        match r.value {
+            Some(serde_json::Value::String(s)) => {
+                let jv = serde_json::from_str(&s).unwrap_or(serde_json::Value::Null);
+                Ok(json_to_value(jv))
+            }
+            _ => Ok(Value::Null),
+        }
+    })
+}
+
+/// `requetes([filtre])` — liste les URL des ressources chargées par la page
+/// (Resource Timing API), éventuellement filtrées par sous-chaîne.
+pub fn requetes(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let filtre = args.first().map(|v| v.to_display());
+    with_tab(line, |tab| {
+        let r = tab.evaluate(
+            "JSON.stringify(performance.getEntriesByType('resource').map(e => e.name))", false)
+            .map_err(|e| FariError::at(format!("Navigateur : lecture réseau échouée : {e}"), line))?;
+        let urls: Vec<String> = match r.value {
+            Some(serde_json::Value::String(s)) => serde_json::from_str(&s).unwrap_or_default(),
+            _ => vec![],
+        };
+        let vals: Vec<Value> = urls.into_iter()
+            .filter(|u| filtre.as_ref().map(|f| u.contains(f.as_str())).unwrap_or(true))
+            .map(Value::Str)
+            .collect();
+        Ok(Value::List(FariList(Rc::new(RefCell::new(vals)))))
     })
 }
 

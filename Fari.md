@@ -121,21 +121,26 @@ Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
 ### Verbes
-Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`navigateur_fermer`.
+Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
+Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets (forme fonction) : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/
 `onglet_fermer()`. Erreurs → *Sagrament rompu*. `captura(chemin[, pleine])` =
-capture (PNG/JPEG selon extension ; `pleine` → toute la page). `escriu` efface le
-champ avant saisie (setter natif, compatible frameworks).
+capture (PNG/JPEG ; `pleine` → toute la page). `escriu` efface avant saisie (setter
+natif). `depausa(sel, chemin…)` = upload de fichiers. ⚠ `executa` : JS **sans
+accolades** (`{}` = interpolation Fari) ; `requetes` : origines http(s) seulement.
 
 ### État actuel
 Backend CDP fonctionnel, **vérifié de bout en bout en live** : verbes de page +
 onglets multiples + sucre bareword + `atende` sélecteur dynamique + timeout +
-capture PNG/JPEG (viewport et **pleine page** 1265×2021) + `escriu` avec
-effacement préalable (setter natif). 71 tests verts (dont 12 navigator). Le
-Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
-`FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
-ici. Pistes suivantes : téléchargements/upload de fichiers, exécution JS
-arbitraire exposée, attente d'événements réseau.
+capture PNG/JPEG (viewport et **pleine page**) + `escriu` avec effacement +
+upload (`depausa`) + JS arbitraire (`executa`) + ressources réseau (`requetes`).
+74 tests verts (dont 15 navigator). Le Chromium Debian 150 de ce conteneur
+Crostini crashe au démarrage → on utilise `FARI_NAVIGATOR_CHROME=auto`
+(Chromium-for-Testing auto-téléchargé), qui marche ici. Pistes suivantes :
+attente d'événement réseau (interception CDP), défilement, cookies/localStorage.
+
+⚠ Bug Fari découvert (hors navigateur) : l'échappement `{{`/`}}` dans les chaînes
+mange le contenu (`"{{litt}}"` → `{}`) — à corriger à part.
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`

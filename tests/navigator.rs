@@ -97,6 +97,23 @@ fn onglets_est_un_verbe() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn bareword_depausa_deux_arguments() {
+    assert_reconnu("depausa \"#f\" \"/tmp/x\"\n");
+}
+
+#[test]
+fn executa_est_un_verbe() {
+    let out = run_env("executa(\"1 + 1\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn requetes_est_un_verbe() {
+    let out = run_env("requetes()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
 // ─── Gardes : les mots-clés restent des identifiants valides ─────────────────
 
 #[test]
