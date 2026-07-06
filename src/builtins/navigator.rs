@@ -20,14 +20,21 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use headless_chrome::{Browser, LaunchOptions, Tab};
-use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption;
+use headless_chrome::protocol::cdp::Page::{CaptureScreenshotFormatOption, Viewport};
 
 use crate::error::{FariError, FariResult};
 use crate::value::Value;
 
+/// Session navigateur : le `Browser` maintient Chromium en vie ; on gère nous-
+/// mêmes la liste des onglets et l'onglet actif (base-1 côté Fari).
+struct Session {
+    browser: Browser,
+    tabs: Vec<Arc<Tab>>,
+    active: usize,
+}
+
 thread_local! {
-    /// Session courante : le `Browser` maintient le process Chromium en vie.
-    static SESSION: RefCell<Option<(Browser, Arc<Tab>)>> = const { RefCell::new(None) };
+    static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
 }
 
 fn chrome_path() -> String {
@@ -43,35 +50,57 @@ fn arg_str(args: &[Value], i: usize, verbe: &str, line: usize) -> FariResult<Str
         .ok_or_else(|| FariError::at(format!("{verbe}: argument requis."), line))
 }
 
-/// Exécute `f` avec l'onglet courant, en lançant Chromium au premier appel.
-fn with_tab<T>(line: usize, f: impl FnOnce(&Arc<Tab>) -> FariResult<T>) -> FariResult<T> {
+/// Évalue une expression JS renvoyant un nombre (0.0 si échec).
+fn eval_num(tab: &Tab, expr: &str) -> f64 {
+    tab.evaluate(expr, false).ok()
+        .and_then(|r| r.value)
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0)
+}
+
+/// Lance Chromium et ouvre un premier onglet.
+fn launch(line: usize) -> FariResult<(Browser, Arc<Tab>)> {
+    let want = chrome_path();
+    // Drapeaux utiles en conteneur (Crostini/CI).
+    let flags = [OsStr::new("--disable-gpu"), OsStr::new("--disable-dev-shm-usage")];
+    let mut builder = LaunchOptions::default_builder();
+    builder.headless(headless()).sandbox(false)
+        .window_size(Some((1280, 900)))
+        .args(flags.to_vec());
+    if want == "auto" {
+        // `path` None + feature "fetch" → headless_chrome télécharge un
+        // Chromium-for-Testing (révision figée) et le met en cache. Utile
+        // quand le Chromium système est absent ou cassé (ex. Crostini).
+        builder.path(None);
+    } else {
+        builder.path(Some(PathBuf::from(&want)));
+    }
+    let opts = builder.build()
+        .map_err(|e| FariError::at(format!("Configuration du navigateur invalide : {e}"), line))?;
+    let browser = Browser::new(opts).map_err(|e| FariError::at(
+        format!("Impossible de lancer le navigateur Chromium ({want}) : {e}"), line))?;
+    let tab = browser.new_tab().map_err(|e| FariError::at(
+        format!("Impossible d'ouvrir un onglet : {e}"), line))?;
+    Ok((browser, tab))
+}
+
+/// Exécute `f` avec la session (lancement paresseux de Chromium au 1er appel).
+fn with_session<T>(line: usize, f: impl FnOnce(&mut Session) -> FariResult<T>) -> FariResult<T> {
     SESSION.with(|cell| {
         let mut guard = cell.borrow_mut();
         if guard.is_none() {
-            let want = chrome_path();
-            // Drapeaux utiles en conteneur (Crostini/CI).
-            let flags = [OsStr::new("--disable-gpu"), OsStr::new("--disable-dev-shm-usage")];
-            let mut builder = LaunchOptions::default_builder();
-            builder.headless(headless()).sandbox(false)
-                .window_size(Some((1280, 900)))
-                .args(flags.to_vec());
-            if want == "auto" {
-                // `path` None + feature "fetch" → headless_chrome télécharge un
-                // Chromium-for-Testing (révision figée) et le met en cache. Utile
-                // quand le Chromium système est absent ou cassé (ex. Crostini).
-                builder.path(None);
-            } else {
-                builder.path(Some(PathBuf::from(&want)));
-            }
-            let opts = builder.build()
-                .map_err(|e| FariError::at(format!("Configuration du navigateur invalide : {e}"), line))?;
-            let browser = Browser::new(opts).map_err(|e| FariError::at(
-                format!("Impossible de lancer le navigateur Chromium ({want}) : {e}"), line))?;
-            let tab = browser.new_tab().map_err(|e| FariError::at(
-                format!("Impossible d'ouvrir un onglet : {e}"), line))?;
-            *guard = Some((browser, tab));
+            let (browser, tab) = launch(line)?;
+            *guard = Some(Session { browser, tabs: vec![tab], active: 0 });
         }
-        let (_browser, tab) = guard.as_ref().unwrap();
+        f(guard.as_mut().unwrap())
+    })
+}
+
+/// Exécute `f` avec l'onglet actif.
+fn with_tab<T>(line: usize, f: impl FnOnce(&Arc<Tab>) -> FariResult<T>) -> FariResult<T> {
+    with_session(line, |s| {
+        let tab = s.tabs.get(s.active)
+            .ok_or_else(|| FariError::at("Navigateur : aucun onglet actif.", line))?;
         f(tab)
     })
 }
@@ -150,11 +179,20 @@ pub fn escriu(args: Vec<Value>, line: usize) -> FariResult<Value> {
     with_tab(line, |tab| {
         let el = tab.find_element(&sel).map_err(|_| FariError::at(
             format!("Navigateur : élément introuvable : {sel}"), line))?;
-        // Affectation nette + dispatch d'événements (fragment JS exécuté sur l'élément).
+        // Effacement préalable + affectation via le setter natif (contourne les
+        // setters interceptés par React/Vue…) + dispatch d'événements.
         el.call_js_fn(
-            "function(v){ if ('value' in this) this.value = v; else this.textContent = v; \
-             this.dispatchEvent(new Event('input',  { bubbles: true })); \
-             this.dispatchEvent(new Event('change', { bubbles: true })); return true; }",
+            "function(v){ \
+               this.focus(); \
+               const proto = this instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype \
+                           : this instanceof HTMLInputElement    ? HTMLInputElement.prototype : null; \
+               const setter = proto && Object.getOwnPropertyDescriptor(proto, 'value') && \
+                              Object.getOwnPropertyDescriptor(proto, 'value').set; \
+               if (setter) { setter.call(this, ''); setter.call(this, v); } \
+               else if ('value' in this) { this.value = ''; this.value = v; } \
+               else { this.textContent = v; } \
+               this.dispatchEvent(new Event('input',  { bubbles: true })); \
+               this.dispatchEvent(new Event('change', { bubbles: true })); return true; }",
             vec![serde_json::Value::String(txt.clone())],
             false,
         ).map_err(|e| FariError::at(
@@ -163,8 +201,10 @@ pub fn escriu(args: Vec<Value>, line: usize) -> FariResult<Value> {
     })
 }
 
-/// `captura(chemin)` — enregistre une capture d'écran de la page dans `chemin`
-/// (PNG, ou JPEG si le chemin finit par `.jpg`/`.jpeg`) ; renvoie le chemin écrit.
+/// `captura(chemin[, pleine])` — enregistre une capture d'écran de la page dans
+/// `chemin` (PNG, ou JPEG si le chemin finit par `.jpg`/`.jpeg`). Si `pleine` est
+/// vrai (ou « complet »/« pleine »/« full »), capture toute la page (pas seulement
+/// la zone visible). Renvoie le chemin écrit.
 pub fn captura(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let chemin = arg_str(&args, 0, "captura(chemin)", line)?;
     let bas = chemin.to_lowercase();
@@ -173,8 +213,22 @@ pub fn captura(args: Vec<Value>, line: usize) -> FariResult<Value> {
     } else {
         CaptureScreenshotFormatOption::Png
     };
+    let pleine = match args.get(1) {
+        Some(Value::Bool(b)) => *b,
+        Some(v) => matches!(v.to_display().to_lowercase().as_str(),
+            "complet" | "complète" | "complete" | "pleine" | "full" | "vrai"),
+        None => false,
+    };
     with_tab(line, |tab| {
-        let data = tab.capture_screenshot(format, None, None, true)
+        // Pleine page : clip aux dimensions du contenu.
+        let clip = if pleine {
+            let w = eval_num(tab, "document.documentElement.scrollWidth").max(1.0);
+            let h = eval_num(tab, "document.documentElement.scrollHeight").max(1.0);
+            Some(Viewport { x: 0.0, y: 0.0, width: w, height: h, scale: 1.0 })
+        } else {
+            None
+        };
+        let data = tab.capture_screenshot(format, None, clip, true)
             .map_err(|e| FariError::at(format!("Navigateur : capture échouée : {e}"), line))?;
         std::fs::write(&chemin, &data).map_err(|e| FariError::at(
             format!("Navigateur : écriture de la capture '{chemin}' échouée : {e}"), line))?;
@@ -182,7 +236,59 @@ pub fn captura(args: Vec<Value>, line: usize) -> FariResult<Value> {
     })
 }
 
-/// `navigateur_fermer()` — ferme l'onglet et le navigateur (relâche la session).
+// ─── Onglets multiples ──────────────────────────────────────────────────────
+
+/// `onglet_nouveau([url])` — ouvre un nouvel onglet (et y navigue si `url` est
+/// donnée), le rend actif ; renvoie son numéro (base-1).
+pub fn onglet_nouveau(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_session(line, |s| {
+        let tab = s.browser.new_tab().map_err(|e| FariError::at(
+            format!("Navigateur : ouverture d'un onglet échouée : {e}"), line))?;
+        s.tabs.push(tab);
+        s.active = s.tabs.len() - 1;
+        if let Some(u) = args.first().map(|v| v.to_display()).filter(|u| !u.is_empty()) {
+            let t = &s.tabs[s.active];
+            t.navigate_to(&u).and_then(|t| t.wait_until_navigated()).map_err(|e| FariError::at(
+                format!("Navigateur : navigation vers {u} échouée : {e}"), line))?;
+        }
+        Ok(Value::Int(s.tabs.len() as i64))
+    })
+}
+
+/// `onglet(n)` — bascule sur l'onglet n (base-1) et l'amène au premier plan.
+pub fn onglet(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let n = args.first().and_then(|v| v.to_int())
+        .ok_or_else(|| FariError::at("onglet(n): numéro d'onglet requis.", line))?;
+    with_session(line, |s| {
+        if n < 1 || n as usize > s.tabs.len() {
+            return Err(FariError::at(
+                format!("onglet({n}): il y a {} onglet(s) ouvert(s).", s.tabs.len()), line));
+        }
+        s.active = (n - 1) as usize;
+        let _ = s.tabs[s.active].bring_to_front();
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `onglets()` — nombre d'onglets ouverts.
+pub fn onglets(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_session(line, |s| Ok(Value::Int(s.tabs.len() as i64)))
+}
+
+/// `onglet_fermer()` — ferme l'onglet actif ; renvoie le nombre d'onglets restants.
+pub fn onglet_fermer(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_session(line, |s| {
+        if s.tabs.is_empty() { return Ok(Value::Int(0)); }
+        let t = s.tabs.remove(s.active);
+        let _ = t.close(false);
+        if s.active >= s.tabs.len() {
+            s.active = s.tabs.len().saturating_sub(1);
+        }
+        Ok(Value::Int(s.tabs.len() as i64))
+    })
+}
+
+/// `navigateur_fermer()` — ferme tous les onglets et le navigateur (relâche la session).
 pub fn fermer(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
     SESSION.with(|cell| { cell.borrow_mut().take(); }); // drop → ferme Chromium
     Ok(Value::Null)

@@ -121,18 +121,21 @@ Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
 ### Verbes
-`visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`navigateur_fermer` ; erreurs
-remontées en *Sagrament rompu*. `captura(chemin)` = capture d'écran (PNG, ou JPEG
-si `.jpg`).
+Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`navigateur_fermer`.
+Onglets (forme fonction) : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/
+`onglet_fermer()`. Erreurs → *Sagrament rompu*. `captura(chemin[, pleine])` =
+capture (PNG/JPEG selon extension ; `pleine` → toute la page). `escriu` efface le
+champ avant saisie (setter natif, compatible frameworks).
 
 ### État actuel
-Backend CDP fonctionnel, **vérifié de bout en bout en live** (les 7 verbes +
-sucre bareword + `atende` sur sélecteur dynamique + timeout + capture d'écran
-PNG/JPEG du rendu réel). 69 tests verts (dont 10 navigator). Le Chromium Debian
-150 de ce conteneur Crostini crashe au démarrage → on a utilisé
+Backend CDP fonctionnel, **vérifié de bout en bout en live** : verbes de page +
+onglets multiples + sucre bareword + `atende` sélecteur dynamique + timeout +
+capture PNG/JPEG (viewport et **pleine page** 1265×2021) + `escriu` avec
+effacement préalable (setter natif). 71 tests verts (dont 12 navigator). Le
+Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
-ici. Pistes suivantes : multi-onglets, `escriu` avec effacement préalable,
-capture pleine page (clip sur la taille du contenu).
+ici. Pistes suivantes : téléchargements/upload de fichiers, exécution JS
+arbitraire exposée, attente d'événements réseau.
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`

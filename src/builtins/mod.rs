@@ -638,6 +638,10 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "clic"   | "cliquer"           => return navigator::clic(args, line),
         "escriu" | "saisir_champ"      => return navigator::escriu(args, line),
         "captura" | "capturer" | "photo" => return navigator::captura(args, line),
+        "onglet_nouveau" | "nouvel_onglet" => return navigator::onglet_nouveau(args, line),
+        "onglet" | "aller_onglet"      => return navigator::onglet(args, line),
+        "onglets" | "nombre_onglets"   => return navigator::onglets(args, line),
+        "onglet_fermer" | "fermer_onglet" => return navigator::onglet_fermer(args, line),
         "navigateur_fermer" | "fermer_navigateur" => return navigator::fermer(args, line),
 
         // ── INCONNU ───────────────────────────────────────────────────

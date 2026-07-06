@@ -36,9 +36,18 @@ jusqu'à `navigateur_fermer()` (ou la fin du programme).
 | `atende(quoi[, ms])`         | `"cargament"` → fin de chargement ; sinon attend le sélecteur CSS (délai `ms`, défaut 10 000 ; lève si dépassé) | `vrai` |
 | `lit(quoi)`                  | `"titre"`, `"url"`, `"texte"`, ou sélecteur CSS     | texte (ou `nul`)   |
 | `clic(selecteur)`            | Clique (événement natif) le premier élément          | `vrai`             |
-| `escriu(selecteur, texte)`   | Renseigne un champ + événements `input`/`change`     | `vrai`             |
-| `captura(chemin)`            | Capture d'écran → fichier (PNG, ou JPEG si `.jpg`/`.jpeg`) | chemin écrit  |
-| `navigateur_fermer()`        | Ferme l'onglet et le navigateur                      | `nul`              |
+| `escriu(selecteur, texte)`   | Efface puis renseigne un champ (setter natif, compatible React/Vue) + événements | `vrai` |
+| `captura(chemin[, pleine])`  | Capture d'écran → fichier (PNG/JPEG selon l'extension) ; `pleine` vrai → toute la page | chemin écrit |
+| `navigateur_fermer()`        | Ferme tous les onglets et le navigateur              | `nul`              |
+
+Onglets multiples (forme fonction) :
+
+| Fari                     | Action                                            | Renvoie              |
+|--------------------------|---------------------------------------------------|----------------------|
+| `onglet_nouveau([url])`  | Ouvre un onglet (et y navigue), le rend actif     | numéro (base-1)      |
+| `onglet(n)`              | Bascule sur l'onglet n (base-1)                   | `vrai`               |
+| `onglets()`              | Nombre d'onglets ouverts                          | entier               |
+| `onglet_fermer()`        | Ferme l'onglet actif                              | onglets restants     |
 
 Toute erreur (Chromium injoignable, élément introuvable, délai dépassé…) est
 levée comme un « Sagrament rompu » attrapable par `assaier / si damno`.

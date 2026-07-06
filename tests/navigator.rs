@@ -83,6 +83,20 @@ fn bareword_captura_chemin() {
     assert_reconnu("captura \"page.png\"\n");
 }
 
+// Verbes d'onglets (forme fonction) : bien enregistrés (tentent un lancement).
+
+#[test]
+fn onglet_nouveau_est_un_verbe() {
+    let out = run_env("onglet_nouveau(\"x\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn onglets_est_un_verbe() {
+    let out = run_env("onglets()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
 // ─── Gardes : les mots-clés restent des identifiants valides ─────────────────
 
 #[test]
