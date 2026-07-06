@@ -1,0 +1,80 @@
+# Fari-Navigator — pilotage de navigateur (pur Rust, CDP)
+
+Permet à Fari de piloter un **vrai navigateur** (moteur Blink) sans Electron,
+sans Node et sans programme JavaScript. Fari lance le **Chromium système** et le
+contrôle directement via le **Chrome DevTools Protocol** (crate `headless_chrome`).
+
+```
+  Fari (Rust) ──CDP/WebSocket──► Chromium (Blink) ──► page web réelle
+```
+
+Navigation, clics et saisies utilisent les commandes CDP **natives** ; seules la
+lecture/écriture de contenu DOM passent par un court fragment JS *comme donnée*
+(inévitable : l'API DOM est en JavaScript). Il n'y a **aucun** codebase JS à
+maintenir.
+
+## Pré-requis
+
+Un Chromium/Chrome installé. Par défaut `/usr/bin/chromium`, surchargeable :
+
+| Variable                  | Rôle                                   | Défaut              |
+|---------------------------|----------------------------------------|---------------------|
+| `FARI_NAVIGATOR_CHROME`   | Chemin du binaire Chromium/Chrome      | `/usr/bin/chromium` |
+| `FARI_NAVIGATOR_HEADLESS` | `0` → fenêtre visible                  | (sans fenêtre)      |
+
+Le navigateur est lancé **paresseusement** au premier verbe et reste ouvert
+jusqu'à `navigateur_fermer()` (ou la fin du programme).
+
+## Verbes Fari (builtins)
+
+| Fari                         | Action                                              | Renvoie            |
+|------------------------------|-----------------------------------------------------|--------------------|
+| `visita(url)`                | Navigue vers l'URL et attend le chargement          | URL finale         |
+| `atende(quoi[, ms])`         | `"cargament"` → fin de chargement ; sinon attend le sélecteur CSS (délai `ms`, défaut 10 000 ; lève si dépassé) | `vrai` |
+| `lit(quoi)`                  | `"titre"`, `"url"`, `"texte"`, ou sélecteur CSS     | texte (ou `nul`)   |
+| `clic(selecteur)`            | Clique (événement natif) le premier élément          | `vrai`             |
+| `escriu(selecteur, texte)`   | Renseigne un champ + événements `input`/`change`     | `vrai`             |
+| `navigateur_fermer()`        | Ferme l'onglet et le navigateur                      | `nul`              |
+
+Toute erreur (Chromium injoignable, élément introuvable, délai dépassé…) est
+levée comme un « Sagrament rompu » attrapable par `assaier / si damno`.
+
+## Deux syntaxes
+
+**Forme fonction** — composable, renvoie une valeur :
+
+```fari
+quet u <- visita("https://example.com")
+atende("cargament")
+dist("Titre : " + lit("titre"))
+navigateur_fermer()
+```
+
+**Forme bareword** (façon Serments) — instruction impérative, un verbe suivi
+d'arguments (chaîne guillemetée ou mot nu → chaîne) :
+
+```fari
+visita "https://example.com"
+atende cargament
+atende "#resultats"       # attend l'apparition d'un élément (contenu dynamique)
+lit titre                 # verbe de requête : lit ET affiche « Example Domain »
+clic "#lien"
+escriu "#recherche" "Fari"
+```
+
+Le bareword `lit` **affiche** le résultat (verbe de requête) ; les autres verbes
+agissent en silence. Pour capturer une valeur, utiliser la forme fonction
+(`quet t <- lit("titre")`). Un mot-clé reste utilisable comme variable dès qu'il
+est suivi d'une flèche (`lit <- 5`) ou d'un opérateur (`lit + 1`).
+
+## Implémentation
+
+- `src/builtins/navigator.rs` — client CDP synchrone (`headless_chrome`),
+  session (Browser + onglet) thread-local, lancée paresseusement.
+- Aucune dépendance Electron/Node.
+
+## État
+
+Prototype fonctionnel de bout en bout (Chromium réel). Pistes suivantes :
+multi-onglets, capture d'écran (`Page.captureScreenshot`, natif), attente
+d'événements réseau, `escriu` avec effacement préalable du champ.

@@ -1,25 +1,25 @@
 //! Sucre syntaxique bareword du Navigateur (Fari-Navigator) et ses gardes.
 //!
-//! Le pont Electron n'est PAS requis : on pointe `FARI_NAVIGATOR_URL` vers un
-//! port fermé, si bien qu'une commande bareword correctement parsée en appel
-//! tente une connexion et échoue par « Navigateur injoignable » — ce qui prouve
-//! qu'elle a été reconnue (et non rejetée par le parseur). Les tests de garde
-//! vérifient que les mots-clés restent utilisables comme variables.
+//! Backend CDP (pur Rust, `headless_chrome`). On ne lance PAS de vrai Chromium :
+//! `FARI_NAVIGATOR_CHROME` pointe vers un binaire inexistant, si bien qu'une
+//! commande bareword correctement parsée en appel échoue au lancement du
+//! navigateur — ce qui prouve qu'elle a été reconnue (et non rejetée par le
+//! parseur). Les tests de garde vérifient que les mots-clés restent des variables.
 
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
-fn run_env(src: &str, url: Option<&str>) -> String {
+fn run_env(src: &str, chrome: Option<&str>) -> String {
     let exe = env!("CARGO_BIN_EXE_fari");
     let id = COUNTER.fetch_add(1, Ordering::SeqCst);
     let path = std::env::temp_dir().join(format!("fari_nav_{}_{}.fari", std::process::id(), id));
     std::fs::write(&path, src).expect("écriture du fichier temporaire");
     let mut cmd = Command::new(exe);
     cmd.arg(&path);
-    if let Some(u) = url {
-        cmd.env("FARI_NAVIGATOR_URL", u);
+    if let Some(c) = chrome {
+        cmd.env("FARI_NAVIGATOR_CHROME", c);
     }
     let output = cmd.output().expect("échec du lancement de fari");
     let _ = std::fs::remove_file(&path);
@@ -39,13 +39,13 @@ fn assert_out(src: &str, needle: &str) {
     );
 }
 
-/// Port fermé : une connexion y échoue immédiatement (refusée).
-const DEAD: &str = "ws://127.0.0.1:1";
+/// Binaire Chromium inexistant → le lancement échoue immédiatement.
+const NO_CHROME: &str = "/nonexistent/fari-chrome-does-not-exist";
 
 fn assert_reconnu(src: &str) {
-    let out = run_env(src, Some(DEAD));
+    let out = run_env(src, Some(NO_CHROME));
     assert!(
-        out.contains("Navigateur injoignable"),
+        out.contains("Impossible de lancer le navigateur"),
         "la forme bareword aurait dû être parsée en appel navigateur\n--- source ---\n{}\n--- sortie ---\n{}",
         src, out,
     );

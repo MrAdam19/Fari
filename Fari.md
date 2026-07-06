@@ -89,51 +89,48 @@ Dernières corrections :
 
 ---
 
-## Projet : Fari-Navigator (Electron + Blink)
+## Projet : Fari-Navigator (pur Rust, CDP)
 
 ### Objectif
-Permettre à Fari de piloter un navigateur web réel — via le moteur
-Blink — sans avoir à recompiler Blink lui-même. Approche inspirée de
-Brave, qui construit ses propres fonctionnalités par-dessus Blink/
-Chromium plutôt que de réécrire le moteur de rendu.
+Permettre à Fari de piloter un navigateur web réel (moteur Blink) sans
+recompiler Blink. **Pur Rust** : Fari lance le Chromium système et le
+contrôle directement via le **Chrome DevTools Protocol** (crate
+`headless_chrome`). Aucun Electron, aucun Node, aucun programme JavaScript.
+Doc complète : `NAVIGATOR.md`.
 
-### Architecture proposée
-- Un processus **Electron** (Node.js + Chromium/Blink) tourne en
-  arrière-plan et expose un petit serveur local (WebSocket ou HTTP).
-- **Fari** (interpréteur Rust) envoie ses commandes, en syntaxe façon
-  Serments, à ce serveur.
-- Electron traduit ces commandes en actions réelles sur la page
-  (navigation, lecture du DOM, clics, saisie de texte, etc.).
+### Architecture
+- `src/builtins/navigator.rs` — client CDP **synchrone** (`headless_chrome`),
+  session (Browser + onglet) thread-local, lancée paresseusement.
+- Navigation/clic/saisie via commandes CDP natives ; lecture/écriture de DOM
+  via un court fragment JS *comme donnée* (l'API DOM est en JS).
+- Chromium : `FARI_NAVIGATOR_CHROME` (défaut `/usr/bin/chromium`),
+  `FARI_NAVIGATOR_HEADLESS=0` pour une fenêtre visible.
 
 ### Syntaxe Fari (implémentée)
 Forme bareword (façon Serments) — instruction impérative :
 ```
 visita "https://exemple.com"
 atende cargament
+atende "#resultats"       # attend un élément dynamique (lève si délai dépassé)
 lit titre                 # verbe de requête : lit ET affiche le titre
 clic "#boton"
 escriu "#camp" "tèxte"
 ```
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
-`visita("url")`, etc. Détails et gardes : `navigator/README.md`.
+`visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Fichiers (implémentés)
-- `navigator/fari_navigator.js` — côté Electron : serveur WebSocket + exécution
-  des actions ; `navigator/package.json` + `navigator/README.md`.
-- `src/builtins/navigator.rs` — client WebSocket synchrone (`tungstenite`),
-  builtins `visita`/`atende`/`lit`/`clic`/`escriu`/`navigateur_fermer`.
-
-### Décisions actées
-- Transport : **WebSocket** (bidirectionnel/événementiel > HTTP).
-- Protocole : `{"cmd","args":[…]}` → `{"ok":true,"result":…}` | `{"ok":false,"error":…}` ;
-  erreurs remontées en *Sagrament rompu*.
-- Sessions multiples (onglets/fenêtres) : encore à faire.
+### Verbes
+`visita`/`atende`/`lit`/`clic`/`escriu`/`navigateur_fermer` ; erreurs remontées
+en *Sagrament rompu*.
 
 ### État actuel
-Prototype **fonctionnel** de bout en bout (moteur Blink réel) : les 6 verbes
-marchent, en forme fonction ET en sucre bareword. Tests : `tests/navigator.rs`.
-Pistes suivantes : multi-onglets, capture d'écran, attente d'événements réseau,
-`atende` sur sélecteur (déjà supporté côté JS).
+Backend CDP écrit, compile, **9 tests navigator verts** (parsing bareword +
+gardes + échec de lancement géré). Vérif live de bout en bout dépend d'un
+Chromium fonctionnel — le Chromium Debian 150 de ce conteneur Crostini crashe
+au démarrage (spécifique à l'env ; le code tourne sur une machine à Chrome sain).
+Pistes suivantes : capture d'écran (`Page.captureScreenshot`, natif),
+multi-onglets, `escriu` avec effacement préalable, fallback auto-download
+Chromium-for-Testing si le système est absent.
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`

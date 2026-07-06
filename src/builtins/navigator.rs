@@ -1,137 +1,162 @@
-//! Fari-Navigator — client du pont Electron/Blink (voir `navigator/fari_navigator.js`).
+//! Fari-Navigator — pilote un vrai Chromium/Blink en **pur Rust** via le
+//! Chrome DevTools Protocol (crate `headless_chrome`). Aucun Electron, aucun
+//! Node, aucun programme JavaScript : le navigateur système est lancé et
+//! contrôlé directement. Navigation, clics et saisies utilisent les commandes
+//! CDP natives ; seules les lectures/écritures de DOM passent par un court
+//! fragment JS *comme donnée* (inévitable : l'API DOM est en JavaScript).
 //!
-//! L'interpréteur Fari (synchrone) parle à un processus Electron qui pilote un
-//! véritable moteur Blink. Transport : WebSocket + messages JSON. Une connexion
-//! persistante (thread-local) est ouverte paresseusement à la première commande,
-//! et refermée automatiquement en cas d'erreur (la suivante se reconnecte).
+//! Une session (Browser + onglet) est ouverte paresseusement à la première
+//! commande et conservée en thread-local ; `navigateur_fermer()` la relâche
+//! (ce qui ferme Chromium).
 //!
-//! Protocole
-//!   Fari → Electron : {"cmd": "<verbe>", "args": [ ... ]}
-//!   Electron → Fari : {"ok": true, "result": <valeur>}
-//!                   | {"ok": false, "error": "<message>"}
+//! Variables d'environnement
+//!   FARI_NAVIGATOR_CHROME    chemin du binaire Chromium (défaut /usr/bin/chromium)
+//!   FARI_NAVIGATOR_HEADLESS  "0" → fenêtre visible (défaut : sans fenêtre)
 
 use std::cell::RefCell;
-use std::net::TcpStream;
-use tungstenite::{connect, Message, WebSocket};
-use tungstenite::stream::MaybeTlsStream;
+use std::ffi::OsStr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use headless_chrome::{Browser, LaunchOptions, Tab};
 
 use crate::error::{FariError, FariResult};
 use crate::value::Value;
-use super::io::{json_to_value, value_to_json};
 
 thread_local! {
-    /// Connexion WebSocket courante vers le serveur Electron (None = déconnecté).
-    static CONN: RefCell<Option<WebSocket<MaybeTlsStream<TcpStream>>>> = const { RefCell::new(None) };
+    /// Session courante : le `Browser` maintient le process Chromium en vie.
+    static SESSION: RefCell<Option<(Browser, Arc<Tab>)>> = const { RefCell::new(None) };
 }
 
-/// URL du serveur Electron, surchargée par `FARI_NAVIGATOR_URL`.
-fn nav_url() -> String {
-    std::env::var("FARI_NAVIGATOR_URL")
-        .unwrap_or_else(|_| "ws://127.0.0.1:8477".to_string())
+fn chrome_path() -> String {
+    std::env::var("FARI_NAVIGATOR_CHROME").unwrap_or_else(|_| "/usr/bin/chromium".to_string())
 }
 
-/// Envoie une commande et renvoie le champ `result` de la réponse. Toute erreur
-/// (connexion, I/O, réponse `ok:false`) devient un « Sagrament rompu » et laisse
-/// la connexion fermée pour forcer une reconnexion propre au prochain appel.
-fn send_cmd(cmd: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let payload = serde_json::json!({
-        "cmd": cmd,
-        "args": args.into_iter().map(value_to_json).collect::<Vec<_>>(),
-    });
-    let text = payload.to_string();
+fn headless() -> bool {
+    std::env::var("FARI_NAVIGATOR_HEADLESS").map(|v| v != "0").unwrap_or(true)
+}
 
-    CONN.with(|cell| -> FariResult<Value> {
+fn arg_str(args: &[Value], i: usize, verbe: &str, line: usize) -> FariResult<String> {
+    args.get(i).map(|v| v.to_display())
+        .ok_or_else(|| FariError::at(format!("{verbe}: argument requis."), line))
+}
+
+/// Exécute `f` avec l'onglet courant, en lançant Chromium au premier appel.
+fn with_tab<T>(line: usize, f: impl FnOnce(&Arc<Tab>) -> FariResult<T>) -> FariResult<T> {
+    SESSION.with(|cell| {
         let mut guard = cell.borrow_mut();
-
-        // Connexion paresseuse.
         if guard.is_none() {
-            let url = nav_url();
-            let (socket, _resp) = connect(url.as_str()).map_err(|e| FariError::at(
-                format!("Navigateur injoignable ({url}). Le processus Electron est-il lancé ? — {e}"),
-                line,
-            ))?;
-            *guard = Some(socket);
+            let path = chrome_path();
+            // Drapeaux utiles en conteneur (Crostini/CI).
+            let flags = [OsStr::new("--disable-gpu"), OsStr::new("--disable-dev-shm-usage")];
+            let opts = LaunchOptions::default_builder()
+                .path(Some(PathBuf::from(&path)))
+                .headless(headless())
+                .sandbox(false)
+                .args(flags.to_vec())
+                .build()
+                .map_err(|e| FariError::at(format!("Configuration du navigateur invalide : {e}"), line))?;
+            let browser = Browser::new(opts).map_err(|e| FariError::at(
+                format!("Impossible de lancer le navigateur Chromium ({path}) : {e}"), line))?;
+            let tab = browser.new_tab().map_err(|e| FariError::at(
+                format!("Impossible d'ouvrir un onglet : {e}"), line))?;
+            *guard = Some((browser, tab));
         }
-
-        // On sort la connexion : si l'un des `?` ci-dessous échoue, `socket` est
-        // droppé (connexion fermée) et `guard` reste None → reconnexion suivante.
-        let mut socket = guard.take().unwrap();
-
-        socket.send(Message::Text(text)).map_err(|e|
-            FariError::at(format!("Échec d'envoi au navigateur : {e}"), line))?;
-
-        // Lecture de la réponse texte (on ignore ping/pong/binaire).
-        let reply = loop {
-            match socket.read() {
-                Ok(Message::Text(s)) => break s,
-                Ok(Message::Close(_)) =>
-                    return Err(FariError::at("Le navigateur a fermé la connexion.", line)),
-                Ok(_) => continue,
-                Err(e) =>
-                    return Err(FariError::at(format!("Échec de lecture depuis le navigateur : {e}"), line)),
-            }
-        };
-
-        let jv: serde_json::Value = serde_json::from_str(&reply).map_err(|e|
-            FariError::at(format!("Réponse du navigateur illisible : {e}"), line))?;
-
-        if !jv.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-            let msg = jv.get("error").and_then(|v| v.as_str())
-                .unwrap_or("erreur inconnue du navigateur").to_string();
-            return Err(FariError::at(format!("Navigateur : {msg}"), line));
-        }
-
-        let result = json_to_value(jv.get("result").cloned().unwrap_or(serde_json::Value::Null));
-        // Succès : la connexion est saine, on la conserve pour la réutiliser.
-        *guard = Some(socket);
-        Ok(result)
+        let (_browser, tab) = guard.as_ref().unwrap();
+        f(tab)
     })
 }
 
 // ─── Verbes exposés à Fari ──────────────────────────────────────────────────
 
-/// `visita(url)` — navigue vers l'URL ; renvoie l'URL finale (après redirections).
+/// `visita(url)` — navigue vers l'URL et attend le chargement ; renvoie l'URL finale.
 pub fn visita(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    if args.is_empty() {
-        return Err(FariError::at("visita(url): une URL est requise.", line));
-    }
-    send_cmd("visita", args, line)
+    let url = arg_str(&args, 0, "visita(url)", line)?;
+    with_tab(line, |tab| {
+        tab.navigate_to(&url).map_err(|e| FariError::at(
+            format!("Navigateur : échec de navigation vers {url} : {e}"), line))?;
+        tab.wait_until_navigated().map_err(|e| FariError::at(
+            format!("Navigateur : chargement échoué : {e}"), line))?;
+        Ok(Value::Str(tab.get_url()))
+    })
 }
 
-/// `atende(quoi)` — attend un état de la page. « cargament »/« chargement » (défaut)
-/// attend la fin du chargement ; sinon `quoi` est un sélecteur CSS à voir apparaître.
+/// `atende(quoi[, ms])` — « cargament »/« chargement » (défaut) attend la fin du
+/// chargement ; sinon `quoi` est un sélecteur CSS à voir apparaître (délai `ms`,
+/// défaut 10 000 ; lève si dépassé).
 pub fn atende(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    send_cmd("atende", args, line)
-}
-
-/// `lit(quoi)` — lit la page. « titre » → titre, « url » → URL, « texte » → corps ;
-/// sinon `quoi` est un sélecteur CSS et renvoie le texte du premier élément (ou nul).
-pub fn lit(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    send_cmd("lit", args, line)
-}
-
-/// `clic(selecteur)` — clique le premier élément correspondant au sélecteur CSS.
-pub fn clic(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    if args.is_empty() {
-        return Err(FariError::at("clic(selecteur): un sélecteur CSS est requis.", line));
-    }
-    send_cmd("clic", args, line)
-}
-
-/// `escriu(selecteur, texte)` — saisit `texte` dans le champ ciblé (input/textarea).
-pub fn escriu(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    if args.len() < 2 {
-        return Err(FariError::at("escriu(selecteur, texte): sélecteur et texte requis.", line));
-    }
-    send_cmd("escriu", args, line)
-}
-
-/// `navigateur_fermer()` — ferme la connexion au navigateur (sans quitter Electron).
-pub fn fermer(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    CONN.with(|cell| {
-        if let Some(mut s) = cell.borrow_mut().take() {
-            let _ = s.close(None);
+    let quoi = args.first().map(|v| v.to_display()).unwrap_or_else(|| "cargament".to_string());
+    with_tab(line, |tab| {
+        if quoi == "cargament" || quoi == "chargement" {
+            tab.wait_until_navigated().map_err(|e| FariError::at(
+                format!("Navigateur : attente de chargement échouée : {e}"), line))?;
+        } else {
+            let ms = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(10_000) as u64;
+            tab.wait_for_element_with_custom_timeout(&quoi, Duration::from_millis(ms))
+                .map_err(|_| FariError::at(
+                    format!("Navigateur : délai dépassé ({ms} ms) en attendant le sélecteur : {quoi}"), line))?;
         }
-    });
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `lit(quoi)` — « titre » → titre, « url » → URL, « texte » → corps ; sinon
+/// `quoi` est un sélecteur CSS et renvoie le texte du premier élément (ou nul).
+pub fn lit(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let quoi = args.first().map(|v| v.to_display()).unwrap_or_else(|| "titre".to_string());
+    with_tab(line, |tab| {
+        let out = match quoi.as_str() {
+            "titre" | "title" => tab.get_title().map_err(|e|
+                FariError::at(format!("Navigateur : {e}"), line))?,
+            "url" => tab.get_url(),
+            "texte" | "corps" | "body" => tab.find_element("body")
+                .ok().and_then(|el| el.get_inner_text().ok()).unwrap_or_default(),
+            sel => match tab.find_element(sel) {
+                Ok(el) => el.get_inner_text().map_err(|e|
+                    FariError::at(format!("Navigateur : {e}"), line))?,
+                Err(_) => return Ok(Value::Null), // sélecteur absent → nul
+            },
+        };
+        Ok(Value::Str(out))
+    })
+}
+
+/// `clic(selecteur)` — clique (événement natif) le premier élément correspondant.
+pub fn clic(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "clic(selecteur)", line)?;
+    with_tab(line, |tab| {
+        let el = tab.find_element(&sel).map_err(|_| FariError::at(
+            format!("Navigateur : élément introuvable : {sel}"), line))?;
+        el.click().map_err(|e| FariError::at(
+            format!("Navigateur : clic échoué sur {sel} : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `escriu(selecteur, texte)` — renseigne le champ ciblé (input/textarea) et
+/// déclenche les événements `input`/`change`.
+pub fn escriu(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "escriu(selecteur, texte)", line)?;
+    let txt = arg_str(&args, 1, "escriu(selecteur, texte)", line)?;
+    with_tab(line, |tab| {
+        let el = tab.find_element(&sel).map_err(|_| FariError::at(
+            format!("Navigateur : élément introuvable : {sel}"), line))?;
+        // Affectation nette + dispatch d'événements (fragment JS exécuté sur l'élément).
+        el.call_js_fn(
+            "function(v){ if ('value' in this) this.value = v; else this.textContent = v; \
+             this.dispatchEvent(new Event('input',  { bubbles: true })); \
+             this.dispatchEvent(new Event('change', { bubbles: true })); return true; }",
+            vec![serde_json::Value::String(txt.clone())],
+            false,
+        ).map_err(|e| FariError::at(
+            format!("Navigateur : saisie échouée sur {sel} : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `navigateur_fermer()` — ferme l'onglet et le navigateur (relâche la session).
+pub fn fermer(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
+    SESSION.with(|cell| { cell.borrow_mut().take(); }); // drop → ferme Chromium
     Ok(Value::Null)
 }
