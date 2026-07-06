@@ -37,6 +37,7 @@ jusqu'à `navigateur_fermer()` (ou la fin du programme).
 | `lit(quoi)`                  | `"titre"`, `"url"`, `"texte"`, ou sélecteur CSS     | texte (ou `nul`)   |
 | `clic(selecteur)`            | Clique (événement natif) le premier élément          | `vrai`             |
 | `escriu(selecteur, texte)`   | Renseigne un champ + événements `input`/`change`     | `vrai`             |
+| `captura(chemin)`            | Capture d'écran → fichier (PNG, ou JPEG si `.jpg`/`.jpeg`) | chemin écrit  |
 | `navigateur_fermer()`        | Ferme l'onglet et le navigateur                      | `nul`              |
 
 Toute erreur (Chromium injoignable, élément introuvable, délai dépassé…) est
@@ -63,6 +64,7 @@ atende "#resultats"       # attend l'apparition d'un élément (contenu dynamiqu
 lit titre                 # verbe de requête : lit ET affiche « Example Domain »
 clic "#lien"
 escriu "#recherche" "Fari"
+captura "capture.png"     # capture d'écran de la page
 ```
 
 Le bareword `lit` **affiche** le résultat (verbe de requête) ; les autres verbes

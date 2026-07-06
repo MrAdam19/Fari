@@ -637,6 +637,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "lit"    | "lire_page"         => return navigator::lit(args, line),
         "clic"   | "cliquer"           => return navigator::clic(args, line),
         "escriu" | "saisir_champ"      => return navigator::escriu(args, line),
+        "captura" | "capturer" | "photo" => return navigator::captura(args, line),
         "navigateur_fermer" | "fermer_navigateur" => return navigator::fermer(args, line),
 
         // ── INCONNU ───────────────────────────────────────────────────

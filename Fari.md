@@ -121,17 +121,18 @@ Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
 ### Verbes
-`visita`/`atende`/`lit`/`clic`/`escriu`/`navigateur_fermer` ; erreurs remontées
-en *Sagrament rompu*.
+`visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`navigateur_fermer` ; erreurs
+remontées en *Sagrament rompu*. `captura(chemin)` = capture d'écran (PNG, ou JPEG
+si `.jpg`).
 
 ### État actuel
-Backend CDP fonctionnel, **vérifié de bout en bout en live** (les 6 verbes +
-sucre bareword + `atende` sur sélecteur dynamique + timeout). 68 tests verts
-(dont 9 navigator). Le Chromium Debian 150 de ce conteneur Crostini crashe au
-démarrage → on a utilisé `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing
-auto-téléchargé), qui marche ici. Pistes suivantes : capture d'écran
-(`Page.captureScreenshot`, natif), multi-onglets, `escriu` avec effacement
-préalable.
+Backend CDP fonctionnel, **vérifié de bout en bout en live** (les 7 verbes +
+sucre bareword + `atende` sur sélecteur dynamique + timeout + capture d'écran
+PNG/JPEG du rendu réel). 69 tests verts (dont 10 navigator). Le Chromium Debian
+150 de ce conteneur Crostini crashe au démarrage → on a utilisé
+`FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
+ici. Pistes suivantes : multi-onglets, `escriu` avec effacement préalable,
+capture pleine page (clip sur la taille du contenu).
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`

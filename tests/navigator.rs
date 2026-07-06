@@ -78,6 +78,11 @@ fn bareword_escriu_deux_arguments() {
     assert_reconnu("escriu \"#champ\" \"un texte avec espaces\"\n");
 }
 
+#[test]
+fn bareword_captura_chemin() {
+    assert_reconnu("captura \"page.png\"\n");
+}
+
 // ─── Gardes : les mots-clés restent des identifiants valides ─────────────────
 
 #[test]

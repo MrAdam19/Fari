@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use headless_chrome::{Browser, LaunchOptions, Tab};
+use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption;
 
 use crate::error::{FariError, FariResult};
 use crate::value::Value;
@@ -51,7 +52,9 @@ fn with_tab<T>(line: usize, f: impl FnOnce(&Arc<Tab>) -> FariResult<T>) -> FariR
             // Drapeaux utiles en conteneur (Crostini/CI).
             let flags = [OsStr::new("--disable-gpu"), OsStr::new("--disable-dev-shm-usage")];
             let mut builder = LaunchOptions::default_builder();
-            builder.headless(headless()).sandbox(false).args(flags.to_vec());
+            builder.headless(headless()).sandbox(false)
+                .window_size(Some((1280, 900)))
+                .args(flags.to_vec());
             if want == "auto" {
                 // `path` None + feature "fetch" → headless_chrome télécharge un
                 // Chromium-for-Testing (révision figée) et le met en cache. Utile
@@ -157,6 +160,25 @@ pub fn escriu(args: Vec<Value>, line: usize) -> FariResult<Value> {
         ).map_err(|e| FariError::at(
             format!("Navigateur : saisie échouée sur {sel} : {e}"), line))?;
         Ok(Value::Bool(true))
+    })
+}
+
+/// `captura(chemin)` — enregistre une capture d'écran de la page dans `chemin`
+/// (PNG, ou JPEG si le chemin finit par `.jpg`/`.jpeg`) ; renvoie le chemin écrit.
+pub fn captura(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let chemin = arg_str(&args, 0, "captura(chemin)", line)?;
+    let bas = chemin.to_lowercase();
+    let format = if bas.ends_with(".jpg") || bas.ends_with(".jpeg") {
+        CaptureScreenshotFormatOption::Jpeg
+    } else {
+        CaptureScreenshotFormatOption::Png
+    };
+    with_tab(line, |tab| {
+        let data = tab.capture_screenshot(format, None, None, true)
+            .map_err(|e| FariError::at(format!("Navigateur : capture échouée : {e}"), line))?;
+        std::fs::write(&chemin, &data).map_err(|e| FariError::at(
+            format!("Navigateur : écriture de la capture '{chemin}' échouée : {e}"), line))?;
+        Ok(Value::Str(chemin.clone()))
     })
 }
 
