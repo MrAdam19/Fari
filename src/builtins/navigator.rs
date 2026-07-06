@@ -47,18 +47,23 @@ fn with_tab<T>(line: usize, f: impl FnOnce(&Arc<Tab>) -> FariResult<T>) -> FariR
     SESSION.with(|cell| {
         let mut guard = cell.borrow_mut();
         if guard.is_none() {
-            let path = chrome_path();
+            let want = chrome_path();
             // Drapeaux utiles en conteneur (Crostini/CI).
             let flags = [OsStr::new("--disable-gpu"), OsStr::new("--disable-dev-shm-usage")];
-            let opts = LaunchOptions::default_builder()
-                .path(Some(PathBuf::from(&path)))
-                .headless(headless())
-                .sandbox(false)
-                .args(flags.to_vec())
-                .build()
+            let mut builder = LaunchOptions::default_builder();
+            builder.headless(headless()).sandbox(false).args(flags.to_vec());
+            if want == "auto" {
+                // `path` None + feature "fetch" → headless_chrome télécharge un
+                // Chromium-for-Testing (révision figée) et le met en cache. Utile
+                // quand le Chromium système est absent ou cassé (ex. Crostini).
+                builder.path(None);
+            } else {
+                builder.path(Some(PathBuf::from(&want)));
+            }
+            let opts = builder.build()
                 .map_err(|e| FariError::at(format!("Configuration du navigateur invalide : {e}"), line))?;
             let browser = Browser::new(opts).map_err(|e| FariError::at(
-                format!("Impossible de lancer le navigateur Chromium ({path}) : {e}"), line))?;
+                format!("Impossible de lancer le navigateur Chromium ({want}) : {e}"), line))?;
             let tab = browser.new_tab().map_err(|e| FariError::at(
                 format!("Impossible d'ouvrir un onglet : {e}"), line))?;
             *guard = Some((browser, tab));

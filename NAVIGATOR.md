@@ -15,12 +15,15 @@ maintenir.
 
 ## Pré-requis
 
-Un Chromium/Chrome installé. Par défaut `/usr/bin/chromium`, surchargeable :
+Un Chromium/Chrome installé, **ou** `FARI_NAVIGATOR_CHROME=auto` pour laisser
+Fari télécharger un Chromium-for-Testing (pur Rust, sans Node ; ~150 Mo au
+premier usage, mis en cache et réutilisé). Utile quand le Chromium système est
+absent ou cassé (ex. le Chromium Debian de certains conteneurs Crostini).
 
-| Variable                  | Rôle                                   | Défaut              |
-|---------------------------|----------------------------------------|---------------------|
-| `FARI_NAVIGATOR_CHROME`   | Chemin du binaire Chromium/Chrome      | `/usr/bin/chromium` |
-| `FARI_NAVIGATOR_HEADLESS` | `0` → fenêtre visible                  | (sans fenêtre)      |
+| Variable                  | Rôle                                              | Défaut              |
+|---------------------------|---------------------------------------------------|---------------------|
+| `FARI_NAVIGATOR_CHROME`   | Chemin du binaire, ou `auto` (télécharge Chromium)| `/usr/bin/chromium` |
+| `FARI_NAVIGATOR_HEADLESS` | `0` → fenêtre visible                             | (sans fenêtre)      |
 
 Le navigateur est lancé **paresseusement** au premier verbe et reste ouvert
 jusqu'à `navigateur_fermer()` (ou la fin du programme).

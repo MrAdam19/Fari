@@ -103,7 +103,8 @@ Doc complète : `NAVIGATOR.md`.
   session (Browser + onglet) thread-local, lancée paresseusement.
 - Navigation/clic/saisie via commandes CDP natives ; lecture/écriture de DOM
   via un court fragment JS *comme donnée* (l'API DOM est en JS).
-- Chromium : `FARI_NAVIGATOR_CHROME` (défaut `/usr/bin/chromium`),
+- Chromium : `FARI_NAVIGATOR_CHROME` (défaut `/usr/bin/chromium`, ou `auto` pour
+  télécharger un Chromium-for-Testing — pur Rust, sans Node, ~150 Mo en cache),
   `FARI_NAVIGATOR_HEADLESS=0` pour une fenêtre visible.
 
 ### Syntaxe Fari (implémentée)
@@ -124,13 +125,13 @@ Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 en *Sagrament rompu*.
 
 ### État actuel
-Backend CDP écrit, compile, **9 tests navigator verts** (parsing bareword +
-gardes + échec de lancement géré). Vérif live de bout en bout dépend d'un
-Chromium fonctionnel — le Chromium Debian 150 de ce conteneur Crostini crashe
-au démarrage (spécifique à l'env ; le code tourne sur une machine à Chrome sain).
-Pistes suivantes : capture d'écran (`Page.captureScreenshot`, natif),
-multi-onglets, `escriu` avec effacement préalable, fallback auto-download
-Chromium-for-Testing si le système est absent.
+Backend CDP fonctionnel, **vérifié de bout en bout en live** (les 6 verbes +
+sucre bareword + `atende` sur sélecteur dynamique + timeout). 68 tests verts
+(dont 9 navigator). Le Chromium Debian 150 de ce conteneur Crostini crashe au
+démarrage → on a utilisé `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing
+auto-téléchargé), qui marche ici. Pistes suivantes : capture d'écran
+(`Page.captureScreenshot`, natif), multi-onglets, `escriu` avec effacement
+préalable.
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`
