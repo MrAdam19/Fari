@@ -63,6 +63,9 @@ Réseau, cookies, stockage, défilement (forme fonction) :
 |--------------------------------|---------------------------------------------------------------|------------------|
 | `reseau_ecouter()`             | Démarre la capture des requêtes (interception CDP Fetch)      | `vrai`           |
 | `atende_requete(motif[, ms])`  | Attend une requête dont l'URL contient `motif` (après écoute) | URL (ou lève)    |
+| `reponse_ecouter([motif])`     | Capture les **réponses** (url, statut, type, corps) via `Network.getResponseBody` | `vrai` |
+| `atende_reponse(motif[, ms])`  | Attend une réponse dont l'URL contient `motif`               | dict `{url, statut, type, corps, base64}` |
+| `reponses([filtre])`           | Réponses capturées (dicts), filtrées                        | liste            |
 | `cookies()`                    | Liste des cookies (`{nom, valor, domeni}`)                    | liste            |
 | `cookie(nom)`                  | Valeur d'un cookie                                            | texte (ou `nul`) |
 | `cookie_mettre(nom, valor)`    | Définit un cookie sur l'URL courante                          | `vrai`           |

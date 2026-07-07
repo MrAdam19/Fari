@@ -24,7 +24,7 @@ use headless_chrome::{Browser, LaunchOptions, Tab};
 use headless_chrome::protocol::cdp::Page::{CaptureScreenshotFormatOption, Viewport};
 use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
 use headless_chrome::protocol::cdp::Network::CookieParam;
-use headless_chrome::browser::tab::{RequestInterceptor, RequestPausedDecision};
+use headless_chrome::browser::tab::{RequestInterceptor, RequestPausedDecision, ResponseHandler};
 use headless_chrome::browser::transport::{Transport, SessionId};
 use indexmap::IndexMap;
 
@@ -40,7 +40,12 @@ struct Session {
     active: usize,
     /// URL des requêtes capturées (présent après `reseau_ecouter()`).
     net_log: Option<Arc<Mutex<Vec<String>>>>,
+    /// Réponses capturées `(url, statut, type, corps, base64)` (après `reponse_ecouter()`).
+    resp_log: Option<Arc<Mutex<Vec<CapturedResp>>>>,
 }
+
+/// Une réponse capturée : (url, statut HTTP, type MIME, corps, corps en base64 ?).
+type CapturedResp = (String, u32, String, String, bool);
 
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
@@ -99,7 +104,9 @@ fn with_session<T>(line: usize, f: impl FnOnce(&mut Session) -> FariResult<T>) -
         let mut guard = cell.borrow_mut();
         if guard.is_none() {
             let (browser, tab) = launch(line)?;
-            *guard = Some(Session { browser, tabs: vec![tab], active: 0, net_log: None });
+            *guard = Some(Session {
+                browser, tabs: vec![tab], active: 0, net_log: None, resp_log: None,
+            });
         }
         f(guard.as_mut().unwrap())
     })
@@ -357,6 +364,87 @@ pub fn atende_requete(args: Vec<Value>, line: usize) -> FariResult<Value> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Construit le dict Fari d'une réponse capturée.
+fn resp_dict(r: &CapturedResp) -> Value {
+    let (url, statut, mime, corps, b64) = r;
+    let mut m = IndexMap::new();
+    m.insert("url".to_string(), Value::Str(url.clone()));
+    m.insert("statut".to_string(), Value::Int(*statut as i64));
+    m.insert("type".to_string(), Value::Str(mime.clone()));
+    m.insert("corps".to_string(), Value::Str(corps.clone()));
+    m.insert("base64".to_string(), Value::Bool(*b64));
+    Value::Dict(FariDict(Rc::new(RefCell::new(m))))
+}
+
+/// `reponse_ecouter([motif])` — capture les **réponses** réseau (url, statut, type,
+/// corps). Si `motif` est fourni, ne garde que les URL le contenant. Le corps est
+/// récupéré via `Network.getResponseBody`.
+pub fn reponse_ecouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let motif = args.first().map(|v| v.to_display()).filter(|m| !m.is_empty());
+    with_session(line, |s| {
+        let log = Arc::new(Mutex::new(Vec::<CapturedResp>::new()));
+        let log_bg = log.clone();
+        let tab = s.tabs.get(s.active)
+            .ok_or_else(|| FariError::at("Navigateur : aucun onglet actif.", line))?;
+        // Handler exécuté sur le thread transport à la fin du chargement de chaque
+        // réponse ; `fetch_body` récupère le corps de façon synchrone (le thread
+        // listener route la réponse, donc pas d'interblocage).
+        let handler: ResponseHandler = Box::new(move |params, fetch_body| {
+            let url = params.response.url.clone();
+            if let Some(m) = &motif {
+                if !url.contains(m.as_str()) { return; }
+            }
+            let (corps, b64) = match fetch_body() {
+                Ok(b) => (b.body, b.base_64_encoded),
+                Err(_) => (String::new(), false),
+            };
+            if let Ok(mut v) = log_bg.lock() {
+                v.push((url, params.response.status, params.response.mime_type.clone(), corps, b64));
+            }
+        });
+        tab.register_response_handling("fari", handler).map_err(|e| FariError::at(
+            format!("Navigateur : capture des réponses échouée : {e}"), line))?;
+        s.resp_log = Some(log);
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `atende_reponse(motif[, ms])` — attend une réponse dont l'URL contient `motif`
+/// (après `reponse_ecouter()`), jusqu'à `ms` (défaut 10 000). Renvoie un dict
+/// `{url, statut, type, corps, base64}`, ou lève si délai dépassé.
+pub fn atende_reponse(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let motif = arg_str(&args, 0, "atende_reponse(motif)", line)?;
+    let ms = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(10_000) as u64;
+    let log = with_session(line, |s| s.resp_log.clone()
+        .ok_or_else(|| FariError::at("atende_reponse: appelez d'abord reponse_ecouter().", line)))?;
+    let deadline = Instant::now() + Duration::from_millis(ms);
+    loop {
+        if let Ok(v) = log.lock() {
+            if let Some(r) = v.iter().find(|(u, ..)| u.contains(&motif)) {
+                return Ok(resp_dict(r));
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(FariError::at(
+                format!("Navigateur : délai dépassé ({ms} ms), aucune réponse ne contient : {motif}"), line));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `reponses([motif])` — liste des réponses capturées (dicts), filtrées par sous-chaîne.
+pub fn reponses(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let motif = args.first().map(|v| v.to_display());
+    let log = with_session(line, |s| s.resp_log.clone()
+        .ok_or_else(|| FariError::at("reponses: appelez d'abord reponse_ecouter().", line)))?;
+    let guard = log.lock().map_err(|_| FariError::at("Navigateur : verrou des réponses corrompu.", line))?;
+    let vals: Vec<Value> = guard.iter()
+        .filter(|(u, ..)| motif.as_ref().map(|m| u.contains(m.as_str())).unwrap_or(true))
+        .map(resp_dict)
+        .collect();
+    Ok(Value::List(FariList(Rc::new(RefCell::new(vals)))))
 }
 
 // ─── Cookies ────────────────────────────────────────────────────────────────

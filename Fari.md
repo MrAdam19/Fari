@@ -15,7 +15,7 @@ Python `fari_ultime2.py` est dépassée — ne plus s'y référer).
 - Build : `cargo build --release` → binaire `target/release/fari`
 - REPL : `cargo run`
 - Fichier : `cargo run -- fichier.fari`
-- Tests : `cargo test --release` (78 tests, tous verts)
+- Tests : `cargo test --release` (80 tests, tous verts)
 - Suite Fari : `./target/release/fari tests/fari/regression.fari`
   → doit afficher « ✓ TOUS LES TESTS PASSENT »
 
@@ -124,7 +124,8 @@ Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
-Réseau : `reseau_ecouter()` + `atende_requete(motif[, ms])` (interception CDP Fetch).
+Réseau : `reseau_ecouter()`+`atende_requete(motif[, ms])` (requêtes) ;
+`reponse_ecouter([motif])`+`atende_reponse(motif[, ms])`+`reponses([f])` (corps de réponses).
 Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
 `stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
 Erreurs → *Sagrament rompu*. `captura(chemin[, pleine])` (`pleine` → toute la page).
@@ -136,11 +137,12 @@ Backend CDP fonctionnel, **vérifié de bout en bout en live** : verbes de page 
 onglets multiples + sucre bareword + `atende` sélecteur dynamique + timeout +
 capture PNG/JPEG (viewport et **pleine page**) + `escriu` avec effacement +
 upload (`depausa`) + JS arbitraire (`executa`) + ressources réseau (`requetes`).
-+ interception réseau CDP (`atende_requete`) + cookies + localStorage +
-défilement — tous **vérifiés en live**. 78 tests verts (dont 19 navigator). Le
++ interception réseau CDP requêtes (`atende_requete`) **et corps de réponses**
+(`atende_reponse` via `Network.getResponseBody`) + cookies + localStorage +
+défilement — tous **vérifiés en live**. 80 tests verts (dont 21 navigator). Le
 Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
-ici. Pistes suivantes : interception de réponses/corps, drag&drop, PDF, iframes.
+ici. Pistes suivantes : drag&drop, export PDF, iframes, geolocation/permissions.
 
 Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → `{litt}`,
 `"a {{b}} = {2+3}"` → `a {b} = 5`) — débloque aussi le JS à accolades dans `executa`.

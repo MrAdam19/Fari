@@ -138,6 +138,18 @@ fn desfila_est_un_verbe() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn reponse_ecouter_est_un_verbe() {
+    let out = run_env("reponse_ecouter()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn reponses_est_un_verbe() {
+    let out = run_env("reponses()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
 // ─── Gardes : les mots-clés restent des identifiants valides ─────────────────
 
 #[test]
