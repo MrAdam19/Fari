@@ -17,14 +17,19 @@ use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use headless_chrome::{Browser, LaunchOptions, Tab};
 use headless_chrome::protocol::cdp::Page::{CaptureScreenshotFormatOption, Viewport};
+use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
+use headless_chrome::protocol::cdp::Network::CookieParam;
+use headless_chrome::browser::tab::{RequestInterceptor, RequestPausedDecision};
+use headless_chrome::browser::transport::{Transport, SessionId};
+use indexmap::IndexMap;
 
 use crate::error::{FariError, FariResult};
-use crate::value::{Value, FariList};
+use crate::value::{Value, FariList, FariDict};
 use super::io::json_to_value;
 
 /// Session navigateur : le `Browser` maintient Chromium en vie ; on gère nous-
@@ -33,6 +38,8 @@ struct Session {
     browser: Browser,
     tabs: Vec<Arc<Tab>>,
     active: usize,
+    /// URL des requêtes capturées (présent après `reseau_ecouter()`).
+    net_log: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 thread_local! {
@@ -92,7 +99,7 @@ fn with_session<T>(line: usize, f: impl FnOnce(&mut Session) -> FariResult<T>) -
         let mut guard = cell.borrow_mut();
         if guard.is_none() {
             let (browser, tab) = launch(line)?;
-            *guard = Some(Session { browser, tabs: vec![tab], active: 0 });
+            *guard = Some(Session { browser, tabs: vec![tab], active: 0, net_log: None });
         }
         f(guard.as_mut().unwrap())
     })
@@ -293,6 +300,160 @@ pub fn requetes(args: Vec<Value>, line: usize) -> FariResult<Value> {
             .map(Value::Str)
             .collect();
         Ok(Value::List(FariList(Rc::new(RefCell::new(vals)))))
+    })
+}
+
+/// Encode une chaîne Rust en littéral JS (via JSON).
+fn js_str(s: &str) -> String {
+    serde_json::Value::String(s.to_string()).to_string()
+}
+
+// ─── Réseau : interception CDP ──────────────────────────────────────────────
+
+/// `reseau_ecouter()` — démarre la capture des requêtes réseau (interception CDP
+/// Fetch). Les requêtes continuent normalement ; leurs URL sont enregistrées.
+pub fn reseau_ecouter(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_session(line, |s| {
+        let log = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log_bg = log.clone();
+        let tab = s.tabs.get(s.active)
+            .ok_or_else(|| FariError::at("Navigateur : aucun onglet actif.", line))?;
+        // Intercepteur exécuté sur le thread transport : enregistre l'URL puis
+        // laisse passer la requête inchangée.
+        let interceptor: Arc<dyn RequestInterceptor + Send + Sync> = Arc::new(
+            move |_t: Arc<Transport>, _s: SessionId, event: RequestPausedEvent| {
+                if let Ok(mut v) = log_bg.lock() {
+                    v.push(event.params.request.url.clone());
+                }
+                RequestPausedDecision::Continue(None)
+            });
+        tab.enable_request_interception(interceptor).map_err(|e| FariError::at(
+            format!("Navigateur : interception réseau échouée : {e}"), line))?;
+        tab.enable_fetch(None, None).map_err(|e| FariError::at(
+            format!("Navigateur : activation de Fetch échouée : {e}"), line))?;
+        s.net_log = Some(log);
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `atende_requete(motif[, ms])` — attend qu'une requête réseau dont l'URL contient
+/// `motif` soit observée (après `reseau_ecouter()`), jusqu'à `ms` (défaut 10 000).
+/// Renvoie l'URL correspondante, ou lève si le délai est dépassé.
+pub fn atende_requete(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let motif = arg_str(&args, 0, "atende_requete(motif)", line)?;
+    let ms = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(10_000) as u64;
+    let log = with_session(line, |s| s.net_log.clone()
+        .ok_or_else(|| FariError::at("atende_requete: appelez d'abord reseau_ecouter().", line)))?;
+    let deadline = Instant::now() + Duration::from_millis(ms);
+    loop {
+        if let Ok(v) = log.lock() {
+            if let Some(u) = v.iter().find(|u| u.contains(&motif)) {
+                return Ok(Value::Str(u.clone()));
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(FariError::at(
+                format!("Navigateur : délai dépassé ({ms} ms), aucune requête ne contient : {motif}"), line));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+// ─── Cookies ────────────────────────────────────────────────────────────────
+
+/// `cookies()` — liste des cookies (dicts `{nom, valor, domeni}`).
+pub fn cookies(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_tab(line, |tab| {
+        let cs = tab.get_cookies().map_err(|e| FariError::at(
+            format!("Navigateur : lecture des cookies échouée : {e}"), line))?;
+        let vals: Vec<Value> = cs.into_iter().map(|c| {
+            let mut m = IndexMap::new();
+            m.insert("nom".to_string(), Value::Str(c.name));
+            m.insert("valor".to_string(), Value::Str(c.value));
+            m.insert("domeni".to_string(), Value::Str(c.domain));
+            Value::Dict(FariDict(Rc::new(RefCell::new(m))))
+        }).collect();
+        Ok(Value::List(FariList(Rc::new(RefCell::new(vals)))))
+    })
+}
+
+/// `cookie(nom)` — valeur du cookie `nom`, ou `nul`.
+pub fn cookie(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let nom = arg_str(&args, 0, "cookie(nom)", line)?;
+    with_tab(line, |tab| {
+        let cs = tab.get_cookies().map_err(|e| FariError::at(
+            format!("Navigateur : lecture des cookies échouée : {e}"), line))?;
+        Ok(cs.into_iter().find(|c| c.name == nom)
+            .map(|c| Value::Str(c.value)).unwrap_or(Value::Null))
+    })
+}
+
+/// `cookie_mettre(nom, valor)` — définit un cookie sur l'URL courante.
+pub fn cookie_mettre(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let nom = arg_str(&args, 0, "cookie_mettre(nom, valor)", line)?;
+    let valor = arg_str(&args, 1, "cookie_mettre(nom, valor)", line)?;
+    with_tab(line, |tab| {
+        let url = tab.get_url();
+        let param = CookieParam {
+            name: nom, value: valor, url: Some(url),
+            domain: None, path: None, secure: None, http_only: None, same_site: None,
+            expires: None, priority: None, same_party: None, source_scheme: None, source_port: None,
+            partition_key: None,
+        };
+        tab.set_cookies(vec![param]).map_err(|e| FariError::at(
+            format!("Navigateur : écriture du cookie échouée : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+// ─── localStorage ───────────────────────────────────────────────────────────
+
+/// `stockage(cle)` — lit `localStorage[cle]` (ou `nul`).
+pub fn stockage(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let cle = arg_str(&args, 0, "stockage(cle)", line)?;
+    with_tab(line, |tab| {
+        let r = tab.evaluate(&format!("localStorage.getItem({})", js_str(&cle)), false)
+            .map_err(|e| FariError::at(format!("Navigateur : lecture localStorage échouée : {e}"), line))?;
+        match r.value {
+            Some(serde_json::Value::String(s)) => Ok(Value::Str(s)),
+            _ => Ok(Value::Null),
+        }
+    })
+}
+
+/// `stockage_mettre(cle, valor)` — écrit `localStorage[cle] = valor`.
+pub fn stockage_mettre(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let cle = arg_str(&args, 0, "stockage_mettre(cle, valor)", line)?;
+    let valor = arg_str(&args, 1, "stockage_mettre(cle, valor)", line)?;
+    with_tab(line, |tab| {
+        tab.evaluate(&format!("localStorage.setItem({}, {})", js_str(&cle), js_str(&valor)), false)
+            .map_err(|e| FariError::at(format!("Navigateur : écriture localStorage échouée : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+// ─── Défilement ─────────────────────────────────────────────────────────────
+
+/// `defiler(x, y)` — fait défiler la fenêtre jusqu'à (x, y).
+pub fn defiler(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let x = args.first().and_then(|v| v.to_int()).unwrap_or(0);
+    let y = args.get(1).and_then(|v| v.to_int()).unwrap_or(0);
+    with_tab(line, |tab| {
+        tab.evaluate(&format!("window.scrollTo({x}, {y})"), false)
+            .map_err(|e| FariError::at(format!("Navigateur : défilement échoué : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `defiler_vers(selecteur)` — fait défiler jusqu'à l'élément (scrollIntoView).
+pub fn defiler_vers(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "defiler_vers(selecteur)", line)?;
+    with_tab(line, |tab| {
+        let el = tab.find_element(&sel).map_err(|_| FariError::at(
+            format!("Navigateur : élément introuvable : {sel}"), line))?;
+        el.scroll_into_view().map_err(|e| FariError::at(
+            format!("Navigateur : défilement vers {sel} échoué : {e}"), line))?;
+        Ok(Value::Bool(true))
     })
 }
 

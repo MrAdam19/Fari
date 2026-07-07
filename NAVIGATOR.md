@@ -57,6 +57,20 @@ Onglets multiples (forme fonction) :
 | `onglets()`              | Nombre d'onglets ouverts                          | entier               |
 | `onglet_fermer()`        | Ferme l'onglet actif                              | onglets restants     |
 
+Réseau, cookies, stockage, défilement (forme fonction) :
+
+| Fari                           | Action                                                        | Renvoie          |
+|--------------------------------|---------------------------------------------------------------|------------------|
+| `reseau_ecouter()`             | Démarre la capture des requêtes (interception CDP Fetch)      | `vrai`           |
+| `atende_requete(motif[, ms])`  | Attend une requête dont l'URL contient `motif` (après écoute) | URL (ou lève)    |
+| `cookies()`                    | Liste des cookies (`{nom, valor, domeni}`)                    | liste            |
+| `cookie(nom)`                  | Valeur d'un cookie                                            | texte (ou `nul`) |
+| `cookie_mettre(nom, valor)`    | Définit un cookie sur l'URL courante                          | `vrai`           |
+| `stockage(cle)`                | Lit `localStorage[cle]`                                       | texte (ou `nul`) |
+| `stockage_mettre(cle, valor)`  | Écrit `localStorage[cle]`                                     | `vrai`           |
+| `desfila(x, y)`                | Fait défiler la fenêtre jusqu'à (x, y)                        | `vrai`           |
+| `desfila_vers(selecteur)`      | Fait défiler jusqu'à l'élément (`scrollIntoView`)            | `vrai`           |
+
 Toute erreur (Chromium injoignable, élément introuvable, délai dépassé…) est
 levée comme un « Sagrament rompu » attrapable par `assaier / si damno`.
 

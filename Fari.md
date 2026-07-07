@@ -15,7 +15,7 @@ Python `fari_ultime2.py` est dépassée — ne plus s'y référer).
 - Build : `cargo build --release` → binaire `target/release/fari`
 - REPL : `cargo run`
 - Fichier : `cargo run -- fichier.fari`
-- Tests : `cargo test --release` (59 tests, tous verts)
+- Tests : `cargo test --release` (78 tests, tous verts)
 - Suite Fari : `./target/release/fari tests/fari/regression.fari`
   → doit afficher « ✓ TOUS LES TESTS PASSENT »
 
@@ -71,7 +71,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 
-### État actuel : Fari 2.13 (dernier commit cc97589)
+### État langage : Fari 2.14 (échappement {{ }} corrigé)
 Dernières corrections :
 - Précédence puissance/unaire : `-2 ** 2 == -4` (convention math),
   `2 ** -1 == 0.5`
@@ -120,24 +120,27 @@ escriu "#camp" "tèxte"
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Verbes
+### Verbes (~24)
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
-Onglets (forme fonction) : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/
-`onglet_fermer()`. Erreurs → *Sagrament rompu*. `captura(chemin[, pleine])` =
-capture (PNG/JPEG ; `pleine` → toute la page). `escriu` efface avant saisie (setter
-natif). `depausa(sel, chemin…)` = upload de fichiers. `executa` : accolades JS à
-**doubler** (`{{`/`}}`, car `{}` = interpolation Fari) ; `requetes` : http(s) seulement.
+Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
+Réseau : `reseau_ecouter()` + `atende_requete(motif[, ms])` (interception CDP Fetch).
+Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
+`stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
+Erreurs → *Sagrament rompu*. `captura(chemin[, pleine])` (`pleine` → toute la page).
+`escriu` efface avant saisie (setter natif). `depausa` = upload. `executa` :
+accolades JS à **doubler** (`{{`/`}}`) ; `requetes`/atende_requete via http(s).
 
 ### État actuel
 Backend CDP fonctionnel, **vérifié de bout en bout en live** : verbes de page +
 onglets multiples + sucre bareword + `atende` sélecteur dynamique + timeout +
 capture PNG/JPEG (viewport et **pleine page**) + `escriu` avec effacement +
 upload (`depausa`) + JS arbitraire (`executa`) + ressources réseau (`requetes`).
-74 tests verts (dont 15 navigator). Le Chromium Debian 150 de ce conteneur
-Crostini crashe au démarrage → on utilise `FARI_NAVIGATOR_CHROME=auto`
-(Chromium-for-Testing auto-téléchargé), qui marche ici. Pistes suivantes :
-attente d'événement réseau (interception CDP), défilement, cookies/localStorage.
++ interception réseau CDP (`atende_requete`) + cookies + localStorage +
+défilement — tous **vérifiés en live**. 78 tests verts (dont 19 navigator). Le
+Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
+`FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
+ici. Pistes suivantes : interception de réponses/corps, drag&drop, PDF, iframes.
 
 Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → `{litt}`,
 `"a {{b}} = {2+3}"` → `a {b} = 5`) — débloque aussi le JS à accolades dans `executa`.

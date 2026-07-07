@@ -114,6 +114,30 @@ fn requetes_est_un_verbe() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn reseau_ecouter_est_un_verbe() {
+    let out = run_env("reseau_ecouter()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn cookies_est_un_verbe() {
+    let out = run_env("cookies()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn stockage_est_un_verbe() {
+    let out = run_env("stockage(\"k\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn desfila_est_un_verbe() {
+    let out = run_env("desfila(0, 0)\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
 // ─── Gardes : les mots-clés restent des identifiants valides ─────────────────
 
 #[test]
