@@ -74,6 +74,21 @@ Réseau, cookies, stockage, défilement (forme fonction) :
 | `desfila(x, y)`                | Fait défiler la fenêtre jusqu'à (x, y)                        | `vrai`           |
 | `desfila_vers(selecteur)`      | Fait défiler jusqu'à l'élément (`scrollIntoView`)            | `vrai`           |
 
+PDF, géolocalisation, permissions, glisser-déposer, cadres :
+
+| Fari                            | Action                                                                 | Renvoie          |
+|---------------------------------|------------------------------------------------------------------------|------------------|
+| `pdf(chemin[, paysage])`        | Imprime la page en PDF (`Page.printToPDF`, arrière-plans inclus) ; `paysage` vrai → orientation paysage. **Mode sans fenêtre requis** | chemin écrit |
+| `permetre(nom[, nom2…])`        | Accorde des permissions (`Browser.grantPermissions`) : « geolocalisation », « camera », « micro », « notifications », « presse-papier », « midi », « capteurs » | `vrai` |
+| `geolocaliser(lat, lng[, prec])`| Force la position renvoyée par l'API Geolocation (`Emulation.setGeolocationOverride`) ; `prec` en mètres (défaut 1) | `vrai` |
+| `glisser(source, cible)`        | Synthétise un glisser-déposer HTML5 entre deux sélecteurs (séquence `dragstart`→`drop`→`dragend`, `DataTransfer` partagé) | `vrai` |
+| `cadres()`                      | Liste les `<iframe>` de la page (`{src, nom, id}`)                     | liste            |
+
+> **Géolocalisation** : accordez d'abord l'accès (`permetre("geolocalisation")`)
+> puis fixez la position (`geolocaliser(lat, lng)`) ; l'API `navigator.geolocation`
+> de la page renvoie alors ces coordonnées. Le contexte doit être sécurisé (HTTPS
+> ou `localhost`), comme l'exige tout navigateur.
+
 Toute erreur (Chromium injoignable, élément introuvable, délai dépassé…) est
 levée comme un « Sagrament rompu » attrapable par `assaier / si damno`.
 
@@ -99,6 +114,9 @@ lit titre                 # verbe de requête : lit ET affiche « Example Domain
 clic "#lien"
 escriu "#recherche" "Fari"
 captura "capture.png"     # capture d'écran de la page
+pdf "page.pdf"            # export PDF (mode sans fenêtre)
+permetre geolocalisation  # accorde une permission
+glisser "#source" "#cible" # glisser-déposer
 ```
 
 Le bareword `lit` **affiche** le résultat (verbe de requête) ; les autres verbes
@@ -114,6 +132,11 @@ est suivi d'une flèche (`lit <- 5`) ou d'un opérateur (`lit + 1`).
 
 ## État
 
-Prototype fonctionnel de bout en bout (Chromium réel). Pistes suivantes :
-multi-onglets, capture d'écran (`Page.captureScreenshot`, natif), attente
-d'événements réseau, `escriu` avec effacement préalable du champ.
+Fonctionnel de bout en bout (Chromium réel), **vérifié en live** : verbes de
+page, onglets multiples, interception réseau (requêtes et corps de réponses),
+cookies, localStorage, défilement, upload, JS arbitraire, export PDF,
+géolocalisation + permissions, glisser-déposer HTML5, liste des cadres.
+
+Pistes suivantes : exécution de JS ciblée dans une frame donnée (contextes
+d'exécution CDP séparés), export PDF paramétré (marges/format), interception et
+modification de requêtes (au-delà de l'observation).

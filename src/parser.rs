@@ -421,7 +421,8 @@ impl<'a> Parser<'a> {
         //    Statement-only : pour récupérer une valeur, forme fonction
         //    `quet t <- lit("titre")`. Argument : token guillemeté → expression
         //    (chaîne + interpolation) ; bareword nu → littéral chaîne.
-        for kw in &["visita", "atende", "lit", "clic", "escriu", "captura", "depausa"] {
+        for kw in &["visita", "atende", "lit", "clic", "escriu", "captura", "depausa",
+                    "pdf", "glisser", "permetre"] {
             if let Some(rest) = l.strip_prefix(kw).and_then(|r| r.strip_prefix(' ')) {
                 let rest = rest.trim();
                 // On n'intercepte que si ça ressemble à une commande (pas le

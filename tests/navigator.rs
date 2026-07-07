@@ -150,6 +150,49 @@ fn reponses_est_un_verbe() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn bareword_pdf_chemin() {
+    assert_reconnu("pdf \"sortie.pdf\"\n");
+}
+
+#[test]
+fn bareword_glisser_deux_selecteurs() {
+    assert_reconnu("glisser \"#source\" \"#cible\"\n");
+}
+
+#[test]
+fn bareword_permetre_mot_nu() {
+    // Nom valide → passe la validation, tente de lancer le navigateur.
+    assert_reconnu("permetre geolocalisation\n");
+}
+
+#[test]
+fn geolocaliser_est_un_verbe() {
+    let out = run_env("geolocaliser(48.85, 2.35)\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn cadres_est_un_verbe() {
+    let out = run_env("cadres()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+// ─── Validation d'arguments (avant tout lancement de Chromium) ────────────────
+
+#[test]
+fn permetre_permission_inconnue() {
+    // La validation du nom précède le lancement : pas besoin de Chromium.
+    let out = run_env("permetre \"téléportation\"\n", Some(NO_CHROME));
+    assert!(out.contains("permission inconnue"), "{}", out);
+}
+
+#[test]
+fn geolocaliser_sans_argument() {
+    let out = run_env("geolocaliser()\n", Some(NO_CHROME));
+    assert!(out.contains("latitude requise"), "{}", out);
+}
+
 // ─── Gardes : les mots-clés restent des identifiants valides ─────────────────
 
 #[test]

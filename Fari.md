@@ -120,7 +120,7 @@ escriu "#camp" "tèxte"
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Verbes (~24)
+### Verbes (~29)
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
@@ -128,6 +128,9 @@ Réseau : `reseau_ecouter()`+`atende_requete(motif[, ms])` (requêtes) ;
 `reponse_ecouter([motif])`+`atende_reponse(motif[, ms])`+`reponses([f])` (corps de réponses).
 Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
 `stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
+PDF : `pdf(chemin[, paysage])` (headless requis). Géoloc/permissions :
+`permetre(nom…)` (grantPermissions) + `geolocaliser(lat, lng[, prec])`.
+Glisser-déposer : `glisser(source, cible)` (synthèse DnD HTML5). Cadres : `cadres()`.
 Erreurs → *Sagrament rompu*. `captura(chemin[, pleine])` (`pleine` → toute la page).
 `escriu` efface avant saisie (setter natif). `depausa` = upload. `executa` :
 accolades JS à **doubler** (`{{`/`}}`) ; `requetes`/atende_requete via http(s).
@@ -139,42 +142,51 @@ capture PNG/JPEG (viewport et **pleine page**) + `escriu` avec effacement +
 upload (`depausa`) + JS arbitraire (`executa`) + ressources réseau (`requetes`).
 + interception réseau CDP requêtes (`atende_requete`) **et corps de réponses**
 (`atende_reponse` via `Network.getResponseBody`) + cookies + localStorage +
-défilement — tous **vérifiés en live**. 80 tests verts (dont 21 navigator). Le
+défilement + **export PDF** (`pdf`) + **géolocalisation & permissions**
+(`geolocaliser`/`permetre`) + **glisser-déposer HTML5** (`glisser`) + **cadres**
+(`cadres`) — tous **vérifiés en live**. 87 tests verts (dont 28 navigator). Le
 Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
-ici. Pistes suivantes : drag&drop, export PDF, iframes, geolocation/permissions.
+ici.
 
 Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → `{litt}`,
 `"a {{b}} = {2+3}"` → `a {b} = 5`) — débloque aussi le JS à accolades dans `executa`.
 
-### ⏸ REPRISE (prochaine session) — 4 verbes navigateur à ajouter
-Tout est commité/poussé (dernier commit `0509519`, `master` = `origin/master`).
-L'utilisateur veut **continuer avec ces 4 pistes** (viser la complétude, tout
-vérifier en live) :
-1. **Export PDF** : `Tab::print_to_pdf(options)` → `Vec<u8>` ; verbe `pdf(chemin)`
-   (headless requis). Facile.
-2. **Géolocalisation + permissions** : CDP `Emulation.setGeolocationOverride`
-   (lat/lng/accuracy) via `tab.call_method(...)` ; permissions via
-   `Browser.grantPermissions`. Verbes `geolocaliser(lat, lng)`, `permetre(nom)`.
-3. **Drag & drop** : synthèse HTML5 DnD en JS via `Element::call_js_fn`
-   (dragstart/dragover/drop + `DataTransfer`). Verbe `glisser(source_sel, cible_sel)`.
-4. **Iframes** : à évaluer d'abord (contextes d'exécution séparés dans CDP —
-   possible rabbit hole) ; sinon version simple « lister les frames / exécuter du
-   JS dans une frame ». Ne pas s'acharner : si l'API est lourde, livrer 1–3 et
-   expliquer 4.
+### ✅ Fait — les 4 verbes navigateur (vérifiés en live)
+1. **Export PDF** — `pdf(chemin[, paysage])` via `Tab::print_to_pdf` (arrière-plans
+   inclus, headless requis). Vérifié : PDF 27 Ko, magic `%PDF-1.4`.
+2. **Géolocalisation + permissions** — `geolocaliser(lat, lng[, prec])` via
+   `Emulation.setGeolocationOverride` ; `permetre(nom…)` via `Browser.grantPermissions`.
+   **Découverte utile** : `Browser.grantPermissions` **passe très bien via
+   `tab.call_method`** (session de page, mode flatten) — pas besoin d'accès
+   browser-level. Vérifié : `navigator.geolocation.getCurrentPosition` de la page
+   a renvoyé `48.8566,2.3522` après octroi + override.
+3. **Glisser-déposer** — `glisser(source, cible)` : synthèse JS de la séquence
+   `dragstart`/`dragenter`/`dragover`/`drop`/`dragend` avec `DataTransfer` partagé.
+   Vérifié : le handler `drop` de la page a bien reçu la charge utile.
+4. **Cadres** — `cadres()` liste les `<iframe>` (`{src, nom, id}`). Vérifié.
+   L'exécution de JS *dans* une frame donnée (contextes CDP séparés) reste à faire
+   (piste suivante, potentiel rabbit hole).
 
 **Comment reprendre concrètement :**
 - Verbes dans `src/builtins/navigator.rs` ; dispatch dans `src/builtins/mod.rs` ;
   bareword (verbes d'action) dans `parser.rs` `parse_stmt` (liste `for kw in &[...]`) ;
   tests dans `tests/navigator.rs` (pattern `assert_reconnu` avec `NO_CHROME`).
-- Vérifier les signatures dans la crate :
-  `~/.cargo/registry/src/index.crates.io-*/headless_chrome-1.0.22/src/`.
-- Build : `cargo build --release` (~3-4 min, LTO). 80 tests actuellement.
+- Appels CDP hors API haut-niveau : `tab.call_method(Module::Methode {…})` avec
+  `use headless_chrome::protocol::cdp::{Emulation, Browser::{GrantPermissions, PermissionType}}`
+  (structs générées dans `target/*/build/headless_chrome-*/out/protocol.rs`).
+- Build : `cargo build --release` (~5 min, LTO). 87 tests actuellement.
 - **Test live** : `FARI_NAVIGATOR_CHROME=auto FARI_NAVIGATOR_HEADLESS=1 ./target/release/fari script.fari`
-  (Chromium déjà en cache `~/.cache/chromium`). Pour le réseau : lancer
-  `python3 -m http.server 8899` dans un dossier de test (fetch/cookies exigent http).
+  (Chromium en cache `~/.local/share/headless-chrome/`). Pour le réseau/géoloc :
+  `python3 -m http.server 8899 --bind 127.0.0.1` (fetch/cookies/geoloc exigent
+  http(s) ou localhost — contexte sécurisé).
 - ⚠ Éviter `pkill -f chrom*`/`http.server` (le motif matche le shell → SIGTERM) :
   tuer par PID explicite. Toujours `navigateur_fermer()` en fin de script.
+
+### Pistes suivantes (idées, ordre libre)
+- Exécution de JS ciblée dans une frame précise (contextes d'exécution CDP séparés).
+- Export PDF paramétré (marges, format papier, en-têtes/pieds).
+- Interception *modificatrice* de requêtes (au-delà de l'observation actuelle).
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`

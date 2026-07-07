@@ -21,7 +21,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use headless_chrome::{Browser, LaunchOptions, Tab};
+use headless_chrome::types::PrintToPdfOptions;
 use headless_chrome::protocol::cdp::Page::{CaptureScreenshotFormatOption, Viewport};
+use headless_chrome::protocol::cdp::Emulation;
+use headless_chrome::protocol::cdp::Browser::{GrantPermissions, PermissionType};
 use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
 use headless_chrome::protocol::cdp::Network::CookieParam;
 use headless_chrome::browser::tab::{RequestInterceptor, RequestPausedDecision, ResponseHandler};
@@ -542,6 +545,162 @@ pub fn defiler_vers(args: Vec<Value>, line: usize) -> FariResult<Value> {
         el.scroll_into_view().map_err(|e| FariError::at(
             format!("Navigateur : défilement vers {sel} échoué : {e}"), line))?;
         Ok(Value::Bool(true))
+    })
+}
+
+// ─── Impression PDF ─────────────────────────────────────────────────────────
+
+/// `pdf(chemin[, paysage])` — imprime la page courante en PDF (CDP
+/// `Page.printToPDF`) et l'écrit dans `chemin`. Les arrière-plans sont rendus.
+/// `paysage` vrai → orientation paysage. **Nécessite le mode sans fenêtre**
+/// (headless) : Chromium ne sait imprimer qu'ainsi. Renvoie le chemin écrit.
+pub fn pdf(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let chemin = arg_str(&args, 0, "pdf(chemin)", line)?;
+    let paysage = match args.get(1) {
+        Some(Value::Bool(b)) => *b,
+        Some(v) => matches!(v.to_display().to_lowercase().as_str(),
+            "paysage" | "landscape" | "vrai" | "horizontal"),
+        None => false,
+    };
+    if !headless() {
+        return Err(FariError::at(
+            "pdf: l'impression PDF exige le mode sans fenêtre (FARI_NAVIGATOR_HEADLESS≠0).", line));
+    }
+    with_tab(line, |tab| {
+        let opts = PrintToPdfOptions {
+            landscape: Some(paysage),
+            print_background: Some(true),
+            ..Default::default()
+        };
+        let data = tab.print_to_pdf(Some(opts)).map_err(|e| FariError::at(
+            format!("Navigateur : impression PDF échouée : {e}"), line))?;
+        std::fs::write(&chemin, &data).map_err(|e| FariError::at(
+            format!("Navigateur : écriture du PDF '{chemin}' échouée : {e}"), line))?;
+        Ok(Value::Str(chemin.clone()))
+    })
+}
+
+// ─── Géolocalisation & permissions ──────────────────────────────────────────
+
+/// `geolocaliser(lat, lng[, precision])` — force la position renvoyée par l'API
+/// Geolocation de la page (CDP `Emulation.setGeolocationOverride`). `precision`
+/// en mètres (défaut 1). Accordez d'abord l'accès via
+/// `permetre("geolocalisation")`, sinon la page reçoit un refus. Renvoie `vrai`.
+pub fn geolocaliser(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let lat = args.first().and_then(|v| v.to_number())
+        .ok_or_else(|| FariError::at("geolocaliser(lat, lng): latitude requise.", line))?;
+    let lng = args.get(1).and_then(|v| v.to_number())
+        .ok_or_else(|| FariError::at("geolocaliser(lat, lng): longitude requise.", line))?;
+    let precision = args.get(2).and_then(|v| v.to_number()).unwrap_or(1.0);
+    with_tab(line, |tab| {
+        tab.call_method(Emulation::SetGeolocationOverride {
+            latitude: Some(lat), longitude: Some(lng), accuracy: Some(precision),
+            altitude: None, altitude_accuracy: None, heading: None, speed: None,
+        }).map_err(|e| FariError::at(
+            format!("Navigateur : géolocalisation échouée : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+/// Traduit un nom de permission (français/générique) en `PermissionType` CDP.
+fn permission_type(nom: &str) -> Option<PermissionType> {
+    Some(match nom.trim().to_lowercase().as_str() {
+        "geolocalisation" | "géolocalisation" | "geolocation" | "position" | "localisation"
+            => PermissionType::Geolocation,
+        "camera" | "camèra" | "caméra" | "video" | "vidéo"
+            => PermissionType::VideoCapture,
+        "micro" | "microphone" | "audio"
+            => PermissionType::AudioCapture,
+        "notifications" | "notification"
+            => PermissionType::Notifications,
+        "presse-papier" | "presse-papiers" | "pressepapier" | "clipboard"
+            => PermissionType::ClipboardReadWrite,
+        "midi" => PermissionType::Midi,
+        "capteurs" | "sensors" => PermissionType::Sensors,
+        _ => return None,
+    })
+}
+
+/// `permetre(nom[, nom2…])` — accorde une ou plusieurs permissions à la page
+/// (CDP `Browser.grantPermissions`), pour toutes les origines du contexte.
+/// Noms reconnus : « geolocalisation », « camera », « micro », « notifications »,
+/// « presse-papier », « midi », « capteurs ». Renvoie `vrai`.
+pub fn permetre(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    if args.is_empty() {
+        return Err(FariError::at("permetre(nom): au moins une permission requise.", line));
+    }
+    let mut perms = Vec::with_capacity(args.len());
+    for a in &args {
+        let nom = a.to_display();
+        perms.push(permission_type(&nom).ok_or_else(|| FariError::at(
+            format!("permetre: permission inconnue « {nom} » (geolocalisation, camera, micro, \
+                     notifications, presse-papier, midi, capteurs)."), line))?);
+    }
+    with_tab(line, |tab| {
+        tab.call_method(GrantPermissions {
+            permissions: perms.clone(), origin: None, browser_context_id: None,
+        }).map_err(|e| FariError::at(
+            format!("Navigateur : octroi de permission échoué : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+// ─── Glisser-déposer (drag & drop HTML5) ─────────────────────────────────────
+
+/// `glisser(source, cible)` — synthétise un glisser-déposer HTML5 de l'élément
+/// `source` vers `cible` (deux sélecteurs CSS) : séquence d'événements
+/// `dragstart`/`dragenter`/`dragover`/`drop`/`dragend` partageant un même
+/// `DataTransfer`. Renvoie `vrai` (lève si un sélecteur est introuvable).
+pub fn glisser(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let source = arg_str(&args, 0, "glisser(source, cible)", line)?;
+    let cible = arg_str(&args, 1, "glisser(source, cible)", line)?;
+    with_tab(line, |tab| {
+        // Synthèse pur JS : l'API DnD n'est pas exposée par CDP. On dispatche la
+        // séquence complète avec un `DataTransfer` partagé et des coordonnées
+        // plausibles (centre de chaque élément).
+        let code = format!(
+            "(function(){{ \
+               const s = document.querySelector({src}), d = document.querySelector({dst}); \
+               if (!s || !d) return false; \
+               const dt = new DataTransfer(); \
+               const fire = (el, type) => {{ \
+                 const r = el.getBoundingClientRect(); \
+                 el.dispatchEvent(new DragEvent(type, {{ bubbles: true, cancelable: true, \
+                   composed: true, dataTransfer: dt, \
+                   clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }})); \
+               }}; \
+               fire(s, 'dragstart'); fire(d, 'dragenter'); fire(d, 'dragover'); \
+               fire(d, 'drop'); fire(s, 'dragend'); \
+               return true; }})()",
+            src = js_str(&source), dst = js_str(&cible));
+        let r = tab.evaluate(&code, false).map_err(|e| FariError::at(
+            format!("Navigateur : glisser-déposer échoué : {e}"), line))?;
+        match r.value {
+            Some(serde_json::Value::Bool(true)) => Ok(Value::Bool(true)),
+            _ => Err(FariError::at(
+                format!("Navigateur : glisser-déposer impossible (source « {source} » ou cible « {cible} » introuvable)."), line)),
+        }
+    })
+}
+
+// ─── Cadres (iframes) ─────────────────────────────────────────────────────────
+
+/// `cadres()` — liste les `<iframe>` de la page : dicts `{src, nom, id}`.
+/// (L'exécution de JS dans le contexte d'une frame donnée relève de contextes
+/// d'exécution CDP séparés et n'est pas encore exposée.)
+pub fn cadres(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_tab(line, |tab| {
+        let r = tab.evaluate(
+            "JSON.stringify(Array.from(document.querySelectorAll('iframe')).map(f => \
+               ({ src: f.src || '', nom: f.name || '', id: f.id || '' })))", false)
+            .map_err(|e| FariError::at(format!("Navigateur : lecture des cadres échouée : {e}"), line))?;
+        match r.value {
+            Some(serde_json::Value::String(s)) => {
+                let jv = serde_json::from_str(&s).unwrap_or(serde_json::Value::Null);
+                Ok(json_to_value(jv))
+            }
+            _ => Ok(Value::List(FariList(Rc::new(RefCell::new(vec![]))))),
+        }
     })
 }
 
