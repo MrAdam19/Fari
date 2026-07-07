@@ -63,6 +63,9 @@ Réseau, cookies, stockage, défilement (forme fonction) :
 |--------------------------------|---------------------------------------------------------------|------------------|
 | `reseau_ecouter()`             | Démarre la capture des requêtes (interception CDP Fetch)      | `vrai`           |
 | `atende_requete(motif[, ms])`  | Attend une requête dont l'URL contient `motif` (après écoute) | URL (ou lève)    |
+| `bloquer(motif)`               | **Avorte** toute requête dont l'URL contient `motif`         | `vrai`           |
+| `rediriger(motif, url)`        | **Redirige** toute requête dont l'URL contient `motif` vers `url` | `vrai`      |
+| `substituer(motif, corps[, type])` | **Répond** directement (corps synthétique, type MIME défaut `text/html`) aux requêtes dont l'URL contient `motif` | `vrai` |
 | `reponse_ecouter([motif])`     | Capture les **réponses** (url, statut, type, corps) via `Network.getResponseBody` | `vrai` |
 | `atende_reponse(motif[, ms])`  | Attend une réponse dont l'URL contient `motif`               | dict `{url, statut, type, corps, base64}` |
 | `reponses([filtre])`           | Réponses capturées (dicts), filtrées                        | liste            |
@@ -78,13 +81,14 @@ PDF, géolocalisation, permissions, glisser-déposer, cadres :
 
 | Fari                            | Action                                                                 | Renvoie          |
 |---------------------------------|------------------------------------------------------------------------|------------------|
-| `pdf(chemin[, paysage])`        | Imprime la page en PDF (`Page.printToPDF`, arrière-plans inclus) ; `paysage` vrai → orientation paysage. **Mode sans fenêtre requis** | chemin écrit |
+| `pdf(chemin[, options])`        | Imprime la page en PDF (`Page.printToPDF`, arrière-plans inclus). `options` : `vrai` (paysage) ou un dict `{paysage, format:"A4", marge:0.4, marge_haut/bas/gauche/droite, echelle, arriere_plan}` (marges en pouces ; formats A3/A4/A5/Letter/Legal/Tabloid). **Mode sans fenêtre requis** | chemin écrit |
 | `permetre(nom[, nom2…])`        | Accorde des permissions (`Browser.grantPermissions`) : « geolocalisation », « camera », « micro », « notifications », « presse-papier », « midi », « capteurs » | `vrai` |
 | `geolocaliser(lat, lng[, prec])`| Force la position renvoyée par l'API Geolocation (`Emulation.setGeolocationOverride`) ; `prec` en mètres (défaut 1) | `vrai` |
 | `glisser(source, cible)`        | Synthétise un glisser-déposer HTML5 entre deux sélecteurs (séquence `dragstart`→`drop`→`dragend`, `DataTransfer` partagé) | `vrai` |
 | `cadres()`                      | Liste les `<iframe>` de la page (`{src, nom, id}`)                     | liste            |
 | `cadre_executa(cadre, code)`    | Évalue une **expression** JS dans le contexte d'un `<iframe>` (monde isolé `Page.createIsolatedWorld` + `Runtime.evaluate`) ; marche same-origin **et cross-origin** | valeur (ou `nul`) |
 | `cadre_lit(cadre, sous_sel)`    | Texte d'un élément **à l'intérieur** d'un `<iframe>`                    | texte (ou `nul`) |
+| `atende_cadre(cadre, sous_sel[, ms])` | Attend qu'un élément apparaisse dans un `<iframe>` (contenu asynchrone) | `vrai` (ou lève) |
 
 > **Géolocalisation** : accordez d'abord l'accès (`permetre("geolocalisation")`)
 > puis fixez la position (`geolocaliser(lat, lng)`) ; l'API `navigator.geolocation`
@@ -135,11 +139,11 @@ est suivi d'une flèche (`lit <- 5`) ou d'un opérateur (`lit + 1`).
 ## État
 
 Fonctionnel de bout en bout (Chromium réel), **vérifié en live** : verbes de
-page, onglets multiples, interception réseau (requêtes et corps de réponses),
-cookies, localStorage, défilement, upload, JS arbitraire, export PDF,
-géolocalisation + permissions, glisser-déposer HTML5, liste des cadres, et
-**exécution de JS dans un cadre précis (same-origin comme cross-origin)** via un
-monde isolé CDP.
+page, onglets multiples, observation réseau (requêtes et corps de réponses) **et
+interception modificatrice** (bloquer/rediriger/substituer), cookies, localStorage,
+défilement, upload, JS arbitraire, **export PDF paramétré** (format/marges),
+géolocalisation + permissions, glisser-déposer HTML5, cadres (liste, exécution de
+JS same/cross-origin, attente de contenu asynchrone).
 
-Pistes suivantes : export PDF paramétré (marges/format), interception et
-modification de requêtes (au-delà de l'observation).
+Pistes suivantes : navigation ciblée dans un `<iframe>`, émulation d'appareil
+(taille d'écran / user-agent mobile), export HAR du trafic réseau.

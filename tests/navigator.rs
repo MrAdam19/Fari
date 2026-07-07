@@ -190,6 +190,34 @@ fn cadre_lit_est_un_verbe() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn bareword_bloquer_motif() {
+    assert_reconnu("bloquer \"pub.js\"\n");
+}
+
+#[test]
+fn bareword_rediriger_deux_arguments() {
+    assert_reconnu("rediriger \"ancien\" \"nouveau\"\n");
+}
+
+#[test]
+fn bareword_substituer_deux_arguments() {
+    assert_reconnu("substituer \"api\" \"{}\"\n");
+}
+
+#[test]
+fn atende_cadre_est_un_verbe() {
+    let out = run_env("atende_cadre(\"#f\", \"#x\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn pdf_dict_options_est_reconnu() {
+    // Dict d'options → verbe reconnu, tente le lancement (validation format OK).
+    let out = run_env("pdf(\"x.pdf\", {\"format\": \"A4\", \"paysage\": vrai})\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
 // ─── Validation d'arguments (avant tout lancement de Chromium) ────────────────
 
 #[test]
@@ -203,6 +231,13 @@ fn permetre_permission_inconnue() {
 fn geolocaliser_sans_argument() {
     let out = run_env("geolocaliser()\n", Some(NO_CHROME));
     assert!(out.contains("latitude requise"), "{}", out);
+}
+
+#[test]
+fn pdf_format_inconnu() {
+    // La validation du format précède le lancement : pas besoin de Chromium.
+    let out = run_env("pdf(\"x.pdf\", {\"format\": \"Z9\"})\n", Some(NO_CHROME));
+    assert!(out.contains("format papier inconnu"), "{}", out);
 }
 
 // ─── Gardes : les mots-clés restent des identifiants valides ─────────────────

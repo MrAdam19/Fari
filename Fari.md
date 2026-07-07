@@ -120,19 +120,23 @@ escriu "#camp" "tèxte"
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Verbes (~31)
+### Verbes (~36)
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
-Réseau : `reseau_ecouter()`+`atende_requete(motif[, ms])` (requêtes) ;
+Réseau (observation) : `reseau_ecouter()`+`atende_requete(motif[, ms])` (requêtes) ;
 `reponse_ecouter([motif])`+`atende_reponse(motif[, ms])`+`reponses([f])` (corps de réponses).
+Réseau (interception modificatrice, Fetch CDP) : `bloquer(motif)` /
+`rediriger(motif, url)` / `substituer(motif, corps[, type])`.
 Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
 `stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
-PDF : `pdf(chemin[, paysage])` (headless requis). Géoloc/permissions :
+PDF : `pdf(chemin[, options])` — `options` = `vrai` (paysage) ou dict
+`{paysage, format, marge…, echelle, arriere_plan}` (headless requis). Géoloc/permissions :
 `permetre(nom…)` (grantPermissions) + `geolocaliser(lat, lng[, prec])`.
 Glisser-déposer : `glisser(source, cible)` (synthèse DnD HTML5). Cadres :
 `cadres()` (liste) ; `cadre_executa(cadre, code)` + `cadre_lit(cadre, sous_sel)`
-(JS dans un `<iframe>` via monde isolé CDP — same-origin **et** cross-origin).
+(JS dans un `<iframe>` via monde isolé CDP — same-origin **et** cross-origin) ;
+`atende_cadre(cadre, sous_sel[, ms])` (contenu asynchrone).
 Erreurs → *Sagrament rompu*. `captura(chemin[, pleine])` (`pleine` → toute la page).
 `escriu` efface avant saisie (setter natif). `depausa` = upload. `executa` :
 accolades JS à **doubler** (`{{`/`}}`) ; `requetes`/atende_requete via http(s).
@@ -144,11 +148,12 @@ capture PNG/JPEG (viewport et **pleine page**) + `escriu` avec effacement +
 upload (`depausa`) + JS arbitraire (`executa`) + ressources réseau (`requetes`).
 + interception réseau CDP requêtes (`atende_requete`) **et corps de réponses**
 (`atende_reponse` via `Network.getResponseBody`) + cookies + localStorage +
-défilement + **export PDF** (`pdf`) + **géolocalisation & permissions**
-(`geolocaliser`/`permetre`) + **glisser-déposer HTML5** (`glisser`) + **cadres**
-(`cadres` + **exécution de JS dans un `<iframe>` same/cross-origin** via
-`cadre_executa`/`cadre_lit`, monde isolé CDP) — tous **vérifiés en live**.
-89 tests verts (dont 30 navigator). Le
+défilement + **export PDF paramétré** (`pdf` + dict format/marges) +
+**géolocalisation & permissions** (`geolocaliser`/`permetre`) + **glisser-déposer
+HTML5** (`glisser`) + **cadres** (`cadres` + exécution de JS same/cross-origin via
+`cadre_executa`/`cadre_lit` + `atende_cadre`, monde isolé CDP) + **interception
+réseau modificatrice** (`bloquer`/`rediriger`/`substituer`, Fetch CDP) — tous
+**vérifiés en live**. 95 tests verts (dont 36 navigator). Le
 Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
 ici.
@@ -156,9 +161,11 @@ ici.
 Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → `{litt}`,
 `"a {{b}} = {2+3}"` → `a {b} = 5`) — débloque aussi le JS à accolades dans `executa`.
 
-### ✅ Fait — les 4 verbes navigateur (vérifiés en live)
-1. **Export PDF** — `pdf(chemin[, paysage])` via `Tab::print_to_pdf` (arrière-plans
-   inclus, headless requis). Vérifié : PDF 27 Ko, magic `%PDF-1.4`.
+### ✅ Fait — verbes navigateur (vérifiés en live)
+1. **Export PDF (paramétré)** — `pdf(chemin[, options])` via `Tab::print_to_pdf`.
+   `options` = `vrai` (paysage) ou dict `{paysage, format:"A4", marge, marge_haut/…,
+   echelle, arriere_plan}` (marges en pouces ; A3/A4/A5/Letter/Legal/Tabloid).
+   Arrière-plans inclus, headless requis. Vérifié : PDF `%PDF-1.4`.
 2. **Géolocalisation + permissions** — `geolocaliser(lat, lng[, prec])` via
    `Emulation.setGeolocationOverride` ; `permetre(nom…)` via `Browser.grantPermissions`.
    **Découverte utile** : `Browser.grantPermissions` **passe très bien via
@@ -170,11 +177,17 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
    Vérifié : le handler `drop` de la page a bien reçu la charge utile.
 4. **Cadres** — `cadres()` liste les `<iframe>` (`{src, nom, id}`). Vérifié.
 5. **JS dans un cadre précis** (le « rabbit-hole » annoncé, finalement franchi) —
-   `cadre_executa(cadre, code)` + `cadre_lit(cadre, sous_sel)` : `DOM.describeNode`
-   → frameId → `Page.createIsolatedWorld` (monde isolé partageant le DOM du cadre)
-   → `Runtime.evaluate` (contextId, returnByValue). **Vérifié en live same-origin
-   ET cross-origin** (hôte différent) : le monde isolé contourne la barrière
-   same-origin qu'un accès `contentWindow` aurait imposée.
+   `cadre_executa(cadre, code)` + `cadre_lit(cadre, sous_sel)` + `atende_cadre(cadre,
+   sous_sel[, ms])` : `DOM.describeNode` → frameId → `Page.createIsolatedWorld` (monde
+   isolé partageant le DOM du cadre) → `Runtime.evaluate` (contextId, returnByValue).
+   **Vérifié en live same-origin ET cross-origin** (hôte différent) : le monde isolé
+   contourne la barrière same-origin qu'un accès `contentWindow` aurait imposée.
+6. **Interception réseau modificatrice** — `bloquer(motif)` (Fetch `Fail`) /
+   `rediriger(motif, url)` (`Continue` avec url) / `substituer(motif, corps[, type])`
+   (`Fulfill` avec corps base64). Un **seul** intercepteur Fetch par session
+   (`ensure_interception`) : journalise l'URL puis consulte la liste de règles
+   (`Regle`), première qui matche gagne. Vérifié en live : réponse synthétique,
+   requête avortée (`catch` côté page), redirection effective.
 
 **Comment reprendre concrètement :**
 - Verbes dans `src/builtins/navigator.rs` ; dispatch dans `src/builtins/mod.rs` ;
@@ -183,7 +196,7 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 - Appels CDP hors API haut-niveau : `tab.call_method(Module::Methode {…})` avec
   `use headless_chrome::protocol::cdp::{Emulation, Browser::{GrantPermissions, PermissionType}}`
   (structs générées dans `target/*/build/headless_chrome-*/out/protocol.rs`).
-- Build : `cargo build --release` (~4 min, LTO). 89 tests actuellement.
+- Build : `cargo build --release` (~4 min, LTO). 95 tests actuellement.
 - **Test live** : `FARI_NAVIGATOR_CHROME=auto FARI_NAVIGATOR_HEADLESS=1 ./target/release/fari script.fari`
   (Chromium en cache `~/.local/share/headless-chrome/`). Pour le réseau/géoloc :
   `python3 -m http.server 8899 --bind 127.0.0.1` (fetch/cookies/geoloc exigent
@@ -192,9 +205,10 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
   tuer par PID explicite. Toujours `navigateur_fermer()` en fin de script.
 
 ### Pistes suivantes (idées, ordre libre)
-- Export PDF paramétré (marges, format papier, en-têtes/pieds).
-- Interception *modificatrice* de requêtes (au-delà de l'observation actuelle).
-- Attente d'un cadre (`atende_cadre`) / navigation ciblée dans un `<iframe>`.
+- En-têtes/pieds de page personnalisés dans le PDF (`header_template`/`footer_template`).
+- Navigation ciblée dans un `<iframe>` (charger une URL dans un cadre).
+- Émulation d'appareil (taille d'écran, user-agent mobile, `Emulation.setDeviceMetricsOverride`).
+- Export HAR du trafic réseau observé.
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`

@@ -27,7 +27,9 @@ use headless_chrome::protocol::cdp::Runtime::Evaluate;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Browser::{GrantPermissions, PermissionType};
 use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
-use headless_chrome::protocol::cdp::Network::CookieParam;
+use headless_chrome::protocol::cdp::Fetch::{FailRequest, ContinueRequest, FulfillRequest, HeaderEntry};
+use headless_chrome::protocol::cdp::Network::{CookieParam, ErrorReason};
+use base64::Engine;
 use headless_chrome::browser::tab::{RequestInterceptor, RequestPausedDecision, ResponseHandler};
 use headless_chrome::browser::transport::{Transport, SessionId};
 use indexmap::IndexMap;
@@ -42,10 +44,28 @@ struct Session {
     browser: Browser,
     tabs: Vec<Arc<Tab>>,
     active: usize,
-    /// URL des requêtes capturées (présent après `reseau_ecouter()`).
-    net_log: Option<Arc<Mutex<Vec<String>>>>,
+    /// URL des requêtes observées (peuplé dès que l'interception est active).
+    net_log: Arc<Mutex<Vec<String>>>,
+    /// `reseau_ecouter()` a-t-il été appelé (observation demandée) ?
+    logging: bool,
+    /// Règles d'interception **modificatrice** (bloquer/rediriger/substituer),
+    /// consultées par l'intercepteur dans l'ordre — la première qui matche gagne.
+    rules: Arc<Mutex<Vec<Regle>>>,
+    /// L'interception Fetch (unique) est-elle déjà installée ?
+    intercept_on: bool,
     /// Réponses capturées `(url, statut, type, corps, base64)` (après `reponse_ecouter()`).
     resp_log: Option<Arc<Mutex<Vec<CapturedResp>>>>,
+}
+
+/// Une règle d'interception modificatrice, appliquée aux requêtes dont l'URL
+/// contient le motif.
+enum Regle {
+    /// Avorte la requête (erreur réseau côté page).
+    Bloquer(String),
+    /// Redirige la requête vers une autre URL.
+    Rediriger(String, String),
+    /// Répond directement avec un corps synthétique `(motif, corps, type MIME)`.
+    Substituer(String, String, String),
 }
 
 /// Une réponse capturée : (url, statut HTTP, type MIME, corps, corps en base64 ?).
@@ -109,7 +129,10 @@ fn with_session<T>(line: usize, f: impl FnOnce(&mut Session) -> FariResult<T>) -
         if guard.is_none() {
             let (browser, tab) = launch(line)?;
             *guard = Some(Session {
-                browser, tabs: vec![tab], active: 0, net_log: None, resp_log: None,
+                browser, tabs: vec![tab], active: 0,
+                net_log: Arc::new(Mutex::new(Vec::new())), logging: false,
+                rules: Arc::new(Mutex::new(Vec::new())), intercept_on: false,
+                resp_log: None,
             });
         }
         f(guard.as_mut().unwrap())
@@ -319,32 +342,103 @@ fn js_str(s: &str) -> String {
     serde_json::Value::String(s.to_string()).to_string()
 }
 
-// ─── Réseau : interception CDP ──────────────────────────────────────────────
+// ─── Réseau : interception CDP (observation + modification) ─────────────────
 
-/// `reseau_ecouter()` — démarre la capture des requêtes réseau (interception CDP
+/// Installe **une seule** interception Fetch pour la session, si ce n'est pas déjà
+/// fait. L'intercepteur (thread transport) enregistre chaque URL dans `net_log`
+/// puis consulte `rules` : la première règle dont le motif matche l'URL décide
+/// (bloquer/rediriger/substituer) ; sinon la requête passe inchangée.
+fn ensure_interception(s: &mut Session, line: usize) -> FariResult<()> {
+    if s.intercept_on { return Ok(()); }
+    let log = s.net_log.clone();
+    let rules = s.rules.clone();
+    let tab = s.tabs.get(s.active)
+        .ok_or_else(|| FariError::at("Navigateur : aucun onglet actif.", line))?;
+    let interceptor: Arc<dyn RequestInterceptor + Send + Sync> = Arc::new(
+        move |_t: Arc<Transport>, _s: SessionId, event: RequestPausedEvent| {
+            let url = event.params.request.url.clone();
+            let rid = event.params.request_id.clone();
+            if let Ok(mut v) = log.lock() { v.push(url.clone()); }
+            if let Ok(rs) = rules.lock() {
+                for r in rs.iter() {
+                    match r {
+                        Regle::Bloquer(m) if url.contains(m) =>
+                            return RequestPausedDecision::Fail(FailRequest {
+                                request_id: rid.clone(),
+                                error_reason: ErrorReason::BlockedByClient,
+                            }),
+                        Regle::Rediriger(m, to) if url.contains(m) =>
+                            return RequestPausedDecision::Continue(Some(ContinueRequest {
+                                request_id: rid.clone(), url: Some(to.clone()),
+                                method: None, post_data: None, headers: None,
+                                intercept_response: None,
+                            })),
+                        Regle::Substituer(m, corps, mime) if url.contains(m) =>
+                            return RequestPausedDecision::Fulfill(FulfillRequest {
+                                request_id: rid.clone(), response_code: 200,
+                                response_headers: Some(vec![HeaderEntry {
+                                    name: "Content-Type".to_string(), value: mime.clone(),
+                                }]),
+                                binary_response_headers: None,
+                                body: Some(base64::engine::general_purpose::STANDARD
+                                    .encode(corps.as_bytes())),
+                                response_phrase: None,
+                            }),
+                        _ => {}
+                    }
+                }
+            }
+            RequestPausedDecision::Continue(None)
+        });
+    tab.enable_request_interception(interceptor).map_err(|e| FariError::at(
+        format!("Navigateur : interception réseau échouée : {e}"), line))?;
+    tab.enable_fetch(None, None).map_err(|e| FariError::at(
+        format!("Navigateur : activation de Fetch échouée : {e}"), line))?;
+    s.intercept_on = true;
+    Ok(())
+}
+
+/// Ajoute une règle d'interception (installe l'interception au besoin).
+fn ajouter_regle(line: usize, regle: Regle) -> FariResult<Value> {
+    with_session(line, |s| {
+        ensure_interception(s, line)?;
+        if let Ok(mut rs) = s.rules.lock() { rs.push(regle); }
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `reseau_ecouter()` — démarre l'observation des requêtes réseau (interception CDP
 /// Fetch). Les requêtes continuent normalement ; leurs URL sont enregistrées.
 pub fn reseau_ecouter(_args: Vec<Value>, line: usize) -> FariResult<Value> {
     with_session(line, |s| {
-        let log = Arc::new(Mutex::new(Vec::<String>::new()));
-        let log_bg = log.clone();
-        let tab = s.tabs.get(s.active)
-            .ok_or_else(|| FariError::at("Navigateur : aucun onglet actif.", line))?;
-        // Intercepteur exécuté sur le thread transport : enregistre l'URL puis
-        // laisse passer la requête inchangée.
-        let interceptor: Arc<dyn RequestInterceptor + Send + Sync> = Arc::new(
-            move |_t: Arc<Transport>, _s: SessionId, event: RequestPausedEvent| {
-                if let Ok(mut v) = log_bg.lock() {
-                    v.push(event.params.request.url.clone());
-                }
-                RequestPausedDecision::Continue(None)
-            });
-        tab.enable_request_interception(interceptor).map_err(|e| FariError::at(
-            format!("Navigateur : interception réseau échouée : {e}"), line))?;
-        tab.enable_fetch(None, None).map_err(|e| FariError::at(
-            format!("Navigateur : activation de Fetch échouée : {e}"), line))?;
-        s.net_log = Some(log);
+        ensure_interception(s, line)?;
+        if let Ok(mut v) = s.net_log.lock() { v.clear(); }
+        s.logging = true;
         Ok(Value::Bool(true))
     })
+}
+
+/// `bloquer(motif)` — avorte toute requête dont l'URL contient `motif`.
+pub fn bloquer(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let motif = arg_str(&args, 0, "bloquer(motif)", line)?;
+    ajouter_regle(line, Regle::Bloquer(motif))
+}
+
+/// `rediriger(motif, url)` — redirige toute requête dont l'URL contient `motif`
+/// vers `url`.
+pub fn rediriger(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let motif = arg_str(&args, 0, "rediriger(motif, url)", line)?;
+    let url = arg_str(&args, 1, "rediriger(motif, url)", line)?;
+    ajouter_regle(line, Regle::Rediriger(motif, url))
+}
+
+/// `substituer(motif, corps[, type])` — répond directement aux requêtes dont l'URL
+/// contient `motif` avec `corps` (type MIME `type`, défaut `text/html`).
+pub fn substituer(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let motif = arg_str(&args, 0, "substituer(motif, corps)", line)?;
+    let corps = arg_str(&args, 1, "substituer(motif, corps)", line)?;
+    let mime = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| "text/html".to_string());
+    ajouter_regle(line, Regle::Substituer(motif, corps, mime))
 }
 
 /// `atende_requete(motif[, ms])` — attend qu'une requête réseau dont l'URL contient
@@ -353,8 +447,12 @@ pub fn reseau_ecouter(_args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn atende_requete(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let motif = arg_str(&args, 0, "atende_requete(motif)", line)?;
     let ms = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(10_000) as u64;
-    let log = with_session(line, |s| s.net_log.clone()
-        .ok_or_else(|| FariError::at("atende_requete: appelez d'abord reseau_ecouter().", line)))?;
+    let log = with_session(line, |s| {
+        if !s.logging {
+            return Err(FariError::at("atende_requete: appelez d'abord reseau_ecouter().", line));
+        }
+        Ok(s.net_log.clone())
+    })?;
     let deadline = Instant::now() + Duration::from_millis(ms);
     loop {
         if let Ok(v) = log.lock() {
@@ -551,28 +649,65 @@ pub fn defiler_vers(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 // ─── Impression PDF ─────────────────────────────────────────────────────────
 
-/// `pdf(chemin[, paysage])` — imprime la page courante en PDF (CDP
-/// `Page.printToPDF`) et l'écrit dans `chemin`. Les arrière-plans sont rendus.
-/// `paysage` vrai → orientation paysage. **Nécessite le mode sans fenêtre**
-/// (headless) : Chromium ne sait imprimer qu'ainsi. Renvoie le chemin écrit.
+/// Dimensions (largeur, hauteur) en pouces d'un format papier normalisé.
+fn format_papier(nom: &str) -> Option<(f64, f64)> {
+    Some(match nom.trim().to_lowercase().as_str() {
+        "a3" => (11.69, 16.54),
+        "a4" => (8.27, 11.69),
+        "a5" => (5.83, 8.27),
+        "letter" | "lettre" => (8.5, 11.0),
+        "legal" => (8.5, 14.0),
+        "tabloid" => (11.0, 17.0),
+        _ => return None,
+    })
+}
+
+/// Construit les options d'impression à partir du 2e argument de `pdf` : soit un
+/// booléen/mot (paysage), soit un **dict** `{paysage, format, marge[_haut/bas/…],
+/// echelle, arriere_plan}`.
+fn options_pdf(arg: Option<&Value>, line: usize) -> FariResult<PrintToPdfOptions> {
+    let mut o = PrintToPdfOptions {
+        landscape: Some(false), print_background: Some(true), ..Default::default()
+    };
+    match arg {
+        None => {}
+        Some(Value::Bool(b)) => o.landscape = Some(*b),
+        Some(Value::Dict(d)) => {
+            let m = d.0.borrow();
+            if let Some(v) = m.get("paysage") { o.landscape = Some(v.is_truthy()); }
+            if let Some(v) = m.get("arriere_plan") { o.print_background = Some(v.is_truthy()); }
+            if let Some(v) = m.get("echelle").and_then(|v| v.to_number()) { o.scale = Some(v); }
+            if let Some(v) = m.get("format") {
+                let nom = v.to_display();
+                let (w, h) = format_papier(&nom).ok_or_else(|| FariError::at(
+                    format!("pdf: format papier inconnu « {nom} » (A3, A4, A5, Letter, Legal, Tabloid)."), line))?;
+                o.paper_width = Some(w); o.paper_height = Some(h);
+            }
+            let marge = m.get("marge").and_then(|v| v.to_number());
+            o.margin_top    = m.get("marge_haut").and_then(|v| v.to_number()).or(marge);
+            o.margin_bottom = m.get("marge_bas").and_then(|v| v.to_number()).or(marge);
+            o.margin_left   = m.get("marge_gauche").and_then(|v| v.to_number()).or(marge);
+            o.margin_right  = m.get("marge_droite").and_then(|v| v.to_number()).or(marge);
+        }
+        Some(v) => o.landscape = Some(matches!(v.to_display().to_lowercase().as_str(),
+            "paysage" | "landscape" | "vrai" | "horizontal")),
+    }
+    Ok(o)
+}
+
+/// `pdf(chemin[, options])` — imprime la page courante en PDF (CDP `Page.printToPDF`)
+/// et l'écrit dans `chemin`. `options` : soit `vrai` (paysage), soit un dict
+/// `{paysage, format:"A4", marge:0.4, marge_haut:…, echelle:1, arriere_plan:vrai}`
+/// (marges en pouces). Arrière-plans rendus par défaut. **Nécessite le mode sans
+/// fenêtre** (headless) : Chromium ne sait imprimer qu'ainsi. Renvoie le chemin écrit.
 pub fn pdf(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let chemin = arg_str(&args, 0, "pdf(chemin)", line)?;
-    let paysage = match args.get(1) {
-        Some(Value::Bool(b)) => *b,
-        Some(v) => matches!(v.to_display().to_lowercase().as_str(),
-            "paysage" | "landscape" | "vrai" | "horizontal"),
-        None => false,
-    };
+    let opts = options_pdf(args.get(1), line)?;
     if !headless() {
         return Err(FariError::at(
             "pdf: l'impression PDF exige le mode sans fenêtre (FARI_NAVIGATOR_HEADLESS≠0).", line));
     }
     with_tab(line, |tab| {
-        let opts = PrintToPdfOptions {
-            landscape: Some(paysage),
-            print_background: Some(true),
-            ..Default::default()
-        };
         let data = tab.print_to_pdf(Some(opts)).map_err(|e| FariError::at(
             format!("Navigateur : impression PDF échouée : {e}"), line))?;
         std::fs::write(&chemin, &data).map_err(|e| FariError::at(
@@ -761,6 +896,32 @@ pub fn cadre_lit(args: Vec<Value>, line: usize) -> FariResult<Value> {
             js_str(&sous));
         eval_in_frame(tab, &sel, &code, line)
     })
+}
+
+/// `atende_cadre(cadre, sous_selecteur[, ms])` — attend qu'un élément
+/// `sous_selecteur` apparaisse **à l'intérieur** du `<iframe>` `cadre` (défaut
+/// 10 000 ms). Renvoie `vrai`, ou lève si le délai est dépassé. Utile quand le
+/// contenu d'un cadre se charge de façon asynchrone.
+pub fn atende_cadre(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "atende_cadre(cadre, sous_selecteur)", line)?;
+    let sous = arg_str(&args, 1, "atende_cadre(cadre, sous_selecteur)", line)?;
+    let ms = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(10_000) as u64;
+    let code = format!("document.querySelector({}) !== null", js_str(&sous));
+    let deadline = Instant::now() + Duration::from_millis(ms);
+    loop {
+        // Chaque tour recrée un monde isolé : le cadre peut ne pas être prêt aux
+        // premiers essais (erreur tolérée jusqu'au délai).
+        match with_tab(line, |tab| eval_in_frame(tab, &sel, &code, line)) {
+            Ok(Value::Bool(true)) => return Ok(Value::Bool(true)),
+            Ok(_) => {}
+            Err(e) => if Instant::now() >= deadline { return Err(e); },
+        }
+        if Instant::now() >= deadline {
+            return Err(FariError::at(
+                format!("Navigateur : délai dépassé ({ms} ms), « {sous} » absent du cadre « {sel} »."), line));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 // ─── Onglets multiples ──────────────────────────────────────────────────────
