@@ -147,5 +147,34 @@ ici. Pistes suivantes : drag&drop, export PDF, iframes, geolocation/permissions.
 Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → `{litt}`,
 `"a {{b}} = {2+3}"` → `a {b} = 5`) — débloque aussi le JS à accolades dans `executa`.
 
+### ⏸ REPRISE (prochaine session) — 4 verbes navigateur à ajouter
+Tout est commité/poussé (dernier commit `0509519`, `master` = `origin/master`).
+L'utilisateur veut **continuer avec ces 4 pistes** (viser la complétude, tout
+vérifier en live) :
+1. **Export PDF** : `Tab::print_to_pdf(options)` → `Vec<u8>` ; verbe `pdf(chemin)`
+   (headless requis). Facile.
+2. **Géolocalisation + permissions** : CDP `Emulation.setGeolocationOverride`
+   (lat/lng/accuracy) via `tab.call_method(...)` ; permissions via
+   `Browser.grantPermissions`. Verbes `geolocaliser(lat, lng)`, `permetre(nom)`.
+3. **Drag & drop** : synthèse HTML5 DnD en JS via `Element::call_js_fn`
+   (dragstart/dragover/drop + `DataTransfer`). Verbe `glisser(source_sel, cible_sel)`.
+4. **Iframes** : à évaluer d'abord (contextes d'exécution séparés dans CDP —
+   possible rabbit hole) ; sinon version simple « lister les frames / exécuter du
+   JS dans une frame ». Ne pas s'acharner : si l'API est lourde, livrer 1–3 et
+   expliquer 4.
+
+**Comment reprendre concrètement :**
+- Verbes dans `src/builtins/navigator.rs` ; dispatch dans `src/builtins/mod.rs` ;
+  bareword (verbes d'action) dans `parser.rs` `parse_stmt` (liste `for kw in &[...]`) ;
+  tests dans `tests/navigator.rs` (pattern `assert_reconnu` avec `NO_CHROME`).
+- Vérifier les signatures dans la crate :
+  `~/.cargo/registry/src/index.crates.io-*/headless_chrome-1.0.22/src/`.
+- Build : `cargo build --release` (~3-4 min, LTO). 80 tests actuellement.
+- **Test live** : `FARI_NAVIGATOR_CHROME=auto FARI_NAVIGATOR_HEADLESS=1 ./target/release/fari script.fari`
+  (Chromium déjà en cache `~/.cache/chromium`). Pour le réseau : lancer
+  `python3 -m http.server 8899` dans un dossier de test (fetch/cookies exigent http).
+- ⚠ Éviter `pkill -f chrom*`/`http.server` (le motif matche le shell → SIGTERM) :
+  tuer par PID explicite. Toujours `navigateur_fermer()` en fin de script.
+
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`
