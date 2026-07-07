@@ -83,6 +83,8 @@ PDF, géolocalisation, permissions, glisser-déposer, cadres :
 | `geolocaliser(lat, lng[, prec])`| Force la position renvoyée par l'API Geolocation (`Emulation.setGeolocationOverride`) ; `prec` en mètres (défaut 1) | `vrai` |
 | `glisser(source, cible)`        | Synthétise un glisser-déposer HTML5 entre deux sélecteurs (séquence `dragstart`→`drop`→`dragend`, `DataTransfer` partagé) | `vrai` |
 | `cadres()`                      | Liste les `<iframe>` de la page (`{src, nom, id}`)                     | liste            |
+| `cadre_executa(cadre, code)`    | Évalue une **expression** JS dans le contexte d'un `<iframe>` (monde isolé `Page.createIsolatedWorld` + `Runtime.evaluate`) ; marche same-origin **et cross-origin** | valeur (ou `nul`) |
+| `cadre_lit(cadre, sous_sel)`    | Texte d'un élément **à l'intérieur** d'un `<iframe>`                    | texte (ou `nul`) |
 
 > **Géolocalisation** : accordez d'abord l'accès (`permetre("geolocalisation")`)
 > puis fixez la position (`geolocaliser(lat, lng)`) ; l'API `navigator.geolocation`
@@ -135,8 +137,9 @@ est suivi d'une flèche (`lit <- 5`) ou d'un opérateur (`lit + 1`).
 Fonctionnel de bout en bout (Chromium réel), **vérifié en live** : verbes de
 page, onglets multiples, interception réseau (requêtes et corps de réponses),
 cookies, localStorage, défilement, upload, JS arbitraire, export PDF,
-géolocalisation + permissions, glisser-déposer HTML5, liste des cadres.
+géolocalisation + permissions, glisser-déposer HTML5, liste des cadres, et
+**exécution de JS dans un cadre précis (same-origin comme cross-origin)** via un
+monde isolé CDP.
 
-Pistes suivantes : exécution de JS ciblée dans une frame donnée (contextes
-d'exécution CDP séparés), export PDF paramétré (marges/format), interception et
+Pistes suivantes : export PDF paramétré (marges/format), interception et
 modification de requêtes (au-delà de l'observation).

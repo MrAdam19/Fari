@@ -178,6 +178,18 @@ fn cadres_est_un_verbe() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn cadre_executa_est_un_verbe() {
+    let out = run_env("cadre_executa(\"#f\", \"1 + 1\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn cadre_lit_est_un_verbe() {
+    let out = run_env("cadre_lit(\"#f\", \"#x\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
 // ─── Validation d'arguments (avant tout lancement de Chromium) ────────────────
 
 #[test]

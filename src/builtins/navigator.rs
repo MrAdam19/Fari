@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 
 use headless_chrome::{Browser, LaunchOptions, Tab};
 use headless_chrome::types::PrintToPdfOptions;
-use headless_chrome::protocol::cdp::Page::{CaptureScreenshotFormatOption, Viewport};
+use headless_chrome::protocol::cdp::Page::{CaptureScreenshotFormatOption, Viewport, CreateIsolatedWorld};
+use headless_chrome::protocol::cdp::Runtime::Evaluate;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Browser::{GrantPermissions, PermissionType};
 use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
@@ -701,6 +702,64 @@ pub fn cadres(_args: Vec<Value>, line: usize) -> FariResult<Value> {
             }
             _ => Ok(Value::List(FariList(Rc::new(RefCell::new(vec![]))))),
         }
+    })
+}
+
+/// Évalue une expression JS **dans le contexte d'un cadre** (`<iframe>`) désigné
+/// par un sélecteur CSS : localise le cadre (`DOM.describeNode` → frameId), crée
+/// un monde isolé dedans (`Page.createIsolatedWorld`, partageant le DOM du cadre),
+/// puis évalue (`Runtime.evaluate`, valeur par référence JSON). Gère les cadres
+/// same-origin comme cross-origin (OOPIF), le monde isolé contournant les
+/// restrictions same-origin d'un accès via `contentWindow`.
+fn eval_in_frame(tab: &Arc<Tab>, sel: &str, code: &str, line: usize) -> FariResult<Value> {
+    let el = tab.find_element(sel).map_err(|_| FariError::at(
+        format!("Navigateur : cadre introuvable : {sel}"), line))?;
+    let frame_id = el.get_description().map_err(|e| FariError::at(
+        format!("Navigateur : description du cadre « {sel} » échouée : {e}"), line))?
+        .frame_id.ok_or_else(|| FariError::at(
+            format!("Navigateur : « {sel} » n'est pas un cadre (<iframe>)."), line))?;
+    let world = tab.call_method(CreateIsolatedWorld {
+        frame_id, world_name: Some("fari".to_string()), grant_univeral_access: Some(true),
+    }).map_err(|e| FariError::at(
+        format!("Navigateur : accès au cadre « {sel} » impossible : {e}"), line))?;
+    let r = tab.call_method(Evaluate {
+        expression: code.to_string(),
+        context_id: Some(world.execution_context_id),
+        return_by_value: Some(true),
+        await_promise: Some(true),
+        object_group: None, include_command_line_api: None, silent: None,
+        generate_preview: None, user_gesture: None, throw_on_side_effect: None,
+        timeout: None, disable_breaks: None, repl_mode: None,
+        allow_unsafe_eval_blocked_by_csp: None, unique_context_id: None,
+        serialization_options: None,
+    }).map_err(|e| FariError::at(
+        format!("Navigateur : exécution dans le cadre « {sel} » échouée : {e}"), line))?;
+    if let Some(exc) = r.exception_details {
+        return Err(FariError::at(
+            format!("Navigateur : erreur JS dans le cadre « {sel} » : {}", exc.text), line));
+    }
+    Ok(r.result.value.map(json_to_value).unwrap_or(Value::Null))
+}
+
+/// `cadre_executa(cadre, code)` — évalue une **expression** JS dans le contexte
+/// du `<iframe>` désigné par le sélecteur `cadre`, et renvoie sa valeur (JSON).
+/// Équivalent d'`executa` mais porté sur un cadre (y compris cross-origin).
+pub fn cadre_executa(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "cadre_executa(cadre, code)", line)?;
+    let code = arg_str(&args, 1, "cadre_executa(cadre, code)", line)?;
+    with_tab(line, |tab| eval_in_frame(tab, &sel, &code, line))
+}
+
+/// `cadre_lit(cadre, sous_selecteur)` — texte du premier élément correspondant à
+/// `sous_selecteur` **à l'intérieur** du `<iframe>` `cadre` (ou `nul` si absent).
+pub fn cadre_lit(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "cadre_lit(cadre, sous_selecteur)", line)?;
+    let sous = arg_str(&args, 1, "cadre_lit(cadre, sous_selecteur)", line)?;
+    with_tab(line, |tab| {
+        let code = format!(
+            "(function(){{ const e = document.querySelector({}); return e ? e.innerText : null; }})()",
+            js_str(&sous));
+        eval_in_frame(tab, &sel, &code, line)
     })
 }
 

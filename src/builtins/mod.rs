@@ -658,6 +658,8 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "permetre" | "permettre" | "accorder_permission" => return navigator::permetre(args, line),
         "glisser" | "glisser_deposer" | "faire_glisser" => return navigator::glisser(args, line),
         "cadres" | "iframes" | "lister_cadres" => return navigator::cadres(args, line),
+        "cadre_executa" | "executa_cadre" | "cadre_evalua" => return navigator::cadre_executa(args, line),
+        "cadre_lit" | "lire_cadre" => return navigator::cadre_lit(args, line),
         "onglet_nouveau" | "nouvel_onglet" => return navigator::onglet_nouveau(args, line),
         "onglet" | "aller_onglet"      => return navigator::onglet(args, line),
         "onglets" | "nombre_onglets"   => return navigator::onglets(args, line),

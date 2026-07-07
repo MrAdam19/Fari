@@ -120,7 +120,7 @@ escriu "#camp" "tèxte"
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Verbes (~29)
+### Verbes (~31)
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
@@ -130,7 +130,9 @@ Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
 `stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
 PDF : `pdf(chemin[, paysage])` (headless requis). Géoloc/permissions :
 `permetre(nom…)` (grantPermissions) + `geolocaliser(lat, lng[, prec])`.
-Glisser-déposer : `glisser(source, cible)` (synthèse DnD HTML5). Cadres : `cadres()`.
+Glisser-déposer : `glisser(source, cible)` (synthèse DnD HTML5). Cadres :
+`cadres()` (liste) ; `cadre_executa(cadre, code)` + `cadre_lit(cadre, sous_sel)`
+(JS dans un `<iframe>` via monde isolé CDP — same-origin **et** cross-origin).
 Erreurs → *Sagrament rompu*. `captura(chemin[, pleine])` (`pleine` → toute la page).
 `escriu` efface avant saisie (setter natif). `depausa` = upload. `executa` :
 accolades JS à **doubler** (`{{`/`}}`) ; `requetes`/atende_requete via http(s).
@@ -144,7 +146,9 @@ upload (`depausa`) + JS arbitraire (`executa`) + ressources réseau (`requetes`)
 (`atende_reponse` via `Network.getResponseBody`) + cookies + localStorage +
 défilement + **export PDF** (`pdf`) + **géolocalisation & permissions**
 (`geolocaliser`/`permetre`) + **glisser-déposer HTML5** (`glisser`) + **cadres**
-(`cadres`) — tous **vérifiés en live**. 87 tests verts (dont 28 navigator). Le
+(`cadres` + **exécution de JS dans un `<iframe>` same/cross-origin** via
+`cadre_executa`/`cadre_lit`, monde isolé CDP) — tous **vérifiés en live**.
+89 tests verts (dont 30 navigator). Le
 Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
 ici.
@@ -165,8 +169,12 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
    `dragstart`/`dragenter`/`dragover`/`drop`/`dragend` avec `DataTransfer` partagé.
    Vérifié : le handler `drop` de la page a bien reçu la charge utile.
 4. **Cadres** — `cadres()` liste les `<iframe>` (`{src, nom, id}`). Vérifié.
-   L'exécution de JS *dans* une frame donnée (contextes CDP séparés) reste à faire
-   (piste suivante, potentiel rabbit hole).
+5. **JS dans un cadre précis** (le « rabbit-hole » annoncé, finalement franchi) —
+   `cadre_executa(cadre, code)` + `cadre_lit(cadre, sous_sel)` : `DOM.describeNode`
+   → frameId → `Page.createIsolatedWorld` (monde isolé partageant le DOM du cadre)
+   → `Runtime.evaluate` (contextId, returnByValue). **Vérifié en live same-origin
+   ET cross-origin** (hôte différent) : le monde isolé contourne la barrière
+   same-origin qu'un accès `contentWindow` aurait imposée.
 
 **Comment reprendre concrètement :**
 - Verbes dans `src/builtins/navigator.rs` ; dispatch dans `src/builtins/mod.rs` ;
@@ -175,7 +183,7 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 - Appels CDP hors API haut-niveau : `tab.call_method(Module::Methode {…})` avec
   `use headless_chrome::protocol::cdp::{Emulation, Browser::{GrantPermissions, PermissionType}}`
   (structs générées dans `target/*/build/headless_chrome-*/out/protocol.rs`).
-- Build : `cargo build --release` (~5 min, LTO). 87 tests actuellement.
+- Build : `cargo build --release` (~4 min, LTO). 89 tests actuellement.
 - **Test live** : `FARI_NAVIGATOR_CHROME=auto FARI_NAVIGATOR_HEADLESS=1 ./target/release/fari script.fari`
   (Chromium en cache `~/.local/share/headless-chrome/`). Pour le réseau/géoloc :
   `python3 -m http.server 8899 --bind 127.0.0.1` (fetch/cookies/geoloc exigent
@@ -184,9 +192,9 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
   tuer par PID explicite. Toujours `navigateur_fermer()` en fin de script.
 
 ### Pistes suivantes (idées, ordre libre)
-- Exécution de JS ciblée dans une frame précise (contextes d'exécution CDP séparés).
 - Export PDF paramétré (marges, format papier, en-têtes/pieds).
 - Interception *modificatrice* de requêtes (au-delà de l'observation actuelle).
+- Attente d'un cadre (`atende_cadre`) / navigation ciblée dans un `<iframe>`.
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`
