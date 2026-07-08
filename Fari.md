@@ -120,23 +120,26 @@ escriu "#camp" "tèxte"
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Verbes (~36)
+### Verbes (~42)
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
 Réseau (observation) : `reseau_ecouter()`+`atende_requete(motif[, ms])` (requêtes) ;
 `reponse_ecouter([motif])`+`atende_reponse(motif[, ms])`+`reponses([f])` (corps de réponses).
 Réseau (interception modificatrice, Fetch CDP) : `bloquer(motif)` /
-`rediriger(motif, url)` / `substituer(motif, corps[, type])`.
+`rediriger(motif, url)` / `substituer(motif, corps[, type])`. Export `har(chemin)`
+(HAR 1.2, après `reponse_ecouter`).
 Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
 `stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
 PDF : `pdf(chemin[, options])` — `options` = `vrai` (paysage) ou dict
-`{paysage, format, marge…, echelle, arriere_plan}` (headless requis). Géoloc/permissions :
-`permetre(nom…)` (grantPermissions) + `geolocaliser(lat, lng[, prec])`.
+`{paysage, format, marge…, echelle, arriere_plan, entete, pied}` (headless requis).
+Émulation : `emuler(largeur, hauteur[, mobile[, echelle]])` + `emuler_reinit()`.
+Géoloc/permissions : `permetre(nom…)` (grantPermissions) + `geolocaliser(lat, lng[, prec])`.
 Glisser-déposer : `glisser(source, cible)` (synthèse DnD HTML5). Cadres :
 `cadres()` (liste) ; `cadre_executa(cadre, code)` + `cadre_lit(cadre, sous_sel)`
 (JS dans un `<iframe>` via monde isolé CDP — same-origin **et** cross-origin) ;
-`atende_cadre(cadre, sous_sel[, ms])` (contenu asynchrone).
+`cadre_visita(cadre, url)` (navigation ciblée) ; `atende_cadre(cadre, sous_sel[, ms])`
+(contenu asynchrone).
 Erreurs → *Sagrament rompu*. `captura(chemin[, pleine])` (`pleine` → toute la page).
 `escriu` efface avant saisie (setter natif). `depausa` = upload. `executa` :
 accolades JS à **doubler** (`{{`/`}}`) ; `requetes`/atende_requete via http(s).
@@ -148,12 +151,13 @@ capture PNG/JPEG (viewport et **pleine page**) + `escriu` avec effacement +
 upload (`depausa`) + JS arbitraire (`executa`) + ressources réseau (`requetes`).
 + interception réseau CDP requêtes (`atende_requete`) **et corps de réponses**
 (`atende_reponse` via `Network.getResponseBody`) + cookies + localStorage +
-défilement + **export PDF paramétré** (`pdf` + dict format/marges) +
+défilement + **export PDF paramétré** (`pdf` + dict format/marges/en-tête/pied) +
 **géolocalisation & permissions** (`geolocaliser`/`permetre`) + **glisser-déposer
 HTML5** (`glisser`) + **cadres** (`cadres` + exécution de JS same/cross-origin via
-`cadre_executa`/`cadre_lit` + `atende_cadre`, monde isolé CDP) + **interception
-réseau modificatrice** (`bloquer`/`rediriger`/`substituer`, Fetch CDP) — tous
-**vérifiés en live**. 95 tests verts (dont 36 navigator). Le
+`cadre_executa`/`cadre_lit` + `cadre_visita` + `atende_cadre`, monde isolé CDP) +
+**interception réseau modificatrice** (`bloquer`/`rediriger`/`substituer`, Fetch CDP)
++ **export HAR** (`har`) + **émulation d'appareil** (`emuler`/`emuler_reinit`) — tous
+**vérifiés en live**. 101 tests verts (dont 42 navigator). Le
 Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
 ici.
@@ -188,6 +192,17 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
    (`ensure_interception`) : journalise l'URL puis consulte la liste de règles
    (`Regle`), première qui matche gagne. Vérifié en live : réponse synthétique,
    requête avortée (`catch` côté page), redirection effective.
+7. **En-têtes/pieds PDF** — clés `entete`/`pied` du dict d'options (gabarits HTML,
+   classes CDP `.title`/`.pageNumber`/`.totalPages`…) → `display_header_footer`.
+8. **Navigation ciblée dans un cadre** — `cadre_visita(cadre, url)` affecte le `src`
+   de l'`<iframe>` depuis le parent (autorisé même cross-origin). Vérifié : A→B.
+9. **Émulation d'appareil** — `emuler(largeur, hauteur[, mobile[, echelle]])` via
+   `Emulation.setDeviceMetricsOverride` (+ tactile + UA mobile si `mobile`) ;
+   `emuler_reinit()` (`clearDeviceMetricsOverride`). Vérifié : page responsive →
+   `innerWidth == 375`, `devicePixelRatio == 3`, UA mobile ; réinit → 1280.
+10. **Export HAR** — `har(chemin)` sérialise `resp_log` en HAR 1.2 (importable
+    DevTools). Vérifié : 3 entrées 200. Limite : basé sur les réponses observées
+    (méthode/en-têtes de requête et minutages non tracés).
 
 **Comment reprendre concrètement :**
 - Verbes dans `src/builtins/navigator.rs` ; dispatch dans `src/builtins/mod.rs` ;
@@ -196,7 +211,7 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 - Appels CDP hors API haut-niveau : `tab.call_method(Module::Methode {…})` avec
   `use headless_chrome::protocol::cdp::{Emulation, Browser::{GrantPermissions, PermissionType}}`
   (structs générées dans `target/*/build/headless_chrome-*/out/protocol.rs`).
-- Build : `cargo build --release` (~4 min, LTO). 95 tests actuellement.
+- Build : `cargo build --release` (~4 min, LTO). 101 tests actuellement.
 - **Test live** : `FARI_NAVIGATOR_CHROME=auto FARI_NAVIGATOR_HEADLESS=1 ./target/release/fari script.fari`
   (Chromium en cache `~/.local/share/headless-chrome/`). Pour le réseau/géoloc :
   `python3 -m http.server 8899 --bind 127.0.0.1` (fetch/cookies/geoloc exigent
@@ -205,10 +220,10 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
   tuer par PID explicite. Toujours `navigateur_fermer()` en fin de script.
 
 ### Pistes suivantes (idées, ordre libre)
-- En-têtes/pieds de page personnalisés dans le PDF (`header_template`/`footer_template`).
-- Navigation ciblée dans un `<iframe>` (charger une URL dans un cadre).
-- Émulation d'appareil (taille d'écran, user-agent mobile, `Emulation.setDeviceMetricsOverride`).
-- Export HAR du trafic réseau observé.
+- HAR complet : corréler requête↔réponse via l'interception (méthode, en-têtes,
+  minutages) plutôt que les seules réponses observées.
+- Presets d'appareils nommés (`emuler("iPhone 15")`) mappant vers largeur/hauteur/UA.
+- Enregistrement vidéo de session (`Page.startScreencast` → frames PNG/MP4).
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`

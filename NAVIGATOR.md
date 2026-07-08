@@ -81,7 +81,10 @@ PDF, géolocalisation, permissions, glisser-déposer, cadres :
 
 | Fari                            | Action                                                                 | Renvoie          |
 |---------------------------------|------------------------------------------------------------------------|------------------|
-| `pdf(chemin[, options])`        | Imprime la page en PDF (`Page.printToPDF`, arrière-plans inclus). `options` : `vrai` (paysage) ou un dict `{paysage, format:"A4", marge:0.4, marge_haut/bas/gauche/droite, echelle, arriere_plan}` (marges en pouces ; formats A3/A4/A5/Letter/Legal/Tabloid). **Mode sans fenêtre requis** | chemin écrit |
+| `pdf(chemin[, options])`        | Imprime la page en PDF (`Page.printToPDF`, arrière-plans inclus). `options` : `vrai` (paysage) ou un dict `{paysage, format:"A4", marge:0.4, marge_haut/bas/gauche/droite, echelle, arriere_plan, entete, pied}` (marges en pouces ; formats A3/A4/A5/Letter/Legal/Tabloid ; `entete`/`pied` = gabarits HTML avec classes `.title`/`.url`/`.pageNumber`/`.totalPages`/`.date`). **Mode sans fenêtre requis** | chemin écrit |
+| `emuler(largeur, hauteur[, mobile[, echelle]])` | Émule un appareil (`Emulation.setDeviceMetricsOverride`) : taille du viewport ; `mobile` → émulation tactile + user-agent mobile | `vrai` |
+| `emuler_reinit()`               | Annule l'émulation d'appareil                                         | `vrai`           |
+| `har(chemin)`                   | Écrit les réponses capturées (après `reponse_ecouter()`) en **HAR 1.2** (importable DevTools) | chemin écrit |
 | `permetre(nom[, nom2…])`        | Accorde des permissions (`Browser.grantPermissions`) : « geolocalisation », « camera », « micro », « notifications », « presse-papier », « midi », « capteurs » | `vrai` |
 | `geolocaliser(lat, lng[, prec])`| Force la position renvoyée par l'API Geolocation (`Emulation.setGeolocationOverride`) ; `prec` en mètres (défaut 1) | `vrai` |
 | `glisser(source, cible)`        | Synthétise un glisser-déposer HTML5 entre deux sélecteurs (séquence `dragstart`→`drop`→`dragend`, `DataTransfer` partagé) | `vrai` |
@@ -89,6 +92,7 @@ PDF, géolocalisation, permissions, glisser-déposer, cadres :
 | `cadre_executa(cadre, code)`    | Évalue une **expression** JS dans le contexte d'un `<iframe>` (monde isolé `Page.createIsolatedWorld` + `Runtime.evaluate`) ; marche same-origin **et cross-origin** | valeur (ou `nul`) |
 | `cadre_lit(cadre, sous_sel)`    | Texte d'un élément **à l'intérieur** d'un `<iframe>`                    | texte (ou `nul`) |
 | `atende_cadre(cadre, sous_sel[, ms])` | Attend qu'un élément apparaisse dans un `<iframe>` (contenu asynchrone) | `vrai` (ou lève) |
+| `cadre_visita(cadre, url)`      | Charge `url` **dans** un `<iframe>` (affecte son `src`, même cross-origin) | `vrai` |
 
 > **Géolocalisation** : accordez d'abord l'accès (`permetre("geolocalisation")`)
 > puis fixez la position (`geolocaliser(lat, lng)`) ; l'API `navigator.geolocation`
@@ -140,10 +144,12 @@ est suivi d'une flèche (`lit <- 5`) ou d'un opérateur (`lit + 1`).
 
 Fonctionnel de bout en bout (Chromium réel), **vérifié en live** : verbes de
 page, onglets multiples, observation réseau (requêtes et corps de réponses) **et
-interception modificatrice** (bloquer/rediriger/substituer), cookies, localStorage,
-défilement, upload, JS arbitraire, **export PDF paramétré** (format/marges),
+interception modificatrice** (bloquer/rediriger/substituer), export **HAR**,
+cookies, localStorage, défilement, upload, JS arbitraire, **export PDF paramétré**
+(format/marges/en-tête/pied), **émulation d'appareil** (taille/mobile/UA),
 géolocalisation + permissions, glisser-déposer HTML5, cadres (liste, exécution de
-JS same/cross-origin, attente de contenu asynchrone).
+JS same/cross-origin, **navigation ciblée**, attente de contenu asynchrone).
 
-Pistes suivantes : navigation ciblée dans un `<iframe>`, émulation d'appareil
-(taille d'écran / user-agent mobile), export HAR du trafic réseau.
+Pistes suivantes : minutages/en-têtes de requête complets dans le HAR (corréler
+requête↔réponse via l'interception), presets d'appareils nommés (« iPhone 15 »…),
+enregistrement vidéo de session (`Page.startScreencast`).

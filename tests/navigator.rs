@@ -218,6 +218,36 @@ fn pdf_dict_options_est_reconnu() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn pdf_entete_pied_est_reconnu() {
+    let out = run_env("pdf(\"x.pdf\", {\"entete\": \"<b>t</b>\", \"pied\": \"<i>p</i>\"})\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn cadre_visita_est_un_verbe() {
+    let out = run_env("cadre_visita(\"#f\", \"http://x.invalide\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn emuler_est_un_verbe() {
+    let out = run_env("emuler(375, 812, vrai)\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn emuler_reinit_est_un_verbe() {
+    let out = run_env("emuler_reinit()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn har_est_un_verbe() {
+    let out = run_env("har(\"trafic.har\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
 // ─── Validation d'arguments (avant tout lancement de Chromium) ────────────────
 
 #[test]
@@ -238,6 +268,12 @@ fn pdf_format_inconnu() {
     // La validation du format précède le lancement : pas besoin de Chromium.
     let out = run_env("pdf(\"x.pdf\", {\"format\": \"Z9\"})\n", Some(NO_CHROME));
     assert!(out.contains("format papier inconnu"), "{}", out);
+}
+
+#[test]
+fn emuler_sans_argument() {
+    let out = run_env("emuler()\n", Some(NO_CHROME));
+    assert!(out.contains("largeur requise"), "{}", out);
 }
 
 // ─── Gardes : les mots-clés restent des identifiants valides ─────────────────

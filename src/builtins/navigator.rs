@@ -549,6 +549,48 @@ pub fn reponses(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::List(FariList(Rc::new(RefCell::new(vals)))))
 }
 
+/// `har(chemin)` — écrit les réponses capturées (après `reponse_ecouter()`) dans un
+/// fichier **HAR 1.2** (HTTP Archive, importable dans les DevTools ou des analyseurs).
+/// Fondé sur le trafic *observé* : méthode/en-têtes de requête et minutages ne sont
+/// pas tracés (valeurs minimales). Renvoie le chemin écrit.
+pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let chemin = arg_str(&args, 0, "har(chemin)", line)?;
+    let log = with_session(line, |s| s.resp_log.clone()
+        .ok_or_else(|| FariError::at("har: appelez d'abord reponse_ecouter().", line)))?;
+    let guard = log.lock().map_err(|_| FariError::at("Navigateur : verrou des réponses corrompu.", line))?;
+    let entries: Vec<serde_json::Value> = guard.iter().map(|(url, statut, mime, corps, b64)| {
+        let taille = corps.len() as i64;
+        let mut content = serde_json::json!({
+            "size": taille, "mimeType": mime, "text": corps,
+        });
+        if *b64 { content["encoding"] = serde_json::Value::String("base64".to_string()); }
+        serde_json::json!({
+            "startedDateTime": "1970-01-01T00:00:00.000Z",
+            "time": 0,
+            "request": { "method": "GET", "url": url, "httpVersion": "HTTP/1.1",
+                "headers": [], "queryString": [], "cookies": [], "headersSize": -1, "bodySize": 0 },
+            "response": { "status": statut, "statusText": "", "httpVersion": "HTTP/1.1",
+                "headers": [{ "name": "Content-Type", "value": mime }], "cookies": [],
+                "content": content, "redirectURL": "", "headersSize": -1, "bodySize": taille },
+            "cache": {},
+            "timings": { "send": -1, "wait": -1, "receive": -1 },
+        })
+    }).collect();
+    let har = serde_json::json!({
+        "log": {
+            "version": "1.2",
+            "creator": { "name": "Fari-Navigator", "version": "2.14" },
+            "pages": [],
+            "entries": entries,
+        }
+    });
+    let texte = serde_json::to_string_pretty(&har).map_err(|e| FariError::at(
+        format!("Navigateur : sérialisation HAR échouée : {e}"), line))?;
+    std::fs::write(&chemin, texte).map_err(|e| FariError::at(
+        format!("Navigateur : écriture du HAR '{chemin}' échouée : {e}"), line))?;
+    Ok(Value::Str(chemin))
+}
+
 // ─── Cookies ────────────────────────────────────────────────────────────────
 
 /// `cookies()` — liste des cookies (dicts `{nom, valor, domeni}`).
@@ -677,6 +719,14 @@ fn options_pdf(arg: Option<&Value>, line: usize) -> FariResult<PrintToPdfOptions
             if let Some(v) = m.get("paysage") { o.landscape = Some(v.is_truthy()); }
             if let Some(v) = m.get("arriere_plan") { o.print_background = Some(v.is_truthy()); }
             if let Some(v) = m.get("echelle").and_then(|v| v.to_number()) { o.scale = Some(v); }
+            // En-tête/pied de page : gabarits HTML (classes CDP `.title`, `.url`,
+            // `.pageNumber`, `.totalPages`, `.date`). Requiert display_header_footer.
+            if let Some(v) = m.get("entete") {
+                o.header_template = Some(v.to_display()); o.display_header_footer = Some(true);
+            }
+            if let Some(v) = m.get("pied") {
+                o.footer_template = Some(v.to_display()); o.display_header_footer = Some(true);
+            }
             if let Some(v) = m.get("format") {
                 let nom = v.to_display();
                 let (w, h) = format_papier(&nom).ok_or_else(|| FariError::at(
@@ -777,6 +827,60 @@ pub fn permetre(args: Vec<Value>, line: usize) -> FariResult<Value> {
             permissions: perms.clone(), origin: None, browser_context_id: None,
         }).map_err(|e| FariError::at(
             format!("Navigateur : octroi de permission échoué : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+// ─── Émulation d'appareil ────────────────────────────────────────────────────
+
+/// User-agent mobile générique utilisé quand `emuler(..., mobile=vrai)`.
+const UA_MOBILE: &str = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 \
+    (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+
+/// `emuler(largeur, hauteur[, mobile[, echelle]])` — émule un appareil : impose la
+/// taille du viewport (CDP `Emulation.setDeviceMetricsOverride`). `mobile` vrai →
+/// active l'émulation tactile et un user-agent mobile ; `echelle` = densité de
+/// pixels (défaut 3 en mobile, 1 sinon). Renvoie `vrai`.
+pub fn emuler(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let largeur = args.first().and_then(|v| v.to_int())
+        .filter(|n| *n > 0).ok_or_else(|| FariError::at("emuler(largeur, hauteur): largeur requise.", line))?;
+    let hauteur = args.get(1).and_then(|v| v.to_int())
+        .filter(|n| *n > 0).ok_or_else(|| FariError::at("emuler(largeur, hauteur): hauteur requise.", line))?;
+    let mobile = args.get(2).map(|v| v.is_truthy()).unwrap_or(false);
+    let echelle = args.get(3).and_then(|v| v.to_number()).unwrap_or(if mobile { 3.0 } else { 1.0 });
+    with_tab(line, |tab| {
+        tab.call_method(Emulation::SetDeviceMetricsOverride {
+            width: largeur as u32, height: hauteur as u32,
+            device_scale_factor: echelle, mobile,
+            scale: None, screen_width: None, screen_height: None,
+            position_x: None, position_y: None, dont_set_visible_size: None,
+            screen_orientation: None, viewport: None, display_feature: None,
+            device_posture: None,
+        }).map_err(|e| FariError::at(
+            format!("Navigateur : émulation d'appareil échouée : {e}"), line))?;
+        tab.call_method(Emulation::SetTouchEmulationEnabled {
+            enabled: mobile, max_touch_points: if mobile { Some(5) } else { None },
+        }).map_err(|e| FariError::at(
+            format!("Navigateur : émulation tactile échouée : {e}"), line))?;
+        if mobile {
+            tab.call_method(Emulation::SetUserAgentOverride {
+                user_agent: UA_MOBILE.to_string(),
+                accept_language: None, platform: None, user_agent_metadata: None,
+            }).map_err(|e| FariError::at(
+                format!("Navigateur : user-agent mobile échoué : {e}"), line))?;
+        }
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `emuler_reinit()` — annule l'émulation d'appareil (taille, tactile). Renvoie `vrai`.
+pub fn emuler_reinit(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_tab(line, |tab| {
+        tab.call_method(Emulation::ClearDeviceMetricsOverride(None)).map_err(|e| FariError::at(
+            format!("Navigateur : réinitialisation de l'émulation échouée : {e}"), line))?;
+        tab.call_method(Emulation::SetTouchEmulationEnabled { enabled: false, max_touch_points: None })
+            .map_err(|e| FariError::at(
+                format!("Navigateur : réinitialisation tactile échouée : {e}"), line))?;
         Ok(Value::Bool(true))
     })
 }
@@ -895,6 +999,28 @@ pub fn cadre_lit(args: Vec<Value>, line: usize) -> FariResult<Value> {
             "(function(){{ const e = document.querySelector({}); return e ? e.innerText : null; }})()",
             js_str(&sous));
         eval_in_frame(tab, &sel, &code, line)
+    })
+}
+
+/// `cadre_visita(cadre, url)` — charge `url` **dans** le `<iframe>` `cadre` (en
+/// affectant son `src` depuis le contexte parent — autorisé même cross-origin).
+/// Renvoie `vrai` (lève si le cadre est introuvable). Faire suivre d'un
+/// `atende_cadre` si le contenu se charge de façon asynchrone.
+pub fn cadre_visita(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "cadre_visita(cadre, url)", line)?;
+    let url = arg_str(&args, 1, "cadre_visita(cadre, url)", line)?;
+    with_tab(line, |tab| {
+        let code = format!(
+            "(function(){{ const f = document.querySelector({}); \
+               if (!f || f.tagName !== 'IFRAME') return false; f.src = {}; return true; }})()",
+            js_str(&sel), js_str(&url));
+        let r = tab.evaluate(&code, false).map_err(|e| FariError::at(
+            format!("Navigateur : navigation du cadre « {sel} » échouée : {e}"), line))?;
+        match r.value {
+            Some(serde_json::Value::Bool(true)) => Ok(Value::Bool(true)),
+            _ => Err(FariError::at(
+                format!("Navigateur : « {sel} » n'est pas un cadre (<iframe>)."), line)),
+        }
     })
 }
 
