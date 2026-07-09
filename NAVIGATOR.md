@@ -66,6 +66,7 @@ Réseau, cookies, stockage, défilement (forme fonction) :
 | `bloquer(motif)`               | **Avorte** toute requête dont l'URL contient `motif`         | `vrai`           |
 | `rediriger(motif, url)`        | **Redirige** toute requête dont l'URL contient `motif` vers `url` | `vrai`      |
 | `substituer(motif, corps[, type])` | **Répond** directement (corps synthétique, type MIME défaut `text/html`) aux requêtes dont l'URL contient `motif` | `vrai` |
+| `authentifier(utilisateur, motdepasse)` | Fournit des identifiants aux défis d'**auth HTTP** Basic/Digest (`Fetch.authRequired`) | `vrai` |
 | `reponse_ecouter([motif])`     | Capture les **réponses** (url, statut, type, corps) via `Network.getResponseBody` | `vrai` |
 | `atende_reponse(motif[, ms])`  | Attend une réponse dont l'URL contient `motif`               | dict `{url, statut, type, corps, base64, entetes}` |
 | `reponses([filtre])`           | Réponses capturées (dicts), filtrées                        | liste            |
@@ -84,8 +85,10 @@ PDF, géolocalisation, permissions, glisser-déposer, cadres :
 | `pdf(chemin[, options])`        | Imprime la page en PDF (`Page.printToPDF`, arrière-plans inclus). `options` : `vrai` (paysage) ou un dict `{paysage, format:"A4", marge:0.4, marge_haut/bas/gauche/droite, echelle, arriere_plan, entete, pied}` (marges en pouces ; formats A3/A4/A5/Letter/Legal/Tabloid ; `entete`/`pied` = gabarits HTML avec classes `.title`/`.url`/`.pageNumber`/`.totalPages`/`.date`). **Mode sans fenêtre requis** | chemin écrit |
 | `emuler(appareil)` ou `emuler(largeur, hauteur[, mobile[, echelle]])` | Émule un appareil (`Emulation.setDeviceMetricsOverride`). Preset nommé (« iPhone 15 », « iPhone SE », « iPad », « Pixel », « Galaxy », « Bureau ») ou dimensions manuelles ; `mobile` → tactile + user-agent mobile | `vrai` |
 | `emuler_reinit()`               | Annule l'émulation d'appareil                                         | `vrai`           |
-| `har(chemin)`                   | Écrit le trafic capturé en **HAR 1.2** (importable DevTools). Corrèle chaque réponse (`reponse_ecouter`) à sa requête (`reseau_ecouter`) → méthode + en-têtes de requête et de réponse | chemin écrit |
-| `enregistrer(dossier, duree_ms[, max_largeur])` | Enregistre la session : flux d'images (`Page.startScreencast`, JPEG) → `dossier/frame_NNNNN.jpg`. À assembler en vidéo via un outil externe (ffmpeg) | nb d'images |
+| `har(chemin)`                   | Écrit le trafic capturé en **HAR 1.2** (importable DevTools). Corrèle chaque réponse (`reponse_ecouter`) à sa requête (`reseau_ecouter`) → méthode, en-têtes, **cookies de requête** et **minutages réels** (`ResourceTiming`) | chemin écrit |
+| `enregistrer(dossier, duree_ms[, max_largeur])` | Enregistre la session : flux d'images (`Page.startScreencast`, JPEG) → `dossier/frame_NNNNN.jpg` | nb d'images |
+| `video(dossier, sortie[, ips])` | Assemble les `frame_*.jpg` en vidéo **AVI/MJPEG** (pur Rust, sans ré-encodage ; défaut 12 ips) | chemin écrit |
+| `emuler(appareil)` presets      | iPhone 15 / SE / Pro Max, iPad / Pro / Mini, Pixel, Galaxy, Nexus, Surface, Bureau | `vrai` |
 | `permetre(nom[, nom2…])`        | Accorde des permissions (`Browser.grantPermissions`) : « geolocalisation », « camera », « micro », « notifications », « presse-papier », « midi », « capteurs » | `vrai` |
 | `geolocaliser(lat, lng[, prec])`| Force la position renvoyée par l'API Geolocation (`Emulation.setGeolocationOverride`) ; `prec` en mètres (défaut 1) | `vrai` |
 | `glisser(source, cible)`        | Synthétise un glisser-déposer HTML5 entre deux sélecteurs (séquence `dragstart`→`drop`→`dragend`, `DataTransfer` partagé) | `vrai` |
@@ -144,14 +147,17 @@ est suivi d'une flèche (`lit <- 5`) ou d'un opérateur (`lit + 1`).
 ## État
 
 Fonctionnel de bout en bout (Chromium réel), **vérifié en live** : verbes de
-page, onglets multiples, observation réseau (requêtes et corps de réponses) **et
-interception modificatrice** (bloquer/rediriger/substituer), **export HAR corrélé**
-(requête↔réponse), **enregistrement de session** (screencast → images), cookies,
-localStorage, défilement, upload, JS arbitraire, **export PDF paramétré**
+page, onglets multiples, observation réseau **et interception modificatrice**
+(bloquer/rediriger/substituer), **auth HTTP** (`authentifier`), **export HAR
+corrélé** (méthode/en-têtes/cookies de requête + minutages réels), **enregistrement
+de session** (screencast) **et assemblage vidéo natif** (AVI/MJPEG pur Rust),
+cookies, localStorage, défilement, upload, JS arbitraire, **export PDF paramétré**
 (format/marges/en-tête/pied), **émulation d'appareil** (presets nommés / manuel),
 géolocalisation + permissions, glisser-déposer HTML5, cadres (liste, exécution de
 JS same/cross-origin, navigation ciblée, attente de contenu asynchrone).
 
-Pistes suivantes : minutages réels dans le HAR (`Network.responseReceivedExtraInfo`
-+ timing), assemblage vidéo natif (encodeur), interception d'authentification
-(`Fetch.authRequired`).
+Limite connue : les cookies de **réponse** (`Set-Cookie`) ne figurent pas dans le
+HAR — CDP les livre via `responseReceivedExtraInfo`, non exposé par la crate.
+
+Pistes suivantes : cookies de réponse via `responseReceivedExtraInfo`, encodage
+MP4/H.264 natif, presets d'orientation paysage.

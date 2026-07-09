@@ -260,6 +260,24 @@ fn enregistrer_est_un_verbe() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn bareword_authentifier_deux_arguments() {
+    assert_reconnu("authentifier \"admin\" \"secret\"\n");
+}
+
+#[test]
+fn emuler_preset_pro_max_est_reconnu() {
+    let out = run_env("emuler(\"iPhone 15 Pro Max\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+// `video` ne lance pas de navigateur : il opère sur des fichiers.
+#[test]
+fn video_dossier_vide_erreur() {
+    let out = run_env("video(\"/nonexistent_fari_frames_xyz\", \"/tmp/x.avi\")\n", None);
+    assert!(out.contains("lecture du dossier") || out.contains("aucune image"), "{}", out);
+}
+
 // ─── Validation d'arguments (avant tout lancement de Chromium) ────────────────
 
 #[test]

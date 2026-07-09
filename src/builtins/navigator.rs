@@ -28,7 +28,7 @@ use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Browser::{GrantPermissions, PermissionType};
 use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
 use headless_chrome::protocol::cdp::Fetch::{FailRequest, ContinueRequest, FulfillRequest, HeaderEntry};
-use headless_chrome::protocol::cdp::Network::{CookieParam, ErrorReason};
+use headless_chrome::protocol::cdp::Network::{CookieParam, ErrorReason, ResourceTiming};
 use headless_chrome::protocol::cdp::types::Event;
 use base64::Engine;
 use headless_chrome::browser::tab::{RequestInterceptor, RequestPausedDecision, ResponseHandler, EventListener};
@@ -74,8 +74,10 @@ enum Regle {
 /// Une requête observée : (méthode, url, en-têtes).
 type CapturedReq = (String, String, Vec<(String, String)>);
 
-/// Une réponse capturée : (url, statut HTTP, type MIME, corps, corps en base64 ?, en-têtes).
-type CapturedResp = (String, u32, String, String, bool, Vec<(String, String)>);
+/// Une réponse capturée : (url, statut HTTP, type MIME, corps, corps en base64 ?,
+/// en-têtes, minutages HAR `[dns, connect, ssl, send, wait]` en ms — `-1` si inconnu,
+/// instant de capture en ms epoch).
+type CapturedResp = (String, u32, String, String, bool, Vec<(String, String)>, [f64; 5], i64);
 
 /// Convertit des en-têtes CDP (`Headers`, objet JSON) en paires nom/valeur.
 fn entetes_paires(h: &Option<serde_json::Value>) -> Vec<(String, String)> {
@@ -85,6 +87,26 @@ fn entetes_paires(h: &Option<serde_json::Value>) -> Vec<(String, String)> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// Minutages HAR `[dns, connect, ssl, send, wait]` (ms) depuis un `ResourceTiming`
+/// (offsets déjà exprimés en ms relatifs à `requestTime`). `-1` si phase absente.
+fn timings_har(t: &Option<ResourceTiming>) -> [f64; 5] {
+    match t {
+        Some(t) => {
+            let d = |a: f64, b: f64| if a >= 0.0 && b >= a { b - a } else { -1.0 };
+            [ d(t.dns_start, t.dns_end), d(t.connect_start, t.connect_end),
+              d(t.ssl_start, t.ssl_end), d(t.send_start, t.send_end),
+              d(t.send_end, t.receive_headers_end) ]
+        }
+        None => [-1.0; 5],
+    }
+}
+
+/// Instant courant en millisecondes depuis l'epoch Unix.
+fn epoch_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 thread_local! {
@@ -414,7 +436,9 @@ fn ensure_interception(s: &mut Session, line: usize) -> FariResult<()> {
         });
     tab.enable_request_interception(interceptor).map_err(|e| FariError::at(
         format!("Navigateur : interception réseau échouée : {e}"), line))?;
-    tab.enable_fetch(None, None).map_err(|e| FariError::at(
+    // `Some(true)` : gérer aussi les défis d'authentification HTTP (`Fetch.authRequired`),
+    // que la crate route vers le gestionnaire posé par `tab.authenticate(...)`.
+    tab.enable_fetch(None, Some(true)).map_err(|e| FariError::at(
         format!("Navigateur : activation de Fetch échouée : {e}"), line))?;
     s.intercept_on = true;
     Ok(())
@@ -464,6 +488,23 @@ pub fn substituer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     ajouter_regle(line, Regle::Substituer(motif, corps, mime))
 }
 
+/// `authentifier(utilisateur, motdepasse)` — fournit des identifiants aux défis
+/// d'**authentification HTTP** (Basic/Digest) via CDP (`Fetch.authRequired` →
+/// `continueWithAuth`). Valable pour les requêtes suivantes. Renvoie `vrai`.
+pub fn authentifier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let utilisateur = arg_str(&args, 0, "authentifier(utilisateur, motdepasse)", line)?;
+    let motdepasse = arg_str(&args, 1, "authentifier(utilisateur, motdepasse)", line)?;
+    with_session(line, |s| {
+        // L'interception Fetch (avec gestion d'auth) doit être active.
+        ensure_interception(s, line)?;
+        let tab = s.tabs.get(s.active)
+            .ok_or_else(|| FariError::at("Navigateur : aucun onglet actif.", line))?;
+        tab.authenticate(Some(utilisateur.clone()), Some(motdepasse.clone())).map_err(|e| FariError::at(
+            format!("Navigateur : authentification échouée : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
 /// `atende_requete(motif[, ms])` — attend qu'une requête réseau dont l'URL contient
 /// `motif` soit observée (après `reseau_ecouter()`), jusqu'à `ms` (défaut 10 000).
 /// Renvoie l'URL correspondante, ou lève si le délai est dépassé.
@@ -493,7 +534,7 @@ pub fn atende_requete(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 /// Construit le dict Fari d'une réponse capturée.
 fn resp_dict(r: &CapturedResp) -> Value {
-    let (url, statut, mime, corps, b64, entetes) = r;
+    let (url, statut, mime, corps, b64, entetes, _timings, _capture) = r;
     let mut m = IndexMap::new();
     m.insert("url".to_string(), Value::Str(url.clone()));
     m.insert("statut".to_string(), Value::Int(*statut as i64));
@@ -529,8 +570,10 @@ pub fn reponse_ecouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
                 Err(_) => (String::new(), false),
             };
             let entetes = entetes_paires(&params.response.headers.0);
+            let timings = timings_har(&params.response.timing);
             if let Ok(mut v) = log_bg.lock() {
-                v.push((url, params.response.status, params.response.mime_type.clone(), corps, b64, entetes));
+                v.push((url, params.response.status, params.response.mime_type.clone(),
+                        corps, b64, entetes, timings, epoch_ms()));
             }
         });
         tab.register_response_handling("fari", handler).map_err(|e| FariError::at(
@@ -583,11 +626,34 @@ fn har_headers(paires: &[(String, String)]) -> serde_json::Value {
         .collect())
 }
 
+/// Cookies de requête depuis l'en-tête `Cookie` (`a=1; b=2`).
+fn cookies_requete(entetes: &[(String, String)]) -> serde_json::Value {
+    let brut = entetes.iter().find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+        .map(|(_, v)| v.clone()).unwrap_or_default();
+    let liste: Vec<serde_json::Value> = brut.split(';').filter_map(|p| {
+        let p = p.trim();
+        p.split_once('=').map(|(n, v)| serde_json::json!({ "name": n, "value": v }))
+    }).collect();
+    serde_json::Value::Array(liste)
+}
+
+/// Cookies de réponse depuis l'en-tête `Set-Cookie` (multiple → joints par `\n`).
+fn cookies_reponse(entetes: &[(String, String)]) -> serde_json::Value {
+    let brut = entetes.iter().find(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+        .map(|(_, v)| v.clone()).unwrap_or_default();
+    let liste: Vec<serde_json::Value> = brut.split('\n').filter_map(|ligne| {
+        // Premier segment « nom=valeur », le reste = attributs (ignorés ici).
+        ligne.split(';').next().and_then(|nv| nv.trim().split_once('='))
+            .map(|(n, v)| serde_json::json!({ "name": n, "value": v }))
+    }).collect();
+    serde_json::Value::Array(liste)
+}
+
 /// `har(chemin)` — écrit le trafic réseau capturé dans un fichier **HAR 1.2** (HTTP
 /// Archive, importable dans les DevTools ou des analyseurs). Chaque réponse (après
 /// `reponse_ecouter()`) est **corrélée** à sa requête (après `reseau_ecouter()`) par
-/// URL : méthode et en-têtes de requête sont alors renseignés. Les minutages ne sont
-/// pas tracés (valeurs minimales). Renvoie le chemin écrit.
+/// URL → méthode, en-têtes et cookies des deux côtés, plus les **minutages réels**
+/// (`ResourceTiming` : dns/connect/ssl/send/wait). Renvoie le chemin écrit.
 pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let chemin = arg_str(&args, 0, "har(chemin)", line)?;
     let (resp, req) = with_session(line, |s| {
@@ -599,7 +665,8 @@ pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Requêtes observées, consommées à mesure qu'on les apparie (une URL peut
     // apparaître plusieurs fois) : (méthode, en-têtes) par URL, dans l'ordre.
     let mut reqs = req.lock().map(|g| g.clone()).unwrap_or_default();
-    let entries: Vec<serde_json::Value> = resp.iter().map(|(url, statut, mime, corps, b64, entetes)| {
+    let entries: Vec<serde_json::Value> = resp.iter()
+        .map(|(url, statut, mime, corps, b64, entetes, tim, capture_ms)| {
         let taille = corps.len() as i64;
         let mut content = serde_json::json!({ "size": taille, "mimeType": mime, "text": corps });
         if *b64 { content["encoding"] = serde_json::Value::String("base64".to_string()); }
@@ -608,17 +675,24 @@ pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
             Some(i) => { let (m, _, h) = reqs.remove(i); (m, h) }
             None => ("GET".to_string(), Vec::new()),
         };
+        // Minutages : phases connues sommées → temps total ; startedDateTime estimé.
+        let [dns, connect, ssl, send, wait] = *tim;
+        let total: f64 = [dns, connect, ssl, send, wait].iter().filter(|x| **x >= 0.0).sum();
+        let started = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(capture_ms - total as i64)
+            .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+            .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_string());
         serde_json::json!({
-            "startedDateTime": "1970-01-01T00:00:00.000Z",
-            "time": 0,
+            "startedDateTime": started,
+            "time": if total > 0.0 { total } else { -1.0 },
             "request": { "method": methode, "url": url, "httpVersion": "HTTP/1.1",
-                "headers": har_headers(&req_entetes), "queryString": [], "cookies": [],
-                "headersSize": -1, "bodySize": 0 },
+                "headers": har_headers(&req_entetes), "queryString": [],
+                "cookies": cookies_requete(&req_entetes), "headersSize": -1, "bodySize": 0 },
             "response": { "status": statut, "statusText": "", "httpVersion": "HTTP/1.1",
-                "headers": har_headers(entetes), "cookies": [],
+                "headers": har_headers(entetes), "cookies": cookies_reponse(entetes),
                 "content": content, "redirectURL": "", "headersSize": -1, "bodySize": taille },
             "cache": {},
-            "timings": { "send": -1, "wait": -1, "receive": -1 },
+            "timings": { "blocked": -1.0, "dns": dns, "connect": connect, "ssl": ssl,
+                "send": send.max(0.0), "wait": wait.max(0.0), "receive": 0.0 },
         })
     }).collect();
     let har = serde_json::json!({
@@ -892,18 +966,29 @@ const UA_ANDROID: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/5
 struct Appareil { largeur: u32, hauteur: u32, echelle: f64, mobile: bool, ua: &'static str }
 
 /// Preset d'appareil nommé (sous-chaîne insensible à la casse), ou `None`.
+/// Les variantes les plus spécifiques sont testées avant les génériques.
 fn preset_appareil(nom: &str) -> Option<Appareil> {
     let n = nom.trim().to_lowercase();
-    Some(if n.contains("iphone se") {
+    Some(if n.contains("pro max") || n.contains("15 pro") || n.contains("14 pro") {
+        Appareil { largeur: 430, hauteur: 932, echelle: 3.0, mobile: true, ua: UA_IOS }
+    } else if n.contains("iphone se") {
         Appareil { largeur: 375, hauteur: 667, echelle: 2.0, mobile: true, ua: UA_IOS }
     } else if n.contains("iphone") {
         Appareil { largeur: 393, hauteur: 852, echelle: 3.0, mobile: true, ua: UA_IOS }
+    } else if n.contains("ipad pro") {
+        Appareil { largeur: 1024, hauteur: 1366, echelle: 2.0, mobile: true, ua: UA_IPAD }
+    } else if n.contains("ipad mini") {
+        Appareil { largeur: 768, hauteur: 1024, echelle: 2.0, mobile: true, ua: UA_IPAD }
     } else if n.contains("ipad") {
         Appareil { largeur: 820, hauteur: 1180, echelle: 2.0, mobile: true, ua: UA_IPAD }
     } else if n.contains("pixel") {
         Appareil { largeur: 412, hauteur: 915, echelle: 2.625, mobile: true, ua: UA_ANDROID }
     } else if n.contains("galaxy") {
         Appareil { largeur: 360, hauteur: 780, echelle: 3.0, mobile: true, ua: UA_ANDROID }
+    } else if n.contains("nexus") {
+        Appareil { largeur: 360, hauteur: 640, echelle: 3.0, mobile: true, ua: UA_ANDROID }
+    } else if n.contains("surface") {
+        Appareil { largeur: 912, hauteur: 1368, echelle: 2.0, mobile: true, ua: UA_ANDROID }
     } else if n.contains("bureau") || n.contains("desktop") || n.contains("ordinateur") {
         Appareil { largeur: 1280, hauteur: 800, echelle: 1.0, mobile: false, ua: UA_MOBILE }
     } else {
@@ -1022,6 +1107,162 @@ pub fn enregistrer(args: Vec<Value>, line: usize) -> FariResult<Value> {
         let _ = tab.remove_event_listener(&handle);
         Ok(Value::Int(n as i64))
     })
+}
+
+/// Dimensions (largeur, hauteur) d'une image JPEG, lues au marqueur SOF.
+fn jpeg_dims(data: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 2; // saute SOI (FF D8)
+    while i + 9 < data.len() {
+        if data[i] != 0xFF { i += 1; continue; }
+        let m = data[i + 1];
+        // Marqueurs sans segment de longueur.
+        if (0xD0..=0xD9).contains(&m) || m == 0x01 { i += 2; continue; }
+        let len = ((data[i + 2] as usize) << 8) | data[i + 3] as usize;
+        // SOF0..SOF15 (sauf DHT=C4, JPG=C8, DAC=CC) portent les dimensions.
+        if (0xC0..=0xCF).contains(&m) && !matches!(m, 0xC4 | 0xC8 | 0xCC) {
+            let h = ((data[i + 5] as u32) << 8) | data[i + 6] as u32;
+            let w = ((data[i + 7] as u32) << 8) | data[i + 8] as u32;
+            return Some((w, h));
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+/// Emballe des données en chunk RIFF (`fourcc` + taille + données + padding pair).
+fn riff_chunk(fourcc: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(8 + data.len() + 1);
+    v.extend_from_slice(fourcc);
+    v.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    v.extend_from_slice(data);
+    if data.len() % 2 == 1 { v.push(0); }
+    v
+}
+
+/// Emballe un contenu en LIST RIFF de type `list_type`.
+fn riff_list(list_type: &[u8; 4], content: &[u8]) -> Vec<u8> {
+    let mut inner = Vec::with_capacity(4 + content.len());
+    inner.extend_from_slice(list_type);
+    inner.extend_from_slice(content);
+    riff_chunk(b"LIST", &inner)
+}
+
+/// Assemble des images JPEG en une vidéo AVI/MJPEG (sans ré-encodage : les images
+/// JPEG sont embarquées telles quelles). Format lisible par VLC/mpv/ffmpeg.
+fn construire_avi(frames: &[Vec<u8>], largeur: u32, hauteur: u32, ips: u32) -> Vec<u8> {
+    let n = frames.len() as u32;
+    let max_frame = frames.iter().map(|f| f.len()).max().unwrap_or(0) as u32;
+    let ips = ips.max(1);
+
+    // movi : chunks '00dc' + index idx1 (offsets relatifs au fourcc 'movi').
+    let mut movi_chunks = Vec::new();
+    let mut idx = Vec::new();
+    let mut offset: u32 = 4; // le 1er chunk suit le fourcc 'movi'
+    for f in frames {
+        let chunk = riff_chunk(b"00dc", f);
+        idx.extend_from_slice(b"00dc");
+        idx.extend_from_slice(&0x10u32.to_le_bytes());           // AVIIF_KEYFRAME
+        idx.extend_from_slice(&offset.to_le_bytes());
+        idx.extend_from_slice(&(f.len() as u32).to_le_bytes());
+        offset += chunk.len() as u32;
+        movi_chunks.extend_from_slice(&chunk);
+    }
+
+    // strf : BITMAPINFOHEADER (40 o).
+    let mut strf = Vec::new();
+    strf.extend_from_slice(&40u32.to_le_bytes());
+    strf.extend_from_slice(&(largeur as i32).to_le_bytes());
+    strf.extend_from_slice(&(hauteur as i32).to_le_bytes());
+    strf.extend_from_slice(&1u16.to_le_bytes());   // planes
+    strf.extend_from_slice(&24u16.to_le_bytes());  // bits
+    strf.extend_from_slice(b"MJPG");               // compression
+    strf.extend_from_slice(&(largeur * hauteur * 3).to_le_bytes());
+    strf.extend_from_slice(&[0u8; 16]);            // pels/clr
+
+    // strh : en-tête de flux vidéo (56 o).
+    let mut strh = Vec::new();
+    strh.extend_from_slice(b"vids");
+    strh.extend_from_slice(b"MJPG");
+    strh.extend_from_slice(&0u32.to_le_bytes());   // flags
+    strh.extend_from_slice(&0u16.to_le_bytes());   // priority
+    strh.extend_from_slice(&0u16.to_le_bytes());   // language
+    strh.extend_from_slice(&0u32.to_le_bytes());   // initial frames
+    strh.extend_from_slice(&1u32.to_le_bytes());   // scale
+    strh.extend_from_slice(&ips.to_le_bytes());    // rate → ips = rate/scale
+    strh.extend_from_slice(&0u32.to_le_bytes());   // start
+    strh.extend_from_slice(&n.to_le_bytes());      // length
+    strh.extend_from_slice(&max_frame.to_le_bytes());
+    strh.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // quality
+    strh.extend_from_slice(&0u32.to_le_bytes());   // sample size
+    strh.extend_from_slice(&0i16.to_le_bytes());   // rcFrame l,t,r,b
+    strh.extend_from_slice(&0i16.to_le_bytes());
+    strh.extend_from_slice(&(largeur as i16).to_le_bytes());
+    strh.extend_from_slice(&(hauteur as i16).to_le_bytes());
+
+    // avih : en-tête principal (56 o).
+    let mut avih = Vec::new();
+    avih.extend_from_slice(&(1_000_000u32 / ips).to_le_bytes()); // µs/frame
+    avih.extend_from_slice(&0u32.to_le_bytes());   // max bytes/sec
+    avih.extend_from_slice(&0u32.to_le_bytes());   // padding
+    avih.extend_from_slice(&0x10u32.to_le_bytes()); // AVIF_HASINDEX
+    avih.extend_from_slice(&n.to_le_bytes());       // total frames
+    avih.extend_from_slice(&0u32.to_le_bytes());    // initial frames
+    avih.extend_from_slice(&1u32.to_le_bytes());    // streams
+    avih.extend_from_slice(&max_frame.to_le_bytes());
+    avih.extend_from_slice(&largeur.to_le_bytes());
+    avih.extend_from_slice(&hauteur.to_le_bytes());
+    avih.extend_from_slice(&[0u8; 16]);             // reserved[4]
+
+    let mut strl = Vec::new();
+    strl.extend_from_slice(&riff_chunk(b"strh", &strh));
+    strl.extend_from_slice(&riff_chunk(b"strf", &strf));
+    let mut hdrl = Vec::new();
+    hdrl.extend_from_slice(&riff_chunk(b"avih", &avih));
+    hdrl.extend_from_slice(&riff_list(b"strl", &strl));
+
+    let mut body = Vec::new();
+    body.extend_from_slice(&riff_list(b"hdrl", &hdrl));
+    body.extend_from_slice(&riff_list(b"movi", &movi_chunks));
+    body.extend_from_slice(&riff_chunk(b"idx1", &idx));
+
+    let mut avi = Vec::new();
+    let mut content = Vec::with_capacity(4 + body.len());
+    content.extend_from_slice(b"AVI ");
+    content.extend_from_slice(&body);
+    avi.extend_from_slice(b"RIFF");
+    avi.extend_from_slice(&(content.len() as u32).to_le_bytes());
+    avi.extend_from_slice(&content);
+    avi
+}
+
+/// `video(dossier, sortie[, ips])` — assemble les images `frame_*.jpg` de `dossier`
+/// (produites par `enregistrer`) en une vidéo **AVI/MJPEG** `sortie`, à `ips` images
+/// par seconde (défaut 12). **Pur Rust**, sans ré-encodage (les JPEG sont embarqués
+/// tels quels). Renvoie le chemin écrit.
+pub fn video(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let dossier = arg_str(&args, 0, "video(dossier, sortie)", line)?;
+    let sortie = arg_str(&args, 1, "video(dossier, sortie)", line)?;
+    let ips = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(12) as u32;
+    // Rassemble les frame_*.jpg triées par nom.
+    let mut chemins: Vec<PathBuf> = std::fs::read_dir(&dossier)
+        .map_err(|e| FariError::at(format!("video: lecture du dossier '{dossier}' échouée : {e}"), line))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_name().and_then(|n| n.to_str())
+            .map(|n| n.starts_with("frame_") && (n.ends_with(".jpg") || n.ends_with(".jpeg")))
+            .unwrap_or(false))
+        .collect();
+    chemins.sort();
+    if chemins.is_empty() {
+        return Err(FariError::at(
+            format!("video: aucune image « frame_*.jpg » dans '{dossier}'."), line));
+    }
+    let frames: Vec<Vec<u8>> = chemins.iter().filter_map(|p| std::fs::read(p).ok()).collect();
+    let (largeur, hauteur) = jpeg_dims(&frames[0]).ok_or_else(|| FariError::at(
+        "video: dimensions JPEG illisibles (première image).", line))?;
+    let avi = construire_avi(&frames, largeur, hauteur, ips);
+    std::fs::write(&sortie, &avi).map_err(|e| FariError::at(
+        format!("video: écriture de '{sortie}' échouée : {e}"), line))?;
+    Ok(Value::Str(sortie))
 }
 
 // ─── Glisser-déposer (drag & drop HTML5) ─────────────────────────────────────
