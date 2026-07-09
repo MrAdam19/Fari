@@ -120,20 +120,22 @@ escriu "#camp" "tèxte"
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Verbes (~42)
+### Verbes (~45)
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
 Réseau (observation) : `reseau_ecouter()`+`atende_requete(motif[, ms])` (requêtes) ;
 `reponse_ecouter([motif])`+`atende_reponse(motif[, ms])`+`reponses([f])` (corps de réponses).
 Réseau (interception modificatrice, Fetch CDP) : `bloquer(motif)` /
-`rediriger(motif, url)` / `substituer(motif, corps[, type])`. Export `har(chemin)`
-(HAR 1.2, après `reponse_ecouter`).
+`rediriger(motif, url)` / `substituer(motif, corps[, type])`. Export
+`har(chemin)` (HAR 1.2 corrélé requête↔réponse ; `reseau_ecouter`+`reponse_ecouter`).
+Enregistrement : `enregistrer(dossier, duree_ms[, max_largeur])` (screencast → JPEG).
 Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
 `stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
 PDF : `pdf(chemin[, options])` — `options` = `vrai` (paysage) ou dict
 `{paysage, format, marge…, echelle, arriere_plan, entete, pied}` (headless requis).
-Émulation : `emuler(largeur, hauteur[, mobile[, echelle]])` + `emuler_reinit()`.
+Émulation : `emuler(appareil)` (preset nommé) ou `emuler(largeur, hauteur[, mobile[, echelle]])`
++ `emuler_reinit()`.
 Géoloc/permissions : `permetre(nom…)` (grantPermissions) + `geolocaliser(lat, lng[, prec])`.
 Glisser-déposer : `glisser(source, cible)` (synthèse DnD HTML5). Cadres :
 `cadres()` (liste) ; `cadre_executa(cadre, code)` + `cadre_lit(cadre, sous_sel)`
@@ -156,8 +158,9 @@ défilement + **export PDF paramétré** (`pdf` + dict format/marges/en-tête/pi
 HTML5** (`glisser`) + **cadres** (`cadres` + exécution de JS same/cross-origin via
 `cadre_executa`/`cadre_lit` + `cadre_visita` + `atende_cadre`, monde isolé CDP) +
 **interception réseau modificatrice** (`bloquer`/`rediriger`/`substituer`, Fetch CDP)
-+ **export HAR** (`har`) + **émulation d'appareil** (`emuler`/`emuler_reinit`) — tous
-**vérifiés en live**. 101 tests verts (dont 42 navigator). Le
++ **export HAR corrélé** (`har`) + **émulation d'appareil** (presets nommés `emuler`)
++ **enregistrement de session** (`enregistrer`, screencast → JPEG) — tous
+**vérifiés en live**. 104 tests verts (dont 45 navigator). Le
 Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
 ici.
@@ -196,13 +199,20 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
    classes CDP `.title`/`.pageNumber`/`.totalPages`…) → `display_header_footer`.
 8. **Navigation ciblée dans un cadre** — `cadre_visita(cadre, url)` affecte le `src`
    de l'`<iframe>` depuis le parent (autorisé même cross-origin). Vérifié : A→B.
-9. **Émulation d'appareil** — `emuler(largeur, hauteur[, mobile[, echelle]])` via
-   `Emulation.setDeviceMetricsOverride` (+ tactile + UA mobile si `mobile`) ;
-   `emuler_reinit()` (`clearDeviceMetricsOverride`). Vérifié : page responsive →
-   `innerWidth == 375`, `devicePixelRatio == 3`, UA mobile ; réinit → 1280.
-10. **Export HAR** — `har(chemin)` sérialise `resp_log` en HAR 1.2 (importable
-    DevTools). Vérifié : 3 entrées 200. Limite : basé sur les réponses observées
-    (méthode/en-têtes de requête et minutages non tracés).
+9. **Émulation d'appareil** — `emuler(appareil)` (presets nommés : iPhone 15/SE,
+   iPad, Pixel, Galaxy, Bureau) **ou** `emuler(largeur, hauteur[, mobile[, echelle]])`
+   via `Emulation.setDeviceMetricsOverride` (+ tactile + UA si mobile) ;
+   `emuler_reinit()`. Vérifié : iPhone 15 → 393×852@3x, iPad → 820×1180, Galaxy → 360.
+10. **Export HAR corrélé** — `har(chemin)` corrèle chaque réponse (`resp_log`) à sa
+    requête (`req_log`, capturé par l'intercepteur Fetch) par URL → méthode + en-têtes
+    de requête ET de réponse dans le HAR 1.2. Vérifié : 3 entrées, en-têtes des deux
+    côtés. Minutages non tracés (valeurs minimales). Nécessite `reseau_ecouter` +
+    `reponse_ecouter`.
+11. **Enregistrement de session** — `enregistrer(dossier, duree_ms[, max_largeur])` :
+    `Page.startScreencast` (JPEG) + écouteur d'événements (`add_event_listener` →
+    `Event::PageScreencastFrame`) ; la boucle draine, **acquitte** (`ack_screencast`,
+    sinon le flux se bloque) et écrit `frame_NNNNN.jpg`. Vérifié : 13 images sur 1,5 s.
+    Assembler en vidéo via `ffmpeg` externe.
 
 **Comment reprendre concrètement :**
 - Verbes dans `src/builtins/navigator.rs` ; dispatch dans `src/builtins/mod.rs` ;
@@ -211,7 +221,7 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 - Appels CDP hors API haut-niveau : `tab.call_method(Module::Methode {…})` avec
   `use headless_chrome::protocol::cdp::{Emulation, Browser::{GrantPermissions, PermissionType}}`
   (structs générées dans `target/*/build/headless_chrome-*/out/protocol.rs`).
-- Build : `cargo build --release` (~4 min, LTO). 101 tests actuellement.
+- Build : `cargo build --release` (~4 min, LTO). 104 tests actuellement.
 - **Test live** : `FARI_NAVIGATOR_CHROME=auto FARI_NAVIGATOR_HEADLESS=1 ./target/release/fari script.fari`
   (Chromium en cache `~/.local/share/headless-chrome/`). Pour le réseau/géoloc :
   `python3 -m http.server 8899 --bind 127.0.0.1` (fetch/cookies/geoloc exigent
@@ -220,10 +230,10 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
   tuer par PID explicite. Toujours `navigateur_fermer()` en fin de script.
 
 ### Pistes suivantes (idées, ordre libre)
-- HAR complet : corréler requête↔réponse via l'interception (méthode, en-têtes,
-  minutages) plutôt que les seules réponses observées.
-- Presets d'appareils nommés (`emuler("iPhone 15")`) mappant vers largeur/hauteur/UA.
-- Enregistrement vidéo de session (`Page.startScreencast` → frames PNG/MP4).
+- Minutages réels dans le HAR (event `Network.responseReceived` + timing) et cookies.
+- Assemblage vidéo natif des images du screencast (encodeur MJPEG/MP4 en Rust).
+- Interception d'authentification HTTP (`Fetch.authRequired` → `continueWithAuth`).
+- Presets d'appareils supplémentaires + orientation paysage.
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`

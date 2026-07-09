@@ -668,6 +668,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "emuler" | "emuler_appareil" => return navigator::emuler(args, line),
         "emuler_reinit" | "reinit_emulation" => return navigator::emuler_reinit(args, line),
         "har" | "exporter_har" => return navigator::har(args, line),
+        "enregistrer" | "enregistrer_session" | "screencast" => return navigator::enregistrer(args, line),
         "onglet_nouveau" | "nouvel_onglet" => return navigator::onglet_nouveau(args, line),
         "onglet" | "aller_onglet"      => return navigator::onglet(args, line),
         "onglets" | "nombre_onglets"   => return navigator::onglets(args, line),

@@ -67,7 +67,7 @@ Réseau, cookies, stockage, défilement (forme fonction) :
 | `rediriger(motif, url)`        | **Redirige** toute requête dont l'URL contient `motif` vers `url` | `vrai`      |
 | `substituer(motif, corps[, type])` | **Répond** directement (corps synthétique, type MIME défaut `text/html`) aux requêtes dont l'URL contient `motif` | `vrai` |
 | `reponse_ecouter([motif])`     | Capture les **réponses** (url, statut, type, corps) via `Network.getResponseBody` | `vrai` |
-| `atende_reponse(motif[, ms])`  | Attend une réponse dont l'URL contient `motif`               | dict `{url, statut, type, corps, base64}` |
+| `atende_reponse(motif[, ms])`  | Attend une réponse dont l'URL contient `motif`               | dict `{url, statut, type, corps, base64, entetes}` |
 | `reponses([filtre])`           | Réponses capturées (dicts), filtrées                        | liste            |
 | `cookies()`                    | Liste des cookies (`{nom, valor, domeni}`)                    | liste            |
 | `cookie(nom)`                  | Valeur d'un cookie                                            | texte (ou `nul`) |
@@ -82,9 +82,10 @@ PDF, géolocalisation, permissions, glisser-déposer, cadres :
 | Fari                            | Action                                                                 | Renvoie          |
 |---------------------------------|------------------------------------------------------------------------|------------------|
 | `pdf(chemin[, options])`        | Imprime la page en PDF (`Page.printToPDF`, arrière-plans inclus). `options` : `vrai` (paysage) ou un dict `{paysage, format:"A4", marge:0.4, marge_haut/bas/gauche/droite, echelle, arriere_plan, entete, pied}` (marges en pouces ; formats A3/A4/A5/Letter/Legal/Tabloid ; `entete`/`pied` = gabarits HTML avec classes `.title`/`.url`/`.pageNumber`/`.totalPages`/`.date`). **Mode sans fenêtre requis** | chemin écrit |
-| `emuler(largeur, hauteur[, mobile[, echelle]])` | Émule un appareil (`Emulation.setDeviceMetricsOverride`) : taille du viewport ; `mobile` → émulation tactile + user-agent mobile | `vrai` |
+| `emuler(appareil)` ou `emuler(largeur, hauteur[, mobile[, echelle]])` | Émule un appareil (`Emulation.setDeviceMetricsOverride`). Preset nommé (« iPhone 15 », « iPhone SE », « iPad », « Pixel », « Galaxy », « Bureau ») ou dimensions manuelles ; `mobile` → tactile + user-agent mobile | `vrai` |
 | `emuler_reinit()`               | Annule l'émulation d'appareil                                         | `vrai`           |
-| `har(chemin)`                   | Écrit les réponses capturées (après `reponse_ecouter()`) en **HAR 1.2** (importable DevTools) | chemin écrit |
+| `har(chemin)`                   | Écrit le trafic capturé en **HAR 1.2** (importable DevTools). Corrèle chaque réponse (`reponse_ecouter`) à sa requête (`reseau_ecouter`) → méthode + en-têtes de requête et de réponse | chemin écrit |
+| `enregistrer(dossier, duree_ms[, max_largeur])` | Enregistre la session : flux d'images (`Page.startScreencast`, JPEG) → `dossier/frame_NNNNN.jpg`. À assembler en vidéo via un outil externe (ffmpeg) | nb d'images |
 | `permetre(nom[, nom2…])`        | Accorde des permissions (`Browser.grantPermissions`) : « geolocalisation », « camera », « micro », « notifications », « presse-papier », « midi », « capteurs » | `vrai` |
 | `geolocaliser(lat, lng[, prec])`| Force la position renvoyée par l'API Geolocation (`Emulation.setGeolocationOverride`) ; `prec` en mètres (défaut 1) | `vrai` |
 | `glisser(source, cible)`        | Synthétise un glisser-déposer HTML5 entre deux sélecteurs (séquence `dragstart`→`drop`→`dragend`, `DataTransfer` partagé) | `vrai` |
@@ -144,12 +145,13 @@ est suivi d'une flèche (`lit <- 5`) ou d'un opérateur (`lit + 1`).
 
 Fonctionnel de bout en bout (Chromium réel), **vérifié en live** : verbes de
 page, onglets multiples, observation réseau (requêtes et corps de réponses) **et
-interception modificatrice** (bloquer/rediriger/substituer), export **HAR**,
-cookies, localStorage, défilement, upload, JS arbitraire, **export PDF paramétré**
-(format/marges/en-tête/pied), **émulation d'appareil** (taille/mobile/UA),
+interception modificatrice** (bloquer/rediriger/substituer), **export HAR corrélé**
+(requête↔réponse), **enregistrement de session** (screencast → images), cookies,
+localStorage, défilement, upload, JS arbitraire, **export PDF paramétré**
+(format/marges/en-tête/pied), **émulation d'appareil** (presets nommés / manuel),
 géolocalisation + permissions, glisser-déposer HTML5, cadres (liste, exécution de
-JS same/cross-origin, **navigation ciblée**, attente de contenu asynchrone).
+JS same/cross-origin, navigation ciblée, attente de contenu asynchrone).
 
-Pistes suivantes : minutages/en-têtes de requête complets dans le HAR (corréler
-requête↔réponse via l'interception), presets d'appareils nommés (« iPhone 15 »…),
-enregistrement vidéo de session (`Page.startScreencast`).
+Pistes suivantes : minutages réels dans le HAR (`Network.responseReceivedExtraInfo`
++ timing), assemblage vidéo natif (encodeur), interception d'authentification
+(`Fetch.authRequired`).

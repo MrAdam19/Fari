@@ -248,6 +248,18 @@ fn har_est_un_verbe() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn emuler_preset_nomme_est_reconnu() {
+    let out = run_env("emuler(\"iPhone 15\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn enregistrer_est_un_verbe() {
+    let out = run_env("enregistrer(\"/tmp/frames_fari\", 500)\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
 // ─── Validation d'arguments (avant tout lancement de Chromium) ────────────────
 
 #[test]
@@ -274,6 +286,13 @@ fn pdf_format_inconnu() {
 fn emuler_sans_argument() {
     let out = run_env("emuler()\n", Some(NO_CHROME));
     assert!(out.contains("largeur requise"), "{}", out);
+}
+
+#[test]
+fn emuler_appareil_inconnu() {
+    // La validation du preset précède le lancement : pas besoin de Chromium.
+    let out = run_env("emuler(\"Nokia 3310\")\n", Some(NO_CHROME));
+    assert!(out.contains("appareil inconnu"), "{}", out);
 }
 
 // ─── Gardes : les mots-clés restent des identifiants valides ─────────────────

@@ -22,15 +22,16 @@ use std::time::{Duration, Instant};
 
 use headless_chrome::{Browser, LaunchOptions, Tab};
 use headless_chrome::types::PrintToPdfOptions;
-use headless_chrome::protocol::cdp::Page::{CaptureScreenshotFormatOption, Viewport, CreateIsolatedWorld};
+use headless_chrome::protocol::cdp::Page::{CaptureScreenshotFormatOption, Viewport, CreateIsolatedWorld, StartScreencastFormatOption};
 use headless_chrome::protocol::cdp::Runtime::Evaluate;
 use headless_chrome::protocol::cdp::Emulation;
 use headless_chrome::protocol::cdp::Browser::{GrantPermissions, PermissionType};
 use headless_chrome::protocol::cdp::Fetch::events::RequestPausedEvent;
 use headless_chrome::protocol::cdp::Fetch::{FailRequest, ContinueRequest, FulfillRequest, HeaderEntry};
 use headless_chrome::protocol::cdp::Network::{CookieParam, ErrorReason};
+use headless_chrome::protocol::cdp::types::Event;
 use base64::Engine;
-use headless_chrome::browser::tab::{RequestInterceptor, RequestPausedDecision, ResponseHandler};
+use headless_chrome::browser::tab::{RequestInterceptor, RequestPausedDecision, ResponseHandler, EventListener};
 use headless_chrome::browser::transport::{Transport, SessionId};
 use indexmap::IndexMap;
 
@@ -53,7 +54,9 @@ struct Session {
     rules: Arc<Mutex<Vec<Regle>>>,
     /// L'interception Fetch (unique) est-elle déjà installée ?
     intercept_on: bool,
-    /// Réponses capturées `(url, statut, type, corps, base64)` (après `reponse_ecouter()`).
+    /// Requêtes observées `(méthode, url, en-têtes)` (peuplé par l'intercepteur Fetch).
+    req_log: Arc<Mutex<Vec<CapturedReq>>>,
+    /// Réponses capturées (après `reponse_ecouter()`).
     resp_log: Option<Arc<Mutex<Vec<CapturedResp>>>>,
 }
 
@@ -68,8 +71,21 @@ enum Regle {
     Substituer(String, String, String),
 }
 
-/// Une réponse capturée : (url, statut HTTP, type MIME, corps, corps en base64 ?).
-type CapturedResp = (String, u32, String, String, bool);
+/// Une requête observée : (méthode, url, en-têtes).
+type CapturedReq = (String, String, Vec<(String, String)>);
+
+/// Une réponse capturée : (url, statut HTTP, type MIME, corps, corps en base64 ?, en-têtes).
+type CapturedResp = (String, u32, String, String, bool, Vec<(String, String)>);
+
+/// Convertit des en-têtes CDP (`Headers`, objet JSON) en paires nom/valeur.
+fn entetes_paires(h: &Option<serde_json::Value>) -> Vec<(String, String)> {
+    match h {
+        Some(serde_json::Value::Object(m)) => m.iter()
+            .map(|(k, v)| (k.clone(), v.as_str().map(String::from).unwrap_or_else(|| v.to_string())))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
 
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
@@ -132,6 +148,7 @@ fn with_session<T>(line: usize, f: impl FnOnce(&mut Session) -> FariResult<T>) -
                 browser, tabs: vec![tab], active: 0,
                 net_log: Arc::new(Mutex::new(Vec::new())), logging: false,
                 rules: Arc::new(Mutex::new(Vec::new())), intercept_on: false,
+                req_log: Arc::new(Mutex::new(Vec::new())),
                 resp_log: None,
             });
         }
@@ -351,14 +368,19 @@ fn js_str(s: &str) -> String {
 fn ensure_interception(s: &mut Session, line: usize) -> FariResult<()> {
     if s.intercept_on { return Ok(()); }
     let log = s.net_log.clone();
+    let reqs = s.req_log.clone();
     let rules = s.rules.clone();
     let tab = s.tabs.get(s.active)
         .ok_or_else(|| FariError::at("Navigateur : aucun onglet actif.", line))?;
     let interceptor: Arc<dyn RequestInterceptor + Send + Sync> = Arc::new(
         move |_t: Arc<Transport>, _s: SessionId, event: RequestPausedEvent| {
-            let url = event.params.request.url.clone();
+            let req = &event.params.request;
+            let url = req.url.clone();
             let rid = event.params.request_id.clone();
             if let Ok(mut v) = log.lock() { v.push(url.clone()); }
+            if let Ok(mut v) = reqs.lock() {
+                v.push((req.method.clone(), url.clone(), entetes_paires(&req.headers.0)));
+            }
             if let Ok(rs) = rules.lock() {
                 for r in rs.iter() {
                     match r {
@@ -413,6 +435,7 @@ pub fn reseau_ecouter(_args: Vec<Value>, line: usize) -> FariResult<Value> {
     with_session(line, |s| {
         ensure_interception(s, line)?;
         if let Ok(mut v) = s.net_log.lock() { v.clear(); }
+        if let Ok(mut v) = s.req_log.lock() { v.clear(); }
         s.logging = true;
         Ok(Value::Bool(true))
     })
@@ -470,13 +493,16 @@ pub fn atende_requete(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 /// Construit le dict Fari d'une réponse capturée.
 fn resp_dict(r: &CapturedResp) -> Value {
-    let (url, statut, mime, corps, b64) = r;
+    let (url, statut, mime, corps, b64, entetes) = r;
     let mut m = IndexMap::new();
     m.insert("url".to_string(), Value::Str(url.clone()));
     m.insert("statut".to_string(), Value::Int(*statut as i64));
     m.insert("type".to_string(), Value::Str(mime.clone()));
     m.insert("corps".to_string(), Value::Str(corps.clone()));
     m.insert("base64".to_string(), Value::Bool(*b64));
+    let mut he = IndexMap::new();
+    for (k, v) in entetes { he.insert(k.clone(), Value::Str(v.clone())); }
+    m.insert("entetes".to_string(), Value::Dict(FariDict(Rc::new(RefCell::new(he)))));
     Value::Dict(FariDict(Rc::new(RefCell::new(m))))
 }
 
@@ -502,8 +528,9 @@ pub fn reponse_ecouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
                 Ok(b) => (b.body, b.base_64_encoded),
                 Err(_) => (String::new(), false),
             };
+            let entetes = entetes_paires(&params.response.headers.0);
             if let Ok(mut v) = log_bg.lock() {
-                v.push((url, params.response.status, params.response.mime_type.clone(), corps, b64));
+                v.push((url, params.response.status, params.response.mime_type.clone(), corps, b64, entetes));
             }
         });
         tab.register_response_handling("fari", handler).map_err(|e| FariError::at(
@@ -549,28 +576,46 @@ pub fn reponses(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::List(FariList(Rc::new(RefCell::new(vals)))))
 }
 
-/// `har(chemin)` — écrit les réponses capturées (après `reponse_ecouter()`) dans un
-/// fichier **HAR 1.2** (HTTP Archive, importable dans les DevTools ou des analyseurs).
-/// Fondé sur le trafic *observé* : méthode/en-têtes de requête et minutages ne sont
+/// Sérialise des en-têtes (paires) au format HAR (`[{name, value}]`).
+fn har_headers(paires: &[(String, String)]) -> serde_json::Value {
+    serde_json::Value::Array(paires.iter()
+        .map(|(n, v)| serde_json::json!({ "name": n, "value": v }))
+        .collect())
+}
+
+/// `har(chemin)` — écrit le trafic réseau capturé dans un fichier **HAR 1.2** (HTTP
+/// Archive, importable dans les DevTools ou des analyseurs). Chaque réponse (après
+/// `reponse_ecouter()`) est **corrélée** à sa requête (après `reseau_ecouter()`) par
+/// URL : méthode et en-têtes de requête sont alors renseignés. Les minutages ne sont
 /// pas tracés (valeurs minimales). Renvoie le chemin écrit.
 pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let chemin = arg_str(&args, 0, "har(chemin)", line)?;
-    let log = with_session(line, |s| s.resp_log.clone()
-        .ok_or_else(|| FariError::at("har: appelez d'abord reponse_ecouter().", line)))?;
-    let guard = log.lock().map_err(|_| FariError::at("Navigateur : verrou des réponses corrompu.", line))?;
-    let entries: Vec<serde_json::Value> = guard.iter().map(|(url, statut, mime, corps, b64)| {
+    let (resp, req) = with_session(line, |s| {
+        let resp = s.resp_log.clone()
+            .ok_or_else(|| FariError::at("har: appelez d'abord reponse_ecouter().", line))?;
+        Ok((resp, s.req_log.clone()))
+    })?;
+    let resp = resp.lock().map_err(|_| FariError::at("Navigateur : verrou des réponses corrompu.", line))?;
+    // Requêtes observées, consommées à mesure qu'on les apparie (une URL peut
+    // apparaître plusieurs fois) : (méthode, en-têtes) par URL, dans l'ordre.
+    let mut reqs = req.lock().map(|g| g.clone()).unwrap_or_default();
+    let entries: Vec<serde_json::Value> = resp.iter().map(|(url, statut, mime, corps, b64, entetes)| {
         let taille = corps.len() as i64;
-        let mut content = serde_json::json!({
-            "size": taille, "mimeType": mime, "text": corps,
-        });
+        let mut content = serde_json::json!({ "size": taille, "mimeType": mime, "text": corps });
         if *b64 { content["encoding"] = serde_json::Value::String("base64".to_string()); }
+        // Apparie la 1re requête observée de même URL (puis la retire).
+        let (methode, req_entetes) = match reqs.iter().position(|(_, u, _)| u == url) {
+            Some(i) => { let (m, _, h) = reqs.remove(i); (m, h) }
+            None => ("GET".to_string(), Vec::new()),
+        };
         serde_json::json!({
             "startedDateTime": "1970-01-01T00:00:00.000Z",
             "time": 0,
-            "request": { "method": "GET", "url": url, "httpVersion": "HTTP/1.1",
-                "headers": [], "queryString": [], "cookies": [], "headersSize": -1, "bodySize": 0 },
+            "request": { "method": methode, "url": url, "httpVersion": "HTTP/1.1",
+                "headers": har_headers(&req_entetes), "queryString": [], "cookies": [],
+                "headersSize": -1, "bodySize": 0 },
             "response": { "status": statut, "statusText": "", "httpVersion": "HTTP/1.1",
-                "headers": [{ "name": "Content-Type", "value": mime }], "cookies": [],
+                "headers": har_headers(entetes), "cookies": [],
                 "content": content, "redirectURL": "", "headersSize": -1, "bodySize": taille },
             "cache": {},
             "timings": { "send": -1, "wait": -1, "receive": -1 },
@@ -833,44 +878,85 @@ pub fn permetre(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 // ─── Émulation d'appareil ────────────────────────────────────────────────────
 
-/// User-agent mobile générique utilisé quand `emuler(..., mobile=vrai)`.
+/// User-agents utilisés par les presets et le mode `mobile`.
 const UA_MOBILE: &str = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 \
     (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+const UA_IOS: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) \
+    AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+const UA_IPAD: &str = "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) \
+    AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+const UA_ANDROID: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 \
+    (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
-/// `emuler(largeur, hauteur[, mobile[, echelle]])` — émule un appareil : impose la
-/// taille du viewport (CDP `Emulation.setDeviceMetricsOverride`). `mobile` vrai →
-/// active l'émulation tactile et un user-agent mobile ; `echelle` = densité de
-/// pixels (défaut 3 en mobile, 1 sinon). Renvoie `vrai`.
+/// Un profil d'appareil : viewport, densité de pixels, tactile/mobile, user-agent.
+struct Appareil { largeur: u32, hauteur: u32, echelle: f64, mobile: bool, ua: &'static str }
+
+/// Preset d'appareil nommé (sous-chaîne insensible à la casse), ou `None`.
+fn preset_appareil(nom: &str) -> Option<Appareil> {
+    let n = nom.trim().to_lowercase();
+    Some(if n.contains("iphone se") {
+        Appareil { largeur: 375, hauteur: 667, echelle: 2.0, mobile: true, ua: UA_IOS }
+    } else if n.contains("iphone") {
+        Appareil { largeur: 393, hauteur: 852, echelle: 3.0, mobile: true, ua: UA_IOS }
+    } else if n.contains("ipad") {
+        Appareil { largeur: 820, hauteur: 1180, echelle: 2.0, mobile: true, ua: UA_IPAD }
+    } else if n.contains("pixel") {
+        Appareil { largeur: 412, hauteur: 915, echelle: 2.625, mobile: true, ua: UA_ANDROID }
+    } else if n.contains("galaxy") {
+        Appareil { largeur: 360, hauteur: 780, echelle: 3.0, mobile: true, ua: UA_ANDROID }
+    } else if n.contains("bureau") || n.contains("desktop") || n.contains("ordinateur") {
+        Appareil { largeur: 1280, hauteur: 800, echelle: 1.0, mobile: false, ua: UA_MOBILE }
+    } else {
+        return None;
+    })
+}
+
+/// Applique un profil d'émulation à l'onglet (métriques + tactile + UA si mobile).
+fn appliquer_emulation(tab: &Arc<Tab>, a: &Appareil, line: usize) -> FariResult<Value> {
+    tab.call_method(Emulation::SetDeviceMetricsOverride {
+        width: a.largeur, height: a.hauteur,
+        device_scale_factor: a.echelle, mobile: a.mobile,
+        scale: None, screen_width: None, screen_height: None,
+        position_x: None, position_y: None, dont_set_visible_size: None,
+        screen_orientation: None, viewport: None, display_feature: None,
+        device_posture: None,
+    }).map_err(|e| FariError::at(format!("Navigateur : émulation d'appareil échouée : {e}"), line))?;
+    tab.call_method(Emulation::SetTouchEmulationEnabled {
+        enabled: a.mobile, max_touch_points: if a.mobile { Some(5) } else { None },
+    }).map_err(|e| FariError::at(format!("Navigateur : émulation tactile échouée : {e}"), line))?;
+    if a.mobile {
+        tab.call_method(Emulation::SetUserAgentOverride {
+            user_agent: a.ua.to_string(), accept_language: None, platform: None, user_agent_metadata: None,
+        }).map_err(|e| FariError::at(format!("Navigateur : user-agent mobile échoué : {e}"), line))?;
+    }
+    Ok(Value::Bool(true))
+}
+
+/// `emuler(appareil)` ou `emuler(largeur, hauteur[, mobile[, echelle]])` — émule un
+/// appareil (CDP `Emulation.setDeviceMetricsOverride`). Forme **preset** : un nom
+/// (« iPhone 15 », « iPhone SE », « iPad », « Pixel », « Galaxy », « Bureau ») fixe
+/// taille + densité + tactile + user-agent. Forme **manuelle** : dimensions ; `mobile`
+/// active tactile + UA mobile ; `echelle` = densité de pixels (défaut 3 mobile, 1 sinon).
 pub fn emuler(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    // Preset nommé si le 1er argument est un texte non numérique.
+    if let Some(v) = args.first() {
+        let s = v.to_display();
+        if s.trim().parse::<f64>().is_err() {
+            let a = preset_appareil(&s).ok_or_else(|| FariError::at(
+                format!("emuler: appareil inconnu « {s} » (iPhone, iPhone SE, iPad, Pixel, Galaxy, Bureau)."), line))?;
+            return with_tab(line, |tab| appliquer_emulation(tab, &a, line));
+        }
+    }
     let largeur = args.first().and_then(|v| v.to_int())
         .filter(|n| *n > 0).ok_or_else(|| FariError::at("emuler(largeur, hauteur): largeur requise.", line))?;
     let hauteur = args.get(1).and_then(|v| v.to_int())
         .filter(|n| *n > 0).ok_or_else(|| FariError::at("emuler(largeur, hauteur): hauteur requise.", line))?;
     let mobile = args.get(2).map(|v| v.is_truthy()).unwrap_or(false);
     let echelle = args.get(3).and_then(|v| v.to_number()).unwrap_or(if mobile { 3.0 } else { 1.0 });
-    with_tab(line, |tab| {
-        tab.call_method(Emulation::SetDeviceMetricsOverride {
-            width: largeur as u32, height: hauteur as u32,
-            device_scale_factor: echelle, mobile,
-            scale: None, screen_width: None, screen_height: None,
-            position_x: None, position_y: None, dont_set_visible_size: None,
-            screen_orientation: None, viewport: None, display_feature: None,
-            device_posture: None,
-        }).map_err(|e| FariError::at(
-            format!("Navigateur : émulation d'appareil échouée : {e}"), line))?;
-        tab.call_method(Emulation::SetTouchEmulationEnabled {
-            enabled: mobile, max_touch_points: if mobile { Some(5) } else { None },
-        }).map_err(|e| FariError::at(
-            format!("Navigateur : émulation tactile échouée : {e}"), line))?;
-        if mobile {
-            tab.call_method(Emulation::SetUserAgentOverride {
-                user_agent: UA_MOBILE.to_string(),
-                accept_language: None, platform: None, user_agent_metadata: None,
-            }).map_err(|e| FariError::at(
-                format!("Navigateur : user-agent mobile échoué : {e}"), line))?;
-        }
-        Ok(Value::Bool(true))
-    })
+    let a = Appareil {
+        largeur: largeur as u32, hauteur: hauteur as u32, echelle, mobile, ua: UA_MOBILE,
+    };
+    with_tab(line, |tab| appliquer_emulation(tab, &a, line))
 }
 
 /// `emuler_reinit()` — annule l'émulation d'appareil (taille, tactile). Renvoie `vrai`.
@@ -882,6 +968,59 @@ pub fn emuler_reinit(_args: Vec<Value>, line: usize) -> FariResult<Value> {
             .map_err(|e| FariError::at(
                 format!("Navigateur : réinitialisation tactile échouée : {e}"), line))?;
         Ok(Value::Bool(true))
+    })
+}
+
+// ─── Enregistrement de session (screencast) ──────────────────────────────────
+
+/// `enregistrer(dossier, duree_ms[, max_largeur])` — enregistre la session : capture
+/// un flux d'images (CDP `Page.startScreencast`, JPEG) pendant `duree_ms` et écrit
+/// chaque image dans `dossier` (`frame_00001.jpg`, …). `max_largeur` borne la largeur.
+/// Renvoie le nombre d'images. Assembler ensuite en vidéo avec un outil externe
+/// (p. ex. `ffmpeg -framerate 12 -i frame_%05d.jpg session.mp4`).
+pub fn enregistrer(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let dossier = arg_str(&args, 0, "enregistrer(dossier, duree_ms)", line)?;
+    let duree = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(3000) as u64;
+    let max_l = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 0).map(|n| n as u32);
+    std::fs::create_dir_all(&dossier).map_err(|e| FariError::at(
+        format!("Navigateur : création du dossier '{dossier}' échouée : {e}"), line))?;
+    with_tab(line, |tab| {
+        // Les images arrivent sur le thread transport via un écouteur d'événements ;
+        // la boucle principale les draine, les **acquitte** (Chrome n'envoie l'image
+        // suivante qu'après acquittement) et les écrit.
+        let frames = Arc::new(Mutex::new(Vec::<(u32, String)>::new()));
+        let fb = frames.clone();
+        let listener: Arc<dyn EventListener<Event> + Send + Sync> = Arc::new(move |event: &Event| {
+            if let Event::PageScreencastFrame(e) = event {
+                if let Ok(mut v) = fb.lock() { v.push((e.params.session_id, e.params.data.clone())); }
+            }
+        });
+        let handle = tab.add_event_listener(listener).map_err(|e| FariError::at(
+            format!("Navigateur : écoute du flux échouée : {e}"), line))?;
+        tab.start_screencast(Some(StartScreencastFormatOption::Jpeg), Some(70), max_l, None, Some(1))
+            .map_err(|e| FariError::at(
+                format!("Navigateur : démarrage de l'enregistrement échoué : {e}"), line))?;
+        let mut n: usize = 0;
+        let ecrire = |lot: Vec<(u32, String)>, n: &mut usize| {
+            for (sid, data) in lot {
+                let _ = tab.ack_screencast(sid);
+                *n += 1;
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()) {
+                    let _ = std::fs::write(format!("{dossier}/frame_{n:05}.jpg"), &bytes);
+                }
+            }
+        };
+        let deadline = Instant::now() + Duration::from_millis(duree);
+        while Instant::now() < deadline {
+            let lot: Vec<(u32, String)> = frames.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
+            ecrire(lot, &mut n);
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let reste: Vec<(u32, String)> = frames.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
+        ecrire(reste, &mut n);
+        let _ = tab.stop_screencast();
+        let _ = tab.remove_event_listener(&handle);
+        Ok(Value::Int(n as i64))
     })
 }
 
