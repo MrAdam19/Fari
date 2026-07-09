@@ -85,9 +85,9 @@ enum Regle {
 type CapturedReq = (String, String, Vec<(String, String)>);
 
 /// Une réponse capturée : (url, statut HTTP, type MIME, corps, corps en base64 ?,
-/// en-têtes, minutages HAR `[dns, connect, ssl, send, wait]` en ms — `-1` si inconnu,
-/// instant de capture en ms epoch).
-type CapturedResp = (String, u32, String, String, bool, Vec<(String, String)>, [f64; 5], i64);
+/// en-têtes, minutages HAR `[blocked, dns, connect, ssl, send, wait]` en ms — `-1`
+/// si inconnu, instant de capture en ms epoch).
+type CapturedResp = (String, u32, String, String, bool, Vec<(String, String)>, [f64; 6], i64);
 
 /// Convertit des en-têtes CDP (`Headers`, objet JSON) en paires nom/valeur.
 fn entetes_paires(h: &Option<serde_json::Value>) -> Vec<(String, String)> {
@@ -99,17 +99,20 @@ fn entetes_paires(h: &Option<serde_json::Value>) -> Vec<(String, String)> {
     }
 }
 
-/// Minutages HAR `[dns, connect, ssl, send, wait]` (ms) depuis un `ResourceTiming`
-/// (offsets déjà exprimés en ms relatifs à `requestTime`). `-1` si phase absente.
-fn timings_har(t: &Option<ResourceTiming>) -> [f64; 5] {
+/// Minutages HAR `[blocked, dns, connect, ssl, send, wait]` (ms) depuis un
+/// `ResourceTiming` (offsets déjà en ms relatifs à `requestTime`). `-1` si absent.
+/// `blocked` = attente en file avant le 1er travail réseau (1er offset ≥ 0).
+fn timings_har(t: &Option<ResourceTiming>) -> [f64; 6] {
     match t {
         Some(t) => {
             let d = |a: f64, b: f64| if a >= 0.0 && b >= a { b - a } else { -1.0 };
-            [ d(t.dns_start, t.dns_end), d(t.connect_start, t.connect_end),
+            let blocked = [t.dns_start, t.connect_start, t.send_start].into_iter()
+                .find(|x| *x >= 0.0).unwrap_or(-1.0);
+            [ blocked, d(t.dns_start, t.dns_end), d(t.connect_start, t.connect_end),
               d(t.ssl_start, t.ssl_end), d(t.send_start, t.send_end),
               d(t.send_end, t.receive_headers_end) ]
         }
-        None => [-1.0; 5],
+        None => [-1.0; 6],
     }
 }
 
@@ -752,9 +755,9 @@ pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
             let (_, fin) = lfin.iter().find(|(id, _)| id == r)?;
             Some(((fin - rq) * 1000.0 - rhe).max(0.0))
         }).unwrap_or(0.0);
-        // Minutages : phases connues sommées → temps total ; startedDateTime estimé.
-        let [dns, connect, ssl, send, wait] = *tim;
-        let total: f64 = [dns, connect, ssl, send, wait].iter().filter(|x| **x >= 0.0).sum::<f64>() + receive;
+        // Minutages : total = somme des phases ≥ 0 (ssl exclu car inclus dans connect).
+        let [blocked, dns, connect, ssl, send, wait] = *tim;
+        let total: f64 = [blocked, dns, connect, send, wait].iter().filter(|x| **x >= 0.0).sum::<f64>() + receive;
         let started = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(capture_ms - total as i64)
             .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
             .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_string());
@@ -778,7 +781,7 @@ pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
                 "headers": har_headers(entetes), "cookies": resp_cookies,
                 "content": content, "redirectURL": "", "headersSize": -1, "bodySize": taille },
             "cache": {},
-            "timings": { "blocked": -1.0, "dns": dns, "connect": connect, "ssl": ssl,
+            "timings": { "blocked": blocked, "dns": dns, "connect": connect, "ssl": ssl,
                 "send": send.max(0.0), "wait": wait.max(0.0), "receive": receive },
         }));
     }
@@ -1150,11 +1153,13 @@ pub fn emuler_reinit(_args: Vec<Value>, line: usize) -> FariResult<Value> {
 // ─── Enregistrement de session (screencast) ──────────────────────────────────
 
 /// Capture un flux d'images (CDP `Page.startScreencast`) au format donné pendant
-/// `duree_ms` et renvoie les images décodées, dans l'ordre. Les images arrivent sur
-/// le thread transport via un écouteur ; la boucle les draine et les **acquitte**
-/// (Chrome n'envoie la suivante qu'après acquittement).
-fn capturer(tab: &Arc<Tab>, format: StartScreencastFormatOption, duree_ms: u64,
-            max_l: Option<u32>, line: usize) -> FariResult<Vec<Vec<u8>>> {
+/// `duree_ms` en invoquant `on_frame` sur **chaque** image décodée, dans l'ordre —
+/// sans jamais toutes les garder en mémoire (streaming ; convient aux longs
+/// enregistrements). Les images arrivent sur le thread transport ; la boucle les
+/// draine et les **acquitte** (Chrome n'envoie la suivante qu'après acquittement).
+/// Renvoie le nombre d'images.
+fn capturer_flux(tab: &Arc<Tab>, format: StartScreencastFormatOption, duree_ms: u64,
+                 max_l: Option<u32>, line: usize, mut on_frame: impl FnMut(&[u8])) -> FariResult<usize> {
     let buf = Arc::new(Mutex::new(Vec::<(u32, String)>::new()));
     let fb = buf.clone();
     let listener: Arc<dyn EventListener<Event> + Send + Sync> = Arc::new(move |event: &Event| {
@@ -1166,31 +1171,29 @@ fn capturer(tab: &Arc<Tab>, format: StartScreencastFormatOption, duree_ms: u64,
         format!("Navigateur : écoute du flux échouée : {e}"), line))?;
     tab.start_screencast(Some(format), Some(80), max_l, None, Some(1)).map_err(|e| FariError::at(
         format!("Navigateur : démarrage de l'enregistrement échoué : {e}"), line))?;
-    let mut frames = Vec::new();
-    let collecte = |lot: Vec<(u32, String)>, frames: &mut Vec<Vec<u8>>| {
+    let mut n = 0usize;
+    let deadline = Instant::now() + Duration::from_millis(duree_ms);
+    loop {
+        let fini = Instant::now() >= deadline;
+        let lot: Vec<(u32, String)> = buf.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
         for (sid, data) in lot {
             let _ = tab.ack_screencast(sid);
             if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()) {
-                frames.push(bytes);
+                on_frame(&bytes); n += 1;
             }
         }
-    };
-    let deadline = Instant::now() + Duration::from_millis(duree_ms);
-    while Instant::now() < deadline {
-        let lot: Vec<(u32, String)> = buf.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
-        collecte(lot, &mut frames);
+        if fini { break; }
         std::thread::sleep(Duration::from_millis(30));
     }
-    let reste: Vec<(u32, String)> = buf.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
-    collecte(reste, &mut frames);
     let _ = tab.stop_screencast();
     let _ = tab.remove_event_listener(&handle);
-    Ok(frames)
+    Ok(n)
 }
 
 /// `enregistrer(dossier, duree_ms[, max_largeur])` — enregistre la session : capture
-/// un flux d'images JPEG pendant `duree_ms` et écrit chaque image dans `dossier`
-/// (`frame_00001.jpg`, …). Renvoie le nombre d'images. À assembler avec `video(...)`.
+/// un flux d'images JPEG pendant `duree_ms` et écrit **au fil de l'eau** chaque image
+/// dans `dossier` (`frame_00001.jpg`, …) — mémoire constante, adapté aux longs
+/// enregistrements. Renvoie le nombre d'images. À assembler avec `video(...)`.
 pub fn enregistrer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let dossier = arg_str(&args, 0, "enregistrer(dossier, duree_ms)", line)?;
     let duree = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(3000) as u64;
@@ -1198,11 +1201,12 @@ pub fn enregistrer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     std::fs::create_dir_all(&dossier).map_err(|e| FariError::at(
         format!("Navigateur : création du dossier '{dossier}' échouée : {e}"), line))?;
     with_tab(line, |tab| {
-        let frames = capturer(tab, StartScreencastFormatOption::Jpeg, duree, max_l, line)?;
-        for (i, f) in frames.iter().enumerate() {
-            let _ = std::fs::write(format!("{dossier}/frame_{:05}.jpg", i + 1), f);
-        }
-        Ok(Value::Int(frames.len() as i64))
+        let mut i = 0usize;
+        let n = capturer_flux(tab, StartScreencastFormatOption::Jpeg, duree, max_l, line, |bytes| {
+            i += 1;
+            let _ = std::fs::write(format!("{dossier}/frame_{i:05}.jpg"), bytes);
+        })?;
+        Ok(Value::Int(n as i64))
     })
 }
 
@@ -1216,7 +1220,9 @@ pub fn anime(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let max_l = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 0).map(|n| n as u32);
     let ips = args.get(3).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(10) as u16;
     with_tab(line, |tab| {
-        let frames = capturer(tab, StartScreencastFormatOption::Png, duree, max_l, line)?;
+        let mut frames: Vec<Vec<u8>> = Vec::new();
+        capturer_flux(tab, StartScreencastFormatOption::Png, duree, max_l, line,
+            |bytes| frames.push(bytes.to_vec()))?;
         if frames.is_empty() {
             return Err(FariError::at("anime: aucune image capturée.", line));
         }
@@ -1445,6 +1451,153 @@ fn assembler_apng(frames: &[Vec<u8>], delay_num: u16, delay_den: u16) -> Option<
     }
     out.extend_from_slice(&png_chunk(b"IEND", &[]));
     Some(out)
+}
+
+// ─── Codec PNG (décodage/encodage 8 bits) et diff visuel ─────────────────────
+
+/// Prédicteur Paeth (filtre PNG type 4).
+fn paeth(a: i32, b: i32, c: i32) -> i32 {
+    let p = a + b - c;
+    let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+/// Décompresse un flux zlib (données `IDAT`).
+fn inflate(data: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut d = flate2::read::ZlibDecoder::new(data);
+    let mut out = Vec::new();
+    d.read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+/// Compresse en zlib (pour `IDAT`).
+fn deflate(data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    let _ = e.write_all(data);
+    e.finish().unwrap_or_default()
+}
+
+/// Décode un PNG **8 bits, non entrelacé** (gris/GA/RGB/RGBA) en `(largeur, hauteur,
+/// canaux, pixels)`. Renvoie `None` sinon.
+fn png_decode(data: &[u8]) -> Option<(u32, u32, u8, Vec<u8>)> {
+    if data.get(..8)? != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] { return None; }
+    let chunks = png_chunks(data);
+    let ihdr = &chunks.iter().find(|(t, _)| t == b"IHDR")?.1;
+    if ihdr.len() < 13 { return None; }
+    let w = u32::from_be_bytes([ihdr[0], ihdr[1], ihdr[2], ihdr[3]]);
+    let h = u32::from_be_bytes([ihdr[4], ihdr[5], ihdr[6], ihdr[7]]);
+    let (bit_depth, color_type, interlace) = (ihdr[8], ihdr[9], ihdr[12]);
+    if bit_depth != 8 || interlace != 0 { return None; }
+    let channels: u8 = match color_type { 0 => 1, 4 => 2, 2 => 3, 6 => 4, _ => return None };
+    let idat: Vec<u8> = chunks.iter().filter(|(t, _)| t == b"IDAT").flat_map(|(_, d)| d.clone()).collect();
+    let raw = inflate(&idat)?;
+    let bpp = channels as usize;
+    let stride = w as usize * bpp;
+    let mut out = vec![0u8; h as usize * stride];
+    let mut prev = vec![0u8; stride];
+    let mut pos = 0usize;
+    for y in 0..h as usize {
+        if pos + 1 + stride > raw.len() { return None; }
+        let filter = raw[pos]; pos += 1;
+        let base = y * stride;
+        for x in 0..stride {
+            let cur = raw[pos + x] as i32;
+            let a = if x >= bpp { out[base + x - bpp] as i32 } else { 0 };
+            let b = prev[x] as i32;
+            let c = if x >= bpp { prev[x - bpp] as i32 } else { 0 };
+            let recon = match filter {
+                0 => cur,
+                1 => cur + a,
+                2 => cur + b,
+                3 => cur + (a + b) / 2,
+                4 => cur + paeth(a, b, c),
+                _ => return None,
+            } & 0xFF;
+            out[base + x] = recon as u8;
+        }
+        pos += stride;
+        prev.copy_from_slice(&out[base..base + stride]);
+    }
+    Some((w, h, channels, out))
+}
+
+/// Encode des pixels en PNG 8 bits (filtre None sur chaque ligne).
+fn png_encode(w: u32, h: u32, channels: u8, pixels: &[u8]) -> Vec<u8> {
+    let stride = w as usize * channels as usize;
+    let mut raw = Vec::with_capacity((stride + 1) * h as usize);
+    for y in 0..h as usize {
+        raw.push(0); // filtre None
+        raw.extend_from_slice(&pixels[y * stride..(y + 1) * stride]);
+    }
+    let color_type: u8 = match channels { 1 => 0, 2 => 4, 3 => 2, _ => 6 };
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, color_type, 0, 0, 0]);
+    let mut out = Vec::new();
+    out.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    out.extend_from_slice(&png_chunk(b"IHDR", &ihdr));
+    out.extend_from_slice(&png_chunk(b"IDAT", &deflate(&raw)));
+    out.extend_from_slice(&png_chunk(b"IEND", &[]));
+    out
+}
+
+/// `diff(image_a, image_b[, sortie])` — compare deux captures **PNG** pixel à pixel.
+/// Renvoie un dict `{largeur, hauteur, differents, total, pourcentage}`. Si `sortie`
+/// est fournie, écrit une image PNG surlignant les écarts en **rouge** sur un fond
+/// grisé et atténué de l'image A. PNG 8 bits non entrelacés (captures Chrome).
+pub fn diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let a = arg_str(&args, 0, "diff(image_a, image_b)", line)?;
+    let b = arg_str(&args, 1, "diff(image_a, image_b)", line)?;
+    let da = std::fs::read(&a).map_err(|e| FariError::at(format!("diff: lecture de '{a}' échouée : {e}"), line))?;
+    let db = std::fs::read(&b).map_err(|e| FariError::at(format!("diff: lecture de '{b}' échouée : {e}"), line))?;
+    let (wa, ha, ca, pa) = png_decode(&da).ok_or_else(|| FariError::at(
+        format!("diff: PNG non pris en charge : '{a}' (8 bits, non entrelacé requis)."), line))?;
+    let (wb, hb, cb, pb) = png_decode(&db).ok_or_else(|| FariError::at(
+        format!("diff: PNG non pris en charge : '{b}' (8 bits, non entrelacé requis)."), line))?;
+    if wa != wb || ha != hb {
+        return Err(FariError::at(
+            format!("diff: dimensions différentes ({wa}×{ha} vs {wb}×{hb})."), line));
+    }
+    let (w, h) = (wa, ha);
+    let sortie = args.get(2).map(|v| v.to_display()).filter(|s| !s.is_empty());
+    let mut out = if sortie.is_some() { vec![0u8; w as usize * h as usize * 3] } else { Vec::new() };
+    let nc = ca.min(cb) as usize; // canaux comparés (au moins RGB)
+    let mut differents = 0u64;
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let ia = (y * wa as usize + x) * ca as usize;
+            let ib = (y * wb as usize + x) * cb as usize;
+            let different = (0..nc).any(|k| pa[ia + k] != pb[ib + k]);
+            if different { differents += 1; }
+            if sortie.is_some() {
+                let o = (y * w as usize + x) * 3;
+                if different {
+                    out[o] = 255; out[o + 1] = 0; out[o + 2] = 0;
+                } else {
+                    let gris = ((pa[ia] as u32 + pa[ia + 1] as u32 + pa[ia + 2] as u32) / 3) as u32;
+                    let att = (gris * 3 / 10) as u8; // 30 % de luminosité
+                    out[o] = att; out[o + 1] = att; out[o + 2] = att;
+                }
+            }
+        }
+    }
+    if let Some(s) = &sortie {
+        std::fs::write(s, png_encode(w, h, 3, &out)).map_err(|e| FariError::at(
+            format!("diff: écriture de '{s}' échouée : {e}"), line))?;
+    }
+    let total = w as u64 * h as u64;
+    let pct = if total > 0 { differents as f64 / total as f64 * 100.0 } else { 0.0 };
+    let mut m = IndexMap::new();
+    m.insert("largeur".to_string(), Value::Int(w as i64));
+    m.insert("hauteur".to_string(), Value::Int(h as i64));
+    m.insert("differents".to_string(), Value::Int(differents as i64));
+    m.insert("total".to_string(), Value::Int(total as i64));
+    m.insert("pourcentage".to_string(), Value::Float(pct));
+    if let Some(s) = sortie { m.insert("sortie".to_string(), Value::Str(s)); }
+    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
 }
 
 // ─── Conteneur ISO-BMFF (MP4/MOV) MJPEG ──────────────────────────────────────

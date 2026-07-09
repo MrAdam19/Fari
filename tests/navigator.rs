@@ -290,6 +290,13 @@ fn video_dossier_vide_erreur() {
     assert!(out.contains("lecture du dossier") || out.contains("aucune image"), "{}", out);
 }
 
+// `diff` opère sur des fichiers PNG (pas de navigateur).
+#[test]
+fn diff_fichier_absent_erreur() {
+    let out = run_env("diff(\"/nonexistent_fari_a.png\", \"/nonexistent_fari_b.png\")\n", None);
+    assert!(out.contains("lecture de"), "{}", out);
+}
+
 // ─── Validation d'arguments (avant tout lancement de Chromium) ────────────────
 
 #[test]
