@@ -85,11 +85,12 @@ PDF, géolocalisation, permissions, glisser-déposer, cadres :
 | `pdf(chemin[, options])`        | Imprime la page en PDF (`Page.printToPDF`, arrière-plans inclus). `options` : `vrai` (paysage) ou un dict `{paysage, format:"A4", marge:0.4, marge_haut/bas/gauche/droite, echelle, arriere_plan, entete, pied}` (marges en pouces ; formats A3/A4/A5/Letter/Legal/Tabloid ; `entete`/`pied` = gabarits HTML avec classes `.title`/`.url`/`.pageNumber`/`.totalPages`/`.date`). **Mode sans fenêtre requis** | chemin écrit |
 | `emuler(appareil)` ou `emuler(largeur, hauteur[, mobile[, echelle]])` | Émule un appareil (`Emulation.setDeviceMetricsOverride`). Preset nommé (« iPhone 15 », « iPhone SE », « iPad », « Pixel », « Galaxy », « Bureau ») ou dimensions manuelles ; `mobile` → tactile + user-agent mobile | `vrai` |
 | `emuler_reinit()`               | Annule l'émulation d'appareil                                         | `vrai`           |
-| `har(chemin)`                   | Écrit le trafic capturé en **HAR 1.2** (importable DevTools). Corrèle réponse↔requête → méthode, en-têtes, **cookies (requête ET réponse)**, **minutages réels** (`ResourceTiming` + phase `receive` via `loadingFinished`) et regroupement **`pages`** par document | chemin écrit |
+| `har(chemin)`                   | Écrit le trafic capturé en **HAR 1.2** (importable DevTools). Corrèle réponse↔requête → méthode, en-têtes, **cookies (requête ET réponse)**, **minutages réels** (`ResourceTiming` + `receive`), **`serverIPAddress`/`connection`** et regroupement **`pages`** | chemin écrit |
 | `enregistrer(dossier, duree_ms[, max_largeur])` | Enregistre la session : flux d'images (`Page.startScreencast`, JPEG) écrit **au fil de l'eau** → `dossier/frame_NNNNN.jpg` (mémoire constante, longs enregistrements) | nb d'images |
 | `video(dossier, sortie[, ips])` | Assemble les `frame_*.jpg` en vidéo **pur Rust sans ré-encodage** : `.avi` → AVI/MJPEG, `.mp4`/`.mov` → ISO-BMFF/MJPEG (défaut 12 ips) | chemin écrit |
 | `anime(sortie, duree_ms[, max_largeur[, ips]])` | Enregistre la session en **APNG animé** (chirurgie de chunks PNG, pur Rust, sans ré-encodage ; défaut 10 ips) | chemin écrit |
-| `diff(image_a, image_b[, sortie])` | Compare deux captures **PNG** pixel à pixel (codec PNG pur Rust) → dict `{largeur, hauteur, differents, total, pourcentage}` ; `sortie` → PNG surlignant les écarts en rouge | dict |
+| `diff(image_a, image_b[, options])` | Compare deux captures **PNG** pixel à pixel (codec PNG pur Rust) → dict `{largeur, hauteur, differents, ignores, total, pourcentage}`. `options` = chemin `sortie` ou dict `{sortie, tolerance, ignorer:[[x,y,l,h]…]}` (tolérance par canal, zones masquées) ; `sortie` → PNG (écarts rouges, zones ignorées bleues) | dict |
+| `curseur(x, y)` / `curseur(selecteur)` | Affiche un marqueur de curseur (rouge) à une position/élément, visible dans les captures et enregistrements ; `curseur_cacher()` le retire | `vrai` |
 | `emuler(appareil)` presets      | iPhone 15 / SE / Pro Max, iPad / Pro / Mini, Pixel, Galaxy, Nexus, Surface, Bureau ; suffixe « paysage » → orientation horizontale | `vrai` |
 | `permetre(nom[, nom2…])`        | Accorde des permissions (`Browser.grantPermissions`) : « geolocalisation », « camera », « micro », « notifications », « presse-papier », « midi », « capteurs » | `vrai` |
 | `geolocaliser(lat, lng[, prec])`| Force la position renvoyée par l'API Geolocation (`Emulation.setGeolocationOverride`) ; `prec` en mètres (défaut 1) | `vrai` |
@@ -165,5 +166,5 @@ ici — réencoder via `ffmpeg` au besoin. La **capture audio** n'est pas possib
 `Page.startScreencast` est muet et le son d'onglet relève d'API d'extension
 (`chrome.tabCapture`) hors CDP, sans périphérique audio en headless.
 
-Pistes suivantes : seuil de tolérance / zones ignorées dans `diff`, montage vidéo
-(coupe/concat), capture de la souris/curseur dans le screencast.
+Pistes suivantes : montage vidéo (coupe/concaténation d'images), animation du
+curseur le long d'un trajet, comparaison structurelle du DOM entre deux états.

@@ -297,6 +297,26 @@ fn diff_fichier_absent_erreur() {
     assert!(out.contains("lecture de"), "{}", out);
 }
 
+#[test]
+fn diff_options_dict_parse() {
+    // Le 3e argument dict (tolerance/ignorer) est accepté ; échoue à la lecture.
+    let out = run_env(
+        "diff(\"/nope_a.png\", \"/nope_b.png\", {\"tolerance\": 10, \"ignorer\": [[0, 0, 5, 5]]})\n", None);
+    assert!(out.contains("lecture de"), "{}", out);
+}
+
+#[test]
+fn curseur_est_un_verbe() {
+    let out = run_env("curseur(100, 200)\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn curseur_cacher_est_un_verbe() {
+    let out = run_env("curseur_cacher()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
 // ─── Validation d'arguments (avant tout lancement de Chromium) ────────────────
 
 #[test]

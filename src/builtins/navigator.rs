@@ -63,6 +63,8 @@ struct Session {
     set_cookie_log: Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>,
     /// Minutages de réception `(requestId, requestTime, receiveHeadersEnd)` (s / ms).
     resp_timing: Arc<Mutex<Vec<(String, f64, f64)>>>,
+    /// Adresse serveur + connexion `(requestId, ip, connectionId)` (`responseReceived`).
+    resp_net: Arc<Mutex<Vec<(String, String, String)>>>,
     /// Fin de chargement `(requestId, timestamp monotone en s)` (event `loadingFinished`),
     /// pour la phase HAR `receive`.
     loading_finished: Arc<Mutex<Vec<(String, f64)>>>,
@@ -197,6 +199,7 @@ fn with_session<T>(line: usize, f: impl FnOnce(&mut Session) -> FariResult<T>) -
                 rid_url: Arc::new(Mutex::new(Vec::new())),
                 set_cookie_log: Arc::new(Mutex::new(Vec::new())),
                 resp_timing: Arc::new(Mutex::new(Vec::new())),
+                resp_net: Arc::new(Mutex::new(Vec::new())),
                 loading_finished: Arc::new(Mutex::new(Vec::new())),
                 resp_log: None,
             });
@@ -610,17 +613,24 @@ pub fn reponse_ecouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
         let ru = s.rid_url.clone();
         let sc = s.set_cookie_log.clone();
         let rt = s.resp_timing.clone();
+        let rn = s.resp_net.clone();
         let lf = s.loading_finished.clone();
         let cookie_listener: Arc<dyn EventListener<Event> + Send + Sync> = Arc::new(move |ev: &Event| {
             match ev {
                 Event::NetworkResponseReceived(e) => {
                     let rid = e.params.request_id.clone();
-                    if let Ok(mut v) = ru.lock() { v.push((rid.clone(), e.params.response.url.clone())); }
+                    let r = &e.params.response;
+                    if let Ok(mut v) = ru.lock() { v.push((rid.clone(), r.url.clone())); }
                     // Base de temps pour la phase `receive` (requestTime + receiveHeadersEnd).
-                    if let Some(t) = &e.params.response.timing {
+                    if let Some(t) = &r.timing {
                         if let Ok(mut v) = rt.lock() {
-                            v.push((rid, t.request_time, t.receive_headers_end));
+                            v.push((rid.clone(), t.request_time, t.receive_headers_end));
                         }
+                    }
+                    // Adresse serveur + identifiant de connexion.
+                    if let Ok(mut v) = rn.lock() {
+                        v.push((rid, r.remote_ip_address.clone().unwrap_or_default(),
+                                format!("{}", r.connection_id as i64)));
                     }
                 }
                 Event::NetworkResponseReceivedExtraInfo(e) => {
@@ -715,11 +725,11 @@ fn cookies_reponse(entetes: &[(String, String)]) -> serde_json::Value {
 /// (`ResourceTiming` : dns/connect/ssl/send/wait). Renvoie le chemin écrit.
 pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let chemin = arg_str(&args, 0, "har(chemin)", line)?;
-    let (resp, req, rid_url, setck, rtim, lfin) = with_session(line, |s| {
+    let (resp, req, rid_url, setck, rtim, lfin, rnet) = with_session(line, |s| {
         let resp = s.resp_log.clone()
             .ok_or_else(|| FariError::at("har: appelez d'abord reponse_ecouter().", line))?;
         Ok((resp, s.req_log.clone(), s.rid_url.clone(), s.set_cookie_log.clone(),
-            s.resp_timing.clone(), s.loading_finished.clone()))
+            s.resp_timing.clone(), s.loading_finished.clone(), s.resp_net.clone()))
     })?;
     let resp = resp.lock().map_err(|_| FariError::at("Navigateur : verrou des réponses corrompu.", line))?;
     // Requêtes / correspondances requestId↔url, consommées à mesure qu'on apparie.
@@ -728,6 +738,7 @@ pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let setck = setck.lock().map(|g| g.clone()).unwrap_or_default();
     let rtim = rtim.lock().map(|g| g.clone()).unwrap_or_default();
     let lfin = lfin.lock().map(|g| g.clone()).unwrap_or_default();
+    let rnet = rnet.lock().map(|g| g.clone()).unwrap_or_default();
     let mut entries = Vec::new();
     let mut pages: Vec<serde_json::Value> = Vec::new();
     // Une page HAR par document HTML (regroupement des sous-ressources).
@@ -755,6 +766,11 @@ pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
             let (_, fin) = lfin.iter().find(|(id, _)| id == r)?;
             Some(((fin - rq) * 1000.0 - rhe).max(0.0))
         }).unwrap_or(0.0);
+        // Adresse serveur + connexion (via requestId).
+        let (ip, conn) = rid.as_ref()
+            .and_then(|r| rnet.iter().find(|(id, ..)| id == r))
+            .map(|(_, ip, c)| (ip.clone(), c.clone()))
+            .unwrap_or_default();
         // Minutages : total = somme des phases ≥ 0 (ssl exclu car inclus dans connect).
         let [blocked, dns, connect, ssl, send, wait] = *tim;
         let total: f64 = [blocked, dns, connect, send, wait].iter().filter(|x| **x >= 0.0).sum::<f64>() + receive;
@@ -774,6 +790,8 @@ pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
             "pageref": page_ref.clone().unwrap(),
             "startedDateTime": started,
             "time": if total > 0.0 { total } else { -1.0 },
+            "serverIPAddress": ip,
+            "connection": conn,
             "request": { "method": methode, "url": url, "httpVersion": "HTTP/1.1",
                 "headers": har_headers(&req_entetes), "queryString": [],
                 "cookies": cookies_requete(&req_entetes), "headersSize": -1, "bodySize": 0 },
@@ -1544,13 +1562,53 @@ fn png_encode(w: u32, h: u32, channels: u8, pixels: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `diff(image_a, image_b[, sortie])` — compare deux captures **PNG** pixel à pixel.
-/// Renvoie un dict `{largeur, hauteur, differents, total, pourcentage}`. Si `sortie`
-/// est fournie, écrit une image PNG surlignant les écarts en **rouge** sur un fond
-/// grisé et atténué de l'image A. PNG 8 bits non entrelacés (captures Chrome).
+/// Analyse une zone rectangulaire `[x, y, largeur, hauteur]` (liste) ou
+/// `{x, y, largeur, hauteur}` (dict).
+fn parse_zone(v: &Value) -> Option<(i64, i64, i64, i64)> {
+    match v {
+        Value::List(l) => {
+            let l = l.0.borrow();
+            if l.len() < 4 { return None; }
+            Some((l[0].to_int()?, l[1].to_int()?, l[2].to_int()?, l[3].to_int()?))
+        }
+        Value::Dict(d) => {
+            let m = d.0.borrow();
+            let g = |ks: &[&str]| ks.iter().find_map(|k| m.get(*k)).and_then(|v| v.to_int());
+            Some((g(&["x"])?, g(&["y"])?, g(&["largeur", "l", "w"])?, g(&["hauteur", "h"])?))
+        }
+        _ => None,
+    }
+}
+
+/// Liste de zones à ignorer depuis une valeur Fari (liste de rectangles).
+fn parse_zones(v: &Value) -> Vec<(i64, i64, i64, i64)> {
+    match v {
+        Value::List(l) => l.0.borrow().iter().filter_map(parse_zone).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `diff(image_a, image_b[, options])` — compare deux captures **PNG** pixel à pixel.
+/// `options` : soit un chemin `sortie` (chaîne), soit un dict `{sortie, tolerance,
+/// ignorer}` — `tolerance` (0-255) = écart par canal toléré ; `ignorer` = liste de
+/// zones `[x, y, largeur, hauteur]` exclues. Renvoie `{largeur, hauteur, differents,
+/// ignores, total, pourcentage}`. `sortie` → PNG (écarts en **rouge**, zones ignorées
+/// en **bleu**, fond grisé). PNG 8 bits non entrelacés (captures Chrome).
 pub fn diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let a = arg_str(&args, 0, "diff(image_a, image_b)", line)?;
     let b = arg_str(&args, 1, "diff(image_a, image_b)", line)?;
+    // 3e argument : chemin de sortie (chaîne) ou dict d'options.
+    let (sortie, tolerance, zones) = match args.get(2) {
+        Some(Value::Dict(d)) => {
+            let m = d.0.borrow();
+            let sortie = m.get("sortie").map(|v| v.to_display()).filter(|s| !s.is_empty());
+            let tol = m.get("tolerance").and_then(|v| v.to_int()).unwrap_or(0).clamp(0, 255) as i32;
+            let zones = m.get("ignorer").map(parse_zones).unwrap_or_default();
+            (sortie, tol, zones)
+        }
+        Some(v) => (Some(v.to_display()).filter(|s| !s.is_empty()), 0, Vec::new()),
+        None => (None, 0, Vec::new()),
+    };
     let da = std::fs::read(&a).map_err(|e| FariError::at(format!("diff: lecture de '{a}' échouée : {e}"), line))?;
     let db = std::fs::read(&b).map_err(|e| FariError::at(format!("diff: lecture de '{b}' échouée : {e}"), line))?;
     let (wa, ha, ca, pa) = png_decode(&da).ok_or_else(|| FariError::at(
@@ -1562,22 +1620,28 @@ pub fn diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
             format!("diff: dimensions différentes ({wa}×{ha} vs {wb}×{hb})."), line));
     }
     let (w, h) = (wa, ha);
-    let sortie = args.get(2).map(|v| v.to_display()).filter(|s| !s.is_empty());
+    let dans_zone = |x: i64, y: i64| zones.iter()
+        .any(|&(zx, zy, zw, zh)| x >= zx && x < zx + zw && y >= zy && y < zy + zh);
     let mut out = if sortie.is_some() { vec![0u8; w as usize * h as usize * 3] } else { Vec::new() };
     let nc = ca.min(cb) as usize; // canaux comparés (au moins RGB)
-    let mut differents = 0u64;
+    let (mut differents, mut ignores) = (0u64, 0u64);
     for y in 0..h as usize {
         for x in 0..w as usize {
             let ia = (y * wa as usize + x) * ca as usize;
             let ib = (y * wb as usize + x) * cb as usize;
-            let different = (0..nc).any(|k| pa[ia + k] != pb[ib + k]);
-            if different { differents += 1; }
+            let ignore = dans_zone(x as i64, y as i64);
+            // Différent si un canal dépasse la tolérance.
+            let different = !ignore && (0..nc).any(|k|
+                (pa[ia + k] as i32 - pb[ib + k] as i32).abs() > tolerance);
+            if ignore { ignores += 1; } else if different { differents += 1; }
             if sortie.is_some() {
                 let o = (y * w as usize + x) * 3;
-                if different {
-                    out[o] = 255; out[o + 1] = 0; out[o + 2] = 0;
+                if ignore {
+                    out[o] = 0; out[o + 1] = 0; out[o + 2] = 120; // zone ignorée : bleu
+                } else if different {
+                    out[o] = 255; out[o + 1] = 0; out[o + 2] = 0; // écart : rouge
                 } else {
-                    let gris = ((pa[ia] as u32 + pa[ia + 1] as u32 + pa[ia + 2] as u32) / 3) as u32;
+                    let gris = (pa[ia] as u32 + pa[ia + 1] as u32 + pa[ia + 2] as u32) / 3;
                     let att = (gris * 3 / 10) as u8; // 30 % de luminosité
                     out[o] = att; out[o + 1] = att; out[o + 2] = att;
                 }
@@ -1589,11 +1653,13 @@ pub fn diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
             format!("diff: écriture de '{s}' échouée : {e}"), line))?;
     }
     let total = w as u64 * h as u64;
-    let pct = if total > 0 { differents as f64 / total as f64 * 100.0 } else { 0.0 };
+    let compares = total.saturating_sub(ignores);
+    let pct = if compares > 0 { differents as f64 / compares as f64 * 100.0 } else { 0.0 };
     let mut m = IndexMap::new();
     m.insert("largeur".to_string(), Value::Int(w as i64));
     m.insert("hauteur".to_string(), Value::Int(h as i64));
     m.insert("differents".to_string(), Value::Int(differents as i64));
+    m.insert("ignores".to_string(), Value::Int(ignores as i64));
     m.insert("total".to_string(), Value::Int(total as i64));
     m.insert("pourcentage".to_string(), Value::Float(pct));
     if let Some(s) = sortie { m.insert("sortie".to_string(), Value::Str(s)); }
@@ -1813,6 +1879,56 @@ pub fn glisser(args: Vec<Value>, line: usize) -> FariResult<Value> {
             _ => Err(FariError::at(
                 format!("Navigateur : glisser-déposer impossible (source « {source} » ou cible « {cible} » introuvable)."), line)),
         }
+    })
+}
+
+// ─── Curseur visible (pour les enregistrements) ──────────────────────────────
+
+/// JS (idempotent) qui définit `window.__fariCurseur(x, y)` : crée/déplace un
+/// marqueur de curseur en position fixe (visible dans le screencast).
+const CURSEUR_JS: &str = "window.__fariCurseur=function(x,y){\
+var id='__fari_curseur',c=document.getElementById(id);\
+if(!c){c=document.createElement('div');c.id=id;\
+c.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;width:16px;height:16px;\
+margin:-8px 0 0 -8px;border-radius:50%;background:rgba(255,60,60,.55);\
+box-shadow:0 0 0 2px rgba(255,60,60,.9),0 0 6px 2px rgba(0,0,0,.4)';\
+(document.body||document.documentElement).appendChild(c);}\
+c.style.left=x+'px';c.style.top=y+'px';return true;};";
+
+/// `curseur(x, y)` ou `curseur(selecteur)` — affiche un marqueur de curseur (rouge)
+/// à la position donnée (coordonnées viewport) ou au centre de l'élément visé, pour
+/// qu'il apparaisse dans les captures/enregistrements. Renvoie `vrai`.
+pub fn curseur(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    // Deux nombres → (x, y) ; sinon un sélecteur CSS.
+    let numerique = args.len() >= 2 && args[0].to_number().is_some() && args[1].to_number().is_some();
+    with_tab(line, |tab| {
+        let code = if numerique {
+            let x = args[0].to_number().unwrap();
+            let y = args[1].to_number().unwrap();
+            format!("{CURSEUR_JS} window.__fariCurseur({x}, {y})")
+        } else {
+            let sel = arg_str(&args, 0, "curseur(selecteur) ou curseur(x, y)", line)?;
+            format!("{CURSEUR_JS} (function(){{ var e = document.querySelector({}); \
+                if (!e) return false; var r = e.getBoundingClientRect(); \
+                return window.__fariCurseur(r.left + r.width / 2, r.top + r.height / 2); }})()",
+                js_str(&sel))
+        };
+        let r = tab.evaluate(&code, false).map_err(|e| FariError::at(
+            format!("Navigateur : affichage du curseur échoué : {e}"), line))?;
+        match r.value {
+            Some(serde_json::Value::Bool(true)) => Ok(Value::Bool(true)),
+            _ => Err(FariError::at("Navigateur : élément introuvable pour le curseur.", line)),
+        }
+    })
+}
+
+/// `curseur_cacher()` — retire le marqueur de curseur. Renvoie `vrai`.
+pub fn curseur_cacher(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_tab(line, |tab| {
+        tab.evaluate("(function(){ var c = document.getElementById('__fari_curseur'); \
+            if (c) c.remove(); return true; })()", false).map_err(|e| FariError::at(
+            format!("Navigateur : retrait du curseur échoué : {e}"), line))?;
+        Ok(Value::Bool(true))
     })
 }
 
