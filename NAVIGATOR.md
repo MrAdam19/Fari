@@ -85,9 +85,10 @@ PDF, géolocalisation, permissions, glisser-déposer, cadres :
 | `pdf(chemin[, options])`        | Imprime la page en PDF (`Page.printToPDF`, arrière-plans inclus). `options` : `vrai` (paysage) ou un dict `{paysage, format:"A4", marge:0.4, marge_haut/bas/gauche/droite, echelle, arriere_plan, entete, pied}` (marges en pouces ; formats A3/A4/A5/Letter/Legal/Tabloid ; `entete`/`pied` = gabarits HTML avec classes `.title`/`.url`/`.pageNumber`/`.totalPages`/`.date`). **Mode sans fenêtre requis** | chemin écrit |
 | `emuler(appareil)` ou `emuler(largeur, hauteur[, mobile[, echelle]])` | Émule un appareil (`Emulation.setDeviceMetricsOverride`). Preset nommé (« iPhone 15 », « iPhone SE », « iPad », « Pixel », « Galaxy », « Bureau ») ou dimensions manuelles ; `mobile` → tactile + user-agent mobile | `vrai` |
 | `emuler_reinit()`               | Annule l'émulation d'appareil                                         | `vrai`           |
-| `har(chemin)`                   | Écrit le trafic capturé en **HAR 1.2** (importable DevTools). Corrèle réponse↔requête → méthode, en-têtes, **cookies (requête ET réponse)**, **minutages réels** (`ResourceTiming`) et regroupement **`pages`** par document | chemin écrit |
+| `har(chemin)`                   | Écrit le trafic capturé en **HAR 1.2** (importable DevTools). Corrèle réponse↔requête → méthode, en-têtes, **cookies (requête ET réponse)**, **minutages réels** (`ResourceTiming` + phase `receive` via `loadingFinished`) et regroupement **`pages`** par document | chemin écrit |
 | `enregistrer(dossier, duree_ms[, max_largeur])` | Enregistre la session : flux d'images (`Page.startScreencast`, JPEG) → `dossier/frame_NNNNN.jpg` | nb d'images |
 | `video(dossier, sortie[, ips])` | Assemble les `frame_*.jpg` en vidéo **pur Rust sans ré-encodage** : `.avi` → AVI/MJPEG, `.mp4`/`.mov` → ISO-BMFF/MJPEG (défaut 12 ips) | chemin écrit |
+| `anime(sortie, duree_ms[, max_largeur[, ips]])` | Enregistre la session en **APNG animé** (chirurgie de chunks PNG, pur Rust, sans ré-encodage ; défaut 10 ips) | chemin écrit |
 | `emuler(appareil)` presets      | iPhone 15 / SE / Pro Max, iPad / Pro / Mini, Pixel, Galaxy, Nexus, Surface, Bureau ; suffixe « paysage » → orientation horizontale | `vrai` |
 | `permetre(nom[, nom2…])`        | Accorde des permissions (`Browser.grantPermissions`) : « geolocalisation », « camera », « micro », « notifications », « presse-papier », « midi », « capteurs » | `vrai` |
 | `geolocaliser(lat, lng[, prec])`| Force la position renvoyée par l'API Geolocation (`Emulation.setGeolocationOverride`) ; `prec` en mètres (défaut 1) | `vrai` |
@@ -156,13 +157,12 @@ cookies, localStorage, défilement, upload, JS arbitraire, **export PDF paramét
 géolocalisation + permissions, glisser-déposer HTML5, cadres (liste, exécution de
 JS same/cross-origin, navigation ciblée, attente de contenu asynchrone).
 
-Le HAR inclut désormais les cookies de **réponse** (`Set-Cookie`) captés via
-l'event `responseReceivedExtraInfo`, et regroupe les entrées en **`pages`**.
+Note vidéo : les sorties `.avi`/`.mp4`/`.mov` (MJPEG) et l'APNG embarquent les
+images **sans ré-encodage**, pour rester pur Rust. Un vrai codec **H.264** (MP4)
+ou **VP8** (WebP animé) exigerait un encodeur C (openh264/x264/libwebp), écarté
+ici — réencoder via `ffmpeg` au besoin. La **capture audio** n'est pas possible :
+`Page.startScreencast` est muet et le son d'onglet relève d'API d'extension
+(`chrome.tabCapture`) hors CDP, sans périphérique audio en headless.
 
-Note vidéo : la sortie `.mp4`/`.mov` est un conteneur ISO-BMFF portant les images
-**MJPEG** (sans ré-encodage, pour rester pur Rust). Un vrai codec **H.264**
-exigerait un encodeur C (openh264/x264), écarté ici — réencoder via `ffmpeg` au
-besoin.
-
-Pistes suivantes : phase `receive` réelle du HAR (event `loadingFinished`), export
-WebP/APNG animé, capture audio de session.
+Pistes suivantes : minutages `blocked`/`dns` plus fins, streaming du screencast
+vers disque (enregistrements longs), diff visuel entre captures.

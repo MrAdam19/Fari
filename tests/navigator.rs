@@ -261,6 +261,12 @@ fn enregistrer_est_un_verbe() {
 }
 
 #[test]
+fn anime_est_un_verbe() {
+    let out = run_env("anime(\"/tmp/session_fari.png\", 500)\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
 fn bareword_authentifier_deux_arguments() {
     assert_reconnu("authentifier \"admin\" \"secret\"\n");
 }

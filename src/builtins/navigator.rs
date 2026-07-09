@@ -61,6 +61,11 @@ struct Session {
     /// Cookies de réponse `(requestId, [(nom, valeur)])` (event
     /// `Network.responseReceivedExtraInfo`, qui seul porte `Set-Cookie`).
     set_cookie_log: Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>,
+    /// Minutages de réception `(requestId, requestTime, receiveHeadersEnd)` (s / ms).
+    resp_timing: Arc<Mutex<Vec<(String, f64, f64)>>>,
+    /// Fin de chargement `(requestId, timestamp monotone en s)` (event `loadingFinished`),
+    /// pour la phase HAR `receive`.
+    loading_finished: Arc<Mutex<Vec<(String, f64)>>>,
     /// Réponses capturées (après `reponse_ecouter()`).
     resp_log: Option<Arc<Mutex<Vec<CapturedResp>>>>,
 }
@@ -188,6 +193,8 @@ fn with_session<T>(line: usize, f: impl FnOnce(&mut Session) -> FariResult<T>) -
                 req_log: Arc::new(Mutex::new(Vec::new())),
                 rid_url: Arc::new(Mutex::new(Vec::new())),
                 set_cookie_log: Arc::new(Mutex::new(Vec::new())),
+                resp_timing: Arc::new(Mutex::new(Vec::new())),
+                loading_finished: Arc::new(Mutex::new(Vec::new())),
                 resp_log: None,
             });
         }
@@ -599,11 +606,18 @@ pub fn reponse_ecouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
         // `responseReceivedExtraInfo` ; `responseReceived` donne le lien requestId↔url.
         let ru = s.rid_url.clone();
         let sc = s.set_cookie_log.clone();
+        let rt = s.resp_timing.clone();
+        let lf = s.loading_finished.clone();
         let cookie_listener: Arc<dyn EventListener<Event> + Send + Sync> = Arc::new(move |ev: &Event| {
             match ev {
                 Event::NetworkResponseReceived(e) => {
-                    if let Ok(mut v) = ru.lock() {
-                        v.push((e.params.request_id.clone(), e.params.response.url.clone()));
+                    let rid = e.params.request_id.clone();
+                    if let Ok(mut v) = ru.lock() { v.push((rid.clone(), e.params.response.url.clone())); }
+                    // Base de temps pour la phase `receive` (requestTime + receiveHeadersEnd).
+                    if let Some(t) = &e.params.response.timing {
+                        if let Ok(mut v) = rt.lock() {
+                            v.push((rid, t.request_time, t.receive_headers_end));
+                        }
                     }
                 }
                 Event::NetworkResponseReceivedExtraInfo(e) => {
@@ -611,6 +625,9 @@ pub fn reponse_ecouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
                     if !cookies.is_empty() {
                         if let Ok(mut v) = sc.lock() { v.push((e.params.request_id.clone(), cookies)); }
                     }
+                }
+                Event::NetworkLoadingFinished(e) => {
+                    if let Ok(mut v) = lf.lock() { v.push((e.params.request_id.clone(), e.params.timestamp)); }
                 }
                 _ => {}
             }
@@ -695,16 +712,19 @@ fn cookies_reponse(entetes: &[(String, String)]) -> serde_json::Value {
 /// (`ResourceTiming` : dns/connect/ssl/send/wait). Renvoie le chemin écrit.
 pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let chemin = arg_str(&args, 0, "har(chemin)", line)?;
-    let (resp, req, rid_url, setck) = with_session(line, |s| {
+    let (resp, req, rid_url, setck, rtim, lfin) = with_session(line, |s| {
         let resp = s.resp_log.clone()
             .ok_or_else(|| FariError::at("har: appelez d'abord reponse_ecouter().", line))?;
-        Ok((resp, s.req_log.clone(), s.rid_url.clone(), s.set_cookie_log.clone()))
+        Ok((resp, s.req_log.clone(), s.rid_url.clone(), s.set_cookie_log.clone(),
+            s.resp_timing.clone(), s.loading_finished.clone()))
     })?;
     let resp = resp.lock().map_err(|_| FariError::at("Navigateur : verrou des réponses corrompu.", line))?;
     // Requêtes / correspondances requestId↔url, consommées à mesure qu'on apparie.
     let mut reqs = req.lock().map(|g| g.clone()).unwrap_or_default();
     let mut rids = rid_url.lock().map(|g| g.clone()).unwrap_or_default();
     let setck = setck.lock().map(|g| g.clone()).unwrap_or_default();
+    let rtim = rtim.lock().map(|g| g.clone()).unwrap_or_default();
+    let lfin = lfin.lock().map(|g| g.clone()).unwrap_or_default();
     let mut entries = Vec::new();
     let mut pages: Vec<serde_json::Value> = Vec::new();
     // Une page HAR par document HTML (regroupement des sous-ressources).
@@ -718,17 +738,23 @@ pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
             Some(i) => { let (m, _, h) = reqs.remove(i); (m, h) }
             None => ("GET".to_string(), Vec::new()),
         };
-        // Cookies de réponse : via `responseReceivedExtraInfo` (url→requestId→Set-Cookie),
-        // sinon repli sur les en-têtes de réponse standard.
-        let resp_cookies = rids.iter().position(|(_, u)| u == url)
-            .map(|i| rids.remove(i).0)
-            .and_then(|rid| setck.iter().find(|(r, _)| *r == rid).map(|(_, c)| c.clone()))
+        // Corrèle l'entrée à son requestId (via l'URL), pour cookies + phase `receive`.
+        let rid = rids.iter().position(|(_, u)| u == url).map(|i| rids.remove(i).0);
+        // Cookies de réponse : via `responseReceivedExtraInfo`, sinon en-têtes standard.
+        let resp_cookies = rid.as_ref()
+            .and_then(|r| setck.iter().find(|(id, _)| id == r).map(|(_, c)| c.clone()))
             .filter(|c| !c.is_empty())
             .map(|c| har_headers(&c))
             .unwrap_or_else(|| cookies_reponse(entetes));
+        // Phase `receive` : (loadingFinished − requestTime)·1000 − receiveHeadersEnd.
+        let receive = rid.as_ref().and_then(|r| {
+            let (_, rq, rhe) = rtim.iter().find(|(id, ..)| id == r)?;
+            let (_, fin) = lfin.iter().find(|(id, _)| id == r)?;
+            Some(((fin - rq) * 1000.0 - rhe).max(0.0))
+        }).unwrap_or(0.0);
         // Minutages : phases connues sommées → temps total ; startedDateTime estimé.
         let [dns, connect, ssl, send, wait] = *tim;
-        let total: f64 = [dns, connect, ssl, send, wait].iter().filter(|x| **x >= 0.0).sum();
+        let total: f64 = [dns, connect, ssl, send, wait].iter().filter(|x| **x >= 0.0).sum::<f64>() + receive;
         let started = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(capture_ms - total as i64)
             .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
             .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_string());
@@ -753,7 +779,7 @@ pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
                 "content": content, "redirectURL": "", "headersSize": -1, "bodySize": taille },
             "cache": {},
             "timings": { "blocked": -1.0, "dns": dns, "connect": connect, "ssl": ssl,
-                "send": send.max(0.0), "wait": wait.max(0.0), "receive": 0.0 },
+                "send": send.max(0.0), "wait": wait.max(0.0), "receive": receive },
         }));
     }
     let har = serde_json::json!({
@@ -1123,11 +1149,48 @@ pub fn emuler_reinit(_args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 // ─── Enregistrement de session (screencast) ──────────────────────────────────
 
+/// Capture un flux d'images (CDP `Page.startScreencast`) au format donné pendant
+/// `duree_ms` et renvoie les images décodées, dans l'ordre. Les images arrivent sur
+/// le thread transport via un écouteur ; la boucle les draine et les **acquitte**
+/// (Chrome n'envoie la suivante qu'après acquittement).
+fn capturer(tab: &Arc<Tab>, format: StartScreencastFormatOption, duree_ms: u64,
+            max_l: Option<u32>, line: usize) -> FariResult<Vec<Vec<u8>>> {
+    let buf = Arc::new(Mutex::new(Vec::<(u32, String)>::new()));
+    let fb = buf.clone();
+    let listener: Arc<dyn EventListener<Event> + Send + Sync> = Arc::new(move |event: &Event| {
+        if let Event::PageScreencastFrame(e) = event {
+            if let Ok(mut v) = fb.lock() { v.push((e.params.session_id, e.params.data.clone())); }
+        }
+    });
+    let handle = tab.add_event_listener(listener).map_err(|e| FariError::at(
+        format!("Navigateur : écoute du flux échouée : {e}"), line))?;
+    tab.start_screencast(Some(format), Some(80), max_l, None, Some(1)).map_err(|e| FariError::at(
+        format!("Navigateur : démarrage de l'enregistrement échoué : {e}"), line))?;
+    let mut frames = Vec::new();
+    let collecte = |lot: Vec<(u32, String)>, frames: &mut Vec<Vec<u8>>| {
+        for (sid, data) in lot {
+            let _ = tab.ack_screencast(sid);
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()) {
+                frames.push(bytes);
+            }
+        }
+    };
+    let deadline = Instant::now() + Duration::from_millis(duree_ms);
+    while Instant::now() < deadline {
+        let lot: Vec<(u32, String)> = buf.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
+        collecte(lot, &mut frames);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let reste: Vec<(u32, String)> = buf.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
+    collecte(reste, &mut frames);
+    let _ = tab.stop_screencast();
+    let _ = tab.remove_event_listener(&handle);
+    Ok(frames)
+}
+
 /// `enregistrer(dossier, duree_ms[, max_largeur])` — enregistre la session : capture
-/// un flux d'images (CDP `Page.startScreencast`, JPEG) pendant `duree_ms` et écrit
-/// chaque image dans `dossier` (`frame_00001.jpg`, …). `max_largeur` borne la largeur.
-/// Renvoie le nombre d'images. Assembler ensuite en vidéo avec un outil externe
-/// (p. ex. `ffmpeg -framerate 12 -i frame_%05d.jpg session.mp4`).
+/// un flux d'images JPEG pendant `duree_ms` et écrit chaque image dans `dossier`
+/// (`frame_00001.jpg`, …). Renvoie le nombre d'images. À assembler avec `video(...)`.
 pub fn enregistrer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let dossier = arg_str(&args, 0, "enregistrer(dossier, duree_ms)", line)?;
     let duree = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(3000) as u64;
@@ -1135,42 +1198,33 @@ pub fn enregistrer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     std::fs::create_dir_all(&dossier).map_err(|e| FariError::at(
         format!("Navigateur : création du dossier '{dossier}' échouée : {e}"), line))?;
     with_tab(line, |tab| {
-        // Les images arrivent sur le thread transport via un écouteur d'événements ;
-        // la boucle principale les draine, les **acquitte** (Chrome n'envoie l'image
-        // suivante qu'après acquittement) et les écrit.
-        let frames = Arc::new(Mutex::new(Vec::<(u32, String)>::new()));
-        let fb = frames.clone();
-        let listener: Arc<dyn EventListener<Event> + Send + Sync> = Arc::new(move |event: &Event| {
-            if let Event::PageScreencastFrame(e) = event {
-                if let Ok(mut v) = fb.lock() { v.push((e.params.session_id, e.params.data.clone())); }
-            }
-        });
-        let handle = tab.add_event_listener(listener).map_err(|e| FariError::at(
-            format!("Navigateur : écoute du flux échouée : {e}"), line))?;
-        tab.start_screencast(Some(StartScreencastFormatOption::Jpeg), Some(70), max_l, None, Some(1))
-            .map_err(|e| FariError::at(
-                format!("Navigateur : démarrage de l'enregistrement échoué : {e}"), line))?;
-        let mut n: usize = 0;
-        let ecrire = |lot: Vec<(u32, String)>, n: &mut usize| {
-            for (sid, data) in lot {
-                let _ = tab.ack_screencast(sid);
-                *n += 1;
-                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()) {
-                    let _ = std::fs::write(format!("{dossier}/frame_{n:05}.jpg"), &bytes);
-                }
-            }
-        };
-        let deadline = Instant::now() + Duration::from_millis(duree);
-        while Instant::now() < deadline {
-            let lot: Vec<(u32, String)> = frames.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
-            ecrire(lot, &mut n);
-            std::thread::sleep(Duration::from_millis(30));
+        let frames = capturer(tab, StartScreencastFormatOption::Jpeg, duree, max_l, line)?;
+        for (i, f) in frames.iter().enumerate() {
+            let _ = std::fs::write(format!("{dossier}/frame_{:05}.jpg", i + 1), f);
         }
-        let reste: Vec<(u32, String)> = frames.lock().map(|mut v| v.drain(..).collect()).unwrap_or_default();
-        ecrire(reste, &mut n);
-        let _ = tab.stop_screencast();
-        let _ = tab.remove_event_listener(&handle);
-        Ok(Value::Int(n as i64))
+        Ok(Value::Int(frames.len() as i64))
+    })
+}
+
+/// `anime(sortie, duree_ms[, max_largeur[, ips]])` — enregistre la session en un
+/// **APNG animé** (PNG animé) `sortie`. Capture un flux d'images PNG et assemble un
+/// APNG **sans ré-encodage** (chirurgie de chunks : `acTL`/`fcTL`/`fdAT`). Pur Rust.
+/// `ips` = images/s (défaut 10). Renvoie le chemin écrit.
+pub fn anime(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sortie = arg_str(&args, 0, "anime(sortie, duree_ms)", line)?;
+    let duree = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(3000) as u64;
+    let max_l = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 0).map(|n| n as u32);
+    let ips = args.get(3).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(10) as u16;
+    with_tab(line, |tab| {
+        let frames = capturer(tab, StartScreencastFormatOption::Png, duree, max_l, line)?;
+        if frames.is_empty() {
+            return Err(FariError::at("anime: aucune image capturée.", line));
+        }
+        let apng = assembler_apng(&frames, 1, ips).ok_or_else(|| FariError::at(
+            "anime: assemblage APNG échoué (PNG invalide ?).", line))?;
+        std::fs::write(&sortie, &apng).map_err(|e| FariError::at(
+            format!("anime: écriture de '{sortie}' échouée : {e}"), line))?;
+        Ok(Value::Str(sortie))
     })
 }
 
@@ -1298,6 +1352,99 @@ fn construire_avi(frames: &[Vec<u8>], largeur: u32, hauteur: u32, ips: u32) -> V
     avi.extend_from_slice(&(content.len() as u32).to_le_bytes());
     avi.extend_from_slice(&content);
     avi
+}
+
+// ─── APNG (PNG animé) ─────────────────────────────────────────────────────────
+
+/// CRC-32 (IEEE, polynôme 0xEDB88320) — requis par les chunks PNG.
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+/// Écrit un chunk PNG : longueur + type + données + CRC (type+données).
+fn png_chunk(typ: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(12 + data.len());
+    v.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    v.extend_from_slice(typ);
+    v.extend_from_slice(data);
+    let mut crc_in = Vec::with_capacity(4 + data.len());
+    crc_in.extend_from_slice(typ);
+    crc_in.extend_from_slice(data);
+    v.extend_from_slice(&crc32(&crc_in).to_be_bytes());
+    v
+}
+
+/// Découpe une image PNG en chunks `(type, données)` (signature ignorée).
+fn png_chunks(data: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut i = 8; // signature PNG
+    while i + 8 <= data.len() {
+        let len = u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+        let typ = [data[i + 4], data[i + 5], data[i + 6], data[i + 7]];
+        let start = i + 8;
+        if start + len + 4 > data.len() { break; }
+        out.push((typ, data[start..start + len].to_vec()));
+        i = start + len + 4; // données + CRC
+    }
+    out
+}
+
+/// Assemble des images **PNG** en un **APNG** (PNG animé), sans ré-encodage : reprend
+/// l'`IHDR` (et palettes) de la 1re image, ajoute `acTL`, puis pour chaque image un
+/// `fcTL` + les données (`IDAT` pour la 1re, `fdAT` ensuite). Délai `num/den` s.
+fn assembler_apng(frames: &[Vec<u8>], delay_num: u16, delay_den: u16) -> Option<Vec<u8>> {
+    let first = png_chunks(frames.first()?);
+    let ihdr = &first.iter().find(|(t, _)| t == b"IHDR")?.1;
+    if ihdr.len() < 8 { return None; }
+    let w = u32::from_be_bytes([ihdr[0], ihdr[1], ihdr[2], ihdr[3]]);
+    let h = u32::from_be_bytes([ihdr[4], ihdr[5], ihdr[6], ihdr[7]]);
+
+    let mut out = Vec::new();
+    out.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    out.extend_from_slice(&png_chunk(b"IHDR", ihdr));
+    let mut actl = Vec::new();
+    actl.extend_from_slice(&(frames.len() as u32).to_be_bytes()); // num_frames
+    actl.extend_from_slice(&0u32.to_be_bytes());                  // num_plays = infini
+    out.extend_from_slice(&png_chunk(b"acTL", &actl));
+    // Palettes/transparence éventuelles de la 1re image.
+    for (t, d) in &first {
+        if t == b"PLTE" || t == b"tRNS" { out.extend_from_slice(&png_chunk(t, d)); }
+    }
+
+    let mut seq: u32 = 0;
+    for (fi, frame) in frames.iter().enumerate() {
+        let mut fctl = Vec::new();
+        fctl.extend_from_slice(&seq.to_be_bytes()); seq += 1;
+        fctl.extend_from_slice(&w.to_be_bytes());
+        fctl.extend_from_slice(&h.to_be_bytes());
+        fctl.extend_from_slice(&0u32.to_be_bytes());          // x_offset
+        fctl.extend_from_slice(&0u32.to_be_bytes());          // y_offset
+        fctl.extend_from_slice(&delay_num.to_be_bytes());
+        fctl.extend_from_slice(&delay_den.to_be_bytes());
+        fctl.push(0);                                         // dispose_op = NONE
+        fctl.push(0);                                         // blend_op = SOURCE
+        out.extend_from_slice(&png_chunk(b"fcTL", &fctl));
+
+        let idat: Vec<u8> = png_chunks(frame).into_iter()
+            .filter(|(t, _)| t == b"IDAT").flat_map(|(_, d)| d).collect();
+        if fi == 0 {
+            out.extend_from_slice(&png_chunk(b"IDAT", &idat));
+        } else {
+            let mut fdat = Vec::with_capacity(4 + idat.len());
+            fdat.extend_from_slice(&seq.to_be_bytes()); seq += 1;
+            fdat.extend_from_slice(&idat);
+            out.extend_from_slice(&png_chunk(b"fdAT", &fdat));
+        }
+    }
+    out.extend_from_slice(&png_chunk(b"IEND", &[]));
+    Some(out)
 }
 
 // ─── Conteneur ISO-BMFF (MP4/MOV) MJPEG ──────────────────────────────────────

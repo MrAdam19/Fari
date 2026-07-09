@@ -671,6 +671,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "har" | "exporter_har" => return navigator::har(args, line),
         "enregistrer" | "enregistrer_session" | "screencast" => return navigator::enregistrer(args, line),
         "video" | "assembler_video" | "video_mjpeg" => return navigator::video(args, line),
+        "anime" | "apng" | "png_anime" => return navigator::anime(args, line),
         "onglet_nouveau" | "nouvel_onglet" => return navigator::onglet_nouveau(args, line),
         "onglet" | "aller_onglet"      => return navigator::onglet(args, line),
         "onglets" | "nombre_onglets"   => return navigator::onglets(args, line),

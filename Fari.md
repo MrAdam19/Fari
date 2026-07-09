@@ -120,7 +120,7 @@ escriu "#camp" "tèxte"
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Verbes (~48)
+### Verbes (~49)
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
@@ -133,7 +133,7 @@ Réseau (interception modificatrice, Fetch CDP) : `bloquer(motif)` /
 + minutages réels `ResourceTiming` ; `reseau_ecouter`+`reponse_ecouter`).
 Enregistrement : `enregistrer(dossier, duree_ms[, max_largeur])` (screencast → JPEG) ;
 `video(dossier, sortie[, ips])` (assemblage pur Rust : `.avi` AVI/MJPEG ou `.mp4`/`.mov`
-ISO-BMFF/MJPEG).
+ISO-BMFF/MJPEG) ; `anime(sortie, duree_ms[, max_largeur[, ips]])` (APNG animé pur Rust).
 Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
 `stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
 PDF : `pdf(chemin[, options])` — `options` = `vrai` (paysage) ou dict
@@ -165,10 +165,10 @@ HTML5** (`glisser`) + **cadres** (`cadres` + exécution de JS same/cross-origin 
 **interception réseau modificatrice** (`bloquer`/`rediriger`/`substituer`) + **auth
 HTTP** (`authentifier`) + **export HAR corrélé** (méthode/en-têtes/cookies de requête
 + minutages réels) + **émulation d'appareil** (presets nommés `emuler`)
-+ **enregistrement de session** (`enregistrer`) **et assemblage vidéo natif**
-(`video`, AVI **et** MP4/MOV MJPEG pur Rust) — tous **vérifiés en live**. HAR
-enrichi (cookies requête+réponse, minutages, `pages`). 108 tests verts
-(dont 49 navigator). Le
++ **enregistrement de session** (`enregistrer`) **+ vidéo native** (`video`, AVI/MP4/MOV
+MJPEG) **+ APNG animé** (`anime`) — pur Rust, **vérifiés en live**. HAR enrichi
+(cookies requête+réponse, minutages réels dont phase `receive`, `pages`). 109 tests
+verts (dont 50 navigator). Le
 Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
 ici.
@@ -211,14 +211,15 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
    iPad, Pixel, Galaxy, Bureau) **ou** `emuler(largeur, hauteur[, mobile[, echelle]])`
    via `Emulation.setDeviceMetricsOverride` (+ tactile + UA si mobile) ;
    `emuler_reinit()`. Vérifié : iPhone 15 → 393×852@3x, iPad → 820×1180, Galaxy → 360.
-10. **Export HAR corrélé + minutages + cookies + pages** — `har(chemin)` corrèle
-    réponse ↔ requête par URL → méthode, en-têtes, **cookies (requête via `Cookie`,
-    réponse via `responseReceivedExtraInfo`→`Set-Cookie`)**, **minutages réels**
-    (`ResourceTiming`, `startedDateTime` chrono) et regroupement **`pages`** par
-    document HTML. Vérifié : timings réels, `session=abc123` des deux côtés, 2 pages.
-11. **Enregistrement de session** — `enregistrer(dossier, duree_ms[, max_largeur])` :
-    `Page.startScreencast` (JPEG) + `add_event_listener(Event::PageScreencastFrame)` ;
-    boucle qui draine, **acquitte** (`ack_screencast`, requis) et écrit `frame_NNNNN.jpg`.
+10. **HAR complet** — `har(chemin)` corrèle réponse ↔ requête par URL → méthode,
+    en-têtes, **cookies (requête `Cookie` + réponse `responseReceivedExtraInfo`)**,
+    **minutages réels** (`ResourceTiming` + **phase `receive`** via l'event
+    `loadingFinished`, corrélé par requestId) et regroupement **`pages`**. Vérifié :
+    `receive`=103 ms pour un corps de 1,5 Mo, cookies des deux côtés, 2 pages.
+11. **Enregistrement de session** — `enregistrer(dossier, duree_ms[, max_largeur])` et
+    `anime(...)` partagent `capturer()` : `Page.startScreencast` +
+    `add_event_listener(Event::PageScreencastFrame)` ; boucle qui draine, **acquitte**
+    (`ack_screencast`, requis) et renvoie les images décodées.
 12. **Assemblage vidéo natif** — `video(dossier, sortie[, ips])` : `.avi` → AVI/MJPEG
     (RIFF), `.mp4`/`.mov` → **ISO-BMFF/MJPEG** (`ftyp/mdat/moov`…`stbl` gros-boutiste,
     piste `jpeg`) écrits à la main ; JPEG embarqués sans ré-encodage, dimensions au
@@ -230,6 +231,11 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 14. **Presets d'appareils** (élargis + paysage) — iPhone 15/SE/Pro Max, iPad/Pro/Mini,
     Pixel, Galaxy, Nexus, Surface, Bureau ; suffixe « paysage » échange largeur↔hauteur.
     Vérifié : Pro Max → 430×932, iPad Pro → 1024×1366, iPhone 15 paysage → 852×393.
+15. **APNG animé** — `anime(sortie, duree_ms[, max_largeur[, ips]])` : capture PNG puis
+    assemble un APNG **sans ré-encodage** (crc32 maison + chunks `acTL`/`fcTL`/`fdAT`,
+    séquences consécutives, 1re image en `IDAT` puis `fdAT`). Vérifié : 13 images, CRC
+    et séquences valides. **WebP animé écarté** (encodeur VP8 C). **Audio impossible**
+    (screencast muet ; capture d'onglet = API d'extension hors CDP, pas de périph. audio).
 
 **Comment reprendre concrètement :**
 - Verbes dans `src/builtins/navigator.rs` ; dispatch dans `src/builtins/mod.rs` ;
@@ -238,7 +244,7 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 - Appels CDP hors API haut-niveau : `tab.call_method(Module::Methode {…})` avec
   `use headless_chrome::protocol::cdp::{Emulation, Browser::{GrantPermissions, PermissionType}}`
   (structs générées dans `target/*/build/headless_chrome-*/out/protocol.rs`).
-- Build : `cargo build --release` (~4 min, LTO). 108 tests actuellement.
+- Build : `cargo build --release` (~4 min, LTO). 109 tests actuellement.
 - **Test live** : `FARI_NAVIGATOR_CHROME=auto FARI_NAVIGATOR_HEADLESS=1 ./target/release/fari script.fari`
   (Chromium en cache `~/.local/share/headless-chrome/`). Pour le réseau/géoloc :
   `python3 -m http.server 8899 --bind 127.0.0.1` (fetch/cookies/geoloc exigent
@@ -247,10 +253,10 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
   tuer par PID explicite. Toujours `navigateur_fermer()` en fin de script.
 
 ### Pistes suivantes (idées, ordre libre)
-- Phase `receive` réelle du HAR (event `Network.loadingFinished`).
-- Export animé WebP/APNG des images de session (au-delà d'AVI/MOV MJPEG).
-- Capture audio de session (`Page.startScreencast` est muet).
-- H.264 : envisageable seulement via encodeur externe (ffmpeg) — hors « pur Rust ».
+- Streaming du screencast vers disque au fil de l'eau (enregistrements longs).
+- Diff visuel entre deux captures (comparaison pixel, surlignage des écarts).
+- Minutages `blocked`/`dns` plus fins ; `serverIPAddress`/`connection` dans le HAR.
+- H.264 (MP4) / VP8 (WebP) : uniquement via encodeur externe — hors « pur Rust ».
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`
