@@ -88,9 +88,13 @@ PDF, géolocalisation, permissions, glisser-déposer, cadres :
 | `har(chemin)`                   | Écrit le trafic capturé en **HAR 1.2** (importable DevTools). Corrèle réponse↔requête → méthode, en-têtes, **cookies (requête ET réponse)**, **minutages réels** (`ResourceTiming` + `receive`), **`serverIPAddress`/`connection`** et regroupement **`pages`** | chemin écrit |
 | `enregistrer(dossier, duree_ms[, max_largeur])` | Enregistre la session : flux d'images (`Page.startScreencast`, JPEG) écrit **au fil de l'eau** → `dossier/frame_NNNNN.jpg` (mémoire constante, longs enregistrements) | nb d'images |
 | `video(dossier, sortie[, ips])` | Assemble les `frame_*.jpg` en vidéo **pur Rust sans ré-encodage** : `.avi` → AVI/MJPEG, `.mp4`/`.mov` → ISO-BMFF/MJPEG (défaut 12 ips) | chemin écrit |
+| `montage(sortie, sources[, ips])` | **Coupe/concatène** : `sources` = liste de dossiers ou `[dossier, debut, fin]` (plage base-1) ; images concaténées dans l'ordre | chemin écrit |
 | `anime(sortie, duree_ms[, max_largeur[, ips]])` | Enregistre la session en **APNG animé** (chirurgie de chunks PNG, pur Rust, sans ré-encodage ; défaut 10 ips) | chemin écrit |
 | `diff(image_a, image_b[, options])` | Compare deux captures **PNG** pixel à pixel (codec PNG pur Rust) → dict `{largeur, hauteur, differents, ignores, total, pourcentage}`. `options` = chemin `sortie` ou dict `{sortie, tolerance, ignorer:[[x,y,l,h]…]}` (tolérance par canal, zones masquées) ; `sortie` → PNG (écarts rouges, zones ignorées bleues) | dict |
 | `curseur(x, y)` / `curseur(selecteur)` | Affiche un marqueur de curseur (rouge) à une position/élément, visible dans les captures et enregistrements ; `curseur_cacher()` le retire | `vrai` |
+| `curseur_trajet(points, dossier[, images])` | Anime le curseur le long d'un trajet (liste de `[x,y]`/sélecteurs, vitesse constante) et capture les images → `dossier/frame_NNNNN.jpg` | nb d'images |
+| `dom_structure([selecteur])` | Empreinte structurelle de l'arbre DOM (`"profondeur:balise#id.classes"` en ordre document) | liste |
+| `dom_diff(structure_a, structure_b)` | Compare deux empreintes `dom_structure` → `{ajouts, retraits, identique}` (opération pure) | dict |
 | `emuler(appareil)` presets      | iPhone 15 / SE / Pro Max, iPad / Pro / Mini, Pixel, Galaxy, Nexus, Surface, Bureau ; suffixe « paysage » → orientation horizontale | `vrai` |
 | `permetre(nom[, nom2…])`        | Accorde des permissions (`Browser.grantPermissions`) : « geolocalisation », « camera », « micro », « notifications », « presse-papier », « midi », « capteurs » | `vrai` |
 | `geolocaliser(lat, lng[, prec])`| Force la position renvoyée par l'API Geolocation (`Emulation.setGeolocationOverride`) ; `prec` en mètres (défaut 1) | `vrai` |
@@ -166,5 +170,5 @@ ici — réencoder via `ffmpeg` au besoin. La **capture audio** n'est pas possib
 `Page.startScreencast` est muet et le son d'onglet relève d'API d'extension
 (`chrome.tabCapture`) hors CDP, sans périphérique audio en headless.
 
-Pistes suivantes : montage vidéo (coupe/concaténation d'images), animation du
-curseur le long d'un trajet, comparaison structurelle du DOM entre deux états.
+Pistes suivantes : transitions/fondus au montage, `dom_diff` avec position des
+changements (surlignage dans la page), export des empreintes DOM en JSON.

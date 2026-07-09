@@ -1808,6 +1808,35 @@ fn construire_mov(frames: &[Vec<u8>], largeur: u32, hauteur: u32, ips: u32) -> V
     [ftyp, mdat, moov].concat()
 }
 
+/// Chemins triés des `frame_*.jpg`/`.jpeg` d'un dossier.
+fn frames_dossier(dossier: &str, verbe: &str, line: usize) -> FariResult<Vec<PathBuf>> {
+    let mut chemins: Vec<PathBuf> = std::fs::read_dir(dossier)
+        .map_err(|e| FariError::at(format!("{verbe}: lecture du dossier '{dossier}' échouée : {e}"), line))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.file_name().and_then(|n| n.to_str())
+            .map(|n| n.starts_with("frame_") && (n.ends_with(".jpg") || n.ends_with(".jpeg")))
+            .unwrap_or(false))
+        .collect();
+    chemins.sort();
+    Ok(chemins)
+}
+
+/// Encode des images JPEG en vidéo et écrit `sortie` (`.mp4`/`.mov` → ISO-BMFF,
+/// sinon AVI). Sans ré-encodage.
+fn ecrire_video(frames: &[Vec<u8>], sortie: &str, ips: u32, verbe: &str, line: usize) -> FariResult<Value> {
+    let (largeur, hauteur) = jpeg_dims(&frames[0]).ok_or_else(|| FariError::at(
+        format!("{verbe}: dimensions JPEG illisibles (première image)."), line))?;
+    let bas = sortie.to_lowercase();
+    let data = if bas.ends_with(".mp4") || bas.ends_with(".mov") {
+        construire_mov(frames, largeur, hauteur, ips)
+    } else {
+        construire_avi(frames, largeur, hauteur, ips)
+    };
+    std::fs::write(sortie, &data).map_err(|e| FariError::at(
+        format!("{verbe}: écriture de '{sortie}' échouée : {e}"), line))?;
+    Ok(Value::Str(sortie.to_string()))
+}
+
 /// `video(dossier, sortie[, ips])` — assemble les images `frame_*.jpg` de `dossier`
 /// (produites par `enregistrer`) en une vidéo `sortie`, à `ips` images/s (défaut 12).
 /// **Pur Rust**, sans ré-encodage : les JPEG sont embarqués tels quels dans un
@@ -1817,31 +1846,52 @@ pub fn video(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let dossier = arg_str(&args, 0, "video(dossier, sortie)", line)?;
     let sortie = arg_str(&args, 1, "video(dossier, sortie)", line)?;
     let ips = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(12) as u32;
-    // Rassemble les frame_*.jpg triées par nom.
-    let mut chemins: Vec<PathBuf> = std::fs::read_dir(&dossier)
-        .map_err(|e| FariError::at(format!("video: lecture du dossier '{dossier}' échouée : {e}"), line))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.file_name().and_then(|n| n.to_str())
-            .map(|n| n.starts_with("frame_") && (n.ends_with(".jpg") || n.ends_with(".jpeg")))
-            .unwrap_or(false))
-        .collect();
-    chemins.sort();
+    let chemins = frames_dossier(&dossier, "video", line)?;
     if chemins.is_empty() {
-        return Err(FariError::at(
-            format!("video: aucune image « frame_*.jpg » dans '{dossier}'."), line));
+        return Err(FariError::at(format!("video: aucune image « frame_*.jpg » dans '{dossier}'."), line));
     }
     let frames: Vec<Vec<u8>> = chemins.iter().filter_map(|p| std::fs::read(p).ok()).collect();
-    let (largeur, hauteur) = jpeg_dims(&frames[0]).ok_or_else(|| FariError::at(
-        "video: dimensions JPEG illisibles (première image).", line))?;
-    let bas = sortie.to_lowercase();
-    let data = if bas.ends_with(".mp4") || bas.ends_with(".mov") {
-        construire_mov(&frames, largeur, hauteur, ips)
-    } else {
-        construire_avi(&frames, largeur, hauteur, ips)
+    ecrire_video(&frames, &sortie, ips, "video", line)
+}
+
+/// `montage(sortie, sources[, ips])` — **coupe/concatène** plusieurs séquences d'images
+/// en une vidéo. `sources` = liste ; chaque source est un dossier (chaîne, toutes les
+/// images) ou `[dossier, debut, fin]` (plage d'images, base-1 inclusive ; `fin` omis =
+/// jusqu'au bout). Les images sont concaténées dans l'ordre. Renvoie le chemin écrit.
+pub fn montage(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sortie = arg_str(&args, 0, "montage(sortie, sources)", line)?;
+    let sources = match args.get(1) {
+        Some(Value::List(l)) => l.0.borrow().clone(),
+        _ => return Err(FariError::at("montage(sortie, sources): sources doit être une liste.", line)),
     };
-    std::fs::write(&sortie, &data).map_err(|e| FariError::at(
-        format!("video: écriture de '{sortie}' échouée : {e}"), line))?;
-    Ok(Value::Str(sortie))
+    let ips = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(12) as u32;
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    for src in &sources {
+        // Résout (dossier, debut, fin) — chaîne = dossier entier.
+        let (dossier, debut, fin) = match src {
+            Value::Str(s) => (s.clone(), 1i64, i64::MAX),
+            Value::List(l) => {
+                let l = l.0.borrow();
+                let d = l.first().map(|v| v.to_display()).ok_or_else(|| FariError::at(
+                    "montage: chaque source liste doit commencer par un dossier.", line))?;
+                let debut = l.get(1).and_then(|v| v.to_int()).unwrap_or(1);
+                let fin = l.get(2).and_then(|v| v.to_int()).unwrap_or(i64::MAX);
+                (d, debut, fin)
+            }
+            _ => return Err(FariError::at("montage: source invalide (dossier ou [dossier, debut, fin]).", line)),
+        };
+        let chemins = frames_dossier(&dossier, "montage", line)?;
+        for (i, p) in chemins.iter().enumerate() {
+            let idx = (i + 1) as i64; // base-1
+            if idx >= debut && idx <= fin {
+                if let Ok(bytes) = std::fs::read(p) { frames.push(bytes); }
+            }
+        }
+    }
+    if frames.is_empty() {
+        return Err(FariError::at("montage: aucune image sélectionnée.", line));
+    }
+    ecrire_video(&frames, &sortie, ips, "montage", line)
 }
 
 // ─── Glisser-déposer (drag & drop HTML5) ─────────────────────────────────────
@@ -1932,6 +1982,86 @@ pub fn curseur_cacher(_args: Vec<Value>, line: usize) -> FariResult<Value> {
     })
 }
 
+/// Résout un point de trajet en coordonnées viewport : `[x, y]` (liste) ou centre
+/// d'un élément (sélecteur CSS).
+fn resoudre_point(tab: &Arc<Tab>, v: &Value, line: usize) -> FariResult<(f64, f64)> {
+    if let Value::List(l) = v {
+        let l = l.0.borrow();
+        if let (Some(x), Some(y)) = (l.first().and_then(|v| v.to_number()),
+                                     l.get(1).and_then(|v| v.to_number())) {
+            return Ok((x, y));
+        }
+        return Err(FariError::at("curseur_trajet: point [x, y] invalide.", line));
+    }
+    let sel = v.to_display();
+    let code = format!("JSON.stringify((function(){{ var e = document.querySelector({}); \
+        if (!e) return null; var r = e.getBoundingClientRect(); \
+        return [r.left + r.width / 2, r.top + r.height / 2]; }})())", js_str(&sel));
+    let r = tab.evaluate(&code, false).map_err(|e| FariError::at(
+        format!("curseur_trajet: résolution de « {sel} » échouée : {e}"), line))?;
+    if let Some(serde_json::Value::String(s)) = r.value {
+        if let Ok(serde_json::Value::Array(a)) = serde_json::from_str::<serde_json::Value>(&s) {
+            if a.len() == 2 {
+                return Ok((a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0)));
+            }
+        }
+    }
+    Err(FariError::at(format!("curseur_trajet: élément « {sel} » introuvable."), line))
+}
+
+/// Position interpolée à l'abscisse curviligne `cible` le long de la polyligne.
+fn point_le_long(pts: &[(f64, f64)], cum: &[f64], cible: f64) -> (f64, f64) {
+    if cible <= 0.0 { return pts[0]; }
+    if cible >= *cum.last().unwrap() { return *pts.last().unwrap(); }
+    for i in 1..cum.len() {
+        if cible <= cum[i] {
+            let seg = cum[i] - cum[i - 1];
+            let f = if seg > 0.0 { (cible - cum[i - 1]) / seg } else { 0.0 };
+            let (a, b) = (pts[i - 1], pts[i]);
+            return (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
+        }
+    }
+    *pts.last().unwrap()
+}
+
+/// `curseur_trajet(points, dossier[, images])` — anime le curseur le long d'un trajet
+/// (liste de `[x, y]` ou de sélecteurs) et capture `images` images (défaut 24) dans
+/// `dossier` (`frame_NNNNN.jpg`), à vitesse constante (paramétrage en longueur d'arc).
+/// À assembler ensuite avec `video(...)`. Renvoie le nombre d'images.
+pub fn curseur_trajet(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let points = match args.first() {
+        Some(Value::List(l)) => l.0.borrow().clone(),
+        _ => return Err(FariError::at("curseur_trajet(points, dossier): points doit être une liste.", line)),
+    };
+    let dossier = arg_str(&args, 1, "curseur_trajet(points, dossier)", line)?;
+    let images = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 1).unwrap_or(24) as usize;
+    if points.len() < 2 {
+        return Err(FariError::at("curseur_trajet: au moins deux points requis.", line));
+    }
+    std::fs::create_dir_all(&dossier).map_err(|e| FariError::at(
+        format!("curseur_trajet: création du dossier '{dossier}' échouée : {e}"), line))?;
+    with_tab(line, |tab| {
+        let mut pts = Vec::with_capacity(points.len());
+        for v in &points { pts.push(resoudre_point(tab, v, line)?); }
+        // Longueurs cumulées des segments.
+        let mut cum = vec![0.0f64];
+        for w in pts.windows(2) {
+            let d = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+            cum.push(cum.last().unwrap() + d);
+        }
+        let total = *cum.last().unwrap();
+        for i in 0..images {
+            let t = i as f64 / (images - 1) as f64;
+            let (x, y) = point_le_long(&pts, &cum, t * total);
+            let _ = tab.evaluate(&format!("{CURSEUR_JS} window.__fariCurseur({x}, {y})"), false);
+            let data = tab.capture_screenshot(CaptureScreenshotFormatOption::Jpeg, Some(80), None, true)
+                .map_err(|e| FariError::at(format!("curseur_trajet: capture échouée : {e}"), line))?;
+            let _ = std::fs::write(format!("{dossier}/frame_{:05}.jpg", i + 1), &data);
+        }
+        Ok(Value::Int(images as i64))
+    })
+}
+
 // ─── Cadres (iframes) ─────────────────────────────────────────────────────────
 
 /// `cadres()` — liste les `<iframe>` de la page : dicts `{src, nom, id}`.
@@ -1951,6 +2081,65 @@ pub fn cadres(_args: Vec<Value>, line: usize) -> FariResult<Value> {
             _ => Ok(Value::List(FariList(Rc::new(RefCell::new(vec![]))))),
         }
     })
+}
+
+/// `dom_structure([selecteur])` — empreinte **structurelle** de l'arbre DOM (ou du
+/// sous-arbre `selecteur`) : liste de descripteurs `"profondeur:balise#id.classes"`
+/// en ordre document. À capturer avant/après une action puis comparer via `dom_diff`.
+pub fn dom_structure(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = args.first().map(|v| v.to_display()).filter(|s| !s.is_empty());
+    with_tab(line, |tab| {
+        let racine = match &sel {
+            Some(s) => format!("document.querySelector({})", js_str(s)),
+            None => "document.body".to_string(),
+        };
+        let code = format!("JSON.stringify((function(root){{ if(!root) return []; var out=[]; \
+            function walk(el, d){{ var s=el.tagName.toLowerCase(); if(el.id) s+='#'+el.id; \
+              if(el.className && typeof el.className==='string'){{ \
+                var c=el.className.trim().split(/\\s+/).filter(Boolean); if(c.length) s+='.'+c.join('.'); }} \
+              out.push(d+':'+s); \
+              for(var i=0;i<el.children.length;i++) walk(el.children[i], d+1); }} \
+            walk(root, 0); return out; }})({racine}))");
+        let r = tab.evaluate(&code, false).map_err(|e| FariError::at(
+            format!("Navigateur : lecture de la structure DOM échouée : {e}"), line))?;
+        match r.value {
+            Some(serde_json::Value::String(s)) => {
+                Ok(json_to_value(serde_json::from_str(&s).unwrap_or(serde_json::Value::Null)))
+            }
+            _ => Ok(Value::List(FariList(Rc::new(RefCell::new(vec![]))))),
+        }
+    })
+}
+
+/// `dom_diff(structure_a, structure_b)` — compare deux empreintes `dom_structure`
+/// (multi-ensembles de descripteurs) et renvoie `{ajouts, retraits, identique}`
+/// (éléments apparus / disparus). Opération pure (sans navigateur).
+pub fn dom_diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let liste = |i: usize| -> FariResult<Vec<String>> {
+        match args.get(i) {
+            Some(Value::List(l)) => Ok(l.0.borrow().iter().map(|v| v.to_display()).collect()),
+            _ => Err(FariError::at("dom_diff(a, b): deux listes (dom_structure) attendues.", line)),
+        }
+    };
+    let (a, b) = (liste(0)?, liste(1)?);
+    // Multi-ensemble : compte net (b − a) par descripteur, en préservant l'ordre.
+    let mut net: IndexMap<String, i64> = IndexMap::new();
+    for s in &a { *net.entry(s.clone()).or_insert(0) -= 1; }
+    for s in &b { *net.entry(s.clone()).or_insert(0) += 1; }
+    let mut ajouts = Vec::new();
+    let mut retraits = Vec::new();
+    for (k, n) in &net {
+        for _ in 0..n.unsigned_abs() {
+            if *n > 0 { ajouts.push(Value::Str(k.clone())); }
+            else if *n < 0 { retraits.push(Value::Str(k.clone())); }
+        }
+    }
+    let mut m = IndexMap::new();
+    let identique = ajouts.is_empty() && retraits.is_empty();
+    m.insert("ajouts".to_string(), Value::List(FariList(Rc::new(RefCell::new(ajouts)))));
+    m.insert("retraits".to_string(), Value::List(FariList(Rc::new(RefCell::new(retraits)))));
+    m.insert("identique".to_string(), Value::Bool(identique));
+    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
 }
 
 /// Évalue une expression JS **dans le contexte d'un cadre** (`<iframe>`) désigné

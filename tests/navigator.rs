@@ -317,6 +317,32 @@ fn curseur_cacher_est_un_verbe() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn curseur_trajet_est_un_verbe() {
+    let out = run_env("curseur_trajet([[0, 0], [100, 100]], \"/tmp/fari_trajet\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn dom_structure_est_un_verbe() {
+    let out = run_env("dom_structure()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+// `montage` et `dom_diff` opèrent sans navigateur.
+#[test]
+fn montage_dossier_absent_erreur() {
+    let out = run_env("montage(\"/tmp/x.avi\", [\"/nonexistent_fari_montage\"])\n", None);
+    assert!(out.contains("lecture du dossier"), "{}", out);
+}
+
+#[test]
+fn dom_diff_detecte_ajout() {
+    // dom_diff est une opération pure : b a un élément de plus que a.
+    let out = run_env("dist dom_diff([\"0:div\"], [\"0:div\", \"1:p#x\"])\n", None);
+    assert!(out.contains("1:p#x") && out.contains("ajouts"), "{}", out);
+}
+
 // ─── Validation d'arguments (avant tout lancement de Chromium) ────────────────
 
 #[test]
