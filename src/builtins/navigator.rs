@@ -56,6 +56,11 @@ struct Session {
     intercept_on: bool,
     /// Requêtes observées `(méthode, url, en-têtes)` (peuplé par l'intercepteur Fetch).
     req_log: Arc<Mutex<Vec<CapturedReq>>>,
+    /// Correspondance `(requestId, url)` (event `Network.responseReceived`).
+    rid_url: Arc<Mutex<Vec<(String, String)>>>,
+    /// Cookies de réponse `(requestId, [(nom, valeur)])` (event
+    /// `Network.responseReceivedExtraInfo`, qui seul porte `Set-Cookie`).
+    set_cookie_log: Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>,
     /// Réponses capturées (après `reponse_ecouter()`).
     resp_log: Option<Arc<Mutex<Vec<CapturedResp>>>>,
 }
@@ -107,6 +112,16 @@ fn timings_har(t: &Option<ResourceTiming>) -> [f64; 5] {
 fn epoch_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Cookies posés par une réponse : en-têtes `Set-Cookie` (multiples joints par `\n`)
+/// → paires `(nom, valeur)` (attributs ignorés).
+fn set_cookies_depuis_entetes(entetes: &[(String, String)]) -> Vec<(String, String)> {
+    entetes.iter().find(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+        .map(|(_, v)| v.split('\n').filter_map(|ligne|
+            ligne.split(';').next().and_then(|nv| nv.trim().split_once('='))
+                .map(|(n, val)| (n.to_string(), val.to_string()))).collect())
+        .unwrap_or_default()
 }
 
 thread_local! {
@@ -171,6 +186,8 @@ fn with_session<T>(line: usize, f: impl FnOnce(&mut Session) -> FariResult<T>) -
                 net_log: Arc::new(Mutex::new(Vec::new())), logging: false,
                 rules: Arc::new(Mutex::new(Vec::new())), intercept_on: false,
                 req_log: Arc::new(Mutex::new(Vec::new())),
+                rid_url: Arc::new(Mutex::new(Vec::new())),
+                set_cookie_log: Arc::new(Mutex::new(Vec::new())),
                 resp_log: None,
             });
         }
@@ -578,6 +595,28 @@ pub fn reponse_ecouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
         });
         tab.register_response_handling("fari", handler).map_err(|e| FariError::at(
             format!("Navigateur : capture des réponses échouée : {e}"), line))?;
+        // Les cookies de réponse (`Set-Cookie`) ne figurent que dans l'event
+        // `responseReceivedExtraInfo` ; `responseReceived` donne le lien requestId↔url.
+        let ru = s.rid_url.clone();
+        let sc = s.set_cookie_log.clone();
+        let cookie_listener: Arc<dyn EventListener<Event> + Send + Sync> = Arc::new(move |ev: &Event| {
+            match ev {
+                Event::NetworkResponseReceived(e) => {
+                    if let Ok(mut v) = ru.lock() {
+                        v.push((e.params.request_id.clone(), e.params.response.url.clone()));
+                    }
+                }
+                Event::NetworkResponseReceivedExtraInfo(e) => {
+                    let cookies = set_cookies_depuis_entetes(&entetes_paires(&e.params.headers.0));
+                    if !cookies.is_empty() {
+                        if let Ok(mut v) = sc.lock() { v.push((e.params.request_id.clone(), cookies)); }
+                    }
+                }
+                _ => {}
+            }
+        });
+        tab.add_event_listener(cookie_listener).map_err(|e| FariError::at(
+            format!("Navigateur : écoute des cookies de réponse échouée : {e}"), line))?;
         s.resp_log = Some(log);
         Ok(Value::Bool(true))
     })
@@ -656,17 +695,21 @@ fn cookies_reponse(entetes: &[(String, String)]) -> serde_json::Value {
 /// (`ResourceTiming` : dns/connect/ssl/send/wait). Renvoie le chemin écrit.
 pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let chemin = arg_str(&args, 0, "har(chemin)", line)?;
-    let (resp, req) = with_session(line, |s| {
+    let (resp, req, rid_url, setck) = with_session(line, |s| {
         let resp = s.resp_log.clone()
             .ok_or_else(|| FariError::at("har: appelez d'abord reponse_ecouter().", line))?;
-        Ok((resp, s.req_log.clone()))
+        Ok((resp, s.req_log.clone(), s.rid_url.clone(), s.set_cookie_log.clone()))
     })?;
     let resp = resp.lock().map_err(|_| FariError::at("Navigateur : verrou des réponses corrompu.", line))?;
-    // Requêtes observées, consommées à mesure qu'on les apparie (une URL peut
-    // apparaître plusieurs fois) : (méthode, en-têtes) par URL, dans l'ordre.
+    // Requêtes / correspondances requestId↔url, consommées à mesure qu'on apparie.
     let mut reqs = req.lock().map(|g| g.clone()).unwrap_or_default();
-    let entries: Vec<serde_json::Value> = resp.iter()
-        .map(|(url, statut, mime, corps, b64, entetes, tim, capture_ms)| {
+    let mut rids = rid_url.lock().map(|g| g.clone()).unwrap_or_default();
+    let setck = setck.lock().map(|g| g.clone()).unwrap_or_default();
+    let mut entries = Vec::new();
+    let mut pages: Vec<serde_json::Value> = Vec::new();
+    // Une page HAR par document HTML (regroupement des sous-ressources).
+    let mut page_ref: Option<String> = None;
+    for (url, statut, mime, corps, b64, entetes, tim, capture_ms) in resp.iter() {
         let taille = corps.len() as i64;
         let mut content = serde_json::json!({ "size": taille, "mimeType": mime, "text": corps });
         if *b64 { content["encoding"] = serde_json::Value::String("base64".to_string()); }
@@ -675,31 +718,49 @@ pub fn har(args: Vec<Value>, line: usize) -> FariResult<Value> {
             Some(i) => { let (m, _, h) = reqs.remove(i); (m, h) }
             None => ("GET".to_string(), Vec::new()),
         };
+        // Cookies de réponse : via `responseReceivedExtraInfo` (url→requestId→Set-Cookie),
+        // sinon repli sur les en-têtes de réponse standard.
+        let resp_cookies = rids.iter().position(|(_, u)| u == url)
+            .map(|i| rids.remove(i).0)
+            .and_then(|rid| setck.iter().find(|(r, _)| *r == rid).map(|(_, c)| c.clone()))
+            .filter(|c| !c.is_empty())
+            .map(|c| har_headers(&c))
+            .unwrap_or_else(|| cookies_reponse(entetes));
         // Minutages : phases connues sommées → temps total ; startedDateTime estimé.
         let [dns, connect, ssl, send, wait] = *tim;
         let total: f64 = [dns, connect, ssl, send, wait].iter().filter(|x| **x >= 0.0).sum();
         let started = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(capture_ms - total as i64)
             .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
             .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_string());
-        serde_json::json!({
+        // Nouvelle page à chaque document HTML (et pour la toute 1re entrée).
+        if mime.contains("html") || page_ref.is_none() {
+            let id = format!("page_{}", pages.len() + 1);
+            pages.push(serde_json::json!({
+                "id": id, "startedDateTime": started, "title": url,
+                "pageTimings": { "onContentLoad": -1.0, "onLoad": -1.0 },
+            }));
+            page_ref = Some(id);
+        }
+        entries.push(serde_json::json!({
+            "pageref": page_ref.clone().unwrap(),
             "startedDateTime": started,
             "time": if total > 0.0 { total } else { -1.0 },
             "request": { "method": methode, "url": url, "httpVersion": "HTTP/1.1",
                 "headers": har_headers(&req_entetes), "queryString": [],
                 "cookies": cookies_requete(&req_entetes), "headersSize": -1, "bodySize": 0 },
             "response": { "status": statut, "statusText": "", "httpVersion": "HTTP/1.1",
-                "headers": har_headers(entetes), "cookies": cookies_reponse(entetes),
+                "headers": har_headers(entetes), "cookies": resp_cookies,
                 "content": content, "redirectURL": "", "headersSize": -1, "bodySize": taille },
             "cache": {},
             "timings": { "blocked": -1.0, "dns": dns, "connect": connect, "ssl": ssl,
                 "send": send.max(0.0), "wait": wait.max(0.0), "receive": 0.0 },
-        })
-    }).collect();
+        }));
+    }
     let har = serde_json::json!({
         "log": {
             "version": "1.2",
             "creator": { "name": "Fari-Navigator", "version": "2.14" },
-            "pages": [],
+            "pages": pages,
             "entries": entries,
         }
     });
@@ -1027,8 +1088,12 @@ pub fn emuler(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(v) = args.first() {
         let s = v.to_display();
         if s.trim().parse::<f64>().is_err() {
-            let a = preset_appareil(&s).ok_or_else(|| FariError::at(
-                format!("emuler: appareil inconnu « {s} » (iPhone, iPhone SE, iPad, Pixel, Galaxy, Bureau)."), line))?;
+            let bas = s.to_lowercase();
+            let paysage = bas.contains("paysage") || bas.contains("landscape") || bas.contains("horizontal");
+            let mut a = preset_appareil(&s).ok_or_else(|| FariError::at(
+                format!("emuler: appareil inconnu « {s} » (iPhone, iPad, Pixel, Galaxy, Surface, Bureau ; suffixe « paysage » possible)."), line))?;
+            // Orientation paysage : échange largeur ↔ hauteur.
+            if paysage { std::mem::swap(&mut a.largeur, &mut a.hauteur); }
             return with_tab(line, |tab| appliquer_emulation(tab, &a, line));
         }
     }
@@ -1235,10 +1300,153 @@ fn construire_avi(frames: &[Vec<u8>], largeur: u32, hauteur: u32, ips: u32) -> V
     avi
 }
 
+// ─── Conteneur ISO-BMFF (MP4/MOV) MJPEG ──────────────────────────────────────
+
+/// Emballe un contenu en box ISO-BMFF (`taille` gros-boutiste + type + contenu).
+fn mp4_box(typ: &[u8; 4], content: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(8 + content.len());
+    v.extend_from_slice(&((8 + content.len()) as u32).to_be_bytes());
+    v.extend_from_slice(typ);
+    v.extend_from_slice(content);
+    v
+}
+
+/// Matrice d'identité QuickTime (9 × 16.16, sauf dernière colonne 2.30).
+const MP4_MATRICE: [u32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000];
+
+/// Assemble des images JPEG en un conteneur **ISO-BMFF (MOV/MP4) MJPEG** (piste
+/// vidéo `jpeg`), sans ré-encodage. Gros-boutiste. Pur Rust.
+fn construire_mov(frames: &[Vec<u8>], largeur: u32, hauteur: u32, ips: u32) -> Vec<u8> {
+    let ts: u32 = 1000;                 // échelle de temps
+    let delta: u32 = ts / ips.max(1);   // durée d'une image
+    let n = frames.len() as u32;
+    let duree = delta * n;
+    let be = |x: u32| x.to_be_bytes();
+
+    // ftyp (marque QuickTime 'qt  ').
+    let mut ftyp = Vec::new();
+    ftyp.extend_from_slice(b"qt  ");
+    ftyp.extend_from_slice(&be(0x0000_0200)); // minor version
+    ftyp.extend_from_slice(b"qt  ");
+    let ftyp = mp4_box(b"ftyp", &ftyp);
+
+    // mdat : toutes les images concaténées ; on note tailles + offsets.
+    let mut mdat_data = Vec::new();
+    let mut tailles = Vec::new();
+    for f in frames { tailles.push(f.len() as u32); mdat_data.extend_from_slice(f); }
+    let mdat = mp4_box(b"mdat", &mdat_data);
+    // Offset absolu du 1er échantillon = ftyp + en-tête mdat (8).
+    let chunk_offset = (ftyp.len() + 8) as u32;
+
+    // stsd → entrée 'jpeg' (VisualSampleEntry).
+    let mut vse = Vec::new();
+    vse.extend_from_slice(&[0u8; 6]);          // reserved
+    vse.extend_from_slice(&1u16.to_be_bytes()); // data_reference_index
+    vse.extend_from_slice(&[0u8; 2]);          // pre_defined
+    vse.extend_from_slice(&[0u8; 2]);          // reserved
+    vse.extend_from_slice(&[0u8; 12]);         // pre_defined[3]
+    vse.extend_from_slice(&(largeur as u16).to_be_bytes());
+    vse.extend_from_slice(&(hauteur as u16).to_be_bytes());
+    vse.extend_from_slice(&be(0x0048_0000));   // horizresolution 72dpi
+    vse.extend_from_slice(&be(0x0048_0000));   // vertresolution
+    vse.extend_from_slice(&[0u8; 4]);          // reserved
+    vse.extend_from_slice(&1u16.to_be_bytes()); // frame_count
+    vse.extend_from_slice(&[0u8; 32]);         // compressorname (pascal, vide)
+    vse.extend_from_slice(&0x0018u16.to_be_bytes()); // depth
+    vse.extend_from_slice(&0xFFFFu16.to_be_bytes()); // pre_defined -1
+    let jpeg_entry = mp4_box(b"jpeg", &vse);
+    let mut stsd = vec![0u8; 4];               // version+flags
+    stsd.extend_from_slice(&1u32.to_be_bytes()); // entry_count
+    stsd.extend_from_slice(&jpeg_entry);
+    let stsd = mp4_box(b"stsd", &stsd);
+
+    // stts / stsc / stsz / stco.
+    let mut stts = vec![0u8; 4];
+    stts.extend_from_slice(&1u32.to_be_bytes());
+    stts.extend_from_slice(&be(n)); stts.extend_from_slice(&be(delta));
+    let stts = mp4_box(b"stts", &stts);
+
+    let mut stsc = vec![0u8; 4];
+    stsc.extend_from_slice(&1u32.to_be_bytes());
+    stsc.extend_from_slice(&be(1)); stsc.extend_from_slice(&be(n)); stsc.extend_from_slice(&be(1));
+    let stsc = mp4_box(b"stsc", &stsc);
+
+    let mut stsz = vec![0u8; 4];
+    stsz.extend_from_slice(&be(0)); stsz.extend_from_slice(&be(n));
+    for t in &tailles { stsz.extend_from_slice(&be(*t)); }
+    let stsz = mp4_box(b"stsz", &stsz);
+
+    let mut stco = vec![0u8; 4];
+    stco.extend_from_slice(&1u32.to_be_bytes());
+    stco.extend_from_slice(&be(chunk_offset));
+    let stco = mp4_box(b"stco", &stco);
+
+    let stbl = mp4_box(b"stbl", &[stsd, stts, stsc, stsz, stco].concat());
+
+    // vmhd + dinf(dref) + stbl → minf.
+    let mut vmhd = vec![0, 0, 0, 1];           // flags = 1
+    vmhd.extend_from_slice(&[0u8; 8]);         // graphicsmode + opcolor[3]
+    let vmhd = mp4_box(b"vmhd", &vmhd);
+    let url = mp4_box(b"url ", &[0u8, 0, 0, 1]); // flags = 1 (self-contained)
+    let mut dref = vec![0u8; 4];
+    dref.extend_from_slice(&1u32.to_be_bytes());
+    dref.extend_from_slice(&url);
+    let dref = mp4_box(b"dref", &dref);
+    let dinf = mp4_box(b"dinf", &dref);
+    let minf = mp4_box(b"minf", &[vmhd, dinf, stbl].concat());
+
+    // mdhd + hdlr + minf → mdia.
+    let mut mdhd = vec![0u8; 4];
+    mdhd.extend_from_slice(&[0u8; 8]);         // creation + modification
+    mdhd.extend_from_slice(&be(ts));
+    mdhd.extend_from_slice(&be(duree));
+    mdhd.extend_from_slice(&0x55C4u16.to_be_bytes()); // langue 'und'
+    mdhd.extend_from_slice(&[0u8; 2]);
+    let mdhd = mp4_box(b"mdhd", &mdhd);
+    let mut hdlr = vec![0u8; 4];
+    hdlr.extend_from_slice(&[0u8; 4]);         // pre_defined
+    hdlr.extend_from_slice(b"vide");           // handler = vidéo
+    hdlr.extend_from_slice(&[0u8; 12]);        // reserved
+    hdlr.extend_from_slice(b"VideoHandler\0");
+    let hdlr = mp4_box(b"hdlr", &hdlr);
+    let mdia = mp4_box(b"mdia", &[mdhd, hdlr, minf].concat());
+
+    // tkhd.
+    let mut tkhd = vec![0, 0, 0, 0x07];        // flags: enabled|in movie|in preview
+    tkhd.extend_from_slice(&[0u8; 8]);         // creation + modification
+    tkhd.extend_from_slice(&be(1));            // track_id
+    tkhd.extend_from_slice(&[0u8; 4]);         // reserved
+    tkhd.extend_from_slice(&be(duree));
+    tkhd.extend_from_slice(&[0u8; 8]);         // reserved
+    tkhd.extend_from_slice(&[0u8; 8]);         // layer + alt_group + volume + reserved
+    for m in MP4_MATRICE { tkhd.extend_from_slice(&be(m)); }
+    tkhd.extend_from_slice(&be(largeur << 16)); // width 16.16
+    tkhd.extend_from_slice(&be(hauteur << 16)); // height 16.16
+    let tkhd = mp4_box(b"tkhd", &tkhd);
+    let trak = mp4_box(b"trak", &[tkhd, mdia].concat());
+
+    // mvhd.
+    let mut mvhd = vec![0u8; 4];
+    mvhd.extend_from_slice(&[0u8; 8]);         // creation + modification
+    mvhd.extend_from_slice(&be(ts));
+    mvhd.extend_from_slice(&be(duree));
+    mvhd.extend_from_slice(&be(0x0001_0000));  // rate 1.0
+    mvhd.extend_from_slice(&0x0100u16.to_be_bytes()); // volume 1.0
+    mvhd.extend_from_slice(&[0u8; 10]);        // reserved (2 + 8)
+    for m in MP4_MATRICE { mvhd.extend_from_slice(&be(m)); }
+    mvhd.extend_from_slice(&[0u8; 24]);        // pre_defined[6]
+    mvhd.extend_from_slice(&be(2));            // next_track_id
+    let mvhd = mp4_box(b"mvhd", &mvhd);
+    let moov = mp4_box(b"moov", &[mvhd, trak].concat());
+
+    [ftyp, mdat, moov].concat()
+}
+
 /// `video(dossier, sortie[, ips])` — assemble les images `frame_*.jpg` de `dossier`
-/// (produites par `enregistrer`) en une vidéo **AVI/MJPEG** `sortie`, à `ips` images
-/// par seconde (défaut 12). **Pur Rust**, sans ré-encodage (les JPEG sont embarqués
-/// tels quels). Renvoie le chemin écrit.
+/// (produites par `enregistrer`) en une vidéo `sortie`, à `ips` images/s (défaut 12).
+/// **Pur Rust**, sans ré-encodage : les JPEG sont embarqués tels quels dans un
+/// conteneur **AVI/MJPEG** (`.avi`) ou **ISO-BMFF/MJPEG** (`.mp4`/`.mov`). Renvoie le
+/// chemin écrit. (Pour du H.264, réencoder les images via un outil externe.)
 pub fn video(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let dossier = arg_str(&args, 0, "video(dossier, sortie)", line)?;
     let sortie = arg_str(&args, 1, "video(dossier, sortie)", line)?;
@@ -1259,8 +1467,13 @@ pub fn video(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let frames: Vec<Vec<u8>> = chemins.iter().filter_map(|p| std::fs::read(p).ok()).collect();
     let (largeur, hauteur) = jpeg_dims(&frames[0]).ok_or_else(|| FariError::at(
         "video: dimensions JPEG illisibles (première image).", line))?;
-    let avi = construire_avi(&frames, largeur, hauteur, ips);
-    std::fs::write(&sortie, &avi).map_err(|e| FariError::at(
+    let bas = sortie.to_lowercase();
+    let data = if bas.ends_with(".mp4") || bas.ends_with(".mov") {
+        construire_mov(&frames, largeur, hauteur, ips)
+    } else {
+        construire_avi(&frames, largeur, hauteur, ips)
+    };
+    std::fs::write(&sortie, &data).map_err(|e| FariError::at(
         format!("video: écriture de '{sortie}' échouée : {e}"), line))?;
     Ok(Value::Str(sortie))
 }

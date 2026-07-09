@@ -271,6 +271,12 @@ fn emuler_preset_pro_max_est_reconnu() {
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
 }
 
+#[test]
+fn emuler_preset_paysage_est_reconnu() {
+    let out = run_env("emuler(\"iPad paysage\")\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
 // `video` ne lance pas de navigateur : il opère sur des fichiers.
 #[test]
 fn video_dossier_vide_erreur() {
