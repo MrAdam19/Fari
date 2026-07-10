@@ -324,6 +324,21 @@ fn curseur_trajet_est_un_verbe() {
 }
 
 #[test]
+fn curseur_trajet_scenarise_est_reconnu() {
+    // Étapes dict avec pause/clic.
+    let out = run_env(
+        "curseur_trajet([{\"point\": [0, 0]}, {\"point\": [50, 50], \"pause\": 3, \"clic\": vrai}], \"/tmp/fari_sc\")\n",
+        Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn dom_surligner_est_un_verbe() {
+    let out = run_env("dom_surligner([\"0:body\"])\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
 fn dom_structure_est_un_verbe() {
     let out = run_env("dom_structure()\n", Some(NO_CHROME));
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);

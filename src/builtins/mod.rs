@@ -679,6 +679,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "curseur_trajet" | "animer_curseur" => return navigator::curseur_trajet(args, line),
         "dom_structure" | "structure_dom" => return navigator::dom_structure(args, line),
         "dom_diff" | "comparer_dom" => return navigator::dom_diff(args, line),
+        "dom_surligner" | "surligner_dom" => return navigator::dom_surligner(args, line),
         "onglet_nouveau" | "nouvel_onglet" => return navigator::onglet_nouveau(args, line),
         "onglet" | "aller_onglet"      => return navigator::onglet(args, line),
         "onglets" | "nombre_onglets"   => return navigator::onglets(args, line),

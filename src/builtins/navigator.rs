@@ -1856,8 +1856,10 @@ pub fn video(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 /// `montage(sortie, sources[, ips])` — **coupe/concatène** plusieurs séquences d'images
 /// en une vidéo. `sources` = liste ; chaque source est un dossier (chaîne, toutes les
-/// images) ou `[dossier, debut, fin]` (plage d'images, base-1 inclusive ; `fin` omis =
-/// jusqu'au bout). Les images sont concaténées dans l'ordre. Renvoie le chemin écrit.
+/// images) ou `[dossier, debut, fin[, repeter]]` (plage base-1 inclusive ; `fin` omis =
+/// jusqu'au bout ; `repeter` = chaque image dupliquée N fois → **pauses/ralenti/hold**).
+/// Les images sont concaténées dans l'ordre. Renvoie le chemin écrit. (Les fondus/
+/// crossfades mélangeraient des pixels JPEG — un codec JPEG, hors « pur Rust ».)
 pub fn montage(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let sortie = arg_str(&args, 0, "montage(sortie, sources)", line)?;
     let sources = match args.get(1) {
@@ -1867,24 +1869,28 @@ pub fn montage(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let ips = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(12) as u32;
     let mut frames: Vec<Vec<u8>> = Vec::new();
     for src in &sources {
-        // Résout (dossier, debut, fin) — chaîne = dossier entier.
-        let (dossier, debut, fin) = match src {
-            Value::Str(s) => (s.clone(), 1i64, i64::MAX),
+        // Résout (dossier, debut, fin, repeter) — chaîne = dossier entier.
+        let (dossier, debut, fin, repeter) = match src {
+            Value::Str(s) => (s.clone(), 1i64, i64::MAX, 1i64),
             Value::List(l) => {
                 let l = l.0.borrow();
                 let d = l.first().map(|v| v.to_display()).ok_or_else(|| FariError::at(
                     "montage: chaque source liste doit commencer par un dossier.", line))?;
                 let debut = l.get(1).and_then(|v| v.to_int()).unwrap_or(1);
                 let fin = l.get(2).and_then(|v| v.to_int()).unwrap_or(i64::MAX);
-                (d, debut, fin)
+                let repeter = l.get(3).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(1);
+                (d, debut, fin, repeter)
             }
-            _ => return Err(FariError::at("montage: source invalide (dossier ou [dossier, debut, fin]).", line)),
+            _ => return Err(FariError::at(
+                "montage: source invalide (dossier ou [dossier, debut, fin, repeter]).", line)),
         };
         let chemins = frames_dossier(&dossier, "montage", line)?;
         for (i, p) in chemins.iter().enumerate() {
             let idx = (i + 1) as i64; // base-1
             if idx >= debut && idx <= fin {
-                if let Ok(bytes) = std::fs::read(p) { frames.push(bytes); }
+                if let Ok(bytes) = std::fs::read(p) {
+                    for _ in 0..repeter { frames.push(bytes.clone()); }
+                }
             }
         }
     }
@@ -1934,8 +1940,9 @@ pub fn glisser(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 // ─── Curseur visible (pour les enregistrements) ──────────────────────────────
 
-/// JS (idempotent) qui définit `window.__fariCurseur(x, y)` : crée/déplace un
-/// marqueur de curseur en position fixe (visible dans le screencast).
+/// JS (idempotent) définissant `window.__fariCurseur(x, y)` (marqueur de curseur) et
+/// `window.__fariClic(x, y, r, o)` (anneau de clic de rayon `r`, opacité `o` ; `o<=0`
+/// le retire) — tous deux en position fixe, visibles dans le screencast.
 const CURSEUR_JS: &str = "window.__fariCurseur=function(x,y){\
 var id='__fari_curseur',c=document.getElementById(id);\
 if(!c){c=document.createElement('div');c.id=id;\
@@ -1943,7 +1950,14 @@ c.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;width:16p
 margin:-8px 0 0 -8px;border-radius:50%;background:rgba(255,60,60,.55);\
 box-shadow:0 0 0 2px rgba(255,60,60,.9),0 0 6px 2px rgba(0,0,0,.4)';\
 (document.body||document.documentElement).appendChild(c);}\
-c.style.left=x+'px';c.style.top=y+'px';return true;};";
+c.style.left=x+'px';c.style.top=y+'px';return true;};\
+window.__fariClic=function(x,y,r,o){var id='__fari_clic',c=document.getElementById(id);\
+if(o<=0){if(c)c.remove();return true;}\
+if(!c){c=document.createElement('div');c.id=id;\
+c.style.cssText='position:fixed;z-index:2147483646;pointer-events:none;border:3px solid rgba(255,60,60,1);border-radius:50%';\
+(document.body||document.documentElement).appendChild(c);}\
+c.style.width=(2*r)+'px';c.style.height=(2*r)+'px';c.style.left=(x-r)+'px';c.style.top=(y-r)+'px';\
+c.style.opacity=o;return true;};";
 
 /// `curseur(x, y)` ou `curseur(selecteur)` — affiche un marqueur de curseur (rouge)
 /// à la position donnée (coordonnées viewport) ou au centre de l'élément visé, pour
@@ -2009,56 +2023,79 @@ fn resoudre_point(tab: &Arc<Tab>, v: &Value, line: usize) -> FariResult<(f64, f6
     Err(FariError::at(format!("curseur_trajet: élément « {sel} » introuvable."), line))
 }
 
-/// Position interpolée à l'abscisse curviligne `cible` le long de la polyligne.
-fn point_le_long(pts: &[(f64, f64)], cum: &[f64], cible: f64) -> (f64, f64) {
-    if cible <= 0.0 { return pts[0]; }
-    if cible >= *cum.last().unwrap() { return *pts.last().unwrap(); }
-    for i in 1..cum.len() {
-        if cible <= cum[i] {
-            let seg = cum[i] - cum[i - 1];
-            let f = if seg > 0.0 { (cible - cum[i - 1]) / seg } else { 0.0 };
-            let (a, b) = (pts[i - 1], pts[i]);
-            return (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
-        }
+/// Une étape scénarisée du trajet : point d'arrivée, images d'attente, clic éventuel.
+struct Etape { point: (f64, f64), pause: usize, clic: bool }
+
+/// Analyse une étape : `[x, y]`/sélecteur, ou dict `{point|selecteur, pause, clic}`.
+fn parse_etape(tab: &Arc<Tab>, v: &Value, line: usize) -> FariResult<Etape> {
+    if let Value::Dict(d) = v {
+        let m = d.0.borrow();
+        let pv = m.get("point").or_else(|| m.get("selecteur")).or_else(|| m.get("element"))
+            .ok_or_else(|| FariError::at("curseur_trajet: étape sans « point » ni « selecteur ».", line))?;
+        let point = resoudre_point(tab, pv, line)?;
+        let pause = m.get("pause").and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(0) as usize;
+        let clic = m.get("clic").map(|v| v.is_truthy()).unwrap_or(false);
+        Ok(Etape { point, pause, clic })
+    } else {
+        Ok(Etape { point: resoudre_point(tab, v, line)?, pause: 0, clic: false })
     }
-    *pts.last().unwrap()
 }
 
-/// `curseur_trajet(points, dossier[, images])` — anime le curseur le long d'un trajet
-/// (liste de `[x, y]` ou de sélecteurs) et capture `images` images (défaut 24) dans
-/// `dossier` (`frame_NNNNN.jpg`), à vitesse constante (paramétrage en longueur d'arc).
-/// À assembler ensuite avec `video(...)`. Renvoie le nombre d'images.
+/// `curseur_trajet(etapes, dossier[, images_segment])` — anime le curseur le long d'un
+/// trajet **scénarisé** et capture les images dans `dossier` (`frame_NNNNN.jpg`).
+/// Chaque étape est `[x, y]`, un sélecteur, ou un dict `{point|selecteur, pause, clic}` :
+/// `pause` = images d'attente au point ; `clic` = anneau de clic animé. Déplacement à
+/// vitesse constante sur `images_segment` images/segment (défaut 8). Renvoie le total.
 pub fn curseur_trajet(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let points = match args.first() {
+    let etapes_v = match args.first() {
         Some(Value::List(l)) => l.0.borrow().clone(),
-        _ => return Err(FariError::at("curseur_trajet(points, dossier): points doit être une liste.", line)),
+        _ => return Err(FariError::at("curseur_trajet(etapes, dossier): etapes doit être une liste.", line)),
     };
-    let dossier = arg_str(&args, 1, "curseur_trajet(points, dossier)", line)?;
-    let images = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 1).unwrap_or(24) as usize;
-    if points.len() < 2 {
-        return Err(FariError::at("curseur_trajet: au moins deux points requis.", line));
+    let dossier = arg_str(&args, 1, "curseur_trajet(etapes, dossier)", line)?;
+    let seg = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(8) as usize;
+    if etapes_v.is_empty() {
+        return Err(FariError::at("curseur_trajet: au moins une étape requise.", line));
     }
     std::fs::create_dir_all(&dossier).map_err(|e| FariError::at(
         format!("curseur_trajet: création du dossier '{dossier}' échouée : {e}"), line))?;
     with_tab(line, |tab| {
-        let mut pts = Vec::with_capacity(points.len());
-        for v in &points { pts.push(resoudre_point(tab, v, line)?); }
-        // Longueurs cumulées des segments.
-        let mut cum = vec![0.0f64];
-        for w in pts.windows(2) {
-            let d = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
-            cum.push(cum.last().unwrap() + d);
-        }
-        let total = *cum.last().unwrap();
-        for i in 0..images {
-            let t = i as f64 / (images - 1) as f64;
-            let (x, y) = point_le_long(&pts, &cum, t * total);
-            let _ = tab.evaluate(&format!("{CURSEUR_JS} window.__fariCurseur({x}, {y})"), false);
+        let mut etapes = Vec::with_capacity(etapes_v.len());
+        for v in &etapes_v { etapes.push(parse_etape(tab, v, line)?); }
+        let mut n = 0usize;
+        // Émet une image : exécute `js` (placement curseur/clic) puis capture.
+        let emettre = |js: String, n: &mut usize| -> FariResult<()> {
+            let _ = tab.evaluate(&js, false);
             let data = tab.capture_screenshot(CaptureScreenshotFormatOption::Jpeg, Some(80), None, true)
                 .map_err(|e| FariError::at(format!("curseur_trajet: capture échouée : {e}"), line))?;
-            let _ = std::fs::write(format!("{dossier}/frame_{:05}.jpg", i + 1), &data);
+            *n += 1;
+            let _ = std::fs::write(format!("{dossier}/frame_{:05}.jpg", *n), &data);
+            Ok(())
+        };
+        let mut prev: Option<(f64, f64)> = None;
+        for e in &etapes {
+            let (x, y) = e.point;
+            match prev {
+                Some((x0, y0)) => for k in 1..=seg {
+                    let f = k as f64 / seg as f64;
+                    let (px, py) = (x0 + (x - x0) * f, y0 + (y - y0) * f);
+                    emettre(format!("{CURSEUR_JS} window.__fariCurseur({px}, {py})"), &mut n)?;
+                },
+                None => emettre(format!("{CURSEUR_JS} window.__fariCurseur({x}, {y})"), &mut n)?,
+            }
+            for _ in 0..e.pause {
+                emettre(format!("{CURSEUR_JS} window.__fariCurseur({x}, {y})"), &mut n)?;
+            }
+            if e.clic {
+                for k in 0..6 {
+                    let t = k as f64 / 5.0;
+                    let (r, o) = (8.0 + t * 28.0, 1.0 - t);
+                    emettre(format!("{CURSEUR_JS} window.__fariCurseur({x}, {y}); window.__fariClic({x}, {y}, {r}, {o})"), &mut n)?;
+                }
+                let _ = tab.evaluate("window.__fariClic(0, 0, 0, 0)", false); // retire l'anneau
+            }
+            prev = Some(e.point);
         }
-        Ok(Value::Int(images as i64))
+        Ok(Value::Int(n as i64))
     })
 }
 
@@ -2140,6 +2177,46 @@ pub fn dom_diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
     m.insert("retraits".to_string(), Value::List(FariList(Rc::new(RefCell::new(retraits)))));
     m.insert("identique".to_string(), Value::Bool(identique));
     Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+}
+
+/// `dom_surligner(empreinte_avant[, couleur])` — compare la structure **actuelle** du
+/// DOM à l'empreinte `dom_structure` `empreinte_avant`, et **surligne dans la page**
+/// (contour, `couleur` par défaut « red ») les éléments **apparus** depuis. Utile pour
+/// visualiser un changement avant une capture. Renvoie le nombre d'éléments surlignés.
+pub fn dom_surligner(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let avant: Vec<String> = match args.first() {
+        Some(Value::List(l)) => l.0.borrow().iter().map(|v| v.to_display()).collect(),
+        _ => return Err(FariError::at("dom_surligner(empreinte_avant): liste attendue.", line)),
+    };
+    let couleur = args.get(1).map(|v| v.to_display()).filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "red".to_string());
+    let avant_json = serde_json::to_string(&avant).unwrap_or_else(|_| "[]".to_string());
+    let couleur = couleur.replace(['\'', '\\', ';'], ""); // hygiène CSS minimale
+    with_tab(line, |tab| {
+        // Re-parcourt le DOM, calcule les descripteurs, et contoure le surplus (net
+        // b−a) par descripteur, dans l'ordre document.
+        let code = format!("JSON.stringify((function(avant){{ \
+            var ca={{}}; avant.forEach(function(s){{ca[s]=(ca[s]||0)+1;}}); \
+            function desc(el){{ var s=el.tagName.toLowerCase(); if(el.id) s+='#'+el.id; \
+              if(el.className && typeof el.className==='string'){{ \
+                var c=el.className.trim().split(/\\s+/).filter(Boolean); if(c.length) s+='.'+c.join('.'); }} return s; }} \
+            var items=[]; function walk(el,d){{ items.push([d+':'+desc(el), el]); \
+              for(var i=0;i<el.children.length;i++) walk(el.children[i],d+1); }} \
+            walk(document.body,0); \
+            var cc={{}}; items.forEach(function(it){{cc[it[0]]=(cc[it[0]]||0)+1;}}); \
+            var used={{}}, n=0; \
+            items.forEach(function(it){{ var s=it[0], surplus=(cc[s]||0)-(ca[s]||0); \
+              if(surplus>0){{ var u=used[s]||0; if(u<surplus){{ \
+                it[1].style.outline='3px solid {couleur}'; it[1].style.outlineOffset='1px'; \
+                used[s]=u+1; n++; }} }} }}); \
+            return n; }})({avant_json}))");
+        let r = tab.evaluate(&code, false).map_err(|e| FariError::at(
+            format!("Navigateur : surlignage DOM échoué : {e}"), line))?;
+        match r.value {
+            Some(serde_json::Value::String(s)) => Ok(Value::Int(s.trim().parse().unwrap_or(0))),
+            _ => Ok(Value::Int(0)),
+        }
+    })
 }
 
 /// Évalue une expression JS **dans le contexte d'un cadre** (`<iframe>`) désigné

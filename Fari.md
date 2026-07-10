@@ -120,7 +120,7 @@ escriu "#camp" "tèxte"
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Verbes (~57)
+### Verbes (~58)
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
@@ -136,10 +136,12 @@ Enregistrement : `enregistrer(dossier, duree_ms[, max_largeur])` (screencast →
 ISO-BMFF/MJPEG) ; `anime(sortie, duree_ms[, max_largeur[, ips]])` (APNG animé pur Rust) ;
 `diff(image_a, image_b[, options])` (comparaison PNG pixel à pixel, codec PNG pur Rust ;
 `options` dict : `tolerance`, `ignorer` zones). Montage : `montage(sortie, sources[, ips])`
-(coupe/concat ; source = dossier ou `[dossier, debut, fin]`). Curseur : `curseur(x, y)` ou
-`curseur(selecteur)` + `curseur_cacher()` + `curseur_trajet(points, dossier[, images])`
-(animation le long d'un trajet). DOM : `dom_structure([sel])` + `dom_diff(a, b)`
-(comparaison structurelle → `{ajouts, retraits, identique}`).
+(coupe/concat/hold ; source = dossier ou `[dossier, debut, fin, repeter]`). Curseur :
+`curseur(x, y)`/`curseur(selecteur)` + `curseur_cacher()` +
+`curseur_trajet(etapes, dossier[, images_segment])` (trajet scénarisé : dict
+`{point|selecteur, pause, clic}`). DOM : `dom_structure([sel])` + `dom_diff(a, b)`
+(→ `{ajouts, retraits, identique}`) + `dom_surligner(avant[, couleur])` (surligne les
+éléments apparus). Empreintes sérialisables via `ecrire_json`.
 Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
 `stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
 PDF : `pdf(chemin[, options])` — `options` = `vrai` (paysage) ou dict
@@ -174,9 +176,9 @@ HTTP** (`authentifier`) + **export HAR corrélé** (méthode/en-têtes/cookies d
 + **enregistrement de session** (`enregistrer`, streaming) **+ vidéo native** (`video`,
 AVI/MP4/MOV MJPEG) **+ APNG animé** (`anime`) **+ diff visuel** (`diff`, codec PNG
 pur Rust) **+ montage** (`montage`) **+ curseur visible/animé** (`curseur`/`curseur_trajet`)
-**+ diff DOM** (`dom_structure`/`dom_diff`) — **vérifiés en live**. HAR enrichi (cookies
-requête+réponse, minutages réels `blocked`/`receive`, `serverIPAddress`/`connection`,
-`pages`). 117 tests verts (dont 58 navigator). Le
+**+ diff/surlignage DOM** (`dom_structure`/`dom_diff`/`dom_surligner`) — **vérifiés en
+live**. HAR enrichi (cookies requête+réponse, minutages réels `blocked`/`receive`,
+`serverIPAddress`/`connection`, `pages`). 119 tests verts (dont 60 navigator). Le
 Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
 ici.
@@ -256,18 +258,20 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
     marqueur `#__fari_curseur` (div fixe rouge, `CURSEUR_JS` idempotent) visible dans
     captures/enregistrements ; `curseur_cacher()`. Vérifié : `left=100px`, déplacement
     détecté par `diff`.
-18. **Montage vidéo** — `montage(sortie, sources[, ips])` : `sources` = dossiers ou
-    `[dossier, debut, fin]` (plage base-1) ; concatène les images puis encode (helpers
-    `frames_dossier`/`ecrire_video` partagés avec `video`). Vérifié : concat 12+3 = 15
-    échantillons MP4, coupe 4..8 = 5 chunks AVI.
-19. **Curseur animé** — `curseur_trajet(points, dossier[, images])` : résout les points
-    (`[x,y]` ou sélecteurs), paramétrage en **longueur d'arc** (vitesse constante),
-    place le curseur + `capture_screenshot` JPEG par image. Vérifié : 12 images, à
-    assembler via `video`/`montage`.
-20. **Diff structurel du DOM** — `dom_structure([sel])` renvoie l'empreinte
-    (`"profondeur:balise#id.classes"` en ordre document) ; `dom_diff(a, b)` fait un
-    **multi-ensemble** (net b−a) → `{ajouts, retraits, identique}` (op pure). Vérifié :
-    ajout d'un `<p id=zzz>` détecté comme `ajouts: ["1:p#zzz"]`.
+18. **Montage vidéo (coupe/concat/hold)** — `montage(sortie, sources[, ips])` : `sources`
+    = dossiers ou `[dossier, debut, fin, repeter]` (plage base-1 ; `repeter` répète chaque
+    image → **hold/pause/ralenti**) ; helpers `frames_dossier`/`ecrire_video` partagés.
+    Vérifié : concat 12+3 = 15 (MP4), coupe 4..8 = 5 (AVI), hold ×5 = 5. **Fondus écartés**
+    (mélange de pixels JPEG = codec JPEG, hors « pur Rust »).
+19. **Curseur animé scénarisé** — `curseur_trajet(etapes, dossier[, images_segment])` :
+    étapes `[x,y]`/sélecteurs ou dict `{point|selecteur, pause, clic}` ; déplacement à
+    vitesse constante par segment + **pauses** (attente) + **clics** (anneau `__fariClic`).
+    Vérifié : 1+6+4+6 = 17 images.
+20. **Diff/surlignage structurel du DOM** — `dom_structure([sel])` → empreinte
+    (`"profondeur:balise#id.classes"`) ; `dom_diff(a, b)` **multi-ensemble** (net b−a) →
+    `{ajouts, retraits, identique}` ; `dom_surligner(avant[, couleur])` contoure dans la
+    page les éléments apparus. Empreintes exportables via `ecrire_json`. Vérifié : ajout
+    d'un `<li class=neuf>` → `ajouts ["2:li.neuf"]`, surligné (`outline red solid 3px`).
 
 **Comment reprendre concrètement :**
 - Verbes dans `src/builtins/navigator.rs` ; dispatch dans `src/builtins/mod.rs` ;
@@ -276,7 +280,7 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 - Appels CDP hors API haut-niveau : `tab.call_method(Module::Methode {…})` avec
   `use headless_chrome::protocol::cdp::{Emulation, Browser::{GrantPermissions, PermissionType}}`
   (structs générées dans `target/*/build/headless_chrome-*/out/protocol.rs`).
-- Build : `cargo build --release` (~4 min, LTO). 117 tests actuellement.
+- Build : `cargo build --release` (~4 min, LTO). 119 tests actuellement.
 - **Test live** : `FARI_NAVIGATOR_CHROME=auto FARI_NAVIGATOR_HEADLESS=1 ./target/release/fari script.fari`
   (Chromium en cache `~/.local/share/headless-chrome/`). Pour le réseau/géoloc :
   `python3 -m http.server 8899 --bind 127.0.0.1` (fetch/cookies/geoloc exigent
@@ -285,10 +289,10 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
   tuer par PID explicite. Toujours `navigateur_fermer()` en fin de script.
 
 ### Pistes suivantes (idées, ordre libre)
-- Transitions/fondus au montage ; `curseur_trajet` avec pauses/clics scénarisés.
-- `dom_diff` avec surlignage in-page des changements (position des nœuds).
-- Export des empreintes DOM / du diff en JSON pour intégration externe.
-- H.264 (MP4) / VP8 (WebP) : uniquement via encodeur externe — hors « pur Rust ».
+- Trajets de curseur importés depuis JSON (rejouer un scénario enregistré).
+- `dom_surligner` des éléments **retirés** (marqueurs fantômes à leur ancienne place).
+- Rapport de comparaison HTML autonome (captures + diff + DOM côte à côte).
+- H.264 (MP4) / VP8 (WebP) / fondus JPEG : encodeur externe — hors « pur Rust ».
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`
