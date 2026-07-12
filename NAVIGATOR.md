@@ -96,6 +96,10 @@ PDF, géolocalisation, permissions, glisser-déposer, cadres :
 | `dom_structure([selecteur])` | Empreinte structurelle de l'arbre DOM (`"profondeur:balise#id.classes"`, ordre document). Sérialisable via `ecrire_json` | liste |
 | `dom_diff(structure_a, structure_b)` | Compare deux empreintes `dom_structure` → `{ajouts, retraits, identique}` (opération pure) | dict |
 | `dom_surligner(empreinte_avant[, couleur])` | Surligne **dans la page** (contour) les éléments apparus depuis `empreinte_avant` | nb surlignés |
+| `dom_instantane([selecteur])` | Instantané **positionnel** : dicts `{cle, x, y, l, h}` (descripteur + rectangle) | liste |
+| `dom_fantomes(instantane_avant[, couleur])` | Dessine des **marqueurs fantômes** (pointillés) à l'ancienne place des éléments **retirés** | nb fantômes |
+| `dom_effacer_marques()` | Retire fantômes et contours de surlignage | `vrai` |
+| `rapport(sortie, avant, apres[, options])` | **Rapport HTML autonome** (images base64, diff, DOM) comparant deux captures PNG ; `options` = `{tolerance, ignorer, dom_avant, dom_apres, titre}` | chemin écrit |
 | `emuler(appareil)` presets      | iPhone 15 / SE / Pro Max, iPad / Pro / Mini, Pixel, Galaxy, Nexus, Surface, Bureau ; suffixe « paysage » → orientation horizontale | `vrai` |
 | `permetre(nom[, nom2…])`        | Accorde des permissions (`Browser.grantPermissions`) : « geolocalisation », « camera », « micro », « notifications », « presse-papier », « midi », « capteurs » | `vrai` |
 | `geolocaliser(lat, lng[, prec])`| Force la position renvoyée par l'API Geolocation (`Emulation.setGeolocationOverride`) ; `prec` en mètres (défaut 1) | `vrai` |
@@ -171,9 +175,10 @@ ici — réencoder via `ffmpeg` au besoin. La **capture audio** n'est pas possib
 `Page.startScreencast` est muet et le son d'onglet relève d'API d'extension
 (`chrome.tabCapture`) hors CDP, sans périphérique audio en headless.
 
-Note : les **fondus/crossfades** au montage mélangeraient des pixels JPEG (codec
-JPEG requis, hors « pur Rust ») ; le montage offre des **holds/pauses** (répétition
-d'images). Export JSON des empreintes DOM via `ecrire_json`.
+Note : les scénarios de curseur s'**importent depuis JSON** (`curseur_trajet(lire_json(
+"scenario.json"), …)`) et s'exportent via `ecrire_json`. Les **fondus/crossfades** au
+montage mélangeraient des pixels JPEG (codec JPEG, hors « pur Rust ») ; le montage
+offre des **holds/pauses**.
 
-Pistes suivantes : trajets de curseur importés (JSON), `dom_surligner` des éléments
-**retirés** (fantômes), rapport de comparaison HTML autonome.
+Pistes suivantes : `rapport` multi-états (galerie), diff DOM avec attributs/texte,
+tolérance perceptuelle (ΔE) dans `diff`.

@@ -339,6 +339,25 @@ fn dom_surligner_est_un_verbe() {
 }
 
 #[test]
+fn dom_instantane_est_un_verbe() {
+    let out = run_env("dom_instantane()\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn dom_fantomes_est_un_verbe() {
+    let out = run_env("dom_fantomes([{\"cle\": \"1:p\", \"x\": 0, \"y\": 0, \"l\": 5, \"h\": 5}])\n", Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+// `rapport` opère sur des fichiers PNG (pas de navigateur).
+#[test]
+fn rapport_fichier_absent_erreur() {
+    let out = run_env("rapport(\"/tmp/r.html\", \"/nope_a.png\", \"/nope_b.png\")\n", None);
+    assert!(out.contains("lecture de"), "{}", out);
+}
+
+#[test]
 fn dom_structure_est_un_verbe() {
     let out = run_env("dom_structure()\n", Some(NO_CHROME));
     assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);

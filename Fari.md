@@ -120,7 +120,7 @@ escriu "#camp" "tèxte"
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Verbes (~58)
+### Verbes (~62)
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
@@ -141,7 +141,10 @@ ISO-BMFF/MJPEG) ; `anime(sortie, duree_ms[, max_largeur[, ips]])` (APNG animé p
 `curseur_trajet(etapes, dossier[, images_segment])` (trajet scénarisé : dict
 `{point|selecteur, pause, clic}`). DOM : `dom_structure([sel])` + `dom_diff(a, b)`
 (→ `{ajouts, retraits, identique}`) + `dom_surligner(avant[, couleur])` (surligne les
-éléments apparus). Empreintes sérialisables via `ecrire_json`.
+éléments apparus) + `dom_instantane([sel])` (positionnel) + `dom_fantomes(avant[, couleur])`
+(marqueurs des éléments retirés) + `dom_effacer_marques()`. Rapport :
+`rapport(sortie, avant, apres[, options])` (HTML autonome images+diff+DOM). Empreintes
+et scénarios de curseur passent par `ecrire_json`/`lire_json`.
 Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
 `stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
 PDF : `pdf(chemin[, options])` — `options` = `vrai` (paysage) ou dict
@@ -176,9 +179,9 @@ HTTP** (`authentifier`) + **export HAR corrélé** (méthode/en-têtes/cookies d
 + **enregistrement de session** (`enregistrer`, streaming) **+ vidéo native** (`video`,
 AVI/MP4/MOV MJPEG) **+ APNG animé** (`anime`) **+ diff visuel** (`diff`, codec PNG
 pur Rust) **+ montage** (`montage`) **+ curseur visible/animé** (`curseur`/`curseur_trajet`)
-**+ diff/surlignage DOM** (`dom_structure`/`dom_diff`/`dom_surligner`) — **vérifiés en
-live**. HAR enrichi (cookies requête+réponse, minutages réels `blocked`/`receive`,
-`serverIPAddress`/`connection`, `pages`). 119 tests verts (dont 60 navigator). Le
+**+ diff/surlignage/fantômes DOM** + **rapport HTML autonome** (`rapport`) — **vérifiés
+en live**. HAR enrichi (cookies requête+réponse, minutages réels `blocked`/`receive`,
+`serverIPAddress`/`connection`, `pages`). 122 tests verts (dont 63 navigator). Le
 Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
 ici.
@@ -264,14 +267,17 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
     Vérifié : concat 12+3 = 15 (MP4), coupe 4..8 = 5 (AVI), hold ×5 = 5. **Fondus écartés**
     (mélange de pixels JPEG = codec JPEG, hors « pur Rust »).
 19. **Curseur animé scénarisé** — `curseur_trajet(etapes, dossier[, images_segment])` :
-    étapes `[x,y]`/sélecteurs ou dict `{point|selecteur, pause, clic}` ; déplacement à
-    vitesse constante par segment + **pauses** (attente) + **clics** (anneau `__fariClic`).
-    Vérifié : 1+6+4+6 = 17 images.
-20. **Diff/surlignage structurel du DOM** — `dom_structure([sel])` → empreinte
-    (`"profondeur:balise#id.classes"`) ; `dom_diff(a, b)` **multi-ensemble** (net b−a) →
-    `{ajouts, retraits, identique}` ; `dom_surligner(avant[, couleur])` contoure dans la
-    page les éléments apparus. Empreintes exportables via `ecrire_json`. Vérifié : ajout
-    d'un `<li class=neuf>` → `ajouts ["2:li.neuf"]`, surligné (`outline red solid 3px`).
+    étapes `[x,y]`/sélecteurs ou dict `{point|selecteur, pause, clic}` ; pauses + clics
+    (anneau `__fariClic`). **Scénarios importables** via `lire_json` (vérifié : 15 images).
+20. **DOM : diff / surlignage / fantômes** — `dom_structure` (empreinte) + `dom_diff`
+    (multi-ensemble) + `dom_surligner(avant)` (contoure les apparus) + `dom_instantane`
+    (positionnel `{cle,x,y,l,h}`) + `dom_fantomes(instantane_avant)` (marqueurs pointillés
+    à l'ancienne place des **retirés**) + `dom_effacer_marques`. Vérifié : ajout détecté +
+    surligné ; retrait d'un `<div id=b>` → 1 fantôme au bon endroit.
+21. **Rapport HTML autonome** — `rapport(sortie, avant, apres[, options])` : compare deux
+    captures PNG (helper `comparer_png` partagé avec `diff`), encode tout en **base64**
+    (aucune ressource externe), et liste les changements DOM si `dom_avant`/`dom_apres`
+    fournis. Vérifié : 3 images embarquées, `ajout 1:p#nouveau`, 0 URL externe.
 
 **Comment reprendre concrètement :**
 - Verbes dans `src/builtins/navigator.rs` ; dispatch dans `src/builtins/mod.rs` ;
@@ -280,7 +286,7 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 - Appels CDP hors API haut-niveau : `tab.call_method(Module::Methode {…})` avec
   `use headless_chrome::protocol::cdp::{Emulation, Browser::{GrantPermissions, PermissionType}}`
   (structs générées dans `target/*/build/headless_chrome-*/out/protocol.rs`).
-- Build : `cargo build --release` (~4 min, LTO). 119 tests actuellement.
+- Build : `cargo build --release` (~4 min, LTO). 122 tests actuellement.
 - **Test live** : `FARI_NAVIGATOR_CHROME=auto FARI_NAVIGATOR_HEADLESS=1 ./target/release/fari script.fari`
   (Chromium en cache `~/.local/share/headless-chrome/`). Pour le réseau/géoloc :
   `python3 -m http.server 8899 --bind 127.0.0.1` (fetch/cookies/geoloc exigent
@@ -289,9 +295,9 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
   tuer par PID explicite. Toujours `navigateur_fermer()` en fin de script.
 
 ### Pistes suivantes (idées, ordre libre)
-- Trajets de curseur importés depuis JSON (rejouer un scénario enregistré).
-- `dom_surligner` des éléments **retirés** (marqueurs fantômes à leur ancienne place).
-- Rapport de comparaison HTML autonome (captures + diff + DOM côte à côte).
+- `rapport` multi-états (galerie chronologique) ; diff DOM avec attributs/texte.
+- Tolérance perceptuelle (ΔE, espace Lab) dans `diff`/`comparer_png`.
+- Serveur de rapports (index des comparaisons) ; annotations manuelles.
 - H.264 (MP4) / VP8 (WebP) / fondus JPEG : encodeur externe — hors « pur Rust ».
 
 ### Invocation recommandée pour les sessions Claude Code

@@ -1588,6 +1588,48 @@ fn parse_zones(v: &Value) -> Vec<(i64, i64, i64, i64)> {
     }
 }
 
+/// Compare deux PNG (octets) pixel à pixel et construit l'**image de diff** (RGB :
+/// écarts en rouge, zones ignorées en bleu, fond grisé). Renvoie
+/// `(largeur, hauteur, differents, ignores, image_rgb)`.
+fn comparer_png(da: &[u8], db: &[u8], tolerance: i32, zones: &[(i64, i64, i64, i64)],
+                verbe: &str, line: usize) -> FariResult<(u32, u32, u64, u64, Vec<u8>)> {
+    let (wa, ha, ca, pa) = png_decode(da).ok_or_else(|| FariError::at(
+        format!("{verbe}: PNG A non pris en charge (8 bits, non entrelacé requis)."), line))?;
+    let (wb, hb, cb, pb) = png_decode(db).ok_or_else(|| FariError::at(
+        format!("{verbe}: PNG B non pris en charge (8 bits, non entrelacé requis)."), line))?;
+    if wa != wb || ha != hb {
+        return Err(FariError::at(
+            format!("{verbe}: dimensions différentes ({wa}×{ha} vs {wb}×{hb})."), line));
+    }
+    let (w, h) = (wa, ha);
+    let dans_zone = |x: i64, y: i64| zones.iter()
+        .any(|&(zx, zy, zw, zh)| x >= zx && x < zx + zw && y >= zy && y < zy + zh);
+    let mut out = vec![0u8; w as usize * h as usize * 3];
+    let nc = ca.min(cb) as usize; // canaux comparés (au moins RGB)
+    let (mut differents, mut ignores) = (0u64, 0u64);
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let ia = (y * wa as usize + x) * ca as usize;
+            let ib = (y * wb as usize + x) * cb as usize;
+            let ignore = dans_zone(x as i64, y as i64);
+            let different = !ignore && (0..nc).any(|k|
+                (pa[ia + k] as i32 - pb[ib + k] as i32).abs() > tolerance);
+            if ignore { ignores += 1; } else if different { differents += 1; }
+            let o = (y * w as usize + x) * 3;
+            if ignore {
+                out[o] = 0; out[o + 1] = 0; out[o + 2] = 120; // zone ignorée : bleu
+            } else if different {
+                out[o] = 255; out[o + 1] = 0; out[o + 2] = 0; // écart : rouge
+            } else {
+                let gris = (pa[ia] as u32 + pa[ia + 1] as u32 + pa[ia + 2] as u32) / 3;
+                let att = (gris * 3 / 10) as u8; // 30 % de luminosité
+                out[o] = att; out[o + 1] = att; out[o + 2] = att;
+            }
+        }
+    }
+    Ok((w, h, differents, ignores, out))
+}
+
 /// `diff(image_a, image_b[, options])` — compare deux captures **PNG** pixel à pixel.
 /// `options` : soit un chemin `sortie` (chaîne), soit un dict `{sortie, tolerance,
 /// ignorer}` — `tolerance` (0-255) = écart par canal toléré ; `ignorer` = liste de
@@ -1611,43 +1653,7 @@ pub fn diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
     };
     let da = std::fs::read(&a).map_err(|e| FariError::at(format!("diff: lecture de '{a}' échouée : {e}"), line))?;
     let db = std::fs::read(&b).map_err(|e| FariError::at(format!("diff: lecture de '{b}' échouée : {e}"), line))?;
-    let (wa, ha, ca, pa) = png_decode(&da).ok_or_else(|| FariError::at(
-        format!("diff: PNG non pris en charge : '{a}' (8 bits, non entrelacé requis)."), line))?;
-    let (wb, hb, cb, pb) = png_decode(&db).ok_or_else(|| FariError::at(
-        format!("diff: PNG non pris en charge : '{b}' (8 bits, non entrelacé requis)."), line))?;
-    if wa != wb || ha != hb {
-        return Err(FariError::at(
-            format!("diff: dimensions différentes ({wa}×{ha} vs {wb}×{hb})."), line));
-    }
-    let (w, h) = (wa, ha);
-    let dans_zone = |x: i64, y: i64| zones.iter()
-        .any(|&(zx, zy, zw, zh)| x >= zx && x < zx + zw && y >= zy && y < zy + zh);
-    let mut out = if sortie.is_some() { vec![0u8; w as usize * h as usize * 3] } else { Vec::new() };
-    let nc = ca.min(cb) as usize; // canaux comparés (au moins RGB)
-    let (mut differents, mut ignores) = (0u64, 0u64);
-    for y in 0..h as usize {
-        for x in 0..w as usize {
-            let ia = (y * wa as usize + x) * ca as usize;
-            let ib = (y * wb as usize + x) * cb as usize;
-            let ignore = dans_zone(x as i64, y as i64);
-            // Différent si un canal dépasse la tolérance.
-            let different = !ignore && (0..nc).any(|k|
-                (pa[ia + k] as i32 - pb[ib + k] as i32).abs() > tolerance);
-            if ignore { ignores += 1; } else if different { differents += 1; }
-            if sortie.is_some() {
-                let o = (y * w as usize + x) * 3;
-                if ignore {
-                    out[o] = 0; out[o + 1] = 0; out[o + 2] = 120; // zone ignorée : bleu
-                } else if different {
-                    out[o] = 255; out[o + 1] = 0; out[o + 2] = 0; // écart : rouge
-                } else {
-                    let gris = (pa[ia] as u32 + pa[ia + 1] as u32 + pa[ia + 2] as u32) / 3;
-                    let att = (gris * 3 / 10) as u8; // 30 % de luminosité
-                    out[o] = att; out[o + 1] = att; out[o + 2] = att;
-                }
-            }
-        }
-    }
+    let (w, h, differents, ignores, out) = comparer_png(&da, &db, tolerance, &zones, "diff", line)?;
     if let Some(s) = &sortie {
         std::fs::write(s, png_encode(w, h, 3, &out)).map_err(|e| FariError::at(
             format!("diff: écriture de '{s}' échouée : {e}"), line))?;
@@ -1664,6 +1670,80 @@ pub fn diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
     m.insert("pourcentage".to_string(), Value::Float(pct));
     if let Some(s) = sortie { m.insert("sortie".to_string(), Value::Str(s)); }
     Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+}
+
+/// Échappe le texte pour insertion dans du HTML.
+fn echapper_html(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// `rapport(sortie_html, avant, apres[, options])` — génère un **rapport HTML autonome**
+/// (images encodées en base64, aucune ressource externe) comparant deux captures PNG
+/// `avant`/`apres` : images côte à côte, image de diff, statistiques, et — si `options`
+/// contient `dom_avant`/`dom_apres` (empreintes `dom_structure`) — la liste des
+/// changements DOM. `options` : dict `{tolerance, ignorer, dom_avant, dom_apres, titre}`.
+/// Renvoie le chemin écrit.
+pub fn rapport(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sortie = arg_str(&args, 0, "rapport(sortie, avant, apres)", line)?;
+    let avant = arg_str(&args, 1, "rapport(sortie, avant, apres)", line)?;
+    let apres = arg_str(&args, 2, "rapport(sortie, avant, apres)", line)?;
+    let opts = match args.get(3) { Some(Value::Dict(d)) => Some(d.0.borrow().clone()), _ => None };
+    let getv = |k: &str| opts.as_ref().and_then(|m| m.get(k).cloned());
+    let tolerance = getv("tolerance").and_then(|v| v.to_int()).unwrap_or(0).clamp(0, 255) as i32;
+    let zones = getv("ignorer").map(|v| parse_zones(&v)).unwrap_or_default();
+    let titre = getv("titre").map(|v| v.to_display()).unwrap_or_else(|| "Rapport de comparaison".to_string());
+
+    let da = std::fs::read(&avant).map_err(|e| FariError::at(format!("rapport: lecture de '{avant}' échouée : {e}"), line))?;
+    let db = std::fs::read(&apres).map_err(|e| FariError::at(format!("rapport: lecture de '{apres}' échouée : {e}"), line))?;
+    let (w, h, differents, ignores, out) = comparer_png(&da, &db, tolerance, &zones, "rapport", line)?;
+    let diff_png = png_encode(w, h, 3, &out);
+    let total = w as u64 * h as u64;
+    let compares = total.saturating_sub(ignores);
+    let pct = if compares > 0 { differents as f64 / compares as f64 * 100.0 } else { 0.0 };
+
+    let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let img = |t: &str, bytes: &[u8]| format!(
+        "<figure><figcaption>{t}</figcaption><img src=\"data:image/png;base64,{}\"></figure>",
+        b64(bytes));
+
+    // Section DOM optionnelle (à partir de deux empreintes dom_structure).
+    let dom_section = match (getv("dom_avant"), getv("dom_apres")) {
+        (Some(Value::List(a)), Some(Value::List(b))) => {
+            let la: Vec<String> = a.0.borrow().iter().map(|v| v.to_display()).collect();
+            let lb: Vec<String> = b.0.borrow().iter().map(|v| v.to_display()).collect();
+            let mut net: IndexMap<String, i64> = IndexMap::new();
+            for s in &la { *net.entry(s.clone()).or_insert(0) -= 1; }
+            for s in &lb { *net.entry(s.clone()).or_insert(0) += 1; }
+            let li = |cls: &str, items: &[(&String, i64)]| -> String {
+                items.iter().flat_map(|(k, n)| std::iter::repeat(k).take(n.unsigned_abs() as usize))
+                    .map(|k| format!("<li class=\"{cls}\">{}</li>", echapper_html(k)))
+                    .collect::<String>()
+            };
+            let ajouts: Vec<_> = net.iter().filter(|(_, n)| **n > 0).map(|(k, n)| (k, *n)).collect();
+            let retraits: Vec<_> = net.iter().filter(|(_, n)| **n < 0).map(|(k, n)| (k, *n)).collect();
+            format!("<h2>Changements DOM</h2><ul class=\"dom\">{}{}</ul>",
+                li("ajout", &ajouts), li("retrait", &retraits))
+        }
+        _ => String::new(),
+    };
+
+    let corps = format!(
+        "<h1>{titre}</h1>\
+         <p class=\"stat\">Dimensions {w}×{h} — <b>{differents}</b> pixels différents \
+         ({pct:.2} %{})</p>\
+         <div class=\"grille\">{}{}{}</div>{dom_section}",
+        if ignores > 0 { format!(", {ignores} ignorés") } else { String::new() },
+        img("Avant", &da), img("Après", &db), img("Différences", &diff_png));
+    let html = format!("<!doctype html><meta charset=utf-8><title>{titre}</title>\
+        <style>body{{font-family:system-ui,sans-serif;margin:2rem;color:#222}}\
+        .grille{{display:flex;gap:1rem;flex-wrap:wrap}}figure{{margin:0}}\
+        img{{max-width:32vw;border:1px solid #ccc}}figcaption{{font-weight:600;margin-bottom:.3rem}}\
+        .stat{{font-size:1.1rem}}.dom li{{font-family:monospace}}\
+        .ajout{{color:#0a0}}.ajout::before{{content:'+ '}}\
+        .retrait{{color:#c00}}.retrait::before{{content:'− '}}</style>{corps}");
+    std::fs::write(&sortie, html.as_bytes()).map_err(|e| FariError::at(
+        format!("rapport: écriture de '{sortie}' échouée : {e}"), line))?;
+    Ok(Value::Str(sortie))
 }
 
 // ─── Conteneur ISO-BMFF (MP4/MOV) MJPEG ──────────────────────────────────────
@@ -2216,6 +2296,103 @@ pub fn dom_surligner(args: Vec<Value>, line: usize) -> FariResult<Value> {
             Some(serde_json::Value::String(s)) => Ok(Value::Int(s.trim().parse().unwrap_or(0))),
             _ => Ok(Value::Int(0)),
         }
+    })
+}
+
+/// JS (fragment) définissant `desc(el)` = descripteur `balise#id.classes`.
+const DESC_JS: &str = "function desc(el){ var s=el.tagName.toLowerCase(); if(el.id) s+='#'+el.id; \
+    if(el.className && typeof el.className==='string'){ \
+      var c=el.className.trim().split(/\\s+/).filter(Boolean); if(c.length) s+='.'+c.join('.'); } return s; }";
+
+/// `dom_instantane([selecteur])` — instantané **positionnel** du DOM : liste de dicts
+/// `{cle, x, y, l, h}` (descripteur `"profondeur:balise#id.classes"` + rectangle en
+/// coordonnées viewport) en ordre document. À comparer via `dom_fantomes`.
+pub fn dom_instantane(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = args.first().map(|v| v.to_display()).filter(|s| !s.is_empty());
+    with_tab(line, |tab| {
+        let racine = match &sel {
+            Some(s) => format!("document.querySelector({})", js_str(s)),
+            None => "document.body".to_string(),
+        };
+        let code = format!("JSON.stringify((function(root){{ if(!root) return []; var out=[]; {DESC_JS} \
+            function walk(el,d){{ var r=el.getBoundingClientRect(); \
+              out.push({{cle:d+':'+desc(el), x:Math.round(r.left), y:Math.round(r.top), \
+                l:Math.round(r.width), h:Math.round(r.height)}}); \
+              for(var i=0;i<el.children.length;i++) walk(el.children[i], d+1); }} \
+            walk(root, 0); return out; }})({racine}))");
+        let r = tab.evaluate(&code, false).map_err(|e| FariError::at(
+            format!("Navigateur : instantané DOM échoué : {e}"), line))?;
+        match r.value {
+            Some(serde_json::Value::String(s)) =>
+                Ok(json_to_value(serde_json::from_str(&s).unwrap_or(serde_json::Value::Null))),
+            _ => Ok(Value::List(FariList(Rc::new(RefCell::new(vec![]))))),
+        }
+    })
+}
+
+/// `dom_fantomes(instantane_avant[, couleur])` — compare le DOM **actuel** à l'instantané
+/// positionnel `instantane_avant` (`dom_instantane`) et dessine des **marqueurs fantômes**
+/// (rectangles en pointillés, `couleur` défaut « red ») à l'ancienne place des éléments
+/// **retirés**. Renvoie le nombre de fantômes. (`dom_effacer_marques()` les retire.)
+pub fn dom_fantomes(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let avant = match args.first() {
+        Some(Value::List(l)) => l.0.borrow().clone(),
+        _ => return Err(FariError::at("dom_fantomes(instantane_avant): liste attendue.", line)),
+    };
+    let couleur = args.get(1).map(|v| v.to_display()).filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "red".to_string()).replace(['\'', '\\', ';'], "");
+    // Instantané précédent : (cle, x, y, l, h).
+    let mut instants: Vec<(String, i64, i64, i64, i64)> = Vec::new();
+    for v in &avant {
+        if let Value::Dict(d) = v {
+            let m = d.0.borrow();
+            let gi = |k: &str| m.get(k).and_then(|v| v.to_int()).unwrap_or(0);
+            instants.push((m.get("cle").map(|v| v.to_display()).unwrap_or_default(),
+                           gi("x"), gi("y"), gi("l"), gi("h")));
+        }
+    }
+    with_tab(line, |tab| {
+        // Descripteurs actuels (multi-ensemble).
+        let code = format!("JSON.stringify((function(root){{ if(!root) return []; var out=[]; {DESC_JS} \
+            function walk(el,d){{ out.push(d+':'+desc(el)); \
+              for(var i=0;i<el.children.length;i++) walk(el.children[i], d+1); }} \
+            walk(root, 0); return out; }})(document.body))");
+        let r = tab.evaluate(&code, false).map_err(|e| FariError::at(
+            format!("Navigateur : lecture du DOM échouée : {e}"), line))?;
+        let actuels: Vec<String> = match r.value {
+            Some(serde_json::Value::String(s)) => serde_json::from_str(&s).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        // Budget de retraits par descripteur = max(0, avant − actuel).
+        let mut budget: IndexMap<String, i64> = IndexMap::new();
+        for (cle, ..) in &instants { *budget.entry(cle.clone()).or_insert(0) += 1; }
+        for k in &actuels { if let Some(n) = budget.get_mut(k) { *n -= 1; } }
+        // Rectangles des instances retirées (dans l'ordre de l'instantané).
+        let mut rects: Vec<[i64; 4]> = Vec::new();
+        for (cle, x, y, l, h) in &instants {
+            if let Some(n) = budget.get_mut(cle) {
+                if *n > 0 { rects.push([*x, *y, *l, *h]); *n -= 1; }
+            }
+        }
+        let rects_json = serde_json::to_string(&rects).unwrap_or_else(|_| "[]".to_string());
+        let inject = format!("JSON.stringify((function(rs){{ rs.forEach(function(r){{ \
+            var g=document.createElement('div'); g.className='__fari_fantome'; \
+            g.style.cssText='position:fixed;z-index:2147483645;pointer-events:none;border:2px dashed {couleur};\
+background:rgba(200,0,0,.08);left:'+r[0]+'px;top:'+r[1]+'px;width:'+r[2]+'px;height:'+r[3]+'px'; \
+            (document.body||document.documentElement).appendChild(g); }}); return rs.length; }})({rects_json}))");
+        let _ = tab.evaluate(&inject, false);
+        Ok(Value::Int(rects.len() as i64))
+    })
+}
+
+/// `dom_effacer_marques()` — retire les marqueurs fantômes et les contours de surlignage.
+pub fn dom_effacer_marques(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_tab(line, |tab| {
+        tab.evaluate("(function(){ document.querySelectorAll('.__fari_fantome').forEach(function(e){e.remove();}); \
+            document.querySelectorAll('[style]').forEach(function(e){ if(e.style.outline) e.style.outline=''; }); \
+            return true; })()", false).map_err(|e| FariError::at(
+            format!("Navigateur : effacement des marques échoué : {e}"), line))?;
+        Ok(Value::Bool(true))
     })
 }
 
