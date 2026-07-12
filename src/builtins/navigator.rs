@@ -313,6 +313,275 @@ pub fn escriu(args: Vec<Value>, line: usize) -> FariResult<Value> {
     })
 }
 
+// ─── Interaction, requêtes et attentes (complétude) ──────────────────────────
+
+/// Évalue une expression JS et renvoie sa valeur (aller-retour JSON), ou `nul`.
+fn eval_json(tab: &Arc<Tab>, expr: &str, line: usize) -> FariResult<Value> {
+    let r = tab.evaluate(&format!("JSON.stringify(({}))", expr), true).map_err(|e| FariError::at(
+        format!("Navigateur : évaluation JS échouée : {e}"), line))?;
+    match r.value {
+        Some(serde_json::Value::String(s)) =>
+            Ok(json_to_value(serde_json::from_str(&s).unwrap_or(serde_json::Value::Null))),
+        _ => Ok(Value::Null),
+    }
+}
+
+/// Construit une expression JS depuis un gabarit en substituant `__SEL__`/`__VAL__`
+/// par les littéraux JS correspondants (échappés).
+fn js_expr(tmpl: &str, sel: &str, val: Option<&str>) -> String {
+    let mut s = tmpl.replace("__SEL__", &js_str(sel));
+    if let Some(v) = val { s = s.replace("__VAL__", &js_str(v)); }
+    s
+}
+
+/// `survoler(selecteur)` — passe la souris sur l'élément (événement `mouseover`).
+pub fn survoler(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "survoler(selecteur)", line)?;
+    with_tab(line, |tab| {
+        tab.find_element(&sel).map_err(|_| FariError::at(
+            format!("Navigateur : élément introuvable : {sel}"), line))?
+            .move_mouse_over().map_err(|e| FariError::at(
+                format!("Navigateur : survol de {sel} échoué : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `focaliser(selecteur)` — donne le focus à l'élément.
+pub fn focaliser(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "focaliser(selecteur)", line)?;
+    with_tab(line, |tab| {
+        tab.find_element(&sel).map_err(|_| FariError::at(
+            format!("Navigateur : élément introuvable : {sel}"), line))?
+            .focus().map_err(|e| FariError::at(
+                format!("Navigateur : focus sur {sel} échoué : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `choisir(selecteur, valeur)` — sélectionne l'option `valeur` d'un `<select>`
+/// (et déclenche `change`). Renvoie `vrai`.
+pub fn choisir(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "choisir(selecteur, valeur)", line)?;
+    let val = arg_str(&args, 1, "choisir(selecteur, valeur)", line)?;
+    let code = js_expr("(function(){var e=document.querySelector(__SEL__); if(!e) return false; \
+        e.value=__VAL__; e.dispatchEvent(new Event('change',{bubbles:true})); return true;})()",
+        &sel, Some(&val));
+    with_tab(line, |tab| match eval_json(tab, &code, line)? {
+        Value::Bool(true) => Ok(Value::Bool(true)),
+        _ => Err(FariError::at(format!("Navigateur : élément introuvable : {sel}"), line)),
+    })
+}
+
+/// `cocher(selecteur[, etat])` — coche/décoche une case ou un bouton radio (défaut
+/// coché) et déclenche `change`. Renvoie `vrai`.
+pub fn cocher(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "cocher(selecteur)", line)?;
+    let etat = args.get(1).map(|v| v.is_truthy()).unwrap_or(true);
+    let code = js_expr("(function(){var e=document.querySelector(__SEL__); if(!e) return false; \
+        e.checked=__VAL__; e.dispatchEvent(new Event('change',{bubbles:true})); return true;})()",
+        &sel, Some(if etat { "true" } else { "false" }));
+    // __VAL__ est un booléen JS, pas une chaîne : on le réinsère sans guillemets.
+    let code = code.replace("\"true\"", "true").replace("\"false\"", "false");
+    with_tab(line, |tab| match eval_json(tab, &code, line)? {
+        Value::Bool(true) => Ok(Value::Bool(true)),
+        _ => Err(FariError::at(format!("Navigateur : élément introuvable : {sel}"), line)),
+    })
+}
+
+/// `soumettre(selecteur)` — soumet le formulaire de l'élément (ou l'élément s'il est
+/// un `<form>`). Renvoie `vrai`.
+pub fn soumettre(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "soumettre(selecteur)", line)?;
+    let code = js_expr("(function(){var e=document.querySelector(__SEL__); if(!e) return false; \
+        var f=e.form||(e.closest&&e.closest('form'))||(e.tagName==='FORM'?e:null); \
+        if(!f) return false; f.submit(); return true;})()", &sel, None);
+    with_tab(line, |tab| match eval_json(tab, &code, line)? {
+        Value::Bool(true) => Ok(Value::Bool(true)),
+        _ => Err(FariError::at(format!("Navigateur : formulaire introuvable pour : {sel}"), line)),
+    })
+}
+
+/// `touche(nom[, selecteur])` — presse une touche du clavier (« Enter », « Tab »,
+/// « Escape », « ArrowDown »…). Si `selecteur` est donné, l'élément est focalisé
+/// d'abord. Renvoie `vrai`.
+pub fn touche(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let nom = arg_str(&args, 0, "touche(nom)", line)?;
+    let sel = args.get(1).map(|v| v.to_display()).filter(|s| !s.is_empty());
+    with_tab(line, |tab| {
+        if let Some(s) = &sel {
+            tab.find_element(s).map_err(|_| FariError::at(
+                format!("Navigateur : élément introuvable : {s}"), line))?
+                .focus().map_err(|e| FariError::at(format!("Navigateur : focus échoué : {e}"), line))?;
+        }
+        tab.press_key(&nom).map_err(|e| FariError::at(
+            format!("Navigateur : touche « {nom} » échouée : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `taper(texte)` — tape `texte` au clavier dans l'élément actuellement focalisé
+/// (émet de vraies frappes). Renvoie `vrai`.
+pub fn taper(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let texte = arg_str(&args, 0, "taper(texte)", line)?;
+    with_tab(line, |tab| {
+        tab.type_str(&texte).map_err(|e| FariError::at(
+            format!("Navigateur : saisie clavier échouée : {e}"), line))?;
+        Ok(Value::Bool(true))
+    })
+}
+
+/// `retour()` — revient à la page précédente de l'historique. Renvoie l'URL.
+pub fn retour(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_tab(line, |tab| {
+        tab.evaluate("history.back()", false).ok();
+        let _ = tab.wait_until_navigated();
+        Ok(Value::Str(tab.get_url()))
+    })
+}
+
+/// `avancer()` — avance à la page suivante de l'historique. Renvoie l'URL.
+pub fn avancer(_args: Vec<Value>, line: usize) -> FariResult<Value> {
+    with_tab(line, |tab| {
+        tab.evaluate("history.forward()", false).ok();
+        let _ = tab.wait_until_navigated();
+        Ok(Value::Str(tab.get_url()))
+    })
+}
+
+/// `recharger([ignorer_cache])` — recharge la page (cache ignoré si `ignorer_cache`).
+pub fn recharger(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let ignore = args.first().map(|v| v.is_truthy()).unwrap_or(false);
+    with_tab(line, |tab| {
+        tab.reload(ignore, None).map_err(|e| FariError::at(
+            format!("Navigateur : rechargement échoué : {e}"), line))?;
+        Ok(Value::Str(tab.get_url()))
+    })
+}
+
+/// `existe(selecteur)` — `vrai` si au moins un élément correspond.
+pub fn existe(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "existe(selecteur)", line)?;
+    let code = js_expr("document.querySelector(__SEL__) !== null", &sel, None);
+    with_tab(line, |tab| eval_json(tab, &code, line))
+}
+
+/// `compter(selecteur)` — nombre d'éléments correspondants.
+pub fn compter(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "compter(selecteur)", line)?;
+    let code = js_expr("document.querySelectorAll(__SEL__).length", &sel, None);
+    with_tab(line, |tab| eval_json(tab, &code, line))
+}
+
+/// `visible(selecteur)` — `vrai` si l'élément est présent et visible.
+pub fn visible(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "visible(selecteur)", line)?;
+    let code = js_expr("(function(){var e=document.querySelector(__SEL__); if(!e) return false; \
+        var r=e.getBoundingClientRect(); \
+        return (e.offsetParent!==null||getComputedStyle(e).position==='fixed') && r.width>0 && r.height>0;})()",
+        &sel, None);
+    with_tab(line, |tab| eval_json(tab, &code, line))
+}
+
+/// `valeur(selecteur)` — valeur d'un champ (`input`/`select`/`textarea`), ou `nul`.
+pub fn valeur(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "valeur(selecteur)", line)?;
+    let code = js_expr("(function(){var e=document.querySelector(__SEL__); \
+        return (e && e.value!==undefined) ? e.value : null;})()", &sel, None);
+    with_tab(line, |tab| eval_json(tab, &code, line))
+}
+
+/// `html(selecteur)` — `outerHTML` du premier élément, ou `nul`.
+pub fn html(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "html(selecteur)", line)?;
+    let code = js_expr("(function(){var e=document.querySelector(__SEL__); return e ? e.outerHTML : null;})()",
+        &sel, None);
+    with_tab(line, |tab| eval_json(tab, &code, line))
+}
+
+/// `attribut(selecteur, nom)` — valeur d'un attribut, ou `nul`.
+pub fn attribut(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "attribut(selecteur, nom)", line)?;
+    let nom = arg_str(&args, 1, "attribut(selecteur, nom)", line)?;
+    let code = js_expr("(function(){var e=document.querySelector(__SEL__); \
+        return e ? e.getAttribute(__VAL__) : null;})()", &sel, Some(&nom));
+    with_tab(line, |tab| eval_json(tab, &code, line))
+}
+
+/// `attributs(selecteur)` — dict de tous les attributs du premier élément, ou `nul`.
+pub fn attributs(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "attributs(selecteur)", line)?;
+    let code = js_expr("(function(){var e=document.querySelector(__SEL__); if(!e) return null; \
+        var o={}; for(var i=0;i<e.attributes.length;i++){var a=e.attributes[i]; o[a.name]=a.value;} return o;})()",
+        &sel, None);
+    with_tab(line, |tab| eval_json(tab, &code, line))
+}
+
+/// `textes(selecteur)` — liste des textes (`innerText`) de tous les éléments correspondants.
+pub fn textes(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "textes(selecteur)", line)?;
+    let code = js_expr("Array.from(document.querySelectorAll(__SEL__)).map(function(e){return e.innerText;})",
+        &sel, None);
+    with_tab(line, |tab| eval_json(tab, &code, line))
+}
+
+/// Boucle d'attente : évalue `expr` (booléen JS) toutes les 100 ms jusqu'à `vrai`
+/// ou `ms` (défaut 10 000).
+fn attendre_js(tab: &Arc<Tab>, expr: &str, ms: u64, desc: &str, line: usize) -> FariResult<Value> {
+    let deadline = Instant::now() + Duration::from_millis(ms);
+    loop {
+        if let Ok(Value::Bool(true)) = eval_json(tab, expr, line) { return Ok(Value::Bool(true)); }
+        if Instant::now() >= deadline {
+            return Err(FariError::at(format!("Navigateur : délai dépassé ({ms} ms), {desc}"), line));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// `atende_url(motif[, ms])` — attend que l'URL courante contienne `motif`.
+pub fn atende_url(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let motif = arg_str(&args, 0, "atende_url(motif)", line)?;
+    let ms = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(10_000) as u64;
+    let code = js_expr("location.href.indexOf(__SEL__) >= 0", &motif, None);
+    with_tab(line, |tab| attendre_js(tab, &code, ms, &format!("URL ne contient pas : {motif}"), line))
+}
+
+/// `atende_texte(texte[, ms])` — attend que le texte de la page contienne `texte`.
+pub fn atende_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let txt = arg_str(&args, 0, "atende_texte(texte)", line)?;
+    let ms = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(10_000) as u64;
+    let code = js_expr("document.body && document.body.innerText.indexOf(__SEL__) >= 0", &txt, None);
+    with_tab(line, |tab| attendre_js(tab, &code, ms, &format!("texte absent : {txt}"), line))
+}
+
+/// `atende_absent(selecteur[, ms])` — attend que plus aucun élément ne corresponde.
+pub fn atende_absent(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let sel = arg_str(&args, 0, "atende_absent(selecteur)", line)?;
+    let ms = args.get(1).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(10_000) as u64;
+    let code = js_expr("document.querySelector(__SEL__) === null", &sel, None);
+    with_tab(line, |tab| attendre_js(tab, &code, ms, &format!("élément toujours présent : {sel}"), line))
+}
+
+/// `dialogue(action[, texte])` — répond au prochain dialogue JS ouvert (`alert`/
+/// `confirm`/`prompt`) : `action` « accepter » (défaut, avec `texte` pour un prompt)
+/// ou « rejeter ». Renvoie `vrai`.
+pub fn dialogue(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let action = args.first().map(|v| v.to_display()).unwrap_or_else(|| "accepter".to_string());
+    let texte = args.get(1).map(|v| v.to_display());
+    let accepter = !matches!(action.to_lowercase().as_str(),
+        "rejeter" | "refuser" | "annuler" | "dismiss" | "cancel" | "non");
+    with_tab(line, |tab| {
+        let d = tab.get_dialog();
+        if accepter {
+            d.accept(texte.clone()).map_err(|e| FariError::at(
+                format!("Navigateur : acceptation du dialogue échouée : {e}"), line))?;
+        } else {
+            d.dismiss().map_err(|e| FariError::at(
+                format!("Navigateur : rejet du dialogue échoué : {e}"), line))?;
+        }
+        Ok(Value::Bool(true))
+    })
+}
+
 /// `captura(chemin[, pleine])` — enregistre une capture d'écran de la page dans
 /// `chemin` (PNG, ou JPEG si le chemin finit par `.jpg`/`.jpeg`). Si `pleine` est
 /// vrai (ou « complet »/« pleine »/« full »), capture toute la page (pas seulement

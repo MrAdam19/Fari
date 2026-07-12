@@ -1,5 +1,9 @@
 # Fari-Navigator — pilotage de navigateur (pur Rust, CDP)
 
+> **Statut : complet.** Le Navigateur est une **brique** de Fari (le projet, c'est
+> le *langage* Fari) et couvre désormais tout le cycle d'automatisation web.
+> Les évolutions ultérieures relèvent du langage, pas du navigateur.
+
 Permet à Fari de piloter un **vrai navigateur** (moteur Blink) sans Electron,
 sans Node et sans programme JavaScript. Fari lance le **Chromium système** et le
 contrôle directement via le **Chrome DevTools Protocol** (crate `headless_chrome`).
@@ -37,6 +41,14 @@ jusqu'à `navigateur_fermer()` (ou la fin du programme).
 | `lit(quoi)`                  | `"titre"`, `"url"`, `"texte"`, ou sélecteur CSS     | texte (ou `nul`)   |
 | `clic(selecteur)`            | Clique (événement natif) le premier élément          | `vrai`             |
 | `escriu(selecteur, texte)`   | Efface puis renseigne un champ (setter natif, compatible React/Vue) + événements | `vrai` |
+| `survoler(sel)` / `focaliser(sel)` | Survol souris / focus d'un élément | `vrai` |
+| `selectionner(sel, valeur)` / `cocher(sel[, etat])` / `soumettre(sel)` | Choisir une option, (dé)cocher, soumettre un formulaire | `vrai` |
+| `touche(nom[, sel])` / `taper(texte)` | Presser une touche (« Enter », « Tab »…) / taper au clavier (élément focalisé) | `vrai` |
+| `retour()` / `avancer()` / `recharger([ignorer_cache])` | Historique : précédent / suivant / recharger | URL |
+| `element_existe(sel)` / `compter_elements(sel)` / `visible(sel)` | Présence / nombre / visibilité | bool·entier |
+| `valeur(sel)` / `html(sel)` / `attribut(sel, nom)` / `attributs(sel)` / `textes(sel)` | Valeur de champ, `outerHTML`, un attribut, tous les attributs (dict), tous les textes (liste) | valeur |
+| `atende_url(motif[, ms])` / `atende_texte(texte[, ms])` / `atende_absent(sel[, ms])` | Attend l'URL / un texte / la disparition d'un sélecteur | `vrai` (ou lève) |
+| `dialogue(action[, texte])` | Répond à un dialogue JS (`alert`/`confirm`/`prompt`) : accepter/rejeter | `vrai` |
 | `captura(chemin[, pleine])`  | Capture d'écran → fichier (PNG/JPEG selon l'extension) ; `pleine` vrai → toute la page | chemin écrit |
 | `depausa(selecteur, chemin…)`| Dépose un ou plusieurs fichiers dans un `<input type="file">` | `vrai`     |
 | `executa(code)`              | Évalue une **expression** JS et renvoie sa valeur (JSON) | valeur (ou `nul`) |
@@ -180,5 +192,8 @@ Note : les scénarios de curseur s'**importent depuis JSON** (`curseur_trajet(li
 montage mélangeraient des pixels JPEG (codec JPEG, hors « pur Rust ») ; le montage
 offre des **holds/pauses**.
 
-Pistes suivantes : `rapport` multi-états (galerie), diff DOM avec attributs/texte,
-tolérance perceptuelle (ΔE) dans `diff`.
+Le Navigateur est considéré **complet** : navigation, interaction (clic, saisie,
+clavier, survol, formulaires), requêtes d'état, attentes, historique, onglets,
+réseau (observation + interception + HAR complet), auth, PDF, émulation,
+enregistrement/montage vidéo, diff visuel et structurel, rapports. Toute évolution
+future du projet porte sur **le langage Fari**, pas sur cette brique.

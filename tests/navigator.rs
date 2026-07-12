@@ -58,6 +58,55 @@ fn bareword_visita_chaine() {
     assert_reconnu("visita \"http://exemple.invalide\"\n");
 }
 
+// ─── Complétude : interaction, requêtes, attentes ────────────────────────────
+
+#[test]
+fn bareword_survoler() { assert_reconnu("survoler \"#menu\"\n"); }
+#[test]
+fn bareword_touche() { assert_reconnu("touche \"Enter\"\n"); }
+#[test]
+fn bareword_taper() { assert_reconnu("taper \"bonjour\"\n"); }
+#[test]
+fn bareword_cocher() { assert_reconnu("cocher \"#case\"\n"); }
+#[test]
+fn bareword_soumettre() { assert_reconnu("soumettre \"#form\"\n"); }
+#[test]
+fn bareword_selectionner_deux_args() { assert_reconnu("selectionner \"#s\" \"opt\"\n"); }
+#[test]
+fn bareword_atende_texte() { assert_reconnu("atende_texte \"Bienvenue\"\n"); }
+
+fn verbe_reconnu(src: &str) {
+    let out = run_env(src, Some(NO_CHROME));
+    assert!(out.contains("Impossible de lancer le navigateur"), "{}", out);
+}
+
+#[test]
+fn element_existe_est_un_verbe() { verbe_reconnu("element_existe(\"#x\")\n"); }
+#[test]
+fn compter_elements_est_un_verbe() { verbe_reconnu("compter_elements(\"a\")\n"); }
+#[test]
+fn visible_est_un_verbe() { verbe_reconnu("visible(\"#x\")\n"); }
+#[test]
+fn valeur_est_un_verbe() { verbe_reconnu("valeur(\"#champ\")\n"); }
+#[test]
+fn html_est_un_verbe() { verbe_reconnu("html(\"#x\")\n"); }
+#[test]
+fn attribut_est_un_verbe() { verbe_reconnu("attribut(\"#x\", \"href\")\n"); }
+#[test]
+fn attributs_est_un_verbe() { verbe_reconnu("attributs(\"#x\")\n"); }
+#[test]
+fn textes_est_un_verbe() { verbe_reconnu("textes(\".item\")\n"); }
+#[test]
+fn recharger_est_un_verbe() { verbe_reconnu("recharger()\n"); }
+#[test]
+fn retour_est_un_verbe() { verbe_reconnu("retour()\n"); }
+#[test]
+fn focaliser_est_un_verbe() { verbe_reconnu("focaliser(\"#champ\")\n"); }
+#[test]
+fn atende_url_est_un_verbe() { verbe_reconnu("atende_url(\"/page\")\n"); }
+#[test]
+fn dialogue_est_un_verbe() { verbe_reconnu("dialogue(\"accepter\")\n"); }
+
 #[test]
 fn bareword_atende_mot_nu() {
     assert_reconnu("atende cargament\n");

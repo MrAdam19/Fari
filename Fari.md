@@ -120,7 +120,11 @@ escriu "#camp" "tèxte"
 Forme fonction (composable, renvoie une valeur) : `quet t <- lit("titre")`,
 `visita("url")`, etc. Détails et gardes : `NAVIGATOR.md`.
 
-### Verbes (~62)
+### Verbes (~84) — **Navigateur complet**
+Interaction : `survoler`/`focaliser`/`selectionner`/`cocher`/`soumettre`/`touche`/`taper`.
+Navigation : `retour`/`avancer`/`recharger`. Requêtes : `element_existe`/`compter_elements`/
+`visible`/`valeur`/`html`/`attribut`/`attributs`/`textes`. Attentes : `atende_url`/
+`atende_texte`/`atende_absent`. Dialogues : `dialogue(action[, texte])`.
 Page : `visita`/`atende`/`lit`/`clic`/`escriu`/`captura`/`depausa`/`navigateur_fermer`.
 Données : `executa(code)` (JS → valeur JSON), `requetes([filtre])` (URL ressources).
 Onglets : `onglet_nouveau([url])`/`onglet(n)`/`onglets()`/`onglet_fermer()`.
@@ -179,9 +183,13 @@ HTTP** (`authentifier`) + **export HAR corrélé** (méthode/en-têtes/cookies d
 + **enregistrement de session** (`enregistrer`, streaming) **+ vidéo native** (`video`,
 AVI/MP4/MOV MJPEG) **+ APNG animé** (`anime`) **+ diff visuel** (`diff`, codec PNG
 pur Rust) **+ montage** (`montage`) **+ curseur visible/animé** (`curseur`/`curseur_trajet`)
-**+ diff/surlignage/fantômes DOM** + **rapport HTML autonome** (`rapport`) — **vérifiés
-en live**. HAR enrichi (cookies requête+réponse, minutages réels `blocked`/`receive`,
-`serverIPAddress`/`connection`, `pages`). 122 tests verts (dont 63 navigator). Le
+**+ diff/surlignage/fantômes DOM** + **rapport HTML autonome** (`rapport`)
+**+ complétude interaction/requêtes/attentes/navigation** (clavier, survol, formulaires,
+`element_existe`/`compter_elements`/`visible`/`valeur`/`html`/`attribut(s)`/`textes`,
+`atende_url`/`atende_texte`/`atende_absent`, `retour`/`avancer`/`recharger`, `dialogue`)
+— **vérifiés en live**. HAR enrichi (cookies requête+réponse, minutages réels
+`blocked`/`receive`, `serverIPAddress`/`connection`, `pages`). **Navigateur complet.**
+142 tests verts (dont 83 navigator). Le
 Chromium Debian 150 de ce conteneur Crostini crashe au démarrage → on utilise
 `FARI_NAVIGATOR_CHROME=auto` (Chromium-for-Testing auto-téléchargé), qui marche
 ici.
@@ -189,7 +197,10 @@ ici.
 Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → `{litt}`,
 `"a {{b}} = {2+3}"` → `a {b} = 5`) — débloque aussi le JS à accolades dans `executa`.
 
-### ✅ Fait — verbes navigateur (vérifiés en live)
+### ✅ Navigateur COMPLET — verbes (vérifiés en live)
+> Le Navigateur est une brique terminée. **Le projet, c'est le langage Fari** :
+> les prochains chantiers portent sur le langage (voir plus bas), pas sur le navigateur.
+
 1. **Export PDF (paramétré)** — `pdf(chemin[, options])` via `Tab::print_to_pdf`.
    `options` = `vrai` (paysage) ou dict `{paysage, format:"A4", marge, marge_haut/…,
    echelle, arriere_plan}` (marges en pouces ; A3/A4/A5/Letter/Legal/Tabloid).
@@ -278,15 +289,23 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
     captures PNG (helper `comparer_png` partagé avec `diff`), encode tout en **base64**
     (aucune ressource externe), et liste les changements DOM si `dom_avant`/`dom_apres`
     fournis. Vérifié : 3 images embarquées, `ajout 1:p#nouveau`, 0 URL externe.
+22. **Complétude (passage final)** — interaction (`survoler`/`focaliser`/`selectionner`/
+    `cocher`/`soumettre`/`touche`/`taper`), navigation (`retour`/`avancer`/`recharger`),
+    requêtes (`element_existe`/`compter_elements`/`visible`/`valeur`/`html`/`attribut(s)`/
+    `textes`, helper `eval_json` + gabarits `js_expr`), attentes (`atende_url`/
+    `atende_texte`/`atende_absent`, poll `attendre_js`), `dialogue`. Vérifié en live sur
+    un formulaire + navigation multi-pages. **⚠ Collisions** évitées : `existe`/`compter`/
+    `choisir` existent déjà (io/text/algo) → verbes navigateur nommés `element_existe`/
+    `compter_elements`/`selectionner`.
 
-**Comment reprendre concrètement :**
+**Comment reprendre concrètement (si un jour on retouche le navigateur) :**
 - Verbes dans `src/builtins/navigator.rs` ; dispatch dans `src/builtins/mod.rs` ;
   bareword (verbes d'action) dans `parser.rs` `parse_stmt` (liste `for kw in &[...]`) ;
   tests dans `tests/navigator.rs` (pattern `assert_reconnu` avec `NO_CHROME`).
 - Appels CDP hors API haut-niveau : `tab.call_method(Module::Methode {…})` avec
   `use headless_chrome::protocol::cdp::{Emulation, Browser::{GrantPermissions, PermissionType}}`
   (structs générées dans `target/*/build/headless_chrome-*/out/protocol.rs`).
-- Build : `cargo build --release` (~4 min, LTO). 122 tests actuellement.
+- Build : `cargo build --release` (~4 min, LTO). 142 tests actuellement.
 - **Test live** : `FARI_NAVIGATOR_CHROME=auto FARI_NAVIGATOR_HEADLESS=1 ./target/release/fari script.fari`
   (Chromium en cache `~/.local/share/headless-chrome/`). Pour le réseau/géoloc :
   `python3 -m http.server 8899 --bind 127.0.0.1` (fetch/cookies/geoloc exigent
@@ -294,11 +313,15 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 - ⚠ Éviter `pkill -f chrom*`/`http.server` (le motif matche le shell → SIGTERM) :
   tuer par PID explicite. Toujours `navigateur_fermer()` en fin de script.
 
-### Pistes suivantes (idées, ordre libre)
-- `rapport` multi-états (galerie chronologique) ; diff DOM avec attributs/texte.
-- Tolérance perceptuelle (ΔE, espace Lab) dans `diff`/`comparer_png`.
-- Serveur de rapports (index des comparaisons) ; annotations manuelles.
-- H.264 (MP4) / VP8 (WebP) / fondus JPEG : encodeur externe — hors « pur Rust ».
+### Retour au cœur du projet : le LANGAGE Fari
+Le Navigateur est **complet** ; on arrête de l'étendre. Le projet, c'est le *langage*.
+Pistes côté langage (à prioriser avec Adam) :
+- Concurrence / threads (déjà listé plus haut dans « Reste à faire »).
+- Modules / espaces de noms, portée et imports plus riches (`querre`).
+- Système de types optionnel / annotations, meilleurs messages d'erreur.
+- Performance de l'interpréteur (bytecode ? cache d'AST ?), profilage.
+- Bibliothèque standard : compléter algo/texte/math/dates, cohérence des noms.
+- Le navigateur ne reçoit plus que de la **maintenance** (corrections), pas de features.
 
 ### Invocation recommandée pour les sessions Claude Code
 `read Fari.md then let's work`
