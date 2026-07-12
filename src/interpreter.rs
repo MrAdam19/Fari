@@ -2,6 +2,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::cell::RefCell;
 use indexmap::IndexMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Table de portée : hachage rapide (FxHash) — la recherche de variables domine
+/// le temps d'un interpréteur arborescent, le SipHash par défaut y est trop lent.
+type Scope = FxHashMap<String, Value>;
 
 use crate::ast::{Stmt, Expr, BinOp, UnOp, AssignTarget, MethodDef};
 use crate::error::{FariError, FariResult, Signal};
@@ -12,13 +17,13 @@ extern crate rusqlite;
 // ─── Environment ──────────────────────────────────────────────────────────────
 
 pub struct Env {
-    scopes: Vec<HashMap<String, Value>>,
+    scopes: Vec<Scope>,
     // Noms déclarés `global` — parallèle à `scopes`, un set par cadre
-    global_marks: Vec<std::collections::HashSet<String>>,
+    global_marks: Vec<FxHashSet<String>>,
     // Index de cadre où commence chaque appel de fonction — les marques `global`
     // d'un appelant ne s'appliquent pas dans l'appelé
     fn_barriers: Vec<usize>,
-    globals: HashMap<String, Value>,
+    globals: Scope,
     pub classes: HashMap<String, ClassDef>,
 }
 
@@ -32,17 +37,17 @@ pub struct ClassDef {
 impl Env {
     pub fn new() -> Self {
         Env {
-            scopes: vec![HashMap::new()],
-            global_marks: vec![std::collections::HashSet::new()],
+            scopes: vec![Scope::default()],
+            global_marks: vec![FxHashSet::default()],
             fn_barriers: vec![],
-            globals: HashMap::new(),
+            globals: Scope::default(),
             classes: HashMap::new(),
         }
     }
 
     pub fn push(&mut self) {
-        self.scopes.push(HashMap::new());
-        self.global_marks.push(std::collections::HashSet::new());
+        self.scopes.push(Scope::default());
+        self.global_marks.push(FxHashSet::default());
     }
     pub fn pop(&mut self) {
         self.scopes.pop();
@@ -86,24 +91,29 @@ impl Env {
 
     pub fn set(&mut self, name: &str, val: Value) {
         if self.is_marked_global(name) {
-            self.scopes[0].insert(name.to_string(), val);
+            Self::assign(&mut self.scopes[0], name, val);
             return;
         }
+        // Réaffectation sur place si la variable existe (évite d'allouer une String).
         for scope in self.scopes.iter_mut().rev() {
-            if scope.contains_key(name) {
-                scope.insert(name.to_string(), val);
-                return;
-            }
+            if let Some(slot) = scope.get_mut(name) { *slot = val; return; }
         }
         self.scopes.last_mut().unwrap().insert(name.to_string(), val);
     }
 
     pub fn set_local(&mut self, name: &str, val: Value) {
         if self.is_marked_global(name) {
-            self.scopes[0].insert(name.to_string(), val);
-            return;
+            Self::assign(&mut self.scopes[0], name, val);
+        } else {
+            Self::assign(self.scopes.last_mut().unwrap(), name, val);
         }
-        self.scopes.last_mut().unwrap().insert(name.to_string(), val);
+    }
+
+    /// Écrit sans réallouer la clé si elle existe déjà.
+    #[inline]
+    fn assign(scope: &mut Scope, name: &str, val: Value) {
+        if let Some(slot) = scope.get_mut(name) { *slot = val; }
+        else { scope.insert(name.to_string(), val); }
     }
 
     pub fn define_class(&mut self, name: &str, def: ClassDef) {
