@@ -318,10 +318,25 @@ impl<'a> Parser<'a> {
         }
 
         // ── querre ───────────────────────────────────────
+        //   querre "mod"            → import plat (dans la portée courante)
+        //   querre "mod" comme M    → espace de noms : M.fonction / M.variable
+        //   querre a, b de "mod"    → import sélectif de a, b
         if l.starts_with("querre ") {
-            let module = l[7..].trim().trim_matches('"').trim_matches('\'').to_string();
+            let rest = l[7..].trim();
             self.pos = end_pos;
-            return Ok(Some(Stmt::Import { module, line: line_num }));
+            let unquote = |s: &str| s.trim().trim_matches('"').trim_matches('\'').to_string();
+            if let Some(idx) = rest.find(" de ") {
+                let only: Vec<String> = rest[..idx].split(',')
+                    .map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                return Ok(Some(Stmt::Import {
+                    module: unquote(&rest[idx + 4..]), alias: None, only: Some(only), line: line_num }));
+            }
+            if let Some(idx) = rest.find(" comme ") {
+                return Ok(Some(Stmt::Import {
+                    module: unquote(&rest[..idx]),
+                    alias: Some(rest[idx + 7..].trim().to_string()), only: None, line: line_num }));
+            }
+            return Ok(Some(Stmt::Import { module: unquote(rest), alias: None, only: None, line: line_num }));
         }
 
         // ── si (condition) ───────────────────────────────

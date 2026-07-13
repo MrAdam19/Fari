@@ -65,7 +65,9 @@ régression pour chaque fonctionnalité/correction (dans
   `lst[1..7 pas 2]`
 - Affectation de tranche (2.13) : `lst[a..b] <- iterable` (pas==1
   splice, pas≠1 1-à-1)
-- Import : `querre "fichier.fari"`
+- Import : `querre "fichier"` (plat) ; **espace de noms** `querre "fichier" comme M`
+  → `M.fonction(...)` / `M.variable` ; **sélectif** `querre a, b de "fichier"`
+  (récursion mutuelle entre fonctions d'un module OK ; classes restent globales)
 - Index base-1 pour positif (`lst[1]`=premier), négatif standard
   (`lst[-1]`=dernier)
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
@@ -334,8 +336,14 @@ Avancées langage récentes (2026-07-12/13) :
 - **Concurrence / threads** : FAIT (vrais threads, mémoire partagée `Arc/Mutex` — voir
   section « Concurrence » plus haut).
 
+Avancées langage : **modules / espaces de noms** — FAIT (2026-07-13) : `querre "m"
+comme M` (namespace `M.f`/`M.x`, module = instance « module », récursion mutuelle
+via injection du namespace à l'appel) ; `querre a, b de "m"` (sélectif). Classes
+d'un module restent globales (limite documentée). `tests/modules.rs` (5).
+
 Pistes côté langage (à prioriser avec Adam) :
-- Modules / espaces de noms, portée et imports plus riches (`querre`).
+- **Wart** : `savir nom(x): expr` (nommée inline) NE retourne PAS `expr` (contrairement
+  aux lambdas `savir(x): expr`) — il faut `rendre`. Harmoniser ? (retour implicite).
 - Système de types optionnel / annotations, meilleurs messages d'erreur.
 - Perf : slots de variables (résolution en indices), voire bytecode ; profilage.
 - Bibliothèque standard : compléter algo/texte/math/dates, cohérence des noms.

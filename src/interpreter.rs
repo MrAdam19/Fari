@@ -130,6 +130,14 @@ impl Env {
         m
     }
 
+    /// Instantané de la **portée courante** (dernier cadre) — utilisé par `querre …
+    /// comme M` pour capturer les définitions de tête d'un module importé.
+    pub fn snapshot_top(&self) -> IndexMap<String, Value> {
+        self.scopes.last()
+            .map(|s| s.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default()
+    }
+
     pub fn set_global(&mut self, name: &str, val: Value) {
         self.globals.insert(name.to_string(), val);
     }
@@ -415,13 +423,8 @@ impl Interpreter {
                 Err(FariError::new(val.to_display()))
             }
 
-            Stmt::Import { module, line } => {
-                // Try loading module as a .fari file
-                let path = if module.ends_with(".fari") {
-                    module.clone()
-                } else {
-                    format!("{}.fari", module)
-                };
+            Stmt::Import { module, alias, only, line } => {
+                let path = if module.ends_with(".fari") { module.clone() } else { format!("{}.fari", module) };
                 let source = std::fs::read_to_string(&path)
                     .map_err(|_| FariError::at(format!("'querre': impossible de lire '{}'.", path), *line))?;
                 let raw: Vec<String> = source.lines().map(|l| l.to_string()).collect();
@@ -429,7 +432,34 @@ impl Interpreter {
                 let mut parser = crate::parser::Parser::new(&lines, &path);
                 let ast = parser.parse_program()
                     .map_err(|e| FariError::at(format!("'querre' erreur dans '{}': {}", path, e.message), *line))?;
-                self.exec_block(&ast)?;
+
+                if alias.is_none() && only.is_none() {
+                    // Import plat : les définitions du module entrent dans la portée courante.
+                    self.exec_block(&ast)?;
+                    return Ok(None);
+                }
+                // Espace de noms / sélectif : exécute le module dans une portée isolée
+                // et capture ses définitions de tête.
+                self.env.push();
+                let r = self.exec_block(&ast);
+                let bindings = self.env.snapshot_top();
+                self.env.pop();
+                r?;
+
+                if let Some(name) = alias {
+                    // Module = instance « module » : `M.fonction(...)` / `M.variable`.
+                    let m = Value::Instance(FariInstance {
+                        class_name: "module".to_string(),
+                        attrs: Arc::new(Mutex::new(bindings)),
+                    });
+                    self.env.set_local(name, m);
+                } else if let Some(names) = only {
+                    for n in names {
+                        let v = bindings.get(n).cloned().ok_or_else(|| FariError::at(
+                            format!("'querre': '{}' introuvable dans '{}'.", n, path), *line))?;
+                        self.env.set_local(n, v);
+                    }
+                }
                 Ok(None)
             }
 
@@ -894,6 +924,26 @@ impl Interpreter {
         }
     }
 
+    /// Appelle une fonction d'un **module** (`querre … comme M`) en rendant tout le
+    /// namespace du module visible dans son corps → résout les références entre
+    /// fonctions du module (y compris la **récursion mutuelle**).
+    fn call_module_func(&mut self, ns: &Arc<Mutex<IndexMap<String, Value>>>,
+                        func: &Arc<FariFunc>, args: Vec<Value>) -> FariResult<Value> {
+        self.env.push_fn();
+        for (k, v) in ns.lock().unwrap().iter() { self.env.set_local(k, v.clone()); }
+        for (k, v) in &func.captured { self.env.set_local(k, v.clone()); }
+        for (i, param) in func.params.iter().enumerate() {
+            let val = if i < args.len() { args[i].clone() }
+                else if let Some(d) = func.defaults.get(param) { let e = d.clone(); self.eval_expr(&e)? }
+                else { self.env.pop_fn(); return Err(FariError::new(format!("Paramètre '{}' manquant.", param))); };
+            self.env.set_local(param, val);
+        }
+        let body = func.body.clone();
+        let result = self.exec_block(&body);
+        self.env.pop_fn();
+        match result? { Some(Signal::Return(v)) => Ok(v), _ => Ok(Value::Null) }
+    }
+
     // ─── Concurrence (vrais threads) ────────────────────────────────────────────
 
     /// `fil(fonction[, args…])` — lance un **vrai thread** exécutant `fonction(args)`
@@ -1001,6 +1051,11 @@ impl Interpreter {
             // avec les arguments (lambda stockée en attribut : `obj.f(args)`).
             let attr_val = inst.attrs.lock().unwrap().get(method).cloned();
             match attr_val {
+                // Fonction d'un module : le namespace du module est rendu visible.
+                Some(Value::Func(func)) if class_name == "module" => {
+                    let ns = inst.attrs.clone();
+                    self.call_module_func(&ns, &func, args)
+                }
                 Some(Value::Func(func)) => self.call_user_func(&func, args, 0),
                 Some(Value::Instance(ai)) if self.find_method(&ai.class_name, "__appel__").is_some() => {
                     self.call_instance_method(Value::Instance(ai), "__appel__", args)

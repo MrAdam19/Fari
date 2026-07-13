@@ -20,7 +20,9 @@ pub enum Stmt {
     Break { line: usize },
     Continue { line: usize },
     Try { body: Vec<Stmt>, handlers: Vec<CatchHandler>, finally_body: Option<Vec<Stmt>>, line: usize },
-    Import { module: String, line: usize },
+    /// `querre "mod"` (plat), `querre "mod" comme M` (espace de noms `alias`),
+    /// `querre a, b de "mod"` (import sélectif `only`).
+    Import { module: String, alias: Option<String>, only: Option<Vec<String>>, line: usize },
     Unpack { names: Vec<String>, value: Expr, line: usize },
     Raise { expr: Expr, line: usize },
     Global { names: Vec<String>, line: usize },
