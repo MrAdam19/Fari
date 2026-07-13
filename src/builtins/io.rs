@@ -1,5 +1,5 @@
-use std::rc::Rc;
-use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::io::{self, Write as IoWrite, Read};
 use std::path::Path;
 use indexmap::IndexMap;
@@ -70,7 +70,7 @@ pub fn builtin_lister_dossier(args: Vec<Value>, line: usize) -> FariResult<Value
         .filter_map(|e| e.ok())
         .map(|e| Value::Str(e.file_name().to_string_lossy().to_string()))
         .collect();
-    Ok(Value::List(FariList(Rc::new(RefCell::new(entries)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(entries)))))
 }
 pub fn builtin_lister_recursif(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "chemin_lister_recursif", line)?;
@@ -85,7 +85,7 @@ pub fn builtin_lister_recursif(args: Vec<Value>, line: usize) -> FariResult<Valu
         }
     }
     walk(Path::new(&path), &mut results);
-    Ok(Value::List(FariList(Rc::new(RefCell::new(results)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(results)))))
 }
 pub fn builtin_creer_dossier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "creer_dossier", line)?;
@@ -205,19 +205,19 @@ pub fn builtin_lire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
             for (h, v) in headers.iter().zip(rec.iter()) {
                 m.insert(h.clone(), Value::Str(v.to_string()));
             }
-            rows.push(Value::Dict(FariDict(Rc::new(RefCell::new(m)))));
+            rows.push(Value::Dict(FariDict(Arc::new(Mutex::new(m)))));
         } else {
             let row: Vec<Value> = rec.iter().map(|v| Value::Str(v.to_string())).collect();
-            rows.push(Value::List(FariList(Rc::new(RefCell::new(row)))));
+            rows.push(Value::List(FariList(Arc::new(Mutex::new(row)))));
         }
     }
-    Ok(Value::List(FariList(Rc::new(RefCell::new(rows)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(rows)))))
 }
 
 pub fn builtin_ecrire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "ecrire_csv", line)?;
     let data = match args.get(1) {
-        Some(Value::List(l)) => l.0.borrow().clone(),
+        Some(Value::List(l)) => l.0.lock().unwrap().clone(),
         _ => return Err(FariError::at("ecrire_csv(): liste requise.", line)),
     };
     let sep = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| ",".to_string());
@@ -228,7 +228,7 @@ pub fn builtin_ecrire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
     for row in &data {
         match row {
             Value::Dict(d) => {
-                let b = d.0.borrow();
+                let b = d.0.lock().unwrap();
                 if !header_written {
                     wtr.write_record(b.keys()).map_err(|e| FariError::at(e.to_string(), line))?;
                     header_written = true;
@@ -236,7 +236,7 @@ pub fn builtin_ecrire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
                 wtr.write_record(b.values().map(|v| v.to_display())).map_err(|e| FariError::at(e.to_string(), line))?;
             }
             Value::List(l) => {
-                let record: Vec<String> = l.0.borrow().iter().map(|v| v.to_display()).collect();
+                let record: Vec<String> = l.0.lock().unwrap().iter().map(|v| v.to_display()).collect();
                 wtr.write_record(&record).map_err(|e| FariError::at(e.to_string(), line))?;
             }
             _ => {}
@@ -291,12 +291,12 @@ pub fn json_to_value(jv: serde_json::Value) -> Value {
         }
         serde_json::Value::String(s) => Value::Str(s),
         serde_json::Value::Array(arr) => {
-            Value::List(FariList(Rc::new(RefCell::new(arr.into_iter().map(json_to_value).collect()))))
+            Value::List(FariList(Arc::new(Mutex::new(arr.into_iter().map(json_to_value).collect()))))
         }
         serde_json::Value::Object(obj) => {
             let mut map = IndexMap::new();
             for (k, v) in obj { map.insert(k, json_to_value(v)); }
-            Value::Dict(FariDict(Rc::new(RefCell::new(map))))
+            Value::Dict(FariDict(Arc::new(Mutex::new(map))))
         }
     }
 }
@@ -308,10 +308,10 @@ pub fn value_to_json(v: Value) -> serde_json::Value {
         Value::Int(n) => serde_json::json!(n),
         Value::Float(f) => serde_json::json!(f),
         Value::Str(s) => serde_json::Value::String(s),
-        Value::List(l) => serde_json::Value::Array(l.0.borrow().iter().cloned().map(value_to_json).collect()),
+        Value::List(l) => serde_json::Value::Array(l.0.lock().unwrap().iter().cloned().map(value_to_json).collect()),
         Value::Dict(d) => {
             let mut obj = serde_json::Map::new();
-            for (k, v) in d.0.borrow().iter() { obj.insert(k.clone(), value_to_json(v.clone())); }
+            for (k, v) in d.0.lock().unwrap().iter() { obj.insert(k.clone(), value_to_json(v.clone())); }
             serde_json::Value::Object(obj)
         }
         other => serde_json::Value::String(other.to_display()),
@@ -380,20 +380,20 @@ fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
                         attrs.insert("#text".to_string(), Value::Str(current_text.trim().to_string()));
                     }
                     current_text.clear();
-                    let node = Value::Dict(FariDict(Rc::new(RefCell::new(attrs))));
+                    let node = Value::Dict(FariDict(Arc::new(Mutex::new(attrs))));
                     if let Some((_, parent_attrs)) = stack.last_mut() {
                         match parent_attrs.get_mut(&name) {
-                            Some(Value::List(l)) => { l.0.borrow_mut().push(node); }
+                            Some(Value::List(l)) => { l.0.lock().unwrap().push(node); }
                             Some(existing) => {
                                 let prev = existing.clone();
-                                *existing = Value::List(FariList(Rc::new(RefCell::new(vec![prev, node]))));
+                                *existing = Value::List(FariList(Arc::new(Mutex::new(vec![prev, node]))));
                             }
                             None => { parent_attrs.insert(name, node); }
                         }
                     } else {
                         let mut root = IndexMap::new();
                         root.insert("raison".to_string(), node);
-                        return Ok(Value::Dict(FariDict(Rc::new(RefCell::new(root)))));
+                        return Ok(Value::Dict(FariDict(Arc::new(Mutex::new(root)))));
                     }
                 }
             }
@@ -405,7 +405,7 @@ fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
                     let v = String::from_utf8_lossy(&attr.value).to_string();
                     attrs.insert(format!("@{}", k), Value::Str(v));
                 }
-                let node = Value::Dict(FariDict(Rc::new(RefCell::new(attrs))));
+                let node = Value::Dict(FariDict(Arc::new(Mutex::new(attrs))));
                 if let Some((_, parent_attrs)) = stack.last_mut() {
                     parent_attrs.insert(name, node);
                 }
@@ -415,7 +415,7 @@ fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
             _ => {}
         }
     }
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(IndexMap::new())))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(IndexMap::new())))))
 }
 
 pub fn builtin_creer_xml(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -457,7 +457,7 @@ pub fn builtin_decompresser_gzip(args: Vec<Value>, line: usize) -> FariResult<Va
 pub fn builtin_creer_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "creer_zip", line)?;
     let files = match args.get(1) {
-        Some(Value::List(l)) => l.0.borrow().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
         _ => return Err(FariError::at("creer_zip(): liste de fichiers requise.", line)),
     };
     let file = std::fs::File::create(&path).map_err(|e| FariError::at(e.to_string(), line))?;
@@ -489,7 +489,7 @@ pub fn builtin_lister_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let names: Vec<Value> = (0..archive.len())
         .filter_map(|i| archive.by_index_raw(i).ok().map(|f| Value::Str(f.name().to_string())))
         .collect();
-    Ok(Value::List(FariList(Rc::new(RefCell::new(names)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(names)))))
 }
 
 // ─── HTTP ─────────────────────────────────────────────────────────────────────
@@ -598,17 +598,17 @@ pub fn builtin_requete_sql(interp: &mut Interpreter, args: Vec<Value>, line: usi
             };
             m.insert(name.clone(), fv);
         }
-        Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+        Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
     }).map_err(|e| FariError::at(format!("SQL query: {}", e), line))?
     .collect();
     let rows = rows_result.map_err(|e| FariError::at(format!("SQL row: {}", e), line))?;
-    Ok(Value::List(FariList(Rc::new(RefCell::new(rows)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(rows)))))
 }
 
 pub fn builtin_requete_une_sql(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
     let result = builtin_requete_sql(interp, args, line)?;
     match result {
-        Value::List(l) => Ok(l.0.borrow().first().cloned().unwrap_or(Value::Null)),
+        Value::List(l) => Ok(l.0.lock().unwrap().first().cloned().unwrap_or(Value::Null)),
         v => Ok(v),
     }
 }
@@ -616,7 +616,7 @@ pub fn builtin_requete_une_sql(interp: &mut Interpreter, args: Vec<Value>, line:
 // ─── Config (TOML/JSON) ───────────────────────────────────────────────────────
 
 pub fn builtin_config_creer(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(IndexMap::new())))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(IndexMap::new())))))
 }
 pub fn builtin_config_charger(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "config_charger", line)?;
@@ -644,7 +644,7 @@ pub fn builtin_config_definir(args: Vec<Value>, line: usize) -> FariResult<Value
     };
     let key = str_arg(&args, 1, "config_definir", line)?;
     let val = args.into_iter().nth(2).unwrap_or(Value::Null);
-    d.0.borrow_mut().insert(key, val);
+    d.0.lock().unwrap().insert(key, val);
     Ok(Value::Null)
 }
 pub fn builtin_config_obtenir(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -654,12 +654,12 @@ pub fn builtin_config_obtenir(args: Vec<Value>, line: usize) -> FariResult<Value
     };
     let key = str_arg(&args, 1, "config_obtenir", line)?;
     let default = args.into_iter().nth(2).unwrap_or(Value::Null);
-    let found = d.0.borrow().get(&key).cloned();
+    let found = d.0.lock().unwrap().get(&key).cloned();
     Ok(found.unwrap_or(default))
 }
 pub fn builtin_config_cles(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Dict(d)) = args.first() {
-        let keys: Vec<Value> = d.0.borrow().keys().cloned().map(Value::Str).collect();
-        Ok(Value::List(FariList(Rc::new(RefCell::new(keys)))))
+        let keys: Vec<Value> = d.0.lock().unwrap().keys().cloned().map(Value::Str).collect();
+        Ok(Value::List(FariList(Arc::new(Mutex::new(keys)))))
     } else { Err(FariError::at("config_cles(): config (dict) requise.", line)) }
 }

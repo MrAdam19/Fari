@@ -1,5 +1,5 @@
-use std::rc::Rc;
-use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::Mutex;
 use indexmap::IndexMap;
 
 use crate::error::{FariError, FariResult};
@@ -137,7 +137,7 @@ pub fn maintenant(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
     m.insert("texte".to_string(), Value::Str(now.format("%Y-%m-%d %H:%M:%S").to_string()));
     m.insert("date".to_string(), Value::Str(now.format("%Y-%m-%d").to_string()));
     m.insert("heure_texte".to_string(), Value::Str(now.format("%H:%M:%S").to_string()));
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
 
 pub fn timestamp(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -252,7 +252,7 @@ pub fn terminal_info_systeme(_line: usize) -> FariResult<Value> {
     let mut m = IndexMap::new();
     m.insert("os".to_string(), Value::Str(std::env::consts::OS.to_string()));
     m.insert("arch".to_string(), Value::Str(std::env::consts::ARCH.to_string()));
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
 
 // ─── Système ──────────────────────────────────────────────────────────────────
@@ -271,7 +271,7 @@ pub fn executer_commande(args: Vec<Value>, line: usize) -> FariResult<Value> {
     m.insert("erreur".to_string(), Value::Str(stderr.trim_end().to_string()));
     m.insert("code".to_string(), Value::Int(output.status.code().unwrap_or(-1) as i64));
     m.insert("succes".to_string(), Value::Bool(output.status.success()));
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
 
 pub fn lancer_processus(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -289,7 +289,7 @@ pub fn env_var(args: Vec<Value>, _line: usize) -> FariResult<Value> {
 
 pub fn env_tout(_line: usize) -> FariResult<Value> {
     let m: IndexMap<String, Value> = std::env::vars().map(|(k, v)| (k, Value::Str(v))).collect();
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
 
 pub fn env_definir(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -343,7 +343,7 @@ pub fn dns_resoudre(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let addrs: Vec<Value> = format!("{}:80", host).to_socket_addrs()
         .map(|iter| iter.map(|a| Value::Str(a.ip().to_string())).collect())
         .unwrap_or_default();
-    Ok(Value::List(FariList(Rc::new(RefCell::new(addrs)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(addrs)))))
 }
 
 pub fn memoire_info(name: &str, _line: usize) -> FariResult<Value> {
@@ -360,7 +360,7 @@ pub fn mesurer_temps(interp: &mut Interpreter, args: Vec<Value>, line: usize) ->
     m.insert("resultat".to_string(), result);
     m.insert("duree".to_string(), Value::Float(elapsed));
     m.insert("ms".to_string(), Value::Float(elapsed * 1000.0));
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
 
 pub fn ouvrir_navigateur(args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -447,7 +447,7 @@ pub fn rapport_tests(name: &str, _line: usize) -> FariResult<Value> {
     m.insert("reussis".to_string(), Value::Int(ok as i64));
     m.insert("echoues".to_string(), Value::Int(echec as i64));
     m.insert("total".to_string(), Value::Int((ok + echec) as i64));
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
 
 // ─── Héritage / Introspection ──────────────────────────────────────────────────
@@ -496,7 +496,7 @@ pub fn inspecter(interp: &mut Interpreter, args: Vec<Value>, _line: usize) -> Fa
             let mut m = IndexMap::new();
             m.insert("variables".to_string(), Value::Int(interp.env.scope_len() as i64));
             m.insert("archets".to_string(), Value::Int(interp.env.classes.len() as i64));
-            Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+            Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
         }
     }
 }
@@ -507,9 +507,9 @@ pub fn inspecter_archet(interp: &mut Interpreter, args: Vec<Value>, line: usize)
         let methods: Vec<Value> = def.methods.iter().map(|m| Value::Str(m.name.clone())).collect();
         let mut map = IndexMap::new();
         map.insert("nom".to_string(), Value::Str(name));
-        map.insert("methodes".to_string(), Value::List(FariList(Rc::new(RefCell::new(methods)))));
+        map.insert("methodes".to_string(), Value::List(FariList(Arc::new(Mutex::new(methods)))));
         if let Some(p) = &def.parent { map.insert("parent".to_string(), Value::Str(p.clone())); }
-        Ok(Value::Dict(FariDict(Rc::new(RefCell::new(map)))))
+        Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
     } else { Err(FariError::at(format!("inspecter_archet(): '{}' inconnu.", name), line)) }
 }
 
@@ -519,27 +519,27 @@ pub fn inspecter_savir(interp: &mut Interpreter, args: Vec<Value>, line: usize) 
         let params: Vec<Value> = f.params.iter().map(|p| Value::Str(p.clone())).collect();
         let mut m = IndexMap::new();
         m.insert("nom".to_string(), Value::Str(name));
-        m.insert("params".to_string(), Value::List(FariList(Rc::new(RefCell::new(params)))));
-        Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+        m.insert("params".to_string(), Value::List(FariList(Arc::new(Mutex::new(params)))));
+        Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
     } else { Err(FariError::at(format!("inspecter_savir(): '{}' inconnu.", name), line)) }
 }
 
 pub fn lister_archets(interp: &mut Interpreter, _line: usize) -> FariResult<Value> {
     let names: Vec<Value> = interp.env.classes.keys().cloned().map(Value::Str).collect();
-    Ok(Value::List(FariList(Rc::new(RefCell::new(names)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(names)))))
 }
 
 pub fn lister_savirs(interp: &mut Interpreter, _line: usize) -> FariResult<Value> {
     let names: Vec<Value> = interp.env.all_vars().into_iter()
         .filter(|(_, v)| matches!(v, Value::Func(_)))
         .map(|(k, _)| Value::Str(k)).collect();
-    Ok(Value::List(FariList(Rc::new(RefCell::new(names)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(names)))))
 }
 
 pub fn variables_disponibles(interp: &mut Interpreter, _line: usize) -> FariResult<Value> {
     let vars: IndexMap<String, Value> = interp.env.all_vars();
     let m: IndexMap<String, Value> = vars.into_iter().map(|(k, v)| (k, Value::Str(v.type_name().to_string()))).collect();
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
 
 // ─── Variables globales ───────────────────────────────────────────────────────
@@ -561,5 +561,5 @@ pub fn global_supprimer(interp: &mut Interpreter, args: Vec<Value>, _line: usize
 }
 pub fn global_lister(interp: &mut Interpreter, _line: usize) -> FariResult<Value> {
     let keys: Vec<Value> = interp.env.list_globals().into_iter().map(Value::Str).collect();
-    Ok(Value::List(FariList(Rc::new(RefCell::new(keys)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(keys)))))
 }

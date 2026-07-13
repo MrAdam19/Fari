@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::rc::Rc;
-use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::Mutex;
 use indexmap::IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -252,8 +252,8 @@ impl Interpreter {
                 // Multi-variables sur un dict : itère sur les paires (clé, valeur)
                 let items = if vars.len() > 1 {
                     if let Value::Dict(d) = &iterable {
-                        d.0.borrow().iter()
-                            .map(|(k, v)| Value::List(FariList(Rc::new(RefCell::new(
+                        d.0.lock().unwrap().iter()
+                            .map(|(k, v)| Value::List(FariList(Arc::new(Mutex::new(
                                 vec![Value::Str(k.clone()), v.clone()]
                             )))))
                             .collect()
@@ -326,7 +326,7 @@ impl Interpreter {
                     n.clone()
                 }).collect();
                 let captured = self.env.all_vars();
-                let func = Value::Func(Rc::new(FariFunc {
+                let func = Value::Func(Arc::new(FariFunc {
                     params: param_names,
                     defaults,
                     body: body.clone(),
@@ -459,7 +459,7 @@ impl Interpreter {
             AssignTarget::Attribute { obj, attr } => {
                 let container = self.eval_expr(obj)?;
                 if let Value::Instance(inst) = container {
-                    inst.attrs.borrow_mut().insert(attr.clone(), val);
+                    inst.attrs.lock().unwrap().insert(attr.clone(), val);
                 } else {
                     return Err(FariError::at(
                         format!("Affectation d'attribut '.{}' sur une valeur qui n'est pas une instance.", attr),
@@ -482,7 +482,7 @@ impl Interpreter {
                 }
                 match container {
                     Value::List(l) => {
-                        let mut list = l.0.borrow_mut();
+                        let mut list = l.0.lock().unwrap();
                         let len = list.len() as i64;
                         // Bornes identiques à la lecture (base-1 positif, fin
                         // inclusive ; négatif standard).
@@ -547,7 +547,7 @@ impl Interpreter {
 
             Expr::List(elems) => {
                 let vals: FariResult<Vec<Value>> = elems.iter().map(|e| self.eval_expr(e)).collect();
-                Ok(Value::List(FariList(Rc::new(RefCell::new(vals?)))))
+                Ok(Value::List(FariList(Arc::new(Mutex::new(vals?)))))
             }
 
             Expr::Dict(pairs) => {
@@ -557,7 +557,7 @@ impl Interpreter {
                     let val = self.eval_expr(v)?;
                     map.insert(key, val);
                 }
-                Ok(Value::Dict(FariDict(Rc::new(RefCell::new(map)))))
+                Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
             }
 
             Expr::BinOp { left, op, right } => {
@@ -605,7 +605,7 @@ impl Interpreter {
             Expr::Attr { obj, attr } => {
                 let obj_val = self.eval_expr(obj)?;
                 if let Value::Instance(inst) = &obj_val {
-                    inst.attrs.borrow().get(attr).cloned()
+                    inst.attrs.lock().unwrap().get(attr).cloned()
                         .ok_or_else(|| FariError::new(format!("Attribut '{}' introuvable.", attr)))
                 } else {
                     Err(FariError::new(format!("'{}' n'est pas une instance.", obj_val.type_name())))
@@ -626,7 +626,7 @@ impl Interpreter {
                 if st == 0 { return Err(FariError::new("Tranche: le pas ne peut pas être zéro.")); }
                 match o {
                     Value::List(l) => {
-                        let list = l.0.borrow();
+                        let list = l.0.lock().unwrap();
                         let len = list.len() as i64;
                         let si = sv.as_ref().and_then(|v| v.to_int())
                             .map(|n| if n >= 0 { (n-1).max(0) } else { (len+n).max(0) } as usize)
@@ -641,7 +641,7 @@ impl Interpreter {
                             let ei2 = si;
                             (ei2..=si2).rev().step_by((-st) as usize).map(|i| list[i].clone()).collect()
                         };
-                        Ok(Value::List(FariList(Rc::new(RefCell::new(result)))))
+                        Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
                     }
                     Value::Str(s) => {
                         let chars: Vec<char> = s.chars().collect();
@@ -684,7 +684,7 @@ impl Interpreter {
                     self.env.pop();
                     if let Some(v) = r? { result.push(v); }
                 }
-                Ok(Value::List(FariList(Rc::new(RefCell::new(result)))))
+                Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
             }
 
             Expr::DictComp { key, val, var, iter, cond } => {
@@ -712,7 +712,7 @@ impl Interpreter {
                     self.env.pop();
                     if let Some((k, v)) = r? { map.insert(k, v); }
                 }
-                Ok(Value::Dict(FariDict(Rc::new(RefCell::new(map)))))
+                Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
             }
 
             Expr::Lambda { params, body } => {
@@ -722,7 +722,7 @@ impl Interpreter {
                     n.clone()
                 }).collect();
                 let captured = self.env.all_vars();
-                Ok(Value::Func(Rc::new(FariFunc {
+                Ok(Value::Func(Arc::new(FariFunc {
                     params: param_names,
                     defaults,
                     body: body.clone(),
@@ -797,19 +797,19 @@ impl Interpreter {
             BinOp::Ge => Ok(Value::Bool(!l.compare_lt(&r)?)),
             BinOp::In => {
                 match &r {
-                    Value::List(lst) => Ok(Value::Bool(lst.0.borrow().iter().any(|x| x.compare_eq(&l)))),
-                    Value::Dict(d)   => Ok(Value::Bool(d.0.borrow().contains_key(&l.to_display()))),
+                    Value::List(lst) => Ok(Value::Bool(lst.0.lock().unwrap().iter().any(|x| x.compare_eq(&l)))),
+                    Value::Dict(d)   => Ok(Value::Bool(d.0.lock().unwrap().contains_key(&l.to_display()))),
                     Value::Str(s)    => Ok(Value::Bool(s.contains(l.to_display().as_str()))),
-                    Value::Set(set)  => Ok(Value::Bool(set.0.borrow().contains_key(&l.to_display()))),
+                    Value::Set(set)  => Ok(Value::Bool(set.0.lock().unwrap().contains_key(&l.to_display()))),
                     _ => Err(FariError::new(format!("'in': '{}' n'est pas une collection.", r.type_name()))),
                 }
             }
             BinOp::NotIn => {
                 match &r {
-                    Value::List(lst) => Ok(Value::Bool(!lst.0.borrow().iter().any(|x| x.compare_eq(&l)))),
-                    Value::Dict(d)   => Ok(Value::Bool(!d.0.borrow().contains_key(&l.to_display()))),
+                    Value::List(lst) => Ok(Value::Bool(!lst.0.lock().unwrap().iter().any(|x| x.compare_eq(&l)))),
+                    Value::Dict(d)   => Ok(Value::Bool(!d.0.lock().unwrap().contains_key(&l.to_display()))),
                     Value::Str(s)    => Ok(Value::Bool(!s.contains(l.to_display().as_str()))),
-                    Value::Set(set)  => Ok(Value::Bool(!set.0.borrow().contains_key(&l.to_display()))),
+                    Value::Set(set)  => Ok(Value::Bool(!set.0.lock().unwrap().contains_key(&l.to_display()))),
                     _ => Err(FariError::new(format!("'non in': '{}' n'est pas une collection.", r.type_name()))),
                 }
             }
@@ -862,7 +862,7 @@ impl Interpreter {
         }
     }
 
-    pub fn call_user_func(&mut self, func: &Rc<FariFunc>, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    pub fn call_user_func(&mut self, func: &Arc<FariFunc>, args: Vec<Value>, line: usize) -> FariResult<Value> {
         self.env.push_fn();
 
         // Restore captured closure environment (free variables)
@@ -951,7 +951,7 @@ impl Interpreter {
 
             // Pas de méthode : repli sur un attribut. S'il est appelable, l'invoquer
             // avec les arguments (lambda stockée en attribut : `obj.f(args)`).
-            let attr_val = inst.attrs.borrow().get(method).cloned();
+            let attr_val = inst.attrs.lock().unwrap().get(method).cloned();
             match attr_val {
                 Some(Value::Func(func)) => self.call_user_func(&func, args, 0),
                 Some(Value::Instance(ai)) if self.find_method(&ai.class_name, "__appel__").is_some() => {
@@ -995,7 +995,7 @@ impl Interpreter {
 
         let inst = FariInstance {
             class_name: class_name.to_string(),
-            attrs: Rc::new(RefCell::new(IndexMap::new())),
+            attrs: Arc::new(Mutex::new(IndexMap::new())),
         };
         let val = Value::Instance(inst);
 
@@ -1012,12 +1012,12 @@ impl Interpreter {
 
     fn to_iter(&mut self, val: Value, line: usize) -> FariResult<Vec<Value>> {
         match val {
-            Value::List(l) => Ok(l.0.borrow().clone()),
+            Value::List(l) => Ok(l.0.lock().unwrap().clone()),
             Value::Str(s) => Ok(s.chars().map(|c| Value::Str(c.to_string())).collect()),
-            Value::Dict(d) => Ok(d.0.borrow().keys().cloned().map(Value::Str).collect()),
-            Value::Set(s) => Ok(s.0.borrow().values().cloned().collect()),
-            Value::Queue(q) => Ok(q.0.borrow().iter().cloned().collect()),
-            Value::Stack(s) => Ok(s.0.borrow().iter().cloned().collect()),
+            Value::Dict(d) => Ok(d.0.lock().unwrap().keys().cloned().map(Value::Str).collect()),
+            Value::Set(s) => Ok(s.0.lock().unwrap().values().cloned().collect()),
+            Value::Queue(q) => Ok(q.0.lock().unwrap().iter().cloned().collect()),
+            Value::Stack(s) => Ok(s.0.lock().unwrap().iter().cloned().collect()),
             Value::Instance(ref inst) => {
                 let class_name = inst.class_name.clone();
                 if self.find_method(&class_name, "__iter__").is_some() {

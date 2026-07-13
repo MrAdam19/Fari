@@ -190,7 +190,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "octets_vers_texte" => return text::octets_vers_texte(args, line),
         "liste" => return math::conv_liste(args, line),
         "dict" | "dictionnaire" => return Ok(Value::Dict(crate::value::FariDict(
-            std::rc::Rc::new(std::cell::RefCell::new(indexmap::IndexMap::new()))
+            std::sync::Arc::new(std::sync::Mutex::new(indexmap::IndexMap::new()))
         ))),
         "en_binaire" | "bits_vers_binaire" => return text::en_binaire(args, line),
         "en_hexadecimal" => return text::en_hexadecimal(args, line),
@@ -314,11 +314,11 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "ensemble_contient" => return algo::ensemble_contient(args, line),
         "ensemble_liste" => return algo::ensemble_liste(args, line),
         "file_nouvelle" | "file" => return Ok(Value::Queue(crate::value::FariQueue(
-            std::rc::Rc::new(std::cell::RefCell::new(std::collections::VecDeque::new()))))),
+            std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()))))),
         "file_taille" => return algo::file_taille(args, line),
         "file_vide" => return algo::file_vide(args, line),
         "pile_nouvelle" | "pile" => return Ok(Value::Stack(crate::value::FariStack(
-            std::rc::Rc::new(std::cell::RefCell::new(Vec::new()))))),
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()))))),
         "pile_taille" => return algo::pile_taille(args, line),
         "pile_vide" => return algo::pile_vide(args, line),
         "empiler" => return algo::empiler(args, line),
@@ -475,7 +475,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "lancer_processus" => return system::lancer_processus(args, line),
         "arguments" | "args_ligne" => {
             let a: Vec<Value> = std::env::args().skip(1).map(Value::Str).collect();
-            return Ok(Value::List(crate::value::FariList(std::rc::Rc::new(std::cell::RefCell::new(a)))));
+            return Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(a)))));
         }
         "variable_systeme" | "env_var" | "env_obtenir_tout" if name == "env_obtenir_tout" => return system::env_tout(line),
         "variable_systeme" | "env_var" => return system::env_var(args, line),
@@ -584,12 +584,12 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "lignes" => {
             let s = args.into_iter().next().unwrap_or(Value::Null).to_display();
             let ls: Vec<Value> = s.lines().map(|l| Value::Str(l.to_string())).collect();
-            return Ok(Value::List(crate::value::FariList(std::rc::Rc::new(std::cell::RefCell::new(ls)))));
+            return Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(ls)))));
         }
         "mots" => {
             let s = args.into_iter().next().unwrap_or(Value::Null).to_display();
             let ws: Vec<Value> = s.split_whitespace().map(|w| Value::Str(w.to_string())).collect();
-            return Ok(Value::List(crate::value::FariList(std::rc::Rc::new(std::cell::RefCell::new(ws)))));
+            return Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(ws)))));
         }
         "copie_profonde" | "clone_profond" => {
             return Ok(args.into_iter().next().unwrap_or(Value::Null).deep_clone());

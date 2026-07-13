@@ -1,31 +1,31 @@
-use std::cell::RefCell;
+use std::sync::Mutex;
 use std::collections::VecDeque;
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 use indexmap::IndexMap;
 
 use crate::ast::{Expr, Stmt};
 use crate::error::FariError;
 
 #[derive(Clone, Debug)]
-pub struct FariList(pub Rc<RefCell<Vec<Value>>>);
+pub struct FariList(pub Arc<Mutex<Vec<Value>>>);
 
 #[derive(Clone, Debug)]
-pub struct FariDict(pub Rc<RefCell<IndexMap<String, Value>>>);
+pub struct FariDict(pub Arc<Mutex<IndexMap<String, Value>>>);
 
 #[derive(Clone, Debug)]
-pub struct FariSet(pub Rc<RefCell<IndexMap<String, Value>>>); // key=str(val), val=original
+pub struct FariSet(pub Arc<Mutex<IndexMap<String, Value>>>); // key=str(val), val=original
 
 #[derive(Clone, Debug)]
-pub struct FariQueue(pub Rc<RefCell<VecDeque<Value>>>);
+pub struct FariQueue(pub Arc<Mutex<VecDeque<Value>>>);
 
 #[derive(Clone, Debug)]
-pub struct FariStack(pub Rc<RefCell<Vec<Value>>>);
+pub struct FariStack(pub Arc<Mutex<Vec<Value>>>);
 
 #[derive(Clone, Debug)]
 pub struct FariInstance {
     pub class_name: String,
-    pub attrs: Rc<RefCell<IndexMap<String, Value>>>,
+    pub attrs: Arc<Mutex<IndexMap<String, Value>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -49,7 +49,7 @@ pub enum Value {
     Queue(FariQueue),
     Stack(FariStack),
     Instance(FariInstance),
-    Func(Rc<FariFunc>),
+    Func(Arc<FariFunc>),
     Bytes(Vec<u8>),
 }
 
@@ -61,11 +61,11 @@ impl Value {
             Value::Int(n) => *n != 0,
             Value::Float(f) => *f != 0.0,
             Value::Str(s) => !s.is_empty(),
-            Value::List(l) => !l.0.borrow().is_empty(),
-            Value::Dict(d) => !d.0.borrow().is_empty(),
-            Value::Set(s) => !s.0.borrow().is_empty(),
-            Value::Queue(q) => !q.0.borrow().is_empty(),
-            Value::Stack(s) => !s.0.borrow().is_empty(),
+            Value::List(l) => !l.0.lock().unwrap().is_empty(),
+            Value::Dict(d) => !d.0.lock().unwrap().is_empty(),
+            Value::Set(s) => !s.0.lock().unwrap().is_empty(),
+            Value::Queue(q) => !q.0.lock().unwrap().is_empty(),
+            Value::Stack(s) => !s.0.lock().unwrap().is_empty(),
             Value::Bytes(b) => !b.is_empty(),
             _ => true,
         }
@@ -106,29 +106,29 @@ impl Value {
             }
             Value::Str(s) => s.clone(),
             Value::List(l) => {
-                let items: Vec<String> = l.0.borrow().iter().map(|v| v.to_repr()).collect();
+                let items: Vec<String> = l.0.lock().unwrap().iter().map(|v| v.to_repr()).collect();
                 format!("[{}]", items.join(", "))
             }
             Value::Dict(d) => {
-                let items: Vec<String> = d.0.borrow().iter()
+                let items: Vec<String> = d.0.lock().unwrap().iter()
                     .map(|(k, v)| format!("{}: {}", k, v.to_repr()))
                     .collect();
                 format!("{{{}}}", items.join(", "))
             }
             Value::Set(s) => {
-                let items: Vec<String> = s.0.borrow().values().map(|v| v.to_repr()).collect();
+                let items: Vec<String> = s.0.lock().unwrap().values().map(|v| v.to_repr()).collect();
                 format!("Ensemble([{}])", items.join(", "))
             }
             Value::Queue(q) => {
-                let items: Vec<String> = q.0.borrow().iter().map(|v| v.to_repr()).collect();
+                let items: Vec<String> = q.0.lock().unwrap().iter().map(|v| v.to_repr()).collect();
                 format!("File([{}])", items.join(", "))
             }
             Value::Stack(s) => {
-                let items: Vec<String> = s.0.borrow().iter().map(|v| v.to_repr()).collect();
+                let items: Vec<String> = s.0.lock().unwrap().iter().map(|v| v.to_repr()).collect();
                 format!("Pile([{}])", items.join(", "))
             }
             Value::Instance(inst) => {
-                let attrs: Vec<String> = inst.attrs.borrow().iter()
+                let attrs: Vec<String> = inst.attrs.lock().unwrap().iter()
                     .filter(|(k, _)| !matches!(k.as_str(), "creer" | "soi"))
                     .map(|(k, v)| format!("{}={}", k, v.to_repr()))
                     .collect();
@@ -177,9 +177,9 @@ impl Value {
             (Value::Str(a), b) => Ok(Value::Str(format!("{}{}", a, b.to_display()))),
             (a, Value::Str(b)) => Ok(Value::Str(format!("{}{}", a.to_display(), b))),
             (Value::List(a), Value::List(b)) => {
-                let mut result = a.0.borrow().clone();
-                result.extend(b.0.borrow().clone());
-                Ok(Value::List(FariList(Rc::new(RefCell::new(result)))))
+                let mut result = a.0.lock().unwrap().clone();
+                result.extend(b.0.lock().unwrap().clone());
+                Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
             }
             _ => Err(FariError::new(format!("Opération '+' invalide entre {} et {}", self.type_name(), other.type_name()))),
         }
@@ -205,10 +205,10 @@ impl Value {
                 Ok(Value::Str(s.repeat(*n as usize)))
             }
             (Value::List(l), Value::Int(n)) => {
-                let orig = l.0.borrow().clone();
+                let orig = l.0.lock().unwrap().clone();
                 let mut result = Vec::new();
                 for _ in 0..*n { result.extend(orig.clone()); }
-                Ok(Value::List(FariList(Rc::new(RefCell::new(result)))))
+                Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
             }
             _ => Err(FariError::new(format!("Opération '*' invalide entre {} et {}", self.type_name(), other.type_name()))),
         }
@@ -296,28 +296,29 @@ impl Value {
             (Value::Bool(a), Value::Int(b)) => (*a as i64) == *b,
             (Value::Int(a), Value::Bool(b)) => *a == (*b as i64),
             (Value::Bytes(a), Value::Bytes(b)) => a == b,
-            // Égalité structurelle des séquences (liste / file / pile, comparables entre elles)
-            (Value::List(a), Value::List(b)) => seq_eq(&a.0.borrow(), &b.0.borrow()),
-            (Value::Stack(a), Value::Stack(b)) => seq_eq(&a.0.borrow(), &b.0.borrow()),
-            (Value::Queue(a), Value::Queue(b)) => {
-                let (a, b) = (a.0.borrow(), b.0.borrow());
+            // Égalité structurelle des séquences (liste / file / pile, comparables entre elles).
+            // `Arc::ptr_eq` : même objet → égal, ET évite un double-verrou (Mutex non ré-entrant).
+            (Value::List(a), Value::List(b)) => Arc::ptr_eq(&a.0, &b.0) || seq_eq(&a.0.lock().unwrap(), &b.0.lock().unwrap()),
+            (Value::Stack(a), Value::Stack(b)) => Arc::ptr_eq(&a.0, &b.0) || seq_eq(&a.0.lock().unwrap(), &b.0.lock().unwrap()),
+            (Value::Queue(a), Value::Queue(b)) => Arc::ptr_eq(&a.0, &b.0) || {
+                let (a, b) = (a.0.lock().unwrap(), b.0.lock().unwrap());
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.compare_eq(y))
-            }
+            },
             // Égalité structurelle des dicts : mêmes clés, mêmes valeurs (ordre indifférent)
-            (Value::Dict(a), Value::Dict(b)) => {
-                let (a, b) = (a.0.borrow(), b.0.borrow());
+            (Value::Dict(a), Value::Dict(b)) => Arc::ptr_eq(&a.0, &b.0) || {
+                let (a, b) = (a.0.lock().unwrap(), b.0.lock().unwrap());
                 a.len() == b.len()
                     && a.iter().all(|(k, v)| b.get(k).map_or(false, |w| v.compare_eq(w)))
-            }
+            },
             // Égalité d'ensembles : mêmes éléments (les clés encodent str(val))
-            (Value::Set(a), Value::Set(b)) => {
-                let (a, b) = (a.0.borrow(), b.0.borrow());
+            (Value::Set(a), Value::Set(b)) => Arc::ptr_eq(&a.0, &b.0) || {
+                let (a, b) = (a.0.lock().unwrap(), b.0.lock().unwrap());
                 a.len() == b.len() && a.keys().all(|k| b.contains_key(k))
-            }
+            },
             // Instances sans __egal__ : égalité d'identité (même objet)
-            (Value::Instance(a), Value::Instance(b)) => Rc::ptr_eq(&a.attrs, &b.attrs),
+            (Value::Instance(a), Value::Instance(b)) => Arc::ptr_eq(&a.attrs, &b.attrs),
             // Fonctions : égalité d'identité
-            (Value::Func(a), Value::Func(b)) => Rc::ptr_eq(a, b),
+            (Value::Func(a), Value::Func(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -330,9 +331,10 @@ impl Value {
             (Value::Float(a), Value::Int(b)) => Ok(*a < (*b as f64)),
             (Value::Bool(a), Value::Bool(b)) => Ok(!a & b),
             (Value::Str(a), Value::Str(b)) => Ok(a < b),
-            // Comparaison lexicographique des séquences (comme Python)
-            (Value::List(a), Value::List(b)) => seq_lt(&a.0.borrow(), &b.0.borrow()),
-            (Value::Stack(a), Value::Stack(b)) => seq_lt(&a.0.borrow(), &b.0.borrow()),
+            // Comparaison lexicographique des séquences (comme Python).
+            // Même objet → pas « < » (et évite un double-verrou non ré-entrant).
+            (Value::List(a), Value::List(b)) => if Arc::ptr_eq(&a.0, &b.0) { Ok(false) } else { seq_lt(&a.0.lock().unwrap(), &b.0.lock().unwrap()) },
+            (Value::Stack(a), Value::Stack(b)) => if Arc::ptr_eq(&a.0, &b.0) { Ok(false) } else { seq_lt(&a.0.lock().unwrap(), &b.0.lock().unwrap()) },
             _ => Err(FariError::new(format!("Comparaison '<' invalide entre {} et {}", self.type_name(), other.type_name()))),
         }
     }
@@ -340,7 +342,7 @@ impl Value {
     pub fn index_get(&self, idx: &Value) -> Result<Value, FariError> {
         match self {
             Value::List(l) => {
-                let list = l.0.borrow();
+                let list = l.0.lock().unwrap();
                 let raw = idx.to_int().ok_or_else(|| FariError::new("Index doit être un entier"))?;
                 let real_i = if raw < 0 { list.len() as i64 + raw } else { raw - 1 };
                 list.get(real_i as usize).cloned()
@@ -356,7 +358,7 @@ impl Value {
             }
             Value::Dict(d) => {
                 let key = idx.to_display();
-                d.0.borrow().get(&key).cloned()
+                d.0.lock().unwrap().get(&key).cloned()
                     .ok_or_else(|| FariError::new(format!("Clé '{}' introuvable.", key)))
             }
             _ => Err(FariError::new(format!("'{}' n'est pas indexable.", self.type_name()))),
@@ -366,7 +368,7 @@ impl Value {
     pub fn index_set(&self, idx: &Value, val: Value) -> Result<(), FariError> {
         match self {
             Value::List(l) => {
-                let mut list = l.0.borrow_mut();
+                let mut list = l.0.lock().unwrap();
                 let raw = idx.to_int().ok_or_else(|| FariError::new("Index doit être un entier"))?;
                 let real_i = if raw < 0 { list.len() as i64 + raw } else { raw - 1 };
                 let len = list.len();
@@ -375,7 +377,7 @@ impl Value {
                 Ok(())
             }
             Value::Dict(d) => {
-                d.0.borrow_mut().insert(idx.to_display(), val);
+                d.0.lock().unwrap().insert(idx.to_display(), val);
                 Ok(())
             }
             _ => Err(FariError::new(format!("'{}' n'est pas indexable.", self.type_name()))),
@@ -384,19 +386,19 @@ impl Value {
 
     pub fn deep_clone(&self) -> Value {
         match self {
-            Value::List(l) => Value::List(FariList(Rc::new(RefCell::new(
-                l.0.borrow().iter().map(|v| v.deep_clone()).collect()
+            Value::List(l) => Value::List(FariList(Arc::new(Mutex::new(
+                l.0.lock().unwrap().iter().map(|v| v.deep_clone()).collect()
             )))),
-            Value::Dict(d) => Value::Dict(FariDict(Rc::new(RefCell::new(
-                d.0.borrow().iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect()
+            Value::Dict(d) => Value::Dict(FariDict(Arc::new(Mutex::new(
+                d.0.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect()
             )))),
-            Value::Set(s) => Value::Set(FariSet(Rc::new(RefCell::new(
-                s.0.borrow().iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect()
+            Value::Set(s) => Value::Set(FariSet(Arc::new(Mutex::new(
+                s.0.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect()
             )))),
             Value::Instance(inst) => Value::Instance(FariInstance {
                 class_name: inst.class_name.clone(),
-                attrs: Rc::new(RefCell::new(
-                    inst.attrs.borrow().iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect()
+                attrs: Arc::new(Mutex::new(
+                    inst.attrs.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect()
                 )),
             }),
             other => other.clone(),

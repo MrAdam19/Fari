@@ -1,5 +1,5 @@
-use std::rc::Rc;
-use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::Mutex;
 use crate::error::{FariError, FariResult};
 use crate::value::{Value, FariList, FariDict};
 use indexmap::IndexMap;
@@ -27,7 +27,7 @@ pub fn capitaliser(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn joindre(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let list = match args.get(0) {
-        Some(Value::List(l)) => l.0.borrow().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
         _ => return Err(FariError::at("joindre(): liste requise.", line)),
     };
     let sep = args.get(1).map(|v| v.to_display()).unwrap_or_default();
@@ -43,7 +43,7 @@ pub fn diviser(args: Vec<Value>, line: usize) -> FariResult<Value> {
         (Some(ref d), None) => s.split(d.as_str()).map(|p| Value::Str(p.to_string())).collect(),
         (Some(ref d), Some(n)) => s.splitn(n as usize + 1, d.as_str()).map(|p| Value::Str(p.to_string())).collect(),
     };
-    Ok(Value::List(FariList(Rc::new(RefCell::new(parts)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(parts)))))
 }
 
 pub fn remplacer(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -110,7 +110,7 @@ pub fn chercher(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Sur une liste : index (base-1) du premier élément égal à la cible, sinon -1
     if let Some(Value::List(l)) = args.first() {
         let needle = args.get(1).cloned().unwrap_or(Value::Null);
-        let pos = l.0.borrow().iter().position(|x| x.compare_eq(&needle));
+        let pos = l.0.lock().unwrap().iter().position(|x| x.compare_eq(&needle));
         return Ok(Value::Int(pos.map_or(-1, |i| i as i64 + 1)));
     }
     let s = str_arg(&args, 0, "chercher", line)?;
@@ -124,7 +124,7 @@ pub fn compter(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Sur une liste : nombre d'éléments égaux à la cible
     if let Some(Value::List(l)) = args.first() {
         let needle = args.get(1).cloned().unwrap_or(Value::Null);
-        let c = l.0.borrow().iter().filter(|x| x.compare_eq(&needle)).count();
+        let c = l.0.lock().unwrap().iter().filter(|x| x.compare_eq(&needle)).count();
         return Ok(Value::Int(c as i64));
     }
     let s = str_arg(&args, 0, "compter", line)?;
@@ -382,14 +382,14 @@ pub fn email_analyser(args: Vec<Value>, line: usize) -> FariResult<Value> {
     } else {
         m.insert("valide".to_string(), Value::Bool(false));
     }
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(m)))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
 
 pub fn email_extraire_adresses(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "email_extraire_adresses", line)?;
     let re = regex::Regex::new(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}").unwrap();
     let addrs: Vec<Value> = re.find_iter(&s).map(|m| Value::Str(m.as_str().to_string())).collect();
-    Ok(Value::List(FariList(Rc::new(RefCell::new(addrs)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(addrs)))))
 }
 
 pub fn valider_carte_bancaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -423,7 +423,7 @@ pub fn regex_findall(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let text = str_arg(&args, 1, "regex_findall", line)?;
     let re = regex::Regex::new(&pattern).map_err(|e| FariError::at(e.to_string(), line))?;
     let results: Vec<Value> = re.find_iter(&text).map(|m| Value::Str(m.as_str().to_string())).collect();
-    Ok(Value::List(FariList(Rc::new(RefCell::new(results)))))
+    Ok(Value::List(FariList(Arc::new(Mutex::new(results)))))
 }
 
 pub fn regex_remplacer(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -453,7 +453,7 @@ pub fn regex_groupes_nommes(args: Vec<Value>, line: usize) -> FariResult<Value> 
             }
         }
     }
-    Ok(Value::Dict(FariDict(Rc::new(RefCell::new(map)))))
+    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
 }
 
 // ─── Conversions octets ───────────────────────────────────────────────────────
