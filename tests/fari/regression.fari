@@ -325,6 +325,14 @@ quet c7 <- partage(7)
 c7.ecrire(42)
 chk("cellule: lire/ecrire", c7.lire(), 42)
 
+# ── Retour implicite des fonctions nommées inline (harmonisé avec les lambdas) ──
+savir carre_i(x): x * x
+chk("fn inline: retour implicite d'expression", carre_i(7), 49)
+savir tern_i(x): "pos" si x > 0 autrement "neg"
+chk("fn inline: ternaire implicite", tern_i(-3), "neg")
+savir cube_e(x): rendre x * x * x
+chk("fn inline: rendre explicite toujours OK", cube_e(3), 27)
+
 # ════════════════════════════════════════════════════════════════════════
 si fails = 0:
     dist("")

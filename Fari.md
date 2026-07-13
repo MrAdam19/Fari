@@ -347,8 +347,9 @@ via injection du namespace à l'appel) ; `querre a, b de "m"` (sélectif). Class
 d'un module restent globales (limite documentée). `tests/modules.rs` (5).
 
 Pistes côté langage (à prioriser avec Adam) :
-- **Wart** : `savir nom(x): expr` (nommée inline) NE retourne PAS `expr` (contrairement
-  aux lambdas `savir(x): expr`) — il faut `rendre`. Harmoniser ? (retour implicite).
+- ~~Wart `savir nom(x): expr` sans retour implicite~~ → **corrigé** : les fonctions
+  nommées inline retournent maintenant l'expression comme les lambdas (les vraies
+  instructions — dist, si, affectation — restent inchangées).
 - Système de types optionnel / annotations, meilleurs messages d'erreur.
 - Perf : bytecode (VM) si on veut aller plus loin — les slots statiques ont été
   écartés (risque élevé vs gain incrémental), la réutilisation de portée a suffi (2,0×).

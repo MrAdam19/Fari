@@ -711,7 +711,13 @@ impl<'a> Parser<'a> {
         let after = rest[rparen + 1..].trim();
         if let Some(inline) = after.strip_prefix(':').map(str::trim).filter(|b| !b.is_empty()) {
             self.pos += 1;
-            let body = self.sub_parse_abs(&[inline.to_string()], line_num)?;
+            let mut body = self.sub_parse_abs(&[inline.to_string()], line_num)?;
+            // Harmonisation avec les lambdas `savir(x): expr` : si le corps inline est
+            // une simple **expression**, la fonction la retourne implicitement. Les
+            // vraies instructions (dist, affectation, si, boucle…) restent inchangées.
+            if let [Stmt::Expr { expr, line }] = body.as_slice() {
+                body = vec![Stmt::Return { value: Some(expr.clone()), line: *line }];
+            }
             return Ok(Some(Stmt::FuncDef { name, params, body, line: line_num }));
         }
 
