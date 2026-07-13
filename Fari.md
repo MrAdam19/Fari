@@ -332,7 +332,12 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 ### Retour au cœur du projet : le LANGAGE Fari
 Le Navigateur est **complet** ; on arrête de l'étendre. Le projet, c'est le *langage*.
 Avancées langage récentes (2026-07-12/13) :
-- **Perf interpréteur** : recherche de variables ~1,76× (FxHash + moins d'allocations).
+- **Perf interpréteur** : ~**2,0×** au total (bench 1M : 608→304 ms) via FxHash pour
+  les portées + `set` sans réallocation + **réutilisation de la table de portée dans
+  les boucles** (`clear_top` au lieu de push/pop qui allouait une HashMap par tour).
+  N.B. : dépasse même la version pré-`Arc/Mutex` (346 ms) — le gain absorbe le surcoût
+  des verrous. (Slots de variables statiques : écartés — trop risqués vu les closures
+  par nom / REPL / `global` / instantanés d'env pour threads & modules.)
 - **Concurrence / threads** : FAIT (vrais threads, mémoire partagée `Arc/Mutex` — voir
   section « Concurrence » plus haut).
 
@@ -345,7 +350,8 @@ Pistes côté langage (à prioriser avec Adam) :
 - **Wart** : `savir nom(x): expr` (nommée inline) NE retourne PAS `expr` (contrairement
   aux lambdas `savir(x): expr`) — il faut `rendre`. Harmoniser ? (retour implicite).
 - Système de types optionnel / annotations, meilleurs messages d'erreur.
-- Perf : slots de variables (résolution en indices), voire bytecode ; profilage.
+- Perf : bytecode (VM) si on veut aller plus loin — les slots statiques ont été
+  écartés (risque élevé vs gain incrémental), la réutilisation de portée a suffi (2,0×).
 - Bibliothèque standard : compléter algo/texte/math/dates, cohérence des noms.
 - Le navigateur ne reçoit plus que de la **maintenance** (corrections), pas de features.
 

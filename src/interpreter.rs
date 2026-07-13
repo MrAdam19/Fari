@@ -54,6 +54,14 @@ impl Env {
         self.global_marks.pop();
     }
 
+    /// Vide le cadre courant **en conservant sa capacité allouée** — permet de
+    /// réutiliser une seule table de portée sur toutes les itérations d'une boucle
+    /// (au lieu d'allouer/libérer une `HashMap` par tour).
+    pub fn clear_top(&mut self) {
+        if let Some(s) = self.scopes.last_mut() { s.clear(); }
+        if let Some(m) = self.global_marks.last_mut() { m.clear(); }
+    }
+
     pub fn mark_global(&mut self, name: &str) {
         if let Some(marks) = self.global_marks.last_mut() {
             marks.insert(name.to_string());
@@ -239,20 +247,20 @@ impl Interpreter {
             }
 
             Stmt::While { cond, body, .. } => {
-                loop {
-                    let c = self.eval_expr(cond)?;
-                    if !c.is_truthy() { break; }
-                    self.env.push();
-                    let sig = self.exec_block(body)?;
-                    self.env.pop();
-                    match sig {
-                        Some(Signal::Break) => break,
-                        Some(Signal::Continue) => continue,
-                        Some(s) => return Ok(Some(s)),
-                        None => {}
+                self.env.push(); // une seule portée réutilisée pour toutes les itérations
+                let outcome = loop {
+                    let c = match self.eval_expr(cond) { Ok(v) => v, Err(e) => break Err(e) };
+                    if !c.is_truthy() { break Ok(None); }
+                    self.env.clear_top();
+                    match self.exec_block(body) {
+                        Ok(Some(Signal::Break)) => break Ok(None),
+                        Ok(Some(Signal::Continue)) | Ok(None) => {}
+                        Ok(Some(sig)) => break Ok(Some(sig)),
+                        Err(e) => break Err(e),
                     }
-                }
-                Ok(None)
+                };
+                self.env.pop();
+                outcome
             }
 
             Stmt::ForEach { vars, iter_expr, body, line } => {
@@ -271,28 +279,30 @@ impl Interpreter {
                 } else {
                     self.to_iter(iterable, *line)?
                 };
+                self.env.push(); // portée réutilisée sur toutes les itérations
+                let mut outcome = Ok(None);
                 for item in items {
-                    self.env.push();
+                    self.env.clear_top();
                     if vars.len() == 1 {
                         self.env.set_local(&vars[0], item);
                     } else {
-                        let parts = self.to_iter(item, *line).map_err(|_| FariError::at(
-                            "por cadhuna multi-variables : chaque élément doit être une collection.", *line
-                        ))?;
-                        for (i, v) in vars.iter().enumerate() {
-                            self.env.set_local(v, parts.get(i).cloned().unwrap_or(Value::Null));
+                        match self.to_iter(item, *line) {
+                            Ok(parts) => for (i, v) in vars.iter().enumerate() {
+                                self.env.set_local(v, parts.get(i).cloned().unwrap_or(Value::Null));
+                            },
+                            Err(_) => { outcome = Err(FariError::at(
+                                "por cadhuna multi-variables : chaque élément doit être une collection.", *line)); break; }
                         }
                     }
-                    let sig = self.exec_block(body)?;
-                    self.env.pop();
-                    match sig {
-                        Some(Signal::Break) => break,
-                        Some(Signal::Continue) => continue,
-                        Some(s) => return Ok(Some(s)),
-                        None => {}
+                    match self.exec_block(body) {
+                        Ok(Some(Signal::Break)) => break,
+                        Ok(Some(Signal::Continue)) | Ok(None) => {}
+                        Ok(Some(sig)) => { outcome = Ok(Some(sig)); break; }
+                        Err(e) => { outcome = Err(e); break; }
                     }
                 }
-                Ok(None)
+                self.env.pop();
+                outcome
             }
 
             Stmt::ForRange { var, start, end, step, body, line } => {
@@ -306,23 +316,22 @@ impl Interpreter {
                     None => 1,
                 };
                 if st == 0 { return Err(FariError::at("Le pas ne peut pas être zéro.", *line)); }
+                self.env.push(); // portée réutilisée sur toutes les itérations
                 let mut i = s;
-                loop {
-                    if st > 0 && i > e { break; }
-                    if st < 0 && i < e { break; }
-                    self.env.push();
+                let outcome = loop {
+                    if (st > 0 && i > e) || (st < 0 && i < e) { break Ok(None); }
+                    self.env.clear_top();
                     self.env.set_local(var, Value::Int(i));
-                    let sig = self.exec_block(body)?;
-                    self.env.pop();
-                    match sig {
-                        Some(Signal::Break) => break,
-                        Some(Signal::Continue) => {}
-                        Some(s) => return Ok(Some(s)),
-                        None => {}
+                    match self.exec_block(body) {
+                        Ok(Some(Signal::Break)) => break Ok(None),
+                        Ok(Some(Signal::Continue)) | Ok(None) => {}
+                        Ok(Some(sig)) => break Ok(Some(sig)),
+                        Err(e) => break Err(e),
                     }
-                    i += st;
-                }
-                Ok(None)
+                    match i.checked_add(st) { Some(n) => i = n, None => break Ok(None) }
+                };
+                self.env.pop();
+                outcome
             }
 
             Stmt::FuncDef { name, params, body, .. } => {
