@@ -79,8 +79,22 @@ Dernières corrections :
   négatives, cibles composées `obj.attr[a..b] <- v`, sous-listes via
   Rc partagé)
 
+### Concurrence — vrais threads (FAIT, 2026-07-12)
+Modèle **mémoire partagée** : `Value` est `Send + Sync` (`Arc`/`Mutex`, cf. commit
+« phase 1/2 »). Verbes :
+- `partage(v)` → **cellule** partagée thread-safe. Méthodes : `.lire()`, `.ecrire(v)`,
+  `.modifier(fonction)` (lecture-modification-écriture **atomique**, verrou tenu).
+- `fil(fonction[, args…])` → lance un **vrai thread OS** (interpréteur neuf ensemencé
+  avec l'environnement courant ; listes/dicts/cellules restent **partagés** — même `Arc`).
+- `attendre_fil(f)` → joint et renvoie le résultat ; `attendre_fils([f…])` → liste.
+
+Vérifié en live : 4 fils × 1000 `modifier` = **4000 exact** (atomicité, pas de perte) ;
+accélération réelle **1,82×** (calcul lourd 4 fils). Régression : test threads vert.
+Impl. : `Value::Cellule`/`Value::Fil` (value.rs) ; `fil_spawn`/`cellule_method`
+(interpreter.rs) ; `partage`/`fil`/`attendre_fil`/`attendre_fils` (builtins/mod.rs).
+⚠ Collisions évitées : `cellule`/`attendre`/`joindre` déjà pris (GUI/sleep/texte).
+
 ### Reste à faire (idées, ordre libre)
-- Threads / concurrence
 - Sockets / réseau (au-delà du client HTTP déjà présent)
 - Affectation de tranche sur texte (via réécriture de variable ; texte
   immuable)
@@ -315,11 +329,15 @@ Fari 2.14 : échappement `{{`/`}}` dans les chaînes corrigé (`"{{litt}}"` → 
 
 ### Retour au cœur du projet : le LANGAGE Fari
 Le Navigateur est **complet** ; on arrête de l'étendre. Le projet, c'est le *langage*.
+Avancées langage récentes (2026-07-12/13) :
+- **Perf interpréteur** : recherche de variables ~1,76× (FxHash + moins d'allocations).
+- **Concurrence / threads** : FAIT (vrais threads, mémoire partagée `Arc/Mutex` — voir
+  section « Concurrence » plus haut).
+
 Pistes côté langage (à prioriser avec Adam) :
-- Concurrence / threads (déjà listé plus haut dans « Reste à faire »).
 - Modules / espaces de noms, portée et imports plus riches (`querre`).
 - Système de types optionnel / annotations, meilleurs messages d'erreur.
-- Performance de l'interpréteur (bytecode ? cache d'AST ?), profilage.
+- Perf : slots de variables (résolution en indices), voire bytecode ; profilage.
 - Bibliothèque standard : compléter algo/texte/math/dates, cohérence des noms.
 - Le navigateur ne reçoit plus que de la **maintenance** (corrections), pas de features.
 

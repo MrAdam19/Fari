@@ -894,6 +894,53 @@ impl Interpreter {
         }
     }
 
+    // ─── Concurrence (vrais threads) ────────────────────────────────────────────
+
+    /// `fil(fonction[, args…])` — lance un **vrai thread** exécutant `fonction(args)`
+    /// dans un interpréteur neuf, ensemencé avec l'environnement courant. Les listes/
+    /// dicts et les cellules `partage` restent **réellement partagés** (même `Arc`),
+    /// d'où la mémoire commune. Renvoie une poignée `fil` (à passer à `attendre`).
+    pub fn fil_spawn(&mut self, args: Vec<Value>) -> FariResult<Value> {
+        let mut it = args.into_iter();
+        let func = match it.next() {
+            Some(Value::Func(f)) => f,
+            _ => return Err(FariError::new("fil: le premier argument doit être une fonction (savir).")),
+        };
+        let rest: Vec<Value> = it.collect();
+        let vars = self.env.all_vars();          // Arcs partagés → mémoire commune
+        let classes = self.env.classes.clone();
+        let handle = std::thread::spawn(move || {
+            let mut sub = Interpreter::new();
+            for (k, v) in vars { sub.env.set_global(&k, v); }
+            for (k, c) in classes { sub.env.define_class(&k, c); }
+            sub.call_user_func(&func, rest, 0)
+        });
+        Ok(Value::Fil(Arc::new(Mutex::new(Some(handle)))))
+    }
+
+    /// Méthodes d'une cellule partagée : `lire()`, `ecrire(v)`, `modifier(fonction)`.
+    pub fn cellule_method(&mut self, cell: Arc<Mutex<Value>>, method: &str, args: Vec<Value>) -> FariResult<Value> {
+        match method {
+            "lire" | "valeur" | "get" => Ok(cell.lock().unwrap().clone()),
+            "ecrire" | "definir" | "set" => {
+                *cell.lock().unwrap() = args.into_iter().next().unwrap_or(Value::Null);
+                Ok(Value::Null)
+            }
+            // Lecture-modification-écriture **atomique** : le verrou est tenu pendant
+            // l'appel de `fonction(valeur_courante)` → pas de course entre threads.
+            "modifier" | "muter" | "update" => {
+                let f = args.into_iter().next()
+                    .ok_or_else(|| FariError::new("modifier(fonction): fonction requise."))?;
+                let mut g = cell.lock().unwrap();
+                let cur = g.clone();
+                let new = self.call_value(f, vec![cur])?;
+                *g = new.clone();
+                Ok(new)
+            }
+            _ => Err(FariError::new(format!("cellule : méthode inconnue « {method} » (lire, ecrire, modifier)."))),
+        }
+    }
+
     // ─── Method calls ─────────────────────────────────────────────────────────
 
     pub fn call_method(&mut self, obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
@@ -905,6 +952,7 @@ impl Interpreter {
             Value::Set(_) => builtins::set_method(obj, method, args),
             Value::Queue(_) => builtins::queue_method(obj, method, args),
             Value::Stack(_) => builtins::stack_method(obj, method, args),
+            Value::Cellule(c) => { let c = c.clone(); self.cellule_method(c, method, args) }
             _ => Err(FariError::new(format!(
                 "Méthode '.{}()' indisponible sur '{}'.", method, obj.type_name()
             ))),

@@ -712,9 +712,44 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "onglet_fermer" | "fermer_onglet" => return navigator::onglet_fermer(args, line),
         "navigateur_fermer" | "fermer_navigateur" => return navigator::fermer(args, line),
 
+        // ── CONCURRENCE (vrais threads) ───────────────────────────────
+        "partage" | "partager" | "cellule_partagee" =>
+            return Ok(Value::Cellule(std::sync::Arc::new(std::sync::Mutex::new(
+                args.into_iter().next().unwrap_or(Value::Null))))),
+        "fil" | "lancer_fil" | "thread" => return interp.fil_spawn(args),
+        "attendre_fil" | "joindre_fil" => return attendre_fil(
+            args.into_iter().next().unwrap_or(Value::Null), line),
+        "attendre_fils" | "joindre_tout" | "joindre_fils" => return attendre_tout(args, line),
+
         // ── INCONNU ───────────────────────────────────────────────────
         _ => return Err(FariError::at(format!("Fonction '{}' inconnue.", name), line)),
     }
 }
 
 pub use methods::{list_method, dict_method, str_method, set_method, queue_method, stack_method};
+
+/// `attendre(fil)` — joint le thread et renvoie son résultat (propagée si le thread a levé).
+fn attendre_fil(fil: Value, line: usize) -> FariResult<Value> {
+    match fil {
+        Value::Fil(h) => {
+            let jh = h.lock().unwrap().take()
+                .ok_or_else(|| FariError::at("attendre: ce fil a déjà été attendu.", line))?;
+            match jh.join() {
+                Ok(res) => res, // FariResult<Value> renvoyé par le thread
+                Err(_) => Err(FariError::at("attendre: le fil a paniqué.", line)),
+            }
+        }
+        _ => Err(FariError::at("attendre: l'argument doit être un fil (résultat de fil(...)).", line)),
+    }
+}
+
+/// `attendre_tout([fils])` — joint tous les fils et renvoie la liste de leurs résultats.
+fn attendre_tout(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let fils = match args.into_iter().next() {
+        Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+        _ => return Err(FariError::at("attendre_tout([fils]): une liste de fils est attendue.", line)),
+    };
+    let mut res = Vec::with_capacity(fils.len());
+    for fil in fils { res.push(attendre_fil(fil, line)?); }
+    Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(res)))))
+}

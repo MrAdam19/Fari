@@ -36,6 +36,10 @@ pub struct FariFunc {
     pub captured: IndexMap<String, Value>, // closure environment
 }
 
+/// Poignée d'un thread lancé par `fil(...)` : `JoinHandle` récupérable une fois
+/// (mis à `None` par `attendre`). `Arc<Mutex<Option<…>>>` pour rester `Clone` + `Send`.
+pub type FariFil = Arc<Mutex<Option<std::thread::JoinHandle<Result<Value, FariError>>>>>;
+
 #[derive(Clone, Debug)]
 pub enum Value {
     Null,
@@ -51,6 +55,10 @@ pub enum Value {
     Instance(FariInstance),
     Func(Arc<FariFunc>),
     Bytes(Vec<u8>),
+    /// Cellule mutable **partagée entre threads** (`partage(v)`).
+    Cellule(Arc<Mutex<Value>>),
+    /// Poignée de thread (`fil(...)`), attendue par `attendre(...)`.
+    Fil(FariFil),
 }
 
 impl Value {
@@ -86,6 +94,8 @@ impl Value {
             Value::Instance(_) => "instance",
             Value::Func(_) => "savir",
             Value::Bytes(_) => "octets",
+            Value::Cellule(_) => "cellule",
+            Value::Fil(_) => "fil",
         }
     }
 
@@ -136,6 +146,8 @@ impl Value {
             }
             Value::Func(_) => "<savir>".to_string(),
             Value::Bytes(b) => format!("Octets({})", b.len()),
+            Value::Cellule(c) => format!("Cellule({})", c.lock().unwrap().to_repr()),
+            Value::Fil(_) => "<fil>".to_string(),
         }
     }
 
@@ -319,6 +331,9 @@ impl Value {
             (Value::Instance(a), Value::Instance(b)) => Arc::ptr_eq(&a.attrs, &b.attrs),
             // Fonctions : égalité d'identité
             (Value::Func(a), Value::Func(b)) => Arc::ptr_eq(a, b),
+            // Cellules partagées / fils : égalité d'identité (même objet)
+            (Value::Cellule(a), Value::Cellule(b)) => Arc::ptr_eq(a, b),
+            (Value::Fil(a), Value::Fil(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
