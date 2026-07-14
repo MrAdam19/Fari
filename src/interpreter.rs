@@ -336,15 +336,19 @@ impl Interpreter {
 
             Stmt::FuncDef { name, params, body, .. } => {
                 let mut defaults = IndexMap::new();
-                let param_names: Vec<String> = params.iter().map(|(n, d)| {
-                    if let Some(def_expr) = d {
-                        defaults.insert(n.clone(), def_expr.clone());
+                let mut param_types = Vec::new();
+                let param_names: Vec<String> = params.iter().map(|p| {
+                    if let Some(def_expr) = &p.default {
+                        defaults.insert(p.name.clone(), def_expr.clone());
                     }
-                    n.clone()
+                    param_types.push(p.type_ann.clone());
+                    p.name.clone()
                 }).collect();
                 let captured = self.env.all_vars();
                 let func = Value::Func(Arc::new(FariFunc {
+                    name: name.clone(),
                     params: param_names,
+                    param_types,
                     defaults,
                     body: body.clone(),
                     captured,
@@ -580,8 +584,12 @@ impl Interpreter {
             Expr::Str(s) => Ok(Value::Str(s.clone())),
 
             Expr::Ident(name) => {
-                self.env.get(name)
-                    .ok_or_else(|| FariError::new(format!("Variable '{}' inconnue.", name)))
+                self.env.get(name).ok_or_else(|| {
+                    let vars = self.env.all_vars();
+                    let hint = crate::error::suggest(name, vars.keys().map(|s| s.as_str()));
+                    let e = FariError::new(format!("Variable '{}' inconnue.", name));
+                    match hint { Some(h) => e.with_hint(h), None => e }
+                })
             }
 
             Expr::List(elems) => {
@@ -611,28 +619,28 @@ impl Interpreter {
                 }
             }
 
-            Expr::Call { name, args } => {
+            Expr::Call { name, args, line } => {
                 let arg_vals: FariResult<Vec<Value>> = args.iter().map(|a| self.eval_expr(a)).collect();
                 let arg_vals = arg_vals?;
-                self.call_function(name, arg_vals, 0)
+                self.call_function(name, arg_vals, *line)
             }
 
-            Expr::CallExpr { callee, args } => {
+            Expr::CallExpr { callee, args, line } => {
                 let callee_val = self.eval_expr(callee)?;
                 let arg_vals: FariResult<Vec<Value>> = args.iter().map(|a| self.eval_expr(a)).collect();
-                self.call_value(callee_val, arg_vals?)
+                self.call_value(callee_val, arg_vals?, *line)
             }
 
-            Expr::New { class, args } => {
+            Expr::New { class, args, line } => {
                 let arg_vals: FariResult<Vec<Value>> = args.iter().map(|a| self.eval_expr(a)).collect();
-                self.instantiate(class, arg_vals?)
+                self.instantiate(class, arg_vals?, *line)
             }
 
-            Expr::MethodCall { obj, method, args } => {
+            Expr::MethodCall { obj, method, args, line } => {
                 let obj_val = self.eval_expr(obj)?;
                 let arg_vals: FariResult<Vec<Value>> = args.iter().map(|a| self.eval_expr(a)).collect();
                 let arg_vals = arg_vals?;
-                self.call_method(obj_val, method, arg_vals)
+                self.call_method(obj_val, method, arg_vals, *line)
             }
 
             Expr::Index { obj, index } => {
@@ -644,8 +652,12 @@ impl Interpreter {
             Expr::Attr { obj, attr } => {
                 let obj_val = self.eval_expr(obj)?;
                 if let Value::Instance(inst) = &obj_val {
-                    inst.attrs.lock().unwrap().get(attr).cloned()
-                        .ok_or_else(|| FariError::new(format!("Attribut '{}' introuvable.", attr)))
+                    let attrs = inst.attrs.lock().unwrap();
+                    attrs.get(attr).cloned().ok_or_else(|| {
+                        let hint = crate::error::suggest(attr, attrs.keys().map(|s| s.as_str()));
+                        let e = FariError::new(format!("Attribut '{}' introuvable.", attr));
+                        match hint { Some(h) => e.with_hint(h), None => e }
+                    })
                 } else {
                     Err(FariError::new(format!("'{}' n'est pas une instance.", obj_val.type_name())))
                 }
@@ -756,13 +768,17 @@ impl Interpreter {
 
             Expr::Lambda { params, body } => {
                 let mut defaults = IndexMap::new();
-                let param_names: Vec<String> = params.iter().map(|(n, d)| {
-                    if let Some(de) = d { defaults.insert(n.clone(), de.clone()); }
-                    n.clone()
+                let mut param_types = Vec::new();
+                let param_names: Vec<String> = params.iter().map(|p| {
+                    if let Some(de) = &p.default { defaults.insert(p.name.clone(), de.clone()); }
+                    param_types.push(p.type_ann.clone());
+                    p.name.clone()
                 }).collect();
                 let captured = self.env.all_vars();
                 Ok(Value::Func(Arc::new(FariFunc {
+                    name: "<lambda>".to_string(),
                     params: param_names,
+                    param_types,
                     defaults,
                     body: body.clone(),
                     captured,
@@ -810,7 +826,7 @@ impl Interpreter {
             };
             if let Some(m) = method_opt {
                 if self.find_method(&class_name, m).is_some() {
-                    return self.call_instance_method(l, m, vec![r]);
+                    return self.call_instance_method(l, m, vec![r], 0);
                 }
             }
         }
@@ -861,7 +877,7 @@ impl Interpreter {
         if let Value::Instance(inst) = v {
             let class_name = inst.class_name.clone();
             if self.find_method(&class_name, "__texte__").is_some() {
-                if let Ok(result) = self.call_instance_method(v.clone(), "__texte__", vec![]) {
+                if let Ok(result) = self.call_instance_method(v.clone(), "__texte__", vec![], 0) {
                     return result.to_display();
                 }
             }
@@ -881,7 +897,7 @@ impl Interpreter {
                 Value::Instance(inst) => {
                     let class_name = inst.class_name.clone();
                     if self.find_method(&class_name, "__appel__").is_some() {
-                        return self.call_instance_method(val, "__appel__", args);
+                        return self.call_instance_method(val, "__appel__", args, line);
                     }
                 }
                 _ => {}
@@ -891,17 +907,62 @@ impl Interpreter {
     }
 
     /// Invoque une valeur appelable : lambda (`savir`) ou instance avec `__appel__`.
-    pub fn call_value(&mut self, callee: Value, args: Vec<Value>) -> FariResult<Value> {
+    pub fn call_value(&mut self, callee: Value, args: Vec<Value>, line: usize) -> FariResult<Value> {
         match callee {
-            Value::Func(func) => self.call_user_func(&func, args, 0),
+            Value::Func(func) => self.call_user_func(&func, args, line),
             Value::Instance(inst) if self.find_method(&inst.class_name, "__appel__").is_some() => {
-                self.call_instance_method(Value::Instance(inst), "__appel__", args)
+                self.call_instance_method(Value::Instance(inst), "__appel__", args, line)
             }
-            other => Err(FariError::new(format!("'{}' n'est pas appelable.", other.type_name()))),
+            other => Err(FariError::at(format!("'{}' n'est pas appelable.", other.type_name()), line)),
         }
     }
 
+    /// Erreur avec ligne si elle est connue (`line > 0`), sinon sans — pour que
+    /// `exec_stmt` puisse la compléter avec la ligne de l'instruction englobante.
+    fn err_at(msg: String, line: usize) -> FariError {
+        if line > 0 { FariError::at(msg, line) } else { FariError::new(msg) }
+    }
+
+    /// Un type de valeur correspond-il à l'annotation `expected` (« entier »,
+    /// « nombre » = entier ou réel, « quelconque » = tout, ou un nom d'archet —
+    /// une instance de sous-classe est acceptée pour une annotation parente) ?
+    fn type_matches(&self, expected: &str, val: &Value) -> bool {
+        match expected {
+            "quelconque" | "any" => true,
+            "nombre" => matches!(val, Value::Int(_) | Value::Float(_)),
+            _ => {
+                if val.type_name() == expected { return true; }
+                if let Value::Instance(inst) = val {
+                    let mut cur = inst.class_name.clone();
+                    loop {
+                        if cur == expected { return true; }
+                        match self.env.classes.get(&cur).and_then(|d| d.parent.clone()) {
+                            Some(p) => cur = p,
+                            None => return false,
+                        }
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    fn check_arg_type(&self, func_name: &str, param: &str, expected: &str, val: &Value, line: usize) -> FariResult<()> {
+        if self.type_matches(expected, val) { return Ok(()); }
+        Err(Self::err_at(format!(
+            "'{}' : argument '{}' — type '{}' attendu, reçu '{}' (valeur : {}).",
+            func_name, param, expected, val.type_name(), val.to_display()
+        ), line))
+    }
+
     pub fn call_user_func(&mut self, func: &Arc<FariFunc>, args: Vec<Value>, line: usize) -> FariResult<Value> {
+        if args.len() > func.params.len() {
+            return Err(Self::err_at(format!(
+                "'{}' : trop d'arguments (attendu {}, reçu {}).",
+                func.name, func.params.len(), args.len()
+            ), line));
+        }
+
         self.env.push_fn();
 
         // Restore captured closure environment (free variables)
@@ -912,13 +973,22 @@ impl Interpreter {
         // Bind parameters (override any captured vars with same name)
         for (i, param) in func.params.iter().enumerate() {
             let val = if i < args.len() {
-                args[i].clone()
+                let v = args[i].clone();
+                if let Some(Some(t)) = func.param_types.get(i) {
+                    if let Err(e) = self.check_arg_type(&func.name, param, t, &v, line) {
+                        self.env.pop_fn();
+                        return Err(e);
+                    }
+                }
+                v
             } else if let Some(default_expr) = func.defaults.get(param) {
                 let expr = default_expr.clone();
                 self.eval_expr(&expr)?
             } else {
-                return Err(FariError::at(
-                    format!("Paramètre '{}' manquant.", param), line
+                self.env.pop_fn();
+                return Err(Self::err_at(
+                    format!("'{}' : paramètre '{}' manquant (attendu {}, reçu {}).",
+                        func.name, param, func.params.len(), args.len()), line
                 ));
             };
             self.env.set_local(param, val);
@@ -937,14 +1007,32 @@ impl Interpreter {
     /// namespace du module visible dans son corps → résout les références entre
     /// fonctions du module (y compris la **récursion mutuelle**).
     fn call_module_func(&mut self, ns: &Arc<Mutex<IndexMap<String, Value>>>,
-                        func: &Arc<FariFunc>, args: Vec<Value>) -> FariResult<Value> {
+                        func: &Arc<FariFunc>, args: Vec<Value>, line: usize) -> FariResult<Value> {
+        if args.len() > func.params.len() {
+            return Err(Self::err_at(format!(
+                "'{}' : trop d'arguments (attendu {}, reçu {}).",
+                func.name, func.params.len(), args.len()
+            ), line));
+        }
         self.env.push_fn();
         for (k, v) in ns.lock().unwrap().iter() { self.env.set_local(k, v.clone()); }
         for (k, v) in &func.captured { self.env.set_local(k, v.clone()); }
         for (i, param) in func.params.iter().enumerate() {
-            let val = if i < args.len() { args[i].clone() }
+            let val = if i < args.len() {
+                let v = args[i].clone();
+                if let Some(Some(t)) = func.param_types.get(i) {
+                    if let Err(e) = self.check_arg_type(&func.name, param, t, &v, line) {
+                        self.env.pop_fn();
+                        return Err(e);
+                    }
+                }
+                v
+            }
                 else if let Some(d) = func.defaults.get(param) { let e = d.clone(); self.eval_expr(&e)? }
-                else { self.env.pop_fn(); return Err(FariError::new(format!("Paramètre '{}' manquant.", param))); };
+                else {
+                    self.env.pop_fn();
+                    return Err(Self::err_at(format!("'{}' : paramètre '{}' manquant.", func.name, param), line));
+                };
             self.env.set_local(param, val);
         }
         let body = func.body.clone();
@@ -992,7 +1080,7 @@ impl Interpreter {
                     .ok_or_else(|| FariError::new("modifier(fonction): fonction requise."))?;
                 let mut g = cell.lock().unwrap();
                 let cur = g.clone();
-                let new = self.call_value(f, vec![cur])?;
+                let new = self.call_value(f, vec![cur], 0)?;
                 *g = new.clone();
                 Ok(new)
             }
@@ -1002,9 +1090,9 @@ impl Interpreter {
 
     // ─── Method calls ─────────────────────────────────────────────────────────
 
-    pub fn call_method(&mut self, obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
+    pub fn call_method(&mut self, obj: Value, method: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
         match &obj {
-            Value::Instance(_) => self.call_instance_method(obj, method, args),
+            Value::Instance(_) => self.call_instance_method(obj, method, args, line),
             Value::List(_) => builtins::list_method(obj, method, args),
             Value::Dict(_) => builtins::dict_method(obj, method, args),
             Value::Str(_) => builtins::str_method(obj, method, args),
@@ -1012,13 +1100,25 @@ impl Interpreter {
             Value::Queue(_) => builtins::queue_method(obj, method, args),
             Value::Stack(_) => builtins::stack_method(obj, method, args),
             Value::Cellule(c) => { let c = c.clone(); self.cellule_method(c, method, args) }
-            _ => Err(FariError::new(format!(
+            _ => Err(Self::err_at(format!(
                 "Méthode '.{}()' indisponible sur '{}'.", method, obj.type_name()
-            ))),
+            ), line)),
         }
     }
 
-    pub fn call_instance_method(&mut self, obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
+    /// Noms de méthodes disponibles sur `class_name`, en remontant la hiérarchie —
+    /// utilisé pour les suggestions « vouliez-vous dire… ? » sur méthode inconnue.
+    fn method_names(&self, class_name: &str) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut cur = class_name.to_string();
+        while let Some(def) = self.env.classes.get(&cur) {
+            names.extend(def.methods.iter().map(|m| m.name.clone()));
+            match &def.parent { Some(p) => cur = p.clone(), None => break }
+        }
+        names
+    }
+
+    pub fn call_instance_method(&mut self, obj: Value, method: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
         if let Value::Instance(inst) = &obj {
             let class_name = inst.class_name.clone();
 
@@ -1029,13 +1129,22 @@ impl Interpreter {
                 self.env.push_fn();
                 self.env.set_local("soi", obj.clone());
 
-                // Bind parameters (skip first 'soi' param)
-                let params: Vec<String> = func.params.iter()
-                    .filter(|p| p.as_str() != "soi")
-                    .cloned().collect();
-                for (i, param) in params.iter().enumerate() {
+                // Bind parameters (skip first 'soi' param), en gardant les
+                // annotations de type alignées après le filtrage.
+                let params: Vec<(String, Option<String>)> = func.params.iter().cloned()
+                    .zip(func.param_types.iter().cloned())
+                    .filter(|(p, _)| p != "soi")
+                    .collect();
+                for (i, (param, ptype)) in params.iter().enumerate() {
                     let val = if i < args.len() {
-                        args[i].clone()
+                        let v = args[i].clone();
+                        if let Some(t) = ptype {
+                            if let Err(e) = self.check_arg_type(&func.name, param, t, &v, line) {
+                                self.env.pop_fn();
+                                return Err(e);
+                            }
+                        }
+                        v
                     } else if let Some(default_expr) = func.defaults.get(param) {
                         let expr = default_expr.clone();
                         self.eval_expr(&expr)?
@@ -1063,16 +1172,22 @@ impl Interpreter {
                 // Fonction d'un module : le namespace du module est rendu visible.
                 Some(Value::Func(func)) if class_name == "module" => {
                     let ns = inst.attrs.clone();
-                    self.call_module_func(&ns, &func, args)
+                    self.call_module_func(&ns, &func, args, line)
                 }
-                Some(Value::Func(func)) => self.call_user_func(&func, args, 0),
+                Some(Value::Func(func)) => self.call_user_func(&func, args, line),
                 Some(Value::Instance(ai)) if self.find_method(&ai.class_name, "__appel__").is_some() => {
-                    self.call_instance_method(Value::Instance(ai), "__appel__", args)
+                    self.call_instance_method(Value::Instance(ai), "__appel__", args, line)
                 }
                 Some(v) => Ok(v),
-                None => Err(FariError::new(format!(
-                    "Méthode ou attribut '{}' introuvable sur '{}'.", method, class_name
-                ))),
+                None => {
+                    let mut candidates = self.method_names(&class_name);
+                    candidates.extend(inst.attrs.lock().unwrap().keys().cloned());
+                    let hint = crate::error::suggest(method, candidates.iter().map(|s| s.as_str()));
+                    let e = Self::err_at(format!(
+                        "Méthode ou attribut '{}' introuvable sur '{}'.", method, class_name
+                    ), line);
+                    Err(match hint { Some(h) => e.with_hint(h), None => e })
+                }
             }
         } else {
             unreachable!()
@@ -1086,11 +1201,16 @@ impl Interpreter {
             for m in &def.methods {
                 if m.name == method {
                     let mut defaults = IndexMap::new();
-                    let params: Vec<String> = m.params.iter().map(|(n, d)| {
-                        if let Some(de) = d { defaults.insert(n.clone(), de.clone()); }
-                        n.clone()
+                    let mut param_types = Vec::new();
+                    let params: Vec<String> = m.params.iter().map(|p| {
+                        if let Some(de) = &p.default { defaults.insert(p.name.clone(), de.clone()); }
+                        param_types.push(p.type_ann.clone());
+                        p.name.clone()
                     }).collect();
-                    return Some(FariFunc { params, defaults, body: m.body.clone(), captured: IndexMap::new() });
+                    return Some(FariFunc {
+                        name: m.name.clone(), params, param_types, defaults,
+                        body: m.body.clone(), captured: IndexMap::new(),
+                    });
                 }
             }
             let parent = def.parent.clone()?;
@@ -1100,9 +1220,11 @@ impl Interpreter {
 
     // ─── Class instantiation ──────────────────────────────────────────────────
 
-    pub fn instantiate(&mut self, class_name: &str, args: Vec<Value>) -> FariResult<Value> {
+    pub fn instantiate(&mut self, class_name: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
         if !self.env.classes.contains_key(class_name) {
-            return Err(FariError::new(format!("Archet '{}' inconnu.", class_name)));
+            let hint = crate::error::suggest(class_name, self.env.classes.keys().map(|s| s.as_str()));
+            let e = Self::err_at(format!("Archet '{}' inconnu.", class_name), line);
+            return Err(match hint { Some(h) => e.with_hint(h), None => e });
         }
 
         let inst = FariInstance {
@@ -1114,7 +1236,7 @@ impl Interpreter {
         // Call constructor (__init__ or creer)
         let ctor = ["__init__", "creer"].iter().find(|n| self.find_method(class_name, n).is_some()).copied();
         if let Some(ctor_name) = ctor {
-            self.call_instance_method(val.clone(), ctor_name, args)?;
+            self.call_instance_method(val.clone(), ctor_name, args, line)?;
         }
 
         Ok(val)
@@ -1133,7 +1255,7 @@ impl Interpreter {
             Value::Instance(ref inst) => {
                 let class_name = inst.class_name.clone();
                 if self.find_method(&class_name, "__iter__").is_some() {
-                    let result = self.call_instance_method(val, "__iter__", vec![])?;
+                    let result = self.call_instance_method(val, "__iter__", vec![], line)?;
                     self.to_iter(result, line)
                 } else {
                     Err(FariError::at(

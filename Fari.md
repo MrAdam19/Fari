@@ -73,7 +73,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 
-### État langage : Fari 2.14 (échappement {{ }} corrigé)
+### État langage : Fari 2.15 (types optionnels + messages d'erreur)
 Dernières corrections :
 - Précédence puissance/unaire : `-2 ** 2 == -4` (convention math),
   `2 ** -1 == 0.5`
@@ -95,6 +95,40 @@ accélération réelle **1,82×** (calcul lourd 4 fils). Régression : test thre
 Impl. : `Value::Cellule`/`Value::Fil` (value.rs) ; `fil_spawn`/`cellule_method`
 (interpreter.rs) ; `partage`/`fil`/`attendre_fil`/`attendre_fils` (builtins/mod.rs).
 ⚠ Collisions évitées : `cellule`/`attendre`/`joindre` déjà pris (GUI/sleep/texte).
+
+### Types optionnels + meilleurs messages d'erreur (FAIT, 2026-07-13)
+Paramètres de fonction/méthode/lambda acceptent une **annotation de type
+optionnelle**, vérifiée à l'appel (pas au parsing — permet les classes
+définies plus loin dans le fichier) : `savir carre(x: entier): x * x`.
+Types acceptés : les noms de `Value::type_name()` (`entier`, `reel`, `texte`,
+`bool`, `liste`, `dict`, `ensemble`, `file`, `pile`, `octets`, `cellule`,
+`fil`), `nombre` (alias entier **ou** réel), `quelconque`/`any` (tout type),
+ou un nom d'archet (une sous-classe est acceptée pour une annotation parente).
+Sans annotation : comportement inchangé (rétrocompatibilité totale — c'est un
+ajout **opt-in**). `ast::Param { name, type_ann, default }` remplace le tuple
+`(String, Option<Expr>)` partout (FuncDef/MethodDef/Lambda).
+
+Corrigé au passage un vrai bug systémique : `Expr::Call`/`CallExpr`/
+`MethodCall`/`New` ne portaient **aucun numéro de ligne** dans l'AST —
+`call_function` recevait toujours `line=0`, donc toute erreur runtime déclenchée
+*dans un appel* (paramètre manquant, erreur d'un builtin…) affichait
+« Ligne 0 » au lieu de la vraie ligne. Les 4 variantes portent maintenant un
+champ `line` réel, threadé jusqu'aux builtins (algo/math/system/navigator) —
+correction large obtenue avec un diff mécanique (6 sites de construction dans
+le parser).
+
+Autres améliorations de messages :
+- Arité stricte pour les fonctions (`savir`, pas les méthodes — rétrocompat) :
+  trop d'arguments **et** paramètre manquant sont désormais des erreurs
+  explicites citant le nom de fonction, le paramètre, attendu/reçu.
+- Suggestions « Vouliez-vous dire « x » ? » (distance de Levenshtein,
+  `error::suggest`) sur variable inconnue, attribut inconnu, méthode/attribut
+  inconnu sur une instance, archet inconnu à l'instanciation. Le hint est un
+  champ `FariError.hint`, ajouté à l'affichage (`Display`) mais **absent** du
+  message capturé par `si damno e` (voir `tests/error_messages.rs`).
+- Nouveau fichier `tests/error_messages.rs` (11 tests : lignes correctes,
+  suggestions, arité, types) + section dédiée dans
+  `tests/fari/regression.fari`.
 
 ### Reste à faire (idées, ordre libre)
 - Sockets / réseau (au-delà du client HTTP déjà présent)

@@ -333,6 +333,59 @@ chk("fn inline: ternaire implicite", tern_i(-3), "neg")
 savir cube_e(x): rendre x * x * x
 chk("fn inline: rendre explicite toujours OK", cube_e(3), 27)
 
+# ── Types optionnels sur les paramètres + meilleurs messages d'erreur ────
+savir attend_erreur(nom, fonction):
+    partout fails
+    assaier:
+        fonction()
+        dist("  FAIL " + nom + " : aucune erreur levée")
+        fails +<- 1
+    si damno e:
+        rendre nul
+    ci fine
+ci fine
+
+savir carre_t(x: entier): x * x
+chk("types: annotation entier accepte un entier", carre_t(6), 36)
+attend_erreur("types: annotation entier rejette un réel", savir(): carre_t(3.5))
+
+savir somme_n(a: nombre, b: nombre): a + b
+chk("types: 'nombre' accepte entier+entier", somme_n(2, 3), 5)
+chk("types: 'nombre' accepte entier+réel", somme_n(2, 3.5), 5.5)
+attend_erreur("types: 'nombre' rejette texte", savir(): somme_n(2, "x"))
+
+savir libre(x: quelconque): x
+chk("types: 'quelconque' accepte tout type", libre("abc"), "abc")
+
+archet BoiteT:
+    savir creer(soi, v):
+        soi.v <- v
+    ci fine
+ci fine
+savir prend_boite(b: BoiteT): b.v
+chk("types: annotation d'archet accepte une instance", prend_boite(nouveau BoiteT(42)), 42)
+attend_erreur("types: annotation d'archet rejette un autre type", savir(): prend_boite(5))
+
+savir sans_annotation(x, y): x + y
+chk("types: sans annotation, tout type accepté (rétrocompat)", sans_annotation("a", "b"), "ab")
+
+savir troisargs(a, b, c): a + b + c
+attend_erreur("arité: trop d'arguments détecté", savir(): troisargs(1, 2, 3, 4))
+attend_erreur("arité: paramètre manquant détecté", savir(): troisargs(1, 2))
+chk("arité: nombre exact d'arguments OK", troisargs(1, 2, 3), 6)
+
+# ── Messages d'erreur : nom de fonction + paramètre cités ────────────────
+savir ligne_test(x, y): x + y
+assaier:
+    ligne_test(1)
+si damno e:
+    chk("erreurs: le message d'arité cite la fonction", "ligne_test" in texte(e), vrai)
+    chk("erreurs: le message d'arité cite le paramètre manquant", "y" in texte(e), vrai)
+ci fine
+# NB : la suggestion « vouliez-vous dire… ? » est ajoutée par FariError::hint
+# au moment de l'affichage (Display), pas dans le message capturé par
+# `si damno e` (voir tests/error_messages.rs pour la vérification bout en bout).
+
 # ════════════════════════════════════════════════════════════════════════
 si fails = 0:
     dist("")

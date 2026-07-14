@@ -14,7 +14,7 @@ pub enum Stmt {
     While { cond: Expr, body: Vec<Stmt>, line: usize },
     ForEach { vars: Vec<String>, iter_expr: Expr, body: Vec<Stmt>, line: usize },
     ForRange { var: String, start: Expr, end: Expr, step: Option<Expr>, body: Vec<Stmt>, line: usize },
-    FuncDef { name: String, params: Vec<(String, Option<Expr>)>, body: Vec<Stmt>, line: usize },
+    FuncDef { name: String, params: Vec<Param>, body: Vec<Stmt>, line: usize },
     ClassDef { name: String, methods: Vec<MethodDef>, line: usize },
     Return { value: Option<Expr>, line: usize },
     Break { line: usize },
@@ -75,8 +75,19 @@ pub enum AssignTarget {
 #[derive(Debug, Clone)]
 pub struct MethodDef {
     pub name: String,
-    pub params: Vec<(String, Option<Expr>)>,
+    pub params: Vec<Param>,
     pub body: Vec<Stmt>,
+}
+
+/// Paramètre de fonction/méthode/lambda : `nom`, `nom: type`, `nom = défaut`
+/// ou `nom: type = défaut`. Le type est un nom (« entier », « texte », un nom
+/// d'archet…) résolu et vérifié à l'appel, pas au parsing (permet les classes
+/// définies plus loin dans le fichier).
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub name: String,
+    pub type_ann: Option<String>,
+    pub default: Option<Expr>,
 }
 
 #[derive(Debug, Clone)]
@@ -98,14 +109,14 @@ pub enum Expr {
     Dict(Vec<(Expr, Expr)>),
     BinOp { left: Box<Expr>, op: BinOp, right: Box<Expr> },
     UnaryOp { op: UnOp, expr: Box<Expr> },
-    Call { name: String, args: Vec<Expr> },
+    Call { name: String, args: Vec<Expr>, line: usize },
     /// Appel sur une expression appelable (lambda, valeur de retour, etc.) : `f(a)(b)`
-    CallExpr { callee: Box<Expr>, args: Vec<Expr> },
-    New { class: String, args: Vec<Expr> },
-    MethodCall { obj: Box<Expr>, method: String, args: Vec<Expr> },
+    CallExpr { callee: Box<Expr>, args: Vec<Expr>, line: usize },
+    New { class: String, args: Vec<Expr>, line: usize },
+    MethodCall { obj: Box<Expr>, method: String, args: Vec<Expr>, line: usize },
     Index { obj: Box<Expr>, index: Box<Expr> },
     Attr { obj: Box<Expr>, attr: String },
-    Lambda { params: Vec<(String, Option<Expr>)>, body: Vec<Stmt> },
+    Lambda { params: Vec<Param>, body: Vec<Stmt> },
     Ternary { cond: Box<Expr>, then_val: Box<Expr>, else_val: Box<Expr> },
     Slice { obj: Box<Expr>, start: Option<Box<Expr>>, end: Option<Box<Expr>>, step: Option<Box<Expr>> },
     ListComp { expr: Box<Expr>, var: String, iter: Box<Expr>, cond: Option<Box<Expr>> },

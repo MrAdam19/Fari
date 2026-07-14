@@ -455,7 +455,7 @@ impl<'a> Parser<'a> {
                         })
                         .collect::<FariResult<Vec<_>>>()?;
                     self.pos = end_pos;
-                    let call = Expr::Call { name: (*kw).to_string(), args };
+                    let call = Expr::Call { name: (*kw).to_string(), args, line: line_num };
                     // `lit` est un verbe de requête : la forme bareword « lit et
                     // affiche ». Les verbes d'action agissent en silence. (La
                     // forme fonction `lit("titre")` garde sa valeur composable.)
@@ -982,7 +982,7 @@ impl<'a> Parser<'a> {
             .unwrap_or_else(|| AssignTarget::Variable(var_name.to_string()));
         Ok(Some(Stmt::Assign {
             target,
-            value: Expr::New { class: class_name, args },
+            value: Expr::New { class: class_name, args, line: line_num },
             line: line_num,
         }))
     }
@@ -1269,7 +1269,7 @@ impl<'a> Parser<'a> {
                     .map(|a| self.parse_expr(&a, line))
                     .collect::<FariResult<Vec<_>>>()?
             };
-            return Ok(Expr::New { class: class_name, args });
+            return Ok(Expr::New { class: class_name, args, line });
         }
 
         // Integer
@@ -1399,7 +1399,7 @@ impl<'a> Parser<'a> {
                                 .map(|s| self.parse_expr(&s, line))
                                 .collect::<FariResult<Vec<_>>>()?
                         };
-                        return Ok(Expr::MethodCall { obj: Box::new(obj), method, args });
+                        return Ok(Expr::MethodCall { obj: Box::new(obj), method, args, line });
                     }
                 }
                 // Attribute
@@ -1421,11 +1421,12 @@ impl<'a> Parser<'a> {
                 // Nom simple → Call (résolution builtin / fonction par nom).
                 // Sinon (ex. f(a)(b), (lambda)(x), tab[i](y)) → appel sur expression.
                 if is_valid_ident(callee_str) {
-                    return Ok(Expr::Call { name: callee_str.to_string(), args });
+                    return Ok(Expr::Call { name: callee_str.to_string(), args, line });
                 }
                 return Ok(Expr::CallExpr {
                     callee: Box::new(self.parse_primary(callee_str, line)?),
                     args,
+                    line,
                 });
             }
         }
@@ -1990,7 +1991,7 @@ fn find_eq_default(s: &str) -> Option<usize> {
     None
 }
 
-fn parse_param_list(s: &str, line: usize, file: &str) -> FariResult<Vec<(String, Option<Expr>)>> {
+fn parse_param_list(s: &str, line: usize, file: &str) -> FariResult<Vec<Param>> {
     if s.trim().is_empty() { return Ok(vec![]); }
     let parts = split_outside_string_delim(s, ',');
     let empty: Vec<String> = vec![];
@@ -2001,14 +2002,22 @@ fn parse_param_list(s: &str, line: usize, file: &str) -> FariResult<Vec<(String,
         // Support both '=' and '<-' as default separators
         let sep = find_eq_default(p).map(|i| (i, 1usize))
             .or_else(|| find_arrow(p).map(|i| (i, 2usize)));
-        if let Some((pos, len)) = sep {
-            let name = p[..pos].trim().to_string();
+        let (head, default) = if let Some((pos, len)) = sep {
             let default_str = p[pos+len..].trim();
             let default_expr = temp_parser.parse_expr(default_str, line)?;
-            params.push((name, Some(default_expr)));
+            (p[..pos].trim(), Some(default_expr))
         } else {
-            params.push((p.to_string(), None));
+            (p, None)
+        };
+        // Annotation de type optionnelle : `nom: type` (avant un éventuel défaut).
+        let (name, type_ann) = match head.find(':') {
+            Some(ci) => (head[..ci].trim().to_string(), Some(head[ci+1..].trim().to_string())),
+            None => (head.to_string(), None),
+        };
+        if name.is_empty() || !is_valid_ident(&name) {
+            return Err(FariError::at(format!("Paramètre invalide : '{}'.", p), line));
         }
+        params.push(Param { name, type_ann, default });
     }
     Ok(params)
 }

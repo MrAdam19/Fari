@@ -209,7 +209,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
                 let class_name = inst.class_name.clone();
                 if interp.find_method(&class_name, "__longueur__").is_some() {
                     let v = args.into_iter().next().unwrap();
-                    return interp.call_instance_method(v, "__longueur__", vec![]);
+                    return interp.call_instance_method(v, "__longueur__", vec![], line);
                 }
             }
             return math::longueur(args, line);

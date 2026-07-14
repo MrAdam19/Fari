@@ -30,7 +30,10 @@ pub struct FariInstance {
 
 #[derive(Clone, Debug)]
 pub struct FariFunc {
+    pub name: String,
     pub params: Vec<String>,
+    /// Annotation de type optionnelle par paramètre (même index que `params`).
+    pub param_types: Vec<Option<String>>,
     pub defaults: IndexMap<String, Expr>,
     pub body: Vec<Stmt>,
     pub captured: IndexMap<String, Value>, // closure environment
