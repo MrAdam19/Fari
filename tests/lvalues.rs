@@ -165,7 +165,23 @@ fn tranche_etendue_taille_incoherente_erreur() {
 }
 
 #[test]
-fn tranche_sur_texte_erreur() {
+fn tranche_sur_texte_reconstruit_et_reaffecte() {
+    // Le texte est immuable : l'affectation de tranche reconstruit la chaîne
+    // entière puis la réaffecte à la variable (au lieu de muter en place
+    // comme une liste). Le RHS est aplati en caractères (ici via to_iter sur
+    // une liste : chaque élément affiché → un caractère).
     let src = "quet s <- \"abc\"\ns[1..2] <- [1]\ndist s\n";
-    assert_out(src, "non supportée");
+    assert_out(src, "1c");
+}
+
+#[test]
+fn tranche_etendue_sur_texte_taille_imposee_erreur() {
+    let src = "quet s <- \"abcdef\"\ns[1..5 pas 2] <- \"AC\"\n";
+    assert_out(src, "caractère(s) attendu(s)");
+}
+
+#[test]
+fn tranche_sur_texte_cible_non_reassignable_erreur() {
+    let src = "savir f(): rendre \"abc\"\nf()[1..2] <- \"X\"\n";
+    assert_out(src, "non réassignable");
 }

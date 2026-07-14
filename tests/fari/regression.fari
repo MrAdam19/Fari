@@ -386,6 +386,44 @@ ci fine
 # au moment de l'affichage (Display), pas dans le message capturé par
 # `si damno e` (voir tests/error_messages.rs pour la vérification bout en bout).
 
+# ── Affectation de tranche sur texte (immuable → reconstruit + réaffecte) ─
+quet ts1 <- "Bonjour le monde"
+ts1[1..7] <- "Salut"
+chk("texte: tranche simple, remplacement change la taille", ts1, "Salut le monde")
+
+quet ts2 <- "abcdef"
+ts2[1..3 pas 2] <- "AC"
+chk("texte: tranche étendue (pas 2)", ts2, "AbCdef")
+
+quet ts3 <- "abcdef"
+ts3[-3..-1] <- "XYZ"
+chk("texte: bornes négatives", ts3, "abcXYZ")
+
+archet BoiteTexte:
+    savir creer(soi, v):
+        soi.v <- v
+    ci fine
+ci fine
+bt <- nouveau BoiteTexte("hello world")
+bt.v[1..5] <- "HELLO"
+chk("texte: tranche sur attribut", bt.v, "HELLO world")
+
+quet noms_t <- ["felix", "milou"]
+noms_t[1][1..2] <- "FE"
+chk("texte: tranche sur élément de liste (imbriqué)", noms_t[1], "FElix")
+
+savir tranche_etendue_mauvaise_taille():
+    quet zz <- "abcdef"
+    zz[1..5 pas 2] <- "AC"
+ci fine
+attend_erreur("texte: tranche étendue exige la bonne taille", tranche_etendue_mauvaise_taille)
+
+savir tranche_cible_invalide():
+    savir f2(): rendre "abc"
+    f2()[1..2] <- "X"
+ci fine
+attend_erreur("texte: cible non réassignable (résultat d'appel)", tranche_cible_invalide)
+
 # ════════════════════════════════════════════════════════════════════════
 si fails = 0:
     dist("")

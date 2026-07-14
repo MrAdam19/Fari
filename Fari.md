@@ -73,7 +73,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 
-### État langage : Fari 2.15 (types optionnels + messages d'erreur)
+### État langage : Fari 2.16 (types optionnels + messages d'erreur + slice-assign texte)
 Dernières corrections :
 - Précédence puissance/unaire : `-2 ** 2 == -4` (convention math),
   `2 ** -1 == 0.5`
@@ -130,10 +130,23 @@ Autres améliorations de messages :
   suggestions, arité, types) + section dédiée dans
   `tests/fari/regression.fari`.
 
+### Affectation de tranche sur texte (FAIT, 2026-07-13)
+`s[a..b] <- v` marche désormais aussi sur le **texte**, pas seulement les
+listes (2.13). Le texte étant immuable (`String` simple, pas de conteneur
+partagé), l'implémentation ne mute pas en place : elle reconstruit la chaîne
+entière (splice de caractères pour un pas 1, remplacement 1-à-1 taille
+imposée pour un pas ≠ 1 — mêmes bornes base-1/négatives que la lecture) puis
+**réaffecte** la nouvelle chaîne via le même chemin que `s <- val` /
+`l[i] <- val` / `obj.attr <- val` (nouvelle fonction `expr_to_assign_target`
+qui convertit l'`Expr` cible de la tranche en `AssignTarget` classique).
+Ce détour recursif gère gratuitement les cibles imbriquées : `noms[i][a..b]`,
+`obj.champ[a..b]`. Cible non réassignable (ex. `f()[a..b] <- v`, résultat
+d'appel) → erreur claire plutôt qu'un échec silencieux.
+Tests : 3 cas dans `tests/lvalues.rs` (→ 24) + section dédiée dans
+`tests/fari/regression.fari` (6 assertions).
+
 ### Reste à faire (idées, ordre libre)
 - Sockets / réseau (au-delà du client HTTP déjà présent)
-- Affectation de tranche sur texte (via réécriture de variable ; texte
-  immuable)
 - GUI, agents IA, ActivityPub
 - Bugs de design mineurs à préciser au fil de l'eau
 

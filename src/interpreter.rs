@@ -561,9 +561,62 @@ impl Interpreter {
                             }
                         }
                     }
+                    Value::Str(s) => {
+                        // Texte immuable : impossible de muter en place comme une liste
+                        // (pas de conteneur partagé). On reconstruit la chaîne entière
+                        // puis on la **réaffecte** à la cible via le même chemin que
+                        // `s <- val` / `l[i] <- val` / `obj.attr <- val` — ce qui gère
+                        // gratuitement les cibles imbriquées (`noms[i][a..b] <- v`,
+                        // `obj.champ[a..b] <- v`) puisque `do_assign` s'appelle
+                        // récursivement sur la cible de `obj`.
+                        let mut new_chars: Vec<char> = s.chars().collect();
+                        let len = new_chars.len() as i64;
+                        let si = sv.as_ref().and_then(|v| v.to_int())
+                            .map(|n| if n >= 0 { (n - 1).max(0) } else { (len + n).max(0) } as usize)
+                            .unwrap_or(0);
+                        let ei = ev.as_ref().and_then(|v| v.to_int())
+                            .map(|n| if n >= 0 { n.min(len) } else { (len + n + 1).max(0) } as usize)
+                            .unwrap_or(len as usize);
+                        if st == 1 {
+                            // Splice simple : le remplacement (aplati en caractères,
+                            // comme la lecture d'une tranche texte) peut changer la
+                            // longueur — `s[2..5] <- "xyz"` ou `<- ["x","y","z"]`.
+                            let repl_chars: Vec<char> = repl.iter()
+                                .flat_map(|v| v.to_display().chars().collect::<Vec<_>>())
+                                .collect();
+                            let lo = si.min(new_chars.len());
+                            let hi = ei.min(new_chars.len()).max(lo);
+                            new_chars.splice(lo..hi, repl_chars);
+                        } else {
+                            // Tranche étendue : un caractère par indice ciblé, taille imposée.
+                            let indices: Vec<usize> = if st > 0 {
+                                (si..ei.min(len as usize)).step_by(st as usize).collect()
+                            } else {
+                                let hi = ei.saturating_sub(1);
+                                (si..=hi).rev().step_by((-st) as usize).collect()
+                            };
+                            if indices.len() != repl.len() {
+                                return Err(FariError::at(
+                                    format!("Affectation de tranche étendue sur texte (pas {}): {} caractère(s) attendu(s), {} fourni(s).",
+                                        st, indices.len(), repl.len()),
+                                    line,
+                                ));
+                            }
+                            for (i, v) in indices.into_iter().zip(repl.iter()) {
+                                let ch = v.to_display().chars().next().unwrap_or('\0');
+                                if i < new_chars.len() { new_chars[i] = ch; }
+                            }
+                        }
+                        let new_s: String = new_chars.into_iter().collect();
+                        let write_target = Self::expr_to_assign_target(obj).ok_or_else(|| FariError::at(
+                            "Affectation de tranche sur texte : cible non réassignable (variable, index ou attribut attendu).".to_string(),
+                            line,
+                        ))?;
+                        self.do_assign(&write_target, Value::Str(new_s), line)?;
+                    }
                     other => {
                         return Err(FariError::at(
-                            format!("Affectation de tranche non supportée sur '{}' (seules les listes sont mutables).", other.type_name()),
+                            format!("Affectation de tranche non supportée sur '{}' (listes et texte sont assignables).", other.type_name()),
                             line,
                         ));
                     }
@@ -571,6 +624,22 @@ impl Interpreter {
             }
         }
         Ok(())
+    }
+
+    /// Convertit une expression-cible de tranche (`obj` dans `obj[a..b] <- v`) en
+    /// `AssignTarget` classique — utilisé pour réaffecter un **texte** reconstruit
+    /// (immuable, donc pas de mutation en place possible comme pour les listes).
+    fn expr_to_assign_target(expr: &Expr) -> Option<AssignTarget> {
+        match expr {
+            Expr::Ident(name) => Some(AssignTarget::Variable(name.clone())),
+            Expr::Index { obj, index } => Some(AssignTarget::Index {
+                obj: (**obj).clone(), index: (**index).clone(),
+            }),
+            Expr::Attr { obj, attr } => Some(AssignTarget::Attribute {
+                obj: (**obj).clone(), attr: attr.clone(),
+            }),
+            _ => None,
+        }
     }
 
     // ─── Expression evaluation ────────────────────────────────────────────────
