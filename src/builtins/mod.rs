@@ -350,7 +350,6 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "cycle_iterateur" => return algo::cycle(args, line),
         "repeter_liste" => return algo::repeter_liste(args, line),
         "optimiser_liste" => return algo::unique(args, line), // alias
-        "transposer_liste" => return algo::transposer_liste(args, line),
 
         // ── TRIS ──────────────────────────────────────────────────────
         "tri_bulles" => return algo::tri_bulles(args, line),
@@ -508,7 +507,6 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "dns_resoudre" => return system::dns_resoudre(args, line),
         "memoire_disponible" | "memoire_utilisation" => return system::memoire_info(name, line),
         "cpu_usage" => return Ok(Value::Float(0.0)),
-        "espace_disque" => return io::builtin_espace_disque(args, line),
         "mesurer_temps" | "benchmark" => return system::mesurer_temps(interp, args, line),
         "attendre" => {
             let ms = args.first().and_then(|v| v.to_int()).unwrap_or(0);
