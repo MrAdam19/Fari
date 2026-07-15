@@ -73,7 +73,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 
-### État langage : Fari 2.17 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP)
+### État langage : Fari 2.18 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub)
 Dernières corrections :
 - Précédence puissance/unaire : `-2 ** 2 == -4` (convention math),
   `2 ** -1 == 0.5`
@@ -172,8 +172,66 @@ Tests : `tests/net.rs` (7, nouveau — aller-retour TCP/UDP via `fil` +
 ports par plage dédiée pour éviter les collisions parallèles) + section
 dédiée dans `regression.fari`. Suite complète : **167 tests Rust verts**.
 
+### ActivityPub — serveur fédéré pur Rust (FAIT, 2026-07-15)
+Nouveau module `src/activitypub/` (5 fichiers : `actor`, `crypto`, `delivery`,
+`server`, `storage`, orchestrés par `mod.rs`). **Un acteur par appel** de
+`ap_serveur_ecouter` — pas de multi-tenant, cohérent avec l'esprit « langage
+de script » plutôt que plateforme d'hébergement. Aucun état côté
+`Interpreter` : chaque verbe reçoit `(nom, domaine, chemin_bd)` et rouvre sa
+propre connexion SQLite (même contrainte que les sockets bruts : `fil()` ne
+fait traverser que les `Value` Fari, pas les ressources internes de
+l'interpréteur — SQLite gère nativement l'accès concurrent multi-connexions,
+ce qui rend ce choix sûr entre threads).
+
+- **Identité** : clé RSA 2048 générée à la première utilisation (PKCS#8 privée
+  + SPKI publique), persistée en SQLite. Document JSON-LD `Person` (`id`,
+  `inbox`, `outbox`, `followers`, `following`, `publicKey`).
+- **HTTP Signatures** (`rsa-sha256`, draft-cavage — le mécanisme d'auth S2S
+  standard d'ActivityPub/Mastodon) : signature ET vérification RSA-SHA256
+  complètes, digest de corps (`SHA-256=`), chaîne canonique
+  `(request-target)`/`host`/`date`/`digest`. Clé publique distante acceptée en
+  SPKI ou PKCS#1 (repli automatique) pour l'interopérabilité en lecture.
+- **Serveur** (`tiny_http`, bloquant — à lancer via `fil(...)`, comme un
+  serveur TCP brut) : WebFinger, profil d'acteur, inbox (POST, vérifie la
+  signature, traite Follow/Undo/Accept/Create, auto-accepte les Follow),
+  outbox/followers/following (collections `OrderedCollection`). Arrêt propre
+  optionnel via une `cellule` (poll 200 ms).
+- **Verbes** : `ap_acteur_creer`/`ap_acteur_info`, `ap_publier_note` (Create
+  signé, livré à tous les abonnés), `ap_suivre` (Follow signé, résolution
+  `@user@domaine` via WebFinger ou URI directe), `ap_abonnes`/`ap_suivis`,
+  `ap_boite_reception`/`ap_boite_envoi`, `ap_resoudre`, `ap_serveur_ecouter`.
+- **Deux bugs réels trouvés et corrigés en testant** (pas seulement des
+  ajustements de test) :
+  1. **Race TOCTOU** dans `get_or_create_actor` : deux connexions (le thread
+     serveur qui démarre + un appel explicite au même instant) peuvent voir
+     "n'existe pas" avant qu'aucune n'ait inséré → `UNIQUE constraint
+     failed`. Fix : `INSERT OR IGNORE` + relecture systématique (renvoie
+     toujours la ligne canonique, quelle que soit la connexion "gagnante").
+  2. **Interblocage circulaire** : le serveur est mono-thread (une requête à
+     la fois). Si l'auto-Accept d'un Follow était livré *synchronement*
+     depuis le gestionnaire d'inbox, et que le pair distant devait, pour
+     vérifier NOTRE signature, faire un GET sur NOTRE propre serveur — celui-ci
+     restait bloqué sur la requête en cours et ne pouvait pas répondre.
+     Fix : livraison de l'auto-Accept sur un thread détaché
+     (`std::thread::spawn`), le gestionnaire d'inbox répond immédiatement.
+- Crates ajoutées : `rsa` (features `sha2`, `pem`), `tiny_http` — `sha2`/
+  `base64`/`rand`/`uuid` étaient déjà des dépendances.
+- Tests : `tests/activitypub.rs` (3, nouveau — aller-retour follow/accept/
+  publish/receive entre deux acteurs locaux avec vraie crypto ; WebFinger +
+  profil + résolution ; rejet d'une requête non signée, vérifié 401).
+  Stabilité vérifiée sur plusieurs exécutions répétées. Suite complète :
+  **170 tests Rust verts**.
+- Portée assumée : un seul acteur par processus (pas de fédération
+  multi-tenant), politique d'auto-acceptation des Follow fixe (pas de
+  modération), Like/Announce/Delete/Update stockés génériquement dans la
+  boîte de réception sans traitement sémantique dédié. Interopérabilité avec
+  de vraies instances Mastodon non testée en direct (nécessiterait un accès
+  réseau externe) — la vérification la plus forte possible dans cet
+  environnement est le pipeline complet Fari-à-Fari (vraie crypto, vrai
+  HTTP, vrais documents JSON-LD).
+
 ### Reste à faire (idées, ordre libre)
-- GUI, agents IA, ActivityPub
+- GUI, agents IA
 - Bugs de design mineurs à préciser au fil de l'eau
 
 ---

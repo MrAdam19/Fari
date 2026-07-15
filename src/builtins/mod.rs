@@ -95,6 +95,18 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "recevoir_udp" => return net::recevoir_udp(interp, args, line),
         "fermer_udp" => return net::fermer_udp(interp, args, line),
 
+        // ── ACTIVITYPUB (serveur fédéré, un acteur par appel) ───────────────
+        "ap_acteur_creer" => return crate::activitypub::ap_acteur_creer(args, line),
+        "ap_acteur_info" => return crate::activitypub::ap_acteur_info(args, line),
+        "ap_publier_note" => return crate::activitypub::ap_publier_note(args, line),
+        "ap_suivre" => return crate::activitypub::ap_suivre(args, line),
+        "ap_abonnes" => return crate::activitypub::ap_abonnes(args, line),
+        "ap_suivis" => return crate::activitypub::ap_suivis(args, line),
+        "ap_boite_reception" => return crate::activitypub::ap_boite_reception(args, line),
+        "ap_boite_envoi" => return crate::activitypub::ap_boite_envoi(args, line),
+        "ap_resoudre" => return crate::activitypub::ap_resoudre(args, line),
+        "ap_serveur_ecouter" => return crate::activitypub::ap_serveur_ecouter(args, line),
+
         // ── MATH ──────────────────────────────────────────────────────
         "absolu" | "abs" => return math::absolu(args, line),
         "arrondir" | "round" => return math::arrondir(args, line),

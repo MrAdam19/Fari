@@ -5,6 +5,7 @@ mod parser;
 mod value;
 mod interpreter;
 mod builtins;
+mod activitypub;
 
 use interpreter::Interpreter;
 use parser::Parser;
