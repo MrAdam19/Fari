@@ -424,6 +424,41 @@ savir tranche_cible_invalide():
 ci fine
 attend_erreur("texte: cible non réassignable (résultat d'appel)", tranche_cible_invalide)
 
+# ── Sockets bruts : TCP client/serveur + UDP ─────────────────────────────
+# Ports dédiés (19500+) pour éviter toute collision avec tests/net.rs (18000+).
+quet net_pret <- partage(faux)
+savir net_serveur():
+    quet ecoute <- ecouter_tcp(19500)
+    net_pret.ecrire(vrai)
+    quet conn <- accepter_tcp(ecoute)
+    quet msg <- recevoir_tcp(conn["id"])
+    envoyer_tcp(conn["id"], "echo: " + octets_vers_texte(msg))
+    fermer_tcp(conn["id"])
+    fermer_ecoute_tcp(ecoute)
+ci fine
+quet net_fs <- fil(net_serveur)
+in quant non net_pret.lire():
+    attendre(1)
+ci fine
+quet net_c <- connecter_tcp("127.0.0.1", 19500)
+envoyer_tcp(net_c, "bonjour")
+quet net_rep <- octets_vers_texte(recevoir_tcp(net_c))
+fermer_tcp(net_c)
+attendre_fil(net_fs)
+chk("sockets: aller-retour TCP client/serveur", net_rep, "echo: bonjour")
+
+quet udp_a <- socket_udp("127.0.0.1", 19510)
+quet udp_b <- socket_udp("127.0.0.1", 19511)
+envoyer_udp(udp_b, "127.0.0.1", 19510, "coucou udp")
+quet udp_r <- recevoir_udp(udp_a, 4096, 2000)
+chk("sockets: aller-retour UDP", octets_vers_texte(udp_r["donnees"]), "coucou udp")
+chk("sockets: UDP rapporte le port émetteur", udp_r["port"], 19511)
+fermer_udp(udp_a)
+fermer_udp(udp_b)
+
+attend_erreur("sockets: connexion refusée détectée", savir(): connecter_tcp("127.0.0.1", 1))
+attend_erreur("sockets: poignée TCP invalide détectée", savir(): envoyer_tcp(9999999, "x"))
+
 # ════════════════════════════════════════════════════════════════════════
 si fails = 0:
     dist("")

@@ -73,7 +73,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 
-### État langage : Fari 2.16 (types optionnels + messages d'erreur + slice-assign texte)
+### État langage : Fari 2.17 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP)
 Dernières corrections :
 - Précédence puissance/unaire : `-2 ** 2 == -4` (convention math),
   `2 ** -1 == 0.5`
@@ -145,8 +145,34 @@ d'appel) → erreur claire plutôt qu'un échec silencieux.
 Tests : 3 cas dans `tests/lvalues.rs` (→ 24) + section dédiée dans
 `tests/fari/regression.fari` (6 assertions).
 
+### Sockets bruts : TCP + UDP (FAIT, 2026-07-14)
+Nouveau module `src/builtins/net.rs`. Poignées entières (i64) sur
+`Interpreter.tcp_streams`/`tcp_listeners`/`udp_sockets` (`HashMap<i64, …>`),
+même schéma que les connexions SQL (`db_connections`) — compteur
+`handle_next_id` (ex-`db_next_id`, renommé, partagé entre toutes les
+ressources à poignée).
+- **TCP client** : `connecter_tcp(hote, port)` → id ; `envoyer_tcp(id, données)`
+  (texte ou `octets`) → nb d'octets écrits ; `recevoir_tcp(id[, max=4096[,
+  timeout_ms]])` → `octets` (toujours bruts — `octets_vers_texte()` pour du
+  texte) ; `fermer_tcp(id)`.
+- **TCP serveur** : `ecouter_tcp(port[, hote="127.0.0.1"])` → id (défaut local
+  uniquement ; `"0.0.0.0"` explicite pour ouvrir au réseau) ; `accepter_tcp(id[,
+  timeout_ms])` → dict `{id, hote, port}` du client accepté (bloquant par
+  défaut ; délai optionnel simulé en non-bloquant, `TcpListener` n'a pas de
+  `set_read_timeout` natif) ; `fermer_ecoute_tcp(id)`.
+- **UDP** : `socket_udp([hote="0.0.0.0", port=0])` → id (lié/bind ; port 0 =
+  éphémère, façon client) ; `envoyer_udp(id, hote, port, données)` ;
+  `recevoir_udp(id[, max[, timeout_ms]])` → dict `{donnees, hote, port}` ;
+  `fermer_udp(id)`.
+- Timeout expiré → message clair « délai dépassé » (pas l'errno OS brut).
+  Erreurs réseau (connexion refusée, poignée invalide…) → `FariError::at`
+  avec contexte (hôte:port, nom du verbe).
+Tests : `tests/net.rs` (7, nouveau — aller-retour TCP/UDP via `fil` +
+`cellule` de synchronisation dans le même script, pas de service externe ;
+ports par plage dédiée pour éviter les collisions parallèles) + section
+dédiée dans `regression.fari`. Suite complète : **167 tests Rust verts**.
+
 ### Reste à faire (idées, ordre libre)
-- Sockets / réseau (au-delà du client HTTP déjà présent)
 - GUI, agents IA, ActivityPub
 - Bugs de design mineurs à préciser au fil de l'eau
 

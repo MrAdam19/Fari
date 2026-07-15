@@ -168,12 +168,25 @@ impl Env {
 pub struct Interpreter {
     pub env: Env,
     pub db_connections: HashMap<i64, rusqlite::Connection>,
-    pub db_next_id: i64,
+    /// Compteur d'identifiants partagé entre toutes les ressources à poignée
+    /// (connexions SQL, sockets TCP/UDP…) — chaque catégorie a sa propre table,
+    /// donc un compteur commun évite juste la confusion « id 3 : lequel ? ».
+    pub handle_next_id: i64,
+    pub tcp_streams: HashMap<i64, std::net::TcpStream>,
+    pub tcp_listeners: HashMap<i64, std::net::TcpListener>,
+    pub udp_sockets: HashMap<i64, std::net::UdpSocket>,
 }
 
 impl Interpreter {
     pub fn new() -> Self {
-        Interpreter { env: Env::new(), db_connections: HashMap::new(), db_next_id: 1 }
+        Interpreter {
+            env: Env::new(),
+            db_connections: HashMap::new(),
+            handle_next_id: 1,
+            tcp_streams: HashMap::new(),
+            tcp_listeners: HashMap::new(),
+            udp_sockets: HashMap::new(),
+        }
     }
 
     pub fn exec_program(&mut self, stmts: &[Stmt]) -> FariResult<()> {

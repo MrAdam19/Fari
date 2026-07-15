@@ -5,6 +5,7 @@ pub mod algo;
 pub mod system;
 pub mod methods;
 pub mod navigator;
+pub mod net;
 
 use crate::error::{FariError, FariResult};
 use crate::interpreter::Interpreter;
@@ -80,6 +81,19 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "config_definir" => return io::builtin_config_definir(args, line),
         "config_obtenir" => return io::builtin_config_obtenir(args, line),
         "config_cles" => return io::builtin_config_cles(args, line),
+
+        // ── RÉSEAU (sockets bruts, au-delà du client HTTP) ──────────────────
+        "connecter_tcp" => return net::connecter_tcp(interp, args, line),
+        "envoyer_tcp" => return net::envoyer_tcp(interp, args, line),
+        "recevoir_tcp" => return net::recevoir_tcp(interp, args, line),
+        "fermer_tcp" => return net::fermer_tcp(interp, args, line),
+        "ecouter_tcp" => return net::ecouter_tcp(interp, args, line),
+        "accepter_tcp" => return net::accepter_tcp(interp, args, line),
+        "fermer_ecoute_tcp" => return net::fermer_ecoute_tcp(interp, args, line),
+        "socket_udp" => return net::socket_udp(interp, args, line),
+        "envoyer_udp" => return net::envoyer_udp(interp, args, line),
+        "recevoir_udp" => return net::recevoir_udp(interp, args, line),
+        "fermer_udp" => return net::fermer_udp(interp, args, line),
 
         // ── MATH ──────────────────────────────────────────────────────
         "absolu" | "abs" => return math::absolu(args, line),

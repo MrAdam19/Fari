@@ -532,8 +532,8 @@ pub fn builtin_ouvrir_bd(interp: &mut Interpreter, args: Vec<Value>, line: usize
     let path = args.first().map(|v| v.to_display()).unwrap_or_else(|| ":memory:".to_string());
     let conn = rusqlite::Connection::open(&path)
         .map_err(|e| FariError::at(format!("ouvrir_bd '{}': {}", path, e), line))?;
-    let id = interp.db_next_id;
-    interp.db_next_id += 1;
+    let id = interp.handle_next_id;
+    interp.handle_next_id += 1;
     interp.db_connections.insert(id, conn);
     Ok(Value::Int(id))
 }
