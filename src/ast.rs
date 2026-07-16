@@ -1,11 +1,6 @@
 /// Nœuds de l'AST Fari
 
 #[derive(Debug, Clone)]
-pub struct Span {
-    pub line: usize,
-}
-
-#[derive(Debug, Clone)]
 pub enum Stmt {
     Print { expr: Expr, line: usize },
     VarDecl { name: String, value: Option<Expr>, line: usize },
@@ -92,7 +87,6 @@ pub struct Param {
 
 #[derive(Debug, Clone)]
 pub struct CatchHandler {
-    pub err_type: Option<String>,
     pub err_var: Option<String>,
     pub body: Vec<Stmt>,
 }

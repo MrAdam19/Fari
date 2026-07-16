@@ -6,7 +6,7 @@ use indexmap::IndexMap;
 
 use crate::error::{FariError, FariResult};
 use crate::interpreter::Interpreter;
-use crate::value::{Value, FariList, FariDict, FariSet, FariQueue, FariStack};
+use crate::value::{Value, FariList, FariDict, FariSet};
 
 fn int_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<i64> {
     args.get(i).and_then(|v| v.to_int())
@@ -165,7 +165,7 @@ pub fn partition(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Far
 
 // ─── Ensembles ────────────────────────────────────────────────────────────────
 
-pub fn ensemble(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn ensemble(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let mut map = IndexMap::new();
     if let Some(Value::List(l)) = args.first() {
         for item in l.0.lock().unwrap().iter() { map.insert(item.to_display(), item.clone()); }
@@ -379,13 +379,13 @@ pub fn echantillon(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let sample: Vec<Value> = list.choose_multiple(&mut rand::thread_rng(), n).cloned().collect();
     Ok(Value::List(FariList(Arc::new(Mutex::new(sample)))))
 }
-pub fn rand_uniforme(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn rand_uniforme(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     use rand::Rng;
     let a = args.get(0).and_then(|v| v.to_number()).unwrap_or(0.0);
     let b = args.get(1).and_then(|v| v.to_number()).unwrap_or(1.0);
     Ok(Value::Float(rand::thread_rng().gen_range(a..b)))
 }
-pub fn rand_gaussien(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn rand_gaussien(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     // Box-Muller transform
     let mu = args.get(0).and_then(|v| v.to_number()).unwrap_or(0.0);
     let sigma = args.get(1).and_then(|v| v.to_number()).unwrap_or(1.0);
@@ -491,7 +491,7 @@ pub fn graphe_creer(args: Vec<Value>, _line: usize) -> FariResult<Value> {
 pub fn graphe_ajouter_noeud(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Dict(g)) = args.first() {
         let node = args.get(1).cloned().ok_or_else(|| FariError::at("graphe_ajouter_noeud(): nœud requis.", line))?;
-        let mut gd = g.0.lock().unwrap();
+        let gd = g.0.lock().unwrap();
         if let Some(Value::List(noeuds)) = gd.get("noeuds") {
             noeuds.0.lock().unwrap().push(node.clone());
         }
@@ -570,7 +570,7 @@ fn get_adjacency(g: &Value) -> IndexMap<String, Vec<(String, f64)>> {
     adj
 }
 
-pub fn graphe_bfs(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn graphe_bfs(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let adj = get_adjacency(args.first().unwrap_or(&Value::Null));
     let start = args.get(1).map(|v| v.to_display()).unwrap_or_default();
     let mut visited = Vec::new();
@@ -586,7 +586,7 @@ pub fn graphe_bfs(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::List(FariList(Arc::new(Mutex::new(visited)))))
 }
 
-pub fn graphe_dfs(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn graphe_dfs(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let adj = get_adjacency(args.first().unwrap_or(&Value::Null));
     let start = args.get(1).map(|v| v.to_display()).unwrap_or_default();
     let mut visited = Vec::new();
@@ -601,7 +601,7 @@ pub fn graphe_dfs(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::List(FariList(Arc::new(Mutex::new(visited)))))
 }
 
-pub fn graphe_dijkstra(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn graphe_dijkstra(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let adj = get_adjacency(args.first().unwrap_or(&Value::Null));
     let start = args.get(1).map(|v| v.to_display()).unwrap_or_default();
     let end_opt = args.get(2).map(|v| v.to_display());
@@ -641,7 +641,7 @@ pub fn graphe_bellman_ford(args: Vec<Value>, line: usize) -> FariResult<Value> {
     graphe_dijkstra(args, line) // simplified
 }
 
-pub fn graphe_composantes(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn graphe_composantes(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let adj = get_adjacency(args.first().unwrap_or(&Value::Null));
     let nodes: Vec<String> = adj.keys().cloned().collect();
     let mut seen = std::collections::HashSet::new();
@@ -661,7 +661,7 @@ pub fn graphe_composantes(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::List(FariList(Arc::new(Mutex::new(comps)))))
 }
 
-pub fn graphe_est_biparti(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn graphe_est_biparti(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let adj = get_adjacency(args.first().unwrap_or(&Value::Null));
     let mut color: std::collections::HashMap<String, i32> = std::collections::HashMap::new();
     for start in adj.keys() {
@@ -679,7 +679,7 @@ pub fn graphe_est_biparti(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Bool(true))
 }
 
-pub fn graphe_colorer(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn graphe_colorer(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let adj = get_adjacency(args.first().unwrap_or(&Value::Null));
     let mut colors: IndexMap<String, i64> = IndexMap::new();
     for node in adj.keys() {
@@ -763,7 +763,7 @@ pub fn matrice_multiplier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(matrix_to_value(result))
 }
 
-pub fn matrice_transposer(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn matrice_transposer(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let a = get_matrix(args.first().unwrap_or(&Value::Null));
     if a.is_empty() { return Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))); }
     let (m, n) = (a.len(), a[0].len());
@@ -777,14 +777,14 @@ pub fn matrice_identite(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(matrix_to_value(result))
 }
 
-pub fn matrice_ligne(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn matrice_ligne(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let a = get_matrix(args.first().unwrap_or(&Value::Null));
     let i = (args.get(1).and_then(|v| v.to_int()).unwrap_or(1) - 1) as usize;
     Ok(a.get(i).map(|row| Value::List(FariList(Arc::new(Mutex::new(row.iter().map(|&x| Value::Float(x)).collect())))))
         .unwrap_or(Value::Null))
 }
 
-pub fn matrice_colonne(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn matrice_colonne(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let a = get_matrix(args.first().unwrap_or(&Value::Null));
     let j = (args.get(1).and_then(|v| v.to_int()).unwrap_or(1) - 1) as usize;
     let col: Vec<Value> = a.iter().filter_map(|row| row.get(j).map(|&x| Value::Float(x))).collect();
@@ -836,12 +836,12 @@ pub fn decomp_svd_stub(_args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 // ─── Fonctionnel ──────────────────────────────────────────────────────────────
 
-pub fn composer(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn composer(_interp: &mut Interpreter, _args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Retourne une fonction qui compose f(g(x))
     Err(FariError::at("composer(): utilisez des fonctions imbriquées en Fari.", line))
 }
 
-pub fn currifier(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn currifier(_interp: &mut Interpreter, _args: Vec<Value>, line: usize) -> FariResult<Value> {
     Err(FariError::at("currifier(): utilisez des closures en Fari.", line))
 }
 

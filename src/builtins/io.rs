@@ -119,14 +119,14 @@ pub fn builtin_taille_dossier(args: Vec<Value>, line: usize) -> FariResult<Value
     }
     Ok(Value::Int(dir_size(Path::new(&path)) as i64))
 }
-pub fn builtin_espace_disque(args: Vec<Value>, _line: usize) -> FariResult<Value> {
+pub fn builtin_espace_disque(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
     // Simplified: return total free space
     Ok(Value::Null)
 }
 
 // ─── Chemins ──────────────────────────────────────────────────────────────────
 
-pub fn builtin_chemin_joindre(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn builtin_chemin_joindre(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let mut p = std::path::PathBuf::new();
     for a in &args { p.push(a.to_display()); }
     Ok(Value::Str(p.to_string_lossy().to_string()))
@@ -419,7 +419,7 @@ fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
 }
 
 pub fn builtin_creer_xml(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "creer_xml", line)?;
+    let _s = str_arg(&args, 0, "creer_xml", line)?;
     builtin_lire_xml(args, line)
 }
 
@@ -538,7 +538,7 @@ pub fn builtin_ouvrir_bd(interp: &mut Interpreter, args: Vec<Value>, line: usize
     Ok(Value::Int(id))
 }
 
-pub fn builtin_fermer_bd(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn builtin_fermer_bd(interp: &mut Interpreter, args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let id = args.first().and_then(|v| v.to_int()).unwrap_or(0);
     interp.db_connections.remove(&id);
     Ok(Value::Null)

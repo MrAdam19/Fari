@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use indexmap::IndexMap;
 use crate::error::{FariError, FariResult};
-use crate::value::{Value, FariList, FariDict, FariSet, FariQueue, FariStack};
+use crate::value::{Value, FariList, FariDict, FariSet};
 
 pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
     if let Value::List(l) = obj {

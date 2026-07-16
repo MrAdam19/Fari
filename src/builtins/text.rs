@@ -515,7 +515,7 @@ pub fn formater_nombre(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Str(if parts.len() > 1 { format!("{}.{}", int_part, parts[1]) } else { int_part }))
 }
 
-pub fn formater_duree(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn formater_duree(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let secs = args.get(0).and_then(|v| v.to_int()).unwrap_or(0);
     let h = secs / 3600;
     let m = (secs % 3600) / 60;

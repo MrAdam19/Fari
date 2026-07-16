@@ -109,7 +109,7 @@ pub fn dechiffrer_xor(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 
 pub fn generer_cle_aes(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    use rand::Rng;
+    
     let key: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
     use base64::Engine;
     Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(&key)))
@@ -150,12 +150,12 @@ pub fn date_hui(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
     Ok(Value::Str(chrono::Local::now().format("%Y-%m-%d").to_string()))
 }
 
-pub fn formater_date(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn formater_date(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let fmt = args.first().map(|v| v.to_display()).unwrap_or_else(|| "%Y-%m-%d".to_string());
     Ok(Value::Str(chrono::Local::now().format(&fmt).to_string()))
 }
 
-pub fn ajouter_jours(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn ajouter_jours(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let date_str = args.first().map(|v| v.to_display()).unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
     let days = args.get(1).and_then(|v| v.to_int()).unwrap_or(1);
     if let Ok(d) = chrono::NaiveDate::parse_from_str(&date_str, "%Y-%m-%d") {
@@ -205,7 +205,7 @@ pub fn jour_semaine(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
 
 // ─── Terminal ─────────────────────────────────────────────────────────────────
 
-pub fn couleur_terminal(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn couleur_terminal(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let text = args.first().map(|v| v.to_display()).unwrap_or_default();
     let color = args.get(1).map(|v| v.to_display()).unwrap_or_else(|| "blanc".to_string());
     let code = match color.to_lowercase().as_str() {
@@ -241,7 +241,7 @@ pub fn terminal_hauteur(_line: usize) -> FariResult<Value> {
     Ok(Value::Int(size().map(|(_, h)| h as i64).unwrap_or(24)))
 }
 
-pub fn curseur_position(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn curseur_position(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let row = args.first().and_then(|v| v.to_int()).unwrap_or(1);
     let col = args.get(1).and_then(|v| v.to_int()).unwrap_or(1);
     print!("\x1B[{};{}H", row, col);
@@ -346,7 +346,7 @@ pub fn dns_resoudre(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::List(FariList(Arc::new(Mutex::new(addrs)))))
 }
 
-pub fn memoire_info(name: &str, _line: usize) -> FariResult<Value> {
+pub fn memoire_info(_name: &str, _line: usize) -> FariResult<Value> {
     Ok(Value::Null) // Platform-specific, not easily portable
 }
 

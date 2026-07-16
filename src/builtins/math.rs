@@ -302,7 +302,7 @@ pub fn karatsuba(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn bisection(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let a = num_arg(&args, 0, "bisection", line)?;
     let b = num_arg(&args, 1, "bisection", line)?;
-    let tol = args.get(2).and_then(|v| v.to_number()).unwrap_or(1e-10);
+    let _tol = args.get(2).and_then(|v| v.to_number()).unwrap_or(1e-10);
     // Return midpoint (caller must provide function to evaluate)
     Ok(Value::Float((a + b) / 2.0))
 }
@@ -350,7 +350,7 @@ pub fn integrale_numerique(interp: &mut Interpreter, args: Vec<Value>, line: usi
 
 // ─── Nombres complexes (représentés comme Dict {re, im}) ───────────────────
 
-pub fn complexe_creer(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn complexe_creer(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let re = args.get(0).and_then(|v| v.to_number()).unwrap_or(0.0);
     let im = args.get(1).and_then(|v| v.to_number()).unwrap_or(0.0);
     let mut m = IndexMap::new();
@@ -437,24 +437,24 @@ pub fn fraction_creer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if d == 0 { return Err(FariError::at("fraction(): dénominateur zéro.", line)); }
     Ok(make_frac(n, d))
 }
-pub fn fraction_num(args: Vec<Value>, line: usize) -> FariResult<Value> { Ok(Value::Int(get_frac(args.first().unwrap_or(&Value::Null)).0)) }
-pub fn fraction_den(args: Vec<Value>, line: usize) -> FariResult<Value> { Ok(Value::Int(get_frac(args.first().unwrap_or(&Value::Null)).1)) }
-pub fn fraction_ajouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn fraction_num(args: Vec<Value>, _line: usize) -> FariResult<Value> { Ok(Value::Int(get_frac(args.first().unwrap_or(&Value::Null)).0)) }
+pub fn fraction_den(args: Vec<Value>, _line: usize) -> FariResult<Value> { Ok(Value::Int(get_frac(args.first().unwrap_or(&Value::Null)).1)) }
+pub fn fraction_ajouter(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let (an, ad) = get_frac(args.get(0).unwrap_or(&Value::Null));
     let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
     Ok(make_frac(an * bd + bn * ad, ad * bd))
 }
-pub fn fraction_soustraire(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn fraction_soustraire(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let (an, ad) = get_frac(args.get(0).unwrap_or(&Value::Null));
     let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
     Ok(make_frac(an * bd - bn * ad, ad * bd))
 }
-pub fn fraction_multiplier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn fraction_multiplier(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let (an, ad) = get_frac(args.get(0).unwrap_or(&Value::Null));
     let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
     Ok(make_frac(an * bn, ad * bd))
 }
-pub fn fraction_diviser(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn fraction_diviser(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let (an, ad) = get_frac(args.get(0).unwrap_or(&Value::Null));
     let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
     Ok(make_frac(an * bd, ad * bn))
@@ -664,7 +664,7 @@ pub fn stat_modes(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::List(FariList(Arc::new(Mutex::new(modes)))))
 }
 
-pub fn somme(args: Vec<Value>, line: usize) -> FariResult<Value> {
+pub fn somme(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let items = match args.first() {
         Some(Value::List(l)) => l.0.lock().unwrap().clone(),
         _ => args,
@@ -675,11 +675,11 @@ pub fn somme(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 
 pub fn minimum(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let items = match args.first() {
+    let _items = match args.first() {
         Some(Value::List(l)) => l.0.lock().unwrap().clone(),
         _ => args.clone(),
     };
-    let mut items = if args.len() == 1 { match args.first() { Some(Value::List(l)) => l.0.lock().unwrap().clone(), _ => args } } else { args };
+    let items = if args.len() == 1 { match args.first() { Some(Value::List(l)) => l.0.lock().unwrap().clone(), _ => args } } else { args };
     items.into_iter().reduce(|a, b| if matches!(a.compare_lt(&b), Ok(true)) { a } else { b })
         .ok_or_else(|| FariError::at("min(): séquence vide.", line))
 }

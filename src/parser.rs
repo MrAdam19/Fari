@@ -3,7 +3,6 @@
 
 use crate::ast::*;
 use crate::error::{FariError, FariResult};
-use crate::lexer::{Lexer, Token};
 
 pub struct Parser<'a> {
     lines: &'a [String],
@@ -60,28 +59,6 @@ impl<'a> Parser<'a> {
 
     #[allow(dead_code)]
     fn current_line(&self) -> usize { self.abs(self.pos) }
-
-    fn peek_line(&self) -> Option<&str> {
-        while self.pos < self.lines.len() {
-            let l = self.lines[self.pos].trim();
-            if l.is_empty() || l.starts_with('#') {
-                return Some(l);
-            }
-            return Some(l);
-        }
-        None
-    }
-
-    fn next_real_line(&mut self) -> Option<(usize, &str)> {
-        while self.pos < self.lines.len() {
-            let l = self.lines[self.pos].trim();
-            let line_num = self.pos + 1;
-            self.pos += 1;
-            if l.is_empty() || l.starts_with('#') { continue; }
-            return Some((line_num, l));
-        }
-        None
-    }
 
     // Strip optional trailing ':' from block-opener lines (Python-style syntax)
     fn strip_colon(l: &str) -> &str {
@@ -912,7 +889,7 @@ impl<'a> Parser<'a> {
                         self.pos += 1;
                     }
                     let hbody = self.sub_parse(&handler_lines, handler_rel)?;
-                    handlers.push(CatchHandler { err_type: None, err_var, body: hbody });
+                    handlers.push(CatchHandler { err_var, body: hbody });
                     if next_is_finalement {
                         finally_rel = self.pos;
                         finally_lines = Some(self.collect_finalement());
@@ -1187,7 +1164,7 @@ impl<'a> Parser<'a> {
 
     fn parse_postfix(&self, s: &str, line: usize) -> FariResult<Expr> {
         // Parse primary then handle . and [] postfix
-        let mut expr = self.parse_primary(s, line)?;
+        let expr = self.parse_primary(s, line)?;
         // Note: for simplicity, primary handles chained . and [] directly
         // since we're working on the full string
         Ok(expr)
@@ -1216,7 +1193,7 @@ impl<'a> Parser<'a> {
 
         // Lambda: savir(params): expr  OR  savir(params): corps multi-lignes
         if s.starts_with("savir(") {
-            if let Some(rp) = matching_close(s, '(', ')').checked_sub(0).filter(|&p| p < s.len()) {
+            if let Some(_rp) = matching_close(s, '(', ')').checked_sub(0).filter(|&p| p < s.len()) {
                 let rp = matching_close(s, '(', ')');
                 if rp < s.len() {
                     let params_str = &s[6..rp];
@@ -1441,7 +1418,7 @@ impl<'a> Parser<'a> {
 
     fn process_string(&self, raw: &str, _quote: char, line: usize) -> FariResult<Expr> {
         // Process escape sequences and {expr} interpolation
-        let mut result = String::new();
+        let _result = String::new();
         let mut parts: Vec<Expr> = Vec::new();
         let mut current = String::new();
         let mut chars = raw.chars().peekable();
@@ -1913,8 +1890,8 @@ fn find_lparen_for_call(s: &str) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut depth = 0i32;
     let mut i = bytes.len() - 1;
-    let mut in_str = false;
-    let mut quote = ' ';
+    let in_str = false;
+    let _quote = ' ';
     // Track from end
     loop {
         let c = bytes[i] as char;
@@ -2180,13 +2157,4 @@ fn bracket_depth_str(s: &str) -> i32 {
         i += 1;
     }
     depth
-}
-
-trait OptionFlatten {
-    type Inner;
-    fn flatten(self) -> Option<Self::Inner>;
-}
-impl<T> OptionFlatten for Option<Option<T>> {
-    type Inner = T;
-    fn flatten(self) -> Option<T> { self? }
 }

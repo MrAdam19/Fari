@@ -10,7 +10,7 @@ type Scope = FxHashMap<String, Value>;
 
 use crate::ast::{Stmt, Expr, BinOp, UnOp, AssignTarget, MethodDef};
 use crate::error::{FariError, FariResult, Signal};
-use crate::value::{Value, FariList, FariDict, FariSet, FariQueue, FariStack, FariInstance, FariFunc};
+use crate::value::{Value, FariList, FariDict, FariInstance, FariFunc};
 use crate::builtins;
 extern crate rusqlite;
 
@@ -29,7 +29,6 @@ pub struct Env {
 
 #[derive(Clone, Debug)]
 pub struct ClassDef {
-    pub name: String,
     pub methods: Vec<MethodDef>,
     pub parent: Option<String>,
 }
@@ -371,7 +370,7 @@ impl Interpreter {
             }
 
             Stmt::ClassDef { name, methods, .. } => {
-                let def = ClassDef { name: name.clone(), methods: methods.clone(), parent: None };
+                let def = ClassDef { methods: methods.clone(), parent: None };
                 self.env.define_class(name, def);
                 Ok(None)
             }
