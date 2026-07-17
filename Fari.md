@@ -230,7 +230,7 @@ ce qui rend ce choix sûr entre threads).
   environnement est le pipeline complet Fari-à-Fari (vraie crypto, vrai
   HTTP, vrais documents JSON-LD).
 
-### GUI — boîtes de dialogue, pur Rust (FAIT, 2026-07-16) ⚠️ NON VÉRIFIÉ VISUELLEMENT
+### GUI — boîtes de dialogue, pur Rust (FAIT, 2026-07-16, vérifié visuellement le 2026-07-17)
 Nouveau `src/gui.rs` (`egui`/`eframe` 0.35, X11/Wayland via `winit`). Scope
 volontairement limité au **tier sûr** discuté avec Adam (boîtes de dialogue
 bloquantes) — le tier « fenêtre interactive avec callbacks Fari » n'a pas été
@@ -247,16 +247,12 @@ supérieurs, à rediscuter séparément si utile.
   `gui_formulaire(titre, champs)` → dict ou `nul` si annulé (`champs` = liste
   de dicts `{nom, label, type, defaut, options}`, types : `texte`/`entier`/
   `reel`/`case`/`liste`).
-- ⚠️ **Non vérifié visuellement** : ce bac à sable n'a pas de compositeur
-  d'affichage fonctionnel — même `xclock` (appli X11 basique, sans rapport
-  avec Rust/wgpu) reste bloqué indéfiniment sur les deux affichages
-  disponibles, malgré `DISPLAY` défini et `xdpyinfo` fonctionnel. Le code
-  compile proprement, suit l'API `eframe::App` 0.35 correcte (`fn ui(&mut
-  self, ui: &mut egui::Ui, frame: &mut Frame)`, pas l'ancien `update`), et la
-  logique testable sans fenêtre (parsing des champs, construction du dict de
-  résultat) est couverte par 6 tests unitaires — mais le rendu/l'interaction
-  réels n'ont **pas** pu être confirmés ici. À tester sur une machine avec un
-  vrai affichage avant de considérer la fonctionnalité pleinement validée.
+- ✅ **Vérifié visuellement le 2026-07-17** : `gui_message("Salut", "Bonjour
+  depuis Fari !")` relancé dans ce même bac à sable une fois qu'Adam a eu une
+  fenêtre Linux/Crostini fonctionnelle sur son Chromebook (après redémarrage
+  — le blocage précédent était un bug ChromeOS/Crostini, erreur 74
+  `START_LXD_FAILED_SIGNAL`, pas un problème de code ou de rendu). Fenêtre
+  affichée correctement (titre, texte, bouton OK), fermeture normale.
 - Tests : 6 tests unitaires dans `src/gui.rs` (`parse_field_specs`,
   `build_result_dict` — la logique qui peut réellement contenir MES bugs,
   séparée du rendu egui lui-même, mature et déjà largement testé en amont).
