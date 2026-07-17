@@ -73,7 +73,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 
-### État langage : Fari 2.18 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub)
+### État langage : Fari 2.19 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub + GUI dialogues)
 Dernières corrections :
 - Précédence puissance/unaire : `-2 ** 2 == -4` (convention math),
   `2 ** -1 == 0.5`
@@ -230,8 +230,43 @@ ce qui rend ce choix sûr entre threads).
   environnement est le pipeline complet Fari-à-Fari (vraie crypto, vrai
   HTTP, vrais documents JSON-LD).
 
+### GUI — boîtes de dialogue, pur Rust (FAIT, 2026-07-16) ⚠️ NON VÉRIFIÉ VISUELLEMENT
+Nouveau `src/gui.rs` (`egui`/`eframe` 0.35, X11/Wayland via `winit`). Scope
+volontairement limité au **tier sûr** discuté avec Adam (boîtes de dialogue
+bloquantes) — le tier « fenêtre interactive avec callbacks Fari » n'a pas été
+attaqué : il exigerait que la boucle d'événements native rappelle
+l'interpréteur en cours d'exécution, un vrai changement d'architecture
+(pointeur brut/unsafe documenté, ou refonte) au risque et effort nettement
+supérieurs, à rediscuter séparément si utile.
+- **Modèle bloquant** : chaque verbe ouvre une fenêtre, attend sa fermeture
+  (bouton ou croix), renvoie une valeur — aucun callback, aucune boucle
+  d'événements côté script, aucun rappel réentrant dans l'interpréteur, aucun
+  code `unsafe`.
+- **Verbes** : `gui_message(titre, texte)` ; `gui_confirmer(titre, texte)` →
+  bool ; `gui_saisir(titre, label[, defaut])` → texte ou `nul` si annulé ;
+  `gui_formulaire(titre, champs)` → dict ou `nul` si annulé (`champs` = liste
+  de dicts `{nom, label, type, defaut, options}`, types : `texte`/`entier`/
+  `reel`/`case`/`liste`).
+- ⚠️ **Non vérifié visuellement** : ce bac à sable n'a pas de compositeur
+  d'affichage fonctionnel — même `xclock` (appli X11 basique, sans rapport
+  avec Rust/wgpu) reste bloqué indéfiniment sur les deux affichages
+  disponibles, malgré `DISPLAY` défini et `xdpyinfo` fonctionnel. Le code
+  compile proprement, suit l'API `eframe::App` 0.35 correcte (`fn ui(&mut
+  self, ui: &mut egui::Ui, frame: &mut Frame)`, pas l'ancien `update`), et la
+  logique testable sans fenêtre (parsing des champs, construction du dict de
+  résultat) est couverte par 6 tests unitaires — mais le rendu/l'interaction
+  réels n'ont **pas** pu être confirmés ici. À tester sur une machine avec un
+  vrai affichage avant de considérer la fonctionnalité pleinement validée.
+- Tests : 6 tests unitaires dans `src/gui.rs` (`parse_field_specs`,
+  `build_result_dict` — la logique qui peut réellement contenir MES bugs,
+  séparée du rendu egui lui-même, mature et déjà largement testé en amont).
+  Suite complète : **176 tests Rust verts** (dont ces 6 nouveaux).
+- Crates ajoutées : `eframe` (feature `x11`), `egui` 0.35.
+
 ### Reste à faire (idées, ordre libre)
-- GUI, agents IA
+- Agents IA
+- Fenêtre GUI interactive avec callbacks (tier 2, si le coût architectural
+  est jugé justifié après retour d'expérience sur les boîtes de dialogue)
 - Bugs de design mineurs à préciser au fil de l'eau
 
 ---

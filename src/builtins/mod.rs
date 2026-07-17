@@ -107,6 +107,12 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "ap_resoudre" => return crate::activitypub::ap_resoudre(args, line),
         "ap_serveur_ecouter" => return crate::activitypub::ap_serveur_ecouter(args, line),
 
+        // ── GUI (boîtes de dialogue bloquantes, egui/eframe) ────────────────
+        "gui_message" => return crate::gui::gui_message(args, line),
+        "gui_confirmer" => return crate::gui::gui_confirmer(args, line),
+        "gui_saisir" => return crate::gui::gui_saisir(args, line),
+        "gui_formulaire" => return crate::gui::gui_formulaire(args, line),
+
         // ── MATH ──────────────────────────────────────────────────────
         "absolu" | "abs" => return math::absolu(args, line),
         "arrondir" | "round" => return math::arrondir(args, line),

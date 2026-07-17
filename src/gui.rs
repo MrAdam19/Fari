@@ -1,0 +1,371 @@
+//! Boîtes de dialogue GUI — pur Rust (`egui`/`eframe`, X11/Wayland via
+//! `winit`). Modèle **bloquant** : chaque verbe ouvre une fenêtre, attend sa
+//! fermeture (bouton ou croix), puis renvoie une valeur — aucun callback,
+//! aucune boucle d'événements à gérer côté script, aucun rappel réentrant
+//! dans l'interpréteur. Nécessite un serveur d'affichage (X11/Wayland) :
+//! erreur claire si absent, pas de panique.
+
+use std::sync::{Arc, Mutex};
+
+use indexmap::IndexMap;
+
+use crate::error::{FariError, FariResult};
+use crate::value::{FariDict, Value};
+
+fn str_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<String> {
+    args.get(i).map(|v| v.to_display())
+        .ok_or_else(|| FariError::at(format!("{}(): argument {} (texte) requis.", fname, i + 1), line))
+}
+
+#[derive(Clone)]
+enum FieldKind {
+    Texte,
+    Entier,
+    Reel,
+    Case,
+    Liste(Vec<String>),
+}
+
+#[derive(Clone)]
+struct FieldSpec {
+    nom: String,
+    label: String,
+    kind: FieldKind,
+    defaut: String,
+}
+
+fn parse_field_specs(champs: &Value, line: usize) -> FariResult<Vec<FieldSpec>> {
+    let Value::List(list) = champs else {
+        return Err(FariError::at("gui_formulaire(): 'champs' doit être une liste de dicts.", line));
+    };
+    let items = list.0.lock().unwrap().clone();
+    items.iter().map(|item| {
+        let Value::Dict(d) = item else {
+            return Err(FariError::at("gui_formulaire(): chaque champ doit être un dict {nom, label, type, defaut}.", line));
+        };
+        let d = d.0.lock().unwrap();
+        let nom = d.get("nom").map(|v| v.to_display())
+            .ok_or_else(|| FariError::at("gui_formulaire(): champ sans 'nom'.", line))?;
+        let label = d.get("label").map(|v| v.to_display()).unwrap_or_else(|| nom.clone());
+        let type_str = d.get("type").map(|v| v.to_display()).unwrap_or_else(|| "texte".to_string());
+        let defaut = d.get("defaut").map(|v| v.to_display()).unwrap_or_default();
+        let kind = match type_str.as_str() {
+            "texte" => FieldKind::Texte,
+            "entier" => FieldKind::Entier,
+            "reel" => FieldKind::Reel,
+            "case" => FieldKind::Case,
+            "liste" => {
+                let options: Vec<String> = match d.get("options") {
+                    Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_display()).collect(),
+                    _ => return Err(FariError::at(format!("gui_formulaire(): champ '{}' de type 'liste' requiert 'options'.", nom), line)),
+                };
+                FieldKind::Liste(options)
+            }
+            other => return Err(FariError::at(format!("gui_formulaire(): type de champ '{}' inconnu (texte/entier/reel/case/liste).", other), line)),
+        };
+        Ok(FieldSpec { nom, label, kind, defaut })
+    }).collect()
+}
+
+enum DialogKind {
+    Message { texte: String },
+    Confirmer { texte: String },
+    Saisir { label: String, defaut: String },
+    Formulaire { champs: Vec<FieldSpec> },
+}
+
+enum Outcome {
+    Annule,
+    Ok,
+    Bool(bool),
+    Texte(String),
+    Champs(IndexMap<String, String>),
+}
+
+/// État des widgets de saisie — vecteur parallèle à `champs` pour le
+/// formulaire, une seule valeur pour la saisie simple.
+struct DialogApp {
+    kind: DialogKind,
+    text_value: String,
+    field_values: Vec<String>,
+    field_bools: Vec<bool>,
+    outcome: Arc<Mutex<Option<Outcome>>>,
+    done: bool,
+}
+
+impl DialogApp {
+    fn new(kind: DialogKind, outcome: Arc<Mutex<Option<Outcome>>>) -> Self {
+        let (text_value, field_values, field_bools) = match &kind {
+            DialogKind::Saisir { defaut, .. } => (defaut.clone(), vec![], vec![]),
+            DialogKind::Formulaire { champs } => (
+                String::new(),
+                champs.iter().map(|f| f.defaut.clone()).collect(),
+                champs.iter().map(|f| f.defaut == "vrai").collect(),
+            ),
+            _ => (String::new(), vec![], vec![]),
+        };
+        DialogApp { kind, text_value, field_values, field_bools, outcome, done: false }
+    }
+
+    fn finish(&mut self, ctx: &egui::Context, outcome: Outcome) {
+        *self.outcome.lock().unwrap() = Some(outcome);
+        self.done = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+}
+
+impl eframe::App for DialogApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.done {
+            *self.outcome.lock().unwrap() = Some(Outcome::Annule);
+            self.done = true;
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            match &self.kind {
+                DialogKind::Message { texte } => {
+                    ui.label(texte.as_str());
+                    ui.add_space(8.0);
+                    if ui.button("OK").clicked() {
+                        self.finish(&ctx, Outcome::Ok);
+                    }
+                }
+                DialogKind::Confirmer { texte } => {
+                    ui.label(texte.as_str());
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("OK").clicked() { self.finish(&ctx, Outcome::Bool(true)); }
+                        if ui.button("Annuler").clicked() { self.finish(&ctx, Outcome::Bool(false)); }
+                    });
+                }
+                DialogKind::Saisir { label, .. } => {
+                    ui.label(label.as_str());
+                    ui.text_edit_singleline(&mut self.text_value);
+                    ui.add_space(8.0);
+                    let text = self.text_value.clone();
+                    ui.horizontal(|ui| {
+                        if ui.button("OK").clicked() { self.finish(&ctx, Outcome::Texte(text)); }
+                        if ui.button("Annuler").clicked() { self.finish(&ctx, Outcome::Annule); }
+                    });
+                }
+                DialogKind::Formulaire { champs } => {
+                    let champs = champs.clone();
+                    for (i, f) in champs.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(&f.label);
+                            match &f.kind {
+                                FieldKind::Case => {
+                                    ui.checkbox(&mut self.field_bools[i], "");
+                                }
+                                FieldKind::Liste(options) => {
+                                    let current = self.field_values[i].clone();
+                                    egui::ComboBox::from_id_salt(format!("champ_{}", f.nom))
+                                        .selected_text(if current.is_empty() { options.first().cloned().unwrap_or_default() } else { current })
+                                        .show_ui(ui, |ui| {
+                                            for opt in options {
+                                                ui.selectable_value(&mut self.field_values[i], opt.clone(), opt);
+                                            }
+                                        });
+                                }
+                                _ => {
+                                    ui.text_edit_singleline(&mut self.field_values[i]);
+                                }
+                            }
+                        });
+                    }
+                    ui.add_space(8.0);
+                    let mut ok_clicked = false;
+                    let mut cancel_clicked = false;
+                    ui.horizontal(|ui| {
+                        if ui.button("OK").clicked() { ok_clicked = true; }
+                        if ui.button("Annuler").clicked() { cancel_clicked = true; }
+                    });
+                    if ok_clicked {
+                        let mut map = IndexMap::new();
+                        for (i, f) in champs.iter().enumerate() {
+                            let val = match &f.kind {
+                                FieldKind::Case => if self.field_bools[i] { "vrai" } else { "faux" }.to_string(),
+                                FieldKind::Liste(options) => {
+                                    let v = &self.field_values[i];
+                                    if v.is_empty() { options.first().cloned().unwrap_or_default() } else { v.clone() }
+                                }
+                                _ => self.field_values[i].clone(),
+                            };
+                            map.insert(f.nom.clone(), val);
+                        }
+                        self.finish(&ctx, Outcome::Champs(map));
+                    } else if cancel_clicked {
+                        self.finish(&ctx, Outcome::Annule);
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn run_dialog(titre: &str, kind: DialogKind) -> Result<Outcome, String> {
+    let outcome = Arc::new(Mutex::new(None));
+    let app = DialogApp::new(kind, outcome.clone());
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([420.0, 220.0]),
+        ..Default::default()
+    };
+    let titre = titre.to_string();
+    eframe::run_native(&titre, native_options, Box::new(move |_cc| Ok(Box::new(app))))
+        .map_err(|e| format!("fenêtre GUI : {} (serveur d'affichage absent ou inaccessible ?)", e))?;
+    let result = outcome.lock().unwrap().take().unwrap_or(Outcome::Annule);
+    Ok(result)
+}
+
+pub fn gui_message(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let titre = str_arg(&args, 0, "gui_message", line)?;
+    let texte = str_arg(&args, 1, "gui_message", line)?;
+    run_dialog(&titre, DialogKind::Message { texte }).map_err(|e| FariError::at(e, line))?;
+    Ok(Value::Null)
+}
+
+pub fn gui_confirmer(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let titre = str_arg(&args, 0, "gui_confirmer", line)?;
+    let texte = str_arg(&args, 1, "gui_confirmer", line)?;
+    let outcome = run_dialog(&titre, DialogKind::Confirmer { texte }).map_err(|e| FariError::at(e, line))?;
+    Ok(Value::Bool(matches!(outcome, Outcome::Bool(true))))
+}
+
+pub fn gui_saisir(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let titre = str_arg(&args, 0, "gui_saisir", line)?;
+    let label = str_arg(&args, 1, "gui_saisir", line)?;
+    let defaut = args.get(2).map(|v| v.to_display()).unwrap_or_default();
+    let outcome = run_dialog(&titre, DialogKind::Saisir { label, defaut }).map_err(|e| FariError::at(e, line))?;
+    match outcome {
+        Outcome::Texte(s) => Ok(Value::Str(s)),
+        _ => Ok(Value::Null),
+    }
+}
+
+/// Convertit les valeurs brutes (texte) saisies dans le formulaire vers les
+/// `Value` Fari typées selon la déclaration des champs — pure et testable
+/// indépendamment de l'affichage réel de la fenêtre (aucun widget ici).
+fn build_result_dict(field_kinds: &[(String, FieldKind)], raw: &IndexMap<String, String>) -> Value {
+    let mut map = IndexMap::new();
+    for (nom, kind) in field_kinds {
+        let raw_val = raw.get(nom).cloned().unwrap_or_default();
+        let v = match kind {
+            FieldKind::Case => Value::Bool(raw_val == "vrai"),
+            FieldKind::Entier => raw_val.trim().parse::<i64>().map(Value::Int).unwrap_or(Value::Null),
+            FieldKind::Reel => raw_val.trim().parse::<f64>().map(Value::Float).unwrap_or(Value::Null),
+            FieldKind::Texte | FieldKind::Liste(_) => Value::Str(raw_val),
+        };
+        map.insert(nom.clone(), v);
+    }
+    Value::Dict(FariDict(Arc::new(Mutex::new(map))))
+}
+
+pub fn gui_formulaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let titre = str_arg(&args, 0, "gui_formulaire", line)?;
+    let champs_val = args.get(1)
+        .ok_or_else(|| FariError::at("gui_formulaire(): 'champs' (liste de dicts) requis.", line))?;
+    let champs = parse_field_specs(champs_val, line)?;
+    let field_kinds: Vec<(String, FieldKind)> = champs.iter().map(|f| (f.nom.clone(), f.kind.clone())).collect();
+    let outcome = run_dialog(&titre, DialogKind::Formulaire { champs }).map_err(|e| FariError::at(e, line))?;
+    match outcome {
+        Outcome::Champs(raw) => Ok(build_result_dict(&field_kinds, &raw)),
+        _ => Ok(Value::Null),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value::FariList;
+
+    fn dict_field(pairs: &[(&str, Value)]) -> Value {
+        let mut m = IndexMap::new();
+        for (k, v) in pairs { m.insert(k.to_string(), v.clone()); }
+        Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+    }
+
+    #[test]
+    fn parse_field_specs_types_et_defauts() {
+        let champs = Value::List(FariList(Arc::new(Mutex::new(vec![
+            dict_field(&[("nom", Value::Str("age".into())), ("type", Value::Str("entier".into())), ("defaut", Value::Str("18".into()))]),
+            dict_field(&[("nom", Value::Str("actif".into())), ("type", Value::Str("case".into())), ("defaut", Value::Str("vrai".into()))]),
+            dict_field(&[("nom", Value::Str("role".into())), ("type", Value::Str("liste".into())),
+                ("options", Value::List(FariList(Arc::new(Mutex::new(vec![Value::Str("admin".into()), Value::Str("invite".into())])))))]),
+            dict_field(&[("nom", Value::Str("bio".into()))]), // type par défaut : texte
+        ]))));
+        let specs = parse_field_specs(&champs, 0).expect("parsing valide");
+        assert_eq!(specs.len(), 4);
+        assert_eq!(specs[0].nom, "age");
+        assert!(matches!(specs[0].kind, FieldKind::Entier));
+        assert_eq!(specs[0].defaut, "18");
+        assert!(matches!(specs[1].kind, FieldKind::Case));
+        match &specs[2].kind {
+            FieldKind::Liste(opts) => assert_eq!(opts, &vec!["admin".to_string(), "invite".to_string()]),
+            _ => panic!("attendu FieldKind::Liste"),
+        }
+        assert!(matches!(specs[3].kind, FieldKind::Texte));
+        assert_eq!(specs[3].label, "bio", "label par défaut = nom si absent");
+    }
+
+    #[test]
+    fn parse_field_specs_type_inconnu_erreur() {
+        let champs = Value::List(FariList(Arc::new(Mutex::new(vec![
+            dict_field(&[("nom", Value::Str("x".into())), ("type", Value::Str("bidule".into()))]),
+        ]))));
+        assert!(parse_field_specs(&champs, 0).is_err());
+    }
+
+    #[test]
+    fn parse_field_specs_liste_sans_options_erreur() {
+        let champs = Value::List(FariList(Arc::new(Mutex::new(vec![
+            dict_field(&[("nom", Value::Str("x".into())), ("type", Value::Str("liste".into()))]),
+        ]))));
+        assert!(parse_field_specs(&champs, 0).is_err());
+    }
+
+    #[test]
+    fn parse_field_specs_champ_sans_nom_erreur() {
+        let champs = Value::List(FariList(Arc::new(Mutex::new(vec![
+            dict_field(&[("label", Value::Str("Sans nom".into()))]),
+        ]))));
+        assert!(parse_field_specs(&champs, 0).is_err());
+    }
+
+    #[test]
+    fn build_result_dict_convertit_les_types() {
+        let field_kinds = vec![
+            ("age".to_string(), FieldKind::Entier),
+            ("taille".to_string(), FieldKind::Reel),
+            ("actif".to_string(), FieldKind::Case),
+            ("nom".to_string(), FieldKind::Texte),
+            ("role".to_string(), FieldKind::Liste(vec!["admin".to_string()])),
+        ];
+        let mut raw = IndexMap::new();
+        raw.insert("age".to_string(), "42".to_string());
+        raw.insert("taille".to_string(), "1.75".to_string());
+        raw.insert("actif".to_string(), "vrai".to_string());
+        raw.insert("nom".to_string(), "Alice".to_string());
+        raw.insert("role".to_string(), "admin".to_string());
+
+        let result = build_result_dict(&field_kinds, &raw);
+        let Value::Dict(d) = result else { panic!("attendu un dict") };
+        let map = d.0.lock().unwrap();
+        assert!(matches!(map.get("age"), Some(Value::Int(42))));
+        assert!(matches!(map.get("taille"), Some(Value::Float(f)) if (*f - 1.75).abs() < 1e-9));
+        assert!(matches!(map.get("actif"), Some(Value::Bool(true))));
+        assert!(matches!(map.get("nom"), Some(Value::Str(s)) if s == "Alice"));
+        assert!(matches!(map.get("role"), Some(Value::Str(s)) if s == "admin"));
+    }
+
+    #[test]
+    fn build_result_dict_entier_invalide_devient_null() {
+        let field_kinds = vec![("age".to_string(), FieldKind::Entier)];
+        let mut raw = IndexMap::new();
+        raw.insert("age".to_string(), "pas_un_nombre".to_string());
+        let result = build_result_dict(&field_kinds, &raw);
+        let Value::Dict(d) = result else { panic!("attendu un dict") };
+        let map = d.0.lock().unwrap();
+        assert!(matches!(map.get("age"), Some(Value::Null)));
+    }
+}
