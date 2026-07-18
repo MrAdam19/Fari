@@ -174,6 +174,9 @@ pub struct Interpreter {
     pub tcp_streams: HashMap<i64, std::net::TcpStream>,
     pub tcp_listeners: HashMap<i64, std::net::TcpListener>,
     pub udp_sockets: HashMap<i64, std::net::UdpSocket>,
+    /// Agents IA persistants (`ia_creer_agent`/`ia_envoyer`) — même schéma de
+    /// poignée que les ressources ci-dessus.
+    pub ia_agents: HashMap<i64, crate::ia::EtatAgent>,
 }
 
 impl Interpreter {
@@ -185,6 +188,7 @@ impl Interpreter {
             tcp_streams: HashMap::new(),
             tcp_listeners: HashMap::new(),
             udp_sockets: HashMap::new(),
+            ia_agents: HashMap::new(),
         }
     }
 

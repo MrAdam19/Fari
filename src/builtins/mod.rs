@@ -118,6 +118,10 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         // ── Agents IA (Claude Messages API, HTTP brut via ureq) ─────────────
         "ia_demander" => return crate::ia::ia_demander(args, line),
         "ia_agent" => return crate::ia::ia_agent(interp, args, line),
+        "ia_creer_agent" => return crate::ia::ia_creer_agent(interp, args, line),
+        "ia_envoyer" => return crate::ia::ia_envoyer(interp, args, line),
+        "ia_historique" => return crate::ia::ia_historique(interp, args, line),
+        "ia_fermer_agent" => return crate::ia::ia_fermer_agent(interp, args, line),
 
         // ── MATH ──────────────────────────────────────────────────────
         "absolu" | "abs" => return math::absolu(args, line),

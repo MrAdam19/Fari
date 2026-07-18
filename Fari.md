@@ -73,7 +73,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 
-### État langage : Fari 2.21 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub + GUI dialogues + GUI interactive + Agents IA)
+### État langage : Fari 2.22 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub + GUI dialogues + GUI interactive + Agents IA + multi-agents)
 Dernières corrections :
 - Précédence puissance/unaire : `-2 ** 2 == -4` (convention math),
   `2 ** -1 == 0.5`
@@ -335,6 +335,45 @@ headers `x-api-key`/`anthropic-version: 2023-06-01`.
   `claude-fable-5` à la place du défaut `claude-opus-4-8`).
 - Tests : 8 nouveaux tests unitaires dans `src/ia.rs`. **195 tests Rust
   verts.**
+
+### Agents IA — tier 3, multi-agents persistants (FAIT, vérifié en conditions réelles le 2026-07-18)
+Suite du tier 2. **Aucune primitive « multi-agent » séparée** : un agent
+persistant a un historique de conversation qui survit entre appels, et
+« parler à un autre agent » devient juste un outil de plus (une fonction Fari
+qui appelle `ia_envoyer` sur la poignée d'un autre agent) — la communication
+inter-agents tombe entièrement de la composition, aucun canal/messagerie à
+inventer. La réentrance (un outil en cours d'exécution qui appelle
+`ia_envoyer` sur un autre agent) est une récursion normale de l'interpréteur,
+séquentielle sur un seul thread — même mécanique que n'importe quel appel de
+fonction Fari imbriqué.
+- **`ia_creer_agent(systeme, outils?, options?) -> poignée (entier)`** —
+  crée un agent persistant. Même schéma de poignée `i64` que
+  `Interpreter.db_connections`/`tcp_streams`/`udp_sockets`
+  (`handle_next_id` partagé, `src/interpreter.rs`).
+- **`ia_envoyer(poignee, message) -> texte`** — envoie un message, poursuit
+  la conversation de cet agent. Détail d'implémentation notable : l'état de
+  l'agent est retiré de `Interpreter.ia_agents` avant l'appel (puis toujours
+  réinséré, y compris en cas d'erreur) car la boucle d'outils a besoin de
+  `&mut Interpreter` en entier pour rappeler les outils — impossible de
+  garder un emprunt actif sur la map pendant ce temps.
+- **`ia_historique(poignee) -> liste`** — introspection, retourne l'historique
+  brut des messages (utile pour observer/déboguer une conversation
+  multi-agents).
+- **`ia_fermer_agent(poignee)`** — libère la poignée (même verbe que
+  `fermer_tcp`/`fermer_udp`).
+- ✅ **Vérifié en conditions réelles le 2026-07-18** : script à deux agents
+  (« coordinateur » avec un outil `demander_recherche`, « chercheur » séparé)
+  — le coordinateur a appelé son outil, qui a relayé la question au
+  chercheur via `ia_envoyer` **imbriqué à l'intérieur d'un outil déjà en
+  cours d'exécution** (réentrance confirmée sans deadlock ni conflit
+  d'emprunt), le chercheur a répondu correctement (« Canberra » à « quelle
+  est la capitale de l'Australie ? »), la réponse est remontée au
+  coordinateur qui a synthétisé la réponse finale. `ia_historique(chercheur)`
+  confirme que chaque agent garde son propre historique indépendant (le
+  chercheur n'a aucune trace de l'existence du coordinateur).
+- Tests : 5 nouveaux tests unitaires dans `src/ia.rs` (création, poignée
+  inconnue sur `ia_envoyer`/`ia_historique`, introspection, fermeture — état
+  pur, sans réseau). **200 tests Rust verts.**
 
 ### Reste à faire (idées, ordre libre)
 - Layout imbriqué pour `gui_fenetre` (lignes/colonnes/groupes) si un besoin

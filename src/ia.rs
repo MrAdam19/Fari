@@ -10,6 +10,15 @@
 //! `Interpreter::call_user_func` — exactement le même pattern que
 //! `filtrer`/`cartographier` (`src/builtins/algo.rs`) et `gui_fenetre`
 //! (`src/gui.rs`), aucun mécanisme nouveau.
+//!
+//! **Tier 3** (`ia_creer_agent`/`ia_envoyer`) : agents persistants (poignée
+//! `i64`, même schéma que `Interpreter.tcp_streams`/`db_connections`) dont
+//! l'historique de conversation survit entre plusieurs appels. Aucune
+//! primitive « multi-agent » séparée : un outil Fari d'un agent A peut
+//! appeler `ia_envoyer(agent_b, message)` — la communication inter-agents
+//! tombe entièrement de la composition (réentrance normale de
+//! l'interpréteur, séquentielle sur un seul thread, comme n'importe quel
+//! appel de fonction Fari imbriqué).
 
 use std::env;
 use std::sync::Arc;
@@ -187,18 +196,21 @@ fn outils_vers_json(outils: &[ToolSpec]) -> Json {
     })).collect())
 }
 
-pub fn ia_agent(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let prompt = str_arg(&args, 0, "ia_agent", line)?;
-    let outils_val = args.get(1)
-        .ok_or_else(|| FariError::at("ia_agent(): 'outils' (liste de dicts) requis.", line))?;
-    let outils = parse_outils(outils_val, line)?;
-    let opts = lire_options(&args, 2);
-    let tools_json = outils_vers_json(&outils);
-
-    let mut messages: Vec<Json> = vec![json!({"role": "user", "content": prompt})];
+/// Boucle agentique commune à `ia_agent` (état éphémère) et aux agents
+/// persistants tier 3 (`ia_envoyer`, état conservé entre appels dans
+/// `Interpreter.ia_agents`). Mute `messages` en place : l'appelant décide
+/// s'il jette l'historique après (tier 2) ou le persiste (tier 3).
+fn executer_boucle(
+    interp: &mut Interpreter,
+    opts: &Options,
+    outils: &[ToolSpec],
+    messages: &mut Vec<Json>,
+    line: usize,
+) -> FariResult<String> {
+    let tools_json = outils_vers_json(outils);
 
     for _ in 0..opts.max_iterations {
-        let corps = corps_base(&opts, Json::Array(messages.clone()), Some(tools_json.clone()));
+        let corps = corps_base(opts, Json::Array(messages.clone()), Some(tools_json.clone()));
         let reponse = appeler_api(&corps, line)?;
         verifier_refus(&reponse, line)?;
 
@@ -206,7 +218,7 @@ pub fn ia_agent(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Fari
         messages.push(json!({"role": "assistant", "content": content}));
 
         if reponse["stop_reason"].as_str() != Some("tool_use") {
-            return Ok(Value::Str(extraire_texte(&reponse)));
+            return Ok(extraire_texte(&reponse));
         }
 
         let mut resultats = Vec::new();
@@ -216,7 +228,7 @@ pub fn ia_agent(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Fari
             }
             let nom_outil = bloc["name"].as_str().unwrap_or_default();
             let outil = outils.iter().find(|o| o.nom == nom_outil)
-                .ok_or_else(|| FariError::at(format!("ia_agent(): le modèle a appelé l'outil inconnu '{}'.", nom_outil), line))?;
+                .ok_or_else(|| FariError::at(format!("le modèle a appelé l'outil inconnu '{}'.", nom_outil), line))?;
             let arguments = json_to_value(bloc["input"].clone());
             let resultat = interp.call_user_func(&outil.fonction, vec![arguments], line)?;
             let resultat_json = serde_json::to_string(&value_to_json(resultat)).unwrap_or_default();
@@ -230,9 +242,81 @@ pub fn ia_agent(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Fari
     }
 
     Err(FariError::at(
-        format!("ia_agent(): nombre maximal d'itérations atteint ({}) sans réponse finale.", opts.max_iterations),
+        format!("nombre maximal d'itérations atteint ({}) sans réponse finale.", opts.max_iterations),
         line,
     ))
+}
+
+pub fn ia_agent(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let prompt = str_arg(&args, 0, "ia_agent", line)?;
+    let outils_val = args.get(1)
+        .ok_or_else(|| FariError::at("ia_agent(): 'outils' (liste de dicts) requis.", line))?;
+    let outils = parse_outils(outils_val, line)?;
+    let opts = lire_options(&args, 2);
+    let mut messages: Vec<Json> = vec![json!({"role": "user", "content": prompt})];
+    let texte = executer_boucle(interp, &opts, &outils, &mut messages, line)?;
+    Ok(Value::Str(texte))
+}
+
+/// État d'un agent persistant (tier 3) — stocké dans `Interpreter.ia_agents`
+/// sous une poignée `i64`, même schéma que `db_connections`/`tcp_streams`.
+pub struct EtatAgent {
+    opts: Options,
+    outils: Vec<ToolSpec>,
+    messages: Vec<Json>,
+}
+
+fn int_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<i64> {
+    match args.get(i) {
+        Some(Value::Int(n)) => Ok(*n),
+        _ => Err(FariError::at(format!("{}(): argument {} (poignée entière) requis.", fname, i + 1), line)),
+    }
+}
+
+pub fn ia_creer_agent(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let systeme = str_arg(&args, 0, "ia_creer_agent", line)?;
+    let outils = match args.get(1) {
+        Some(v) => parse_outils(v, line)?,
+        None => Vec::new(),
+    };
+    let mut opts = lire_options(&args, 2);
+    opts.systeme = Some(systeme);
+
+    let id = interp.handle_next_id;
+    interp.handle_next_id += 1;
+    interp.ia_agents.insert(id, EtatAgent { opts, outils, messages: Vec::new() });
+    Ok(Value::Int(id))
+}
+
+/// Envoie un message à un agent persistant et poursuit sa conversation.
+/// L'`EtatAgent` est retiré de la map avant l'appel (puis toujours
+/// réinséré, y compris en cas d'erreur) car `executer_boucle` a besoin de
+/// `&mut Interpreter` en entier pour rappeler les outils — impossible de
+/// garder un emprunt actif sur `interp.ia_agents` pendant ce temps.
+pub fn ia_envoyer(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let id = int_arg(&args, 0, "ia_envoyer", line)?;
+    let message = str_arg(&args, 1, "ia_envoyer", line)?;
+
+    let mut etat = interp.ia_agents.remove(&id)
+        .ok_or_else(|| FariError::at(format!("ia_envoyer(): poignée d'agent inconnue ({}).", id), line))?;
+
+    etat.messages.push(json!({"role": "user", "content": message}));
+    let resultat = executer_boucle(interp, &etat.opts, &etat.outils, &mut etat.messages, line);
+    interp.ia_agents.insert(id, etat);
+    resultat.map(Value::Str)
+}
+
+pub fn ia_historique(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let id = int_arg(&args, 0, "ia_historique", line)?;
+    let etat = interp.ia_agents.get(&id)
+        .ok_or_else(|| FariError::at(format!("ia_historique(): poignée d'agent inconnue ({}).", id), line))?;
+    Ok(json_to_value(Json::Array(etat.messages.clone())))
+}
+
+pub fn ia_fermer_agent(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let id = int_arg(&args, 0, "ia_fermer_agent", line)?;
+    interp.ia_agents.remove(&id);
+    Ok(Value::Null)
 }
 
 #[cfg(test)]
@@ -342,5 +426,53 @@ mod tests {
         let j = outils_vers_json(&outils);
         assert_eq!(j[0]["name"], "addition");
         assert_eq!(j[0]["input_schema"]["type"], "object");
+    }
+
+    // ── Tier 3 : agents persistants ──────────────────────────────────
+
+    #[test]
+    fn ia_creer_agent_stocke_le_systeme_et_les_options_par_defaut() {
+        let mut interp = Interpreter::new();
+        let id_val = ia_creer_agent(&mut interp, vec![Value::Str("Tu es un assistant.".into())], 0)
+            .expect("création valide");
+        let Value::Int(id) = id_val else { panic!("attendu un entier (poignée)") };
+        let etat = interp.ia_agents.get(&id).expect("agent stocké");
+        assert_eq!(etat.opts.systeme.as_deref(), Some("Tu es un assistant."));
+        assert_eq!(etat.opts.modele, MODELE_DEFAUT);
+        assert!(etat.outils.is_empty());
+        assert!(etat.messages.is_empty());
+    }
+
+    #[test]
+    fn ia_envoyer_poignee_inconnue_erreur() {
+        let mut interp = Interpreter::new();
+        let resultat = ia_envoyer(&mut interp, vec![Value::Int(999), Value::Str("salut".into())], 0);
+        assert!(resultat.is_err());
+    }
+
+    #[test]
+    fn ia_historique_retourne_les_messages_stockes() {
+        let mut interp = Interpreter::new();
+        let id_val = ia_creer_agent(&mut interp, vec![Value::Str("Tu es un assistant.".into())], 0).unwrap();
+        let Value::Int(id) = id_val else { unreachable!() };
+        interp.ia_agents.get_mut(&id).unwrap().messages.push(json!({"role": "user", "content": "salut"}));
+        let historique = ia_historique(&mut interp, vec![Value::Int(id)], 0).expect("historique valide");
+        let Value::List(l) = historique else { panic!("attendu une liste") };
+        assert_eq!(l.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn ia_historique_poignee_inconnue_erreur() {
+        let mut interp = Interpreter::new();
+        assert!(ia_historique(&mut interp, vec![Value::Int(999)], 0).is_err());
+    }
+
+    #[test]
+    fn ia_fermer_agent_retire_lentree() {
+        let mut interp = Interpreter::new();
+        let id_val = ia_creer_agent(&mut interp, vec![Value::Str("Tu es un assistant.".into())], 0).unwrap();
+        let Value::Int(id) = id_val else { unreachable!() };
+        ia_fermer_agent(&mut interp, vec![Value::Int(id)], 0).unwrap();
+        assert!(interp.ia_agents.get(&id).is_none());
     }
 }
