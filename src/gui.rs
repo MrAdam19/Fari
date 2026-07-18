@@ -21,6 +21,7 @@
 //! Nécessite un serveur d'affichage (X11/Wayland) : erreur claire si absent,
 //! pas de panique.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -305,6 +306,14 @@ enum WidgetKind {
     Curseur { cle: String, label: String, min: f64, max: f64, entier: bool, on_change: Option<Arc<FariFunc>> },
     Liste { cle: String, label: String, options: Vec<String>, on_change: Option<Arc<FariFunc>> },
     Separateur,
+    /// Ligne horizontale — les `enfants` se disposent côte à côte.
+    Ligne(Vec<WidgetKind>),
+    /// Colonne verticale — les `enfants` s'empilent (utile imbriquée dans
+    /// une `Ligne`, puisque le niveau racine de `gui_fenetre` est déjà
+    /// implicitement une colonne).
+    Colonne(Vec<WidgetKind>),
+    /// Regroupement visuel encadré (`egui::Ui::group`), avec titre optionnel.
+    Groupe { titre: Option<String>, enfants: Vec<WidgetKind> },
 }
 
 fn opt_func(d: &IndexMap<String, Value>, key: &str) -> Option<Arc<FariFunc>> {
@@ -377,8 +386,18 @@ fn parse_widget_specs(widgets: &Value, line: usize) -> FariResult<Vec<WidgetKind
                 Ok(WidgetKind::Liste { cle, label, options, on_change })
             }
             "separateur" => Ok(WidgetKind::Separateur),
+            "ligne" | "colonne" | "groupe" => {
+                let enfants_val = d.get("enfants")
+                    .ok_or_else(|| FariError::at(format!("gui_fenetre(): widget '{}' requiert 'enfants' (liste de dicts).", type_str), line))?;
+                let enfants = parse_widget_specs(enfants_val, line)?;
+                match type_str.as_str() {
+                    "ligne" => Ok(WidgetKind::Ligne(enfants)),
+                    "colonne" => Ok(WidgetKind::Colonne(enfants)),
+                    _ => Ok(WidgetKind::Groupe { titre: d.get("titre").map(|v| v.to_display()), enfants }),
+                }
+            }
             other => Err(FariError::at(
-                format!("gui_fenetre(): type de widget '{}' inconnu (etiquette/bouton/case/champ_texte/curseur/liste/separateur).", other),
+                format!("gui_fenetre(): type de widget '{}' inconnu (etiquette/bouton/case/champ_texte/curseur/liste/separateur/ligne/colonne/groupe).", other),
                 line,
             )),
         }
@@ -398,16 +417,46 @@ fn default_for(w: &WidgetKind) -> Option<(String, Value)> {
             Some((cle.clone(), Value::Str(options.first().cloned().unwrap_or_default())))
         }
         WidgetKind::Etiquette { .. } | WidgetKind::Bouton { .. } | WidgetKind::Separateur => None,
+        // Les conteneurs n'ont pas de valeur propre — leurs enfants sont
+        // visités séparément par `seed_defaults`/`collecter_champs_texte`.
+        WidgetKind::Ligne(_) | WidgetKind::Colonne(_) | WidgetKind::Groupe { .. } => None,
     }
 }
 
 /// N'écrase jamais une valeur déjà présente dans `etat` (le script a pu la
-/// préremplir avant d'ouvrir la fenêtre).
+/// préremplir avant d'ouvrir la fenêtre). Traverse récursivement les
+/// conteneurs (`ligne`/`colonne`/`groupe`).
 fn seed_defaults(etat: &FariDict, widgets: &[WidgetKind]) {
     let mut map = etat.0.lock().unwrap();
+    seed_defaults_recursif(&mut map, widgets);
+}
+
+fn seed_defaults_recursif(map: &mut IndexMap<String, Value>, widgets: &[WidgetKind]) {
     for w in widgets {
-        if let Some((cle, defaut)) = default_for(w) {
-            map.entry(cle).or_insert(defaut);
+        match w {
+            WidgetKind::Ligne(enfants) | WidgetKind::Colonne(enfants) => seed_defaults_recursif(map, enfants),
+            WidgetKind::Groupe { enfants, .. } => seed_defaults_recursif(map, enfants),
+            _ => {
+                if let Some((cle, defaut)) = default_for(w) {
+                    map.entry(cle).or_insert(defaut);
+                }
+            }
+        }
+    }
+}
+
+/// Rassemble récursivement les `cle` de tous les `champ_texte` (y compris
+/// imbriqués dans des conteneurs) avec leur valeur initiale depuis `etat`.
+fn collecter_champs_texte(widgets: &[WidgetKind], etat: &FariDict, buffers: &mut HashMap<String, String>) {
+    for w in widgets {
+        match w {
+            WidgetKind::ChampTexte { cle, .. } => {
+                let val = etat.0.lock().unwrap().get(cle).map(|v| v.to_display()).unwrap_or_default();
+                buffers.insert(cle.clone(), val);
+            }
+            WidgetKind::Ligne(enfants) | WidgetKind::Colonne(enfants) => collecter_champs_texte(enfants, etat, buffers),
+            WidgetKind::Groupe { enfants, .. } => collecter_champs_texte(enfants, etat, buffers),
+            _ => {}
         }
     }
 }
@@ -423,11 +472,12 @@ struct FenetreApp<'a> {
     interp: &'a mut Interpreter,
     widgets: Vec<WidgetKind>,
     etat: FariDict,
-    /// Parallèle à `widgets` : `Some(buffer)` seulement pour `ChampTexte`,
-    /// initialisé une fois depuis `etat` puis source de vérité pour la
-    /// session (pas de re-sync depuis `etat` à chaque frame, pour ne pas
-    /// perturber la frappe si un thread Fari parallèle mute `etat`).
-    text_buffers: Vec<Option<String>>,
+    /// Indexé par `cle` (pas par position — les widgets peuvent être
+    /// imbriqués dans des conteneurs). Initialisé une fois depuis `etat` par
+    /// `champ_texte`, puis source de vérité pour la session (pas de re-sync
+    /// depuis `etat` à chaque frame, pour ne pas perturber la frappe si un
+    /// thread Fari parallèle mute `etat`).
+    text_buffers: HashMap<String, String>,
     close_requested: bool,
     error: Arc<Mutex<Option<FariError>>>,
     line: usize,
@@ -441,6 +491,136 @@ impl FenetreApp<'_> {
                 *self.error.lock().unwrap() = Some(e);
                 self.close_requested = true;
                 None
+            }
+        }
+    }
+}
+
+impl FenetreApp<'_> {
+    /// Rendu récursif d'un widget — appelé pour chaque widget de niveau
+    /// racine, et récursivement pour les enfants d'un conteneur
+    /// (`ligne`/`colonne`/`groupe`).
+    fn rendre_widget(&mut self, ui: &mut egui::Ui, w: &WidgetKind) {
+        if self.close_requested {
+            return;
+        }
+        match w {
+            WidgetKind::Etiquette { texte, cle, gros } => {
+                let affiche = match cle {
+                    Some(cle) => self.etat.0.lock().unwrap().get(cle).map(|v| v.to_display()).unwrap_or_default(),
+                    None => texte.clone().unwrap_or_default(),
+                };
+                if *gros { ui.heading(affiche); } else { ui.label(affiche); }
+            }
+            WidgetKind::Separateur => {
+                ui.separator();
+            }
+            WidgetKind::Bouton { texte, on_clic, ferme } => {
+                if ui.button(texte).clicked() {
+                    let mut doit_fermer = *ferme;
+                    if let Some(f) = on_clic {
+                        if let Some(Value::Bool(false)) = self.appeler(f, vec![]) {
+                            doit_fermer = false;
+                        }
+                    }
+                    if doit_fermer {
+                        self.close_requested = true;
+                    }
+                }
+            }
+            WidgetKind::Case { cle, label, on_change } => {
+                let mut val = matches!(self.etat.0.lock().unwrap().get(cle), Some(v) if v.is_truthy());
+                let response = ui.checkbox(&mut val, label.as_str());
+                if response.changed() {
+                    self.etat.0.lock().unwrap().insert(cle.clone(), Value::Bool(val));
+                    if let Some(f) = on_change {
+                        self.appeler(f, vec![Value::Bool(val)]);
+                    }
+                }
+            }
+            WidgetKind::ChampTexte { cle, label, on_change } => {
+                ui.label(label.as_str());
+                let buf = self.text_buffers.entry(cle.clone()).or_insert_with(String::new);
+                // Largeur bornée plutôt que la largeur disponible par défaut
+                // (comportement par défaut d'egui) : sans ça, un seul champ
+                // texte dans une `ligne` avale tout l'espace horizontal et
+                // pousse les widgets suivants visuellement hors de la fenêtre.
+                let response = ui.add(egui::TextEdit::singleline(buf).desired_width(150.0));
+                if response.changed() {
+                    let nouveau = buf.clone();
+                    self.etat.0.lock().unwrap().insert(cle.clone(), Value::Str(nouveau.clone()));
+                    if let Some(f) = on_change {
+                        self.appeler(f, vec![Value::Str(nouveau)]);
+                    }
+                }
+            }
+            WidgetKind::Curseur { cle, label, min, max, entier, on_change } => {
+                let courant = match self.etat.0.lock().unwrap().get(cle) {
+                    Some(Value::Int(n)) => *n as f64,
+                    Some(Value::Float(f)) => *f,
+                    _ => *min,
+                };
+                let mut val = courant;
+                let response = ui.add(egui::Slider::new(&mut val, *min..=*max).text(label.as_str()));
+                if response.changed() {
+                    let nouveau = if *entier { Value::Int(val.round() as i64) } else { Value::Float(val) };
+                    self.etat.0.lock().unwrap().insert(cle.clone(), nouveau.clone());
+                    if let Some(f) = on_change {
+                        self.appeler(f, vec![nouveau]);
+                    }
+                }
+            }
+            WidgetKind::Liste { cle, label, options, on_change } => {
+                let courant = self.etat.0.lock().unwrap().get(cle).map(|v| v.to_display())
+                    .unwrap_or_else(|| options.first().cloned().unwrap_or_default());
+                let mut selection = courant.clone();
+                ui.horizontal(|ui| {
+                    ui.label(label.as_str());
+                    egui::ComboBox::from_id_salt(format!("gui_fenetre_{}", cle))
+                        .selected_text(selection.clone())
+                        .show_ui(ui, |ui| {
+                            for opt in options {
+                                ui.selectable_value(&mut selection, opt.clone(), opt);
+                            }
+                        });
+                });
+                if selection != courant {
+                    self.etat.0.lock().unwrap().insert(cle.clone(), Value::Str(selection.clone()));
+                    if let Some(f) = on_change {
+                        self.appeler(f, vec![Value::Str(selection)]);
+                    }
+                }
+            }
+            WidgetKind::Ligne(enfants) => {
+                let enfants = enfants.clone();
+                ui.horizontal(|ui| {
+                    for enfant in &enfants {
+                        if self.close_requested { break; }
+                        self.rendre_widget(ui, enfant);
+                    }
+                });
+            }
+            WidgetKind::Colonne(enfants) => {
+                let enfants = enfants.clone();
+                ui.vertical(|ui| {
+                    for enfant in &enfants {
+                        if self.close_requested { break; }
+                        self.rendre_widget(ui, enfant);
+                    }
+                });
+            }
+            WidgetKind::Groupe { titre, enfants } => {
+                let titre = titre.clone();
+                let enfants = enfants.clone();
+                ui.group(|ui| {
+                    if let Some(t) = &titre {
+                        ui.label(egui::RichText::new(t).strong());
+                    }
+                    for enfant in &enfants {
+                        if self.close_requested { break; }
+                        self.rendre_widget(ui, enfant);
+                    }
+                });
             }
         }
     }
@@ -462,94 +642,11 @@ impl eframe::App for FenetreApp<'_> {
 
         let widgets = self.widgets.clone();
         egui::CentralPanel::default().show(ui, |ui| {
-            for (i, w) in widgets.iter().enumerate() {
+            for w in &widgets {
                 if self.close_requested {
                     break;
                 }
-                match w {
-                    WidgetKind::Etiquette { texte, cle, gros } => {
-                        let affiche = match cle {
-                            Some(cle) => self.etat.0.lock().unwrap().get(cle).map(|v| v.to_display()).unwrap_or_default(),
-                            None => texte.clone().unwrap_or_default(),
-                        };
-                        if *gros { ui.heading(affiche); } else { ui.label(affiche); }
-                    }
-                    WidgetKind::Separateur => {
-                        ui.separator();
-                    }
-                    WidgetKind::Bouton { texte, on_clic, ferme } => {
-                        if ui.button(texte).clicked() {
-                            let mut doit_fermer = *ferme;
-                            if let Some(f) = on_clic {
-                                if let Some(Value::Bool(false)) = self.appeler(f, vec![]) {
-                                    doit_fermer = false;
-                                }
-                            }
-                            if doit_fermer {
-                                self.close_requested = true;
-                            }
-                        }
-                    }
-                    WidgetKind::Case { cle, label, on_change } => {
-                        let mut val = matches!(self.etat.0.lock().unwrap().get(cle), Some(v) if v.is_truthy());
-                        let response = ui.checkbox(&mut val, label.as_str());
-                        if response.changed() {
-                            self.etat.0.lock().unwrap().insert(cle.clone(), Value::Bool(val));
-                            if let Some(f) = on_change {
-                                self.appeler(f, vec![Value::Bool(val)]);
-                            }
-                        }
-                    }
-                    WidgetKind::ChampTexte { cle, label, on_change } => {
-                        ui.label(label.as_str());
-                        let buf = self.text_buffers[i].get_or_insert_with(String::new);
-                        let response = ui.text_edit_singleline(buf);
-                        if response.changed() {
-                            let nouveau = buf.clone();
-                            self.etat.0.lock().unwrap().insert(cle.clone(), Value::Str(nouveau.clone()));
-                            if let Some(f) = on_change {
-                                self.appeler(f, vec![Value::Str(nouveau)]);
-                            }
-                        }
-                    }
-                    WidgetKind::Curseur { cle, label, min, max, entier, on_change } => {
-                        let courant = match self.etat.0.lock().unwrap().get(cle) {
-                            Some(Value::Int(n)) => *n as f64,
-                            Some(Value::Float(f)) => *f,
-                            _ => *min,
-                        };
-                        let mut val = courant;
-                        let response = ui.add(egui::Slider::new(&mut val, *min..=*max).text(label.as_str()));
-                        if response.changed() {
-                            let nouveau = if *entier { Value::Int(val.round() as i64) } else { Value::Float(val) };
-                            self.etat.0.lock().unwrap().insert(cle.clone(), nouveau.clone());
-                            if let Some(f) = on_change {
-                                self.appeler(f, vec![nouveau]);
-                            }
-                        }
-                    }
-                    WidgetKind::Liste { cle, label, options, on_change } => {
-                        let courant = self.etat.0.lock().unwrap().get(cle).map(|v| v.to_display())
-                            .unwrap_or_else(|| options.first().cloned().unwrap_or_default());
-                        let mut selection = courant.clone();
-                        ui.horizontal(|ui| {
-                            ui.label(label.as_str());
-                            egui::ComboBox::from_id_salt(format!("gui_fenetre_{}", cle))
-                                .selected_text(selection.clone())
-                                .show_ui(ui, |ui| {
-                                    for opt in options {
-                                        ui.selectable_value(&mut selection, opt.clone(), opt);
-                                    }
-                                });
-                        });
-                        if selection != courant {
-                            self.etat.0.lock().unwrap().insert(cle.clone(), Value::Str(selection.clone()));
-                            if let Some(f) = on_change {
-                                self.appeler(f, vec![Value::Str(selection)]);
-                            }
-                        }
-                    }
-                }
+                self.rendre_widget(ui, w);
             }
         });
     }
@@ -557,7 +654,10 @@ impl eframe::App for FenetreApp<'_> {
 
 fn run_fenetre(titre: &str, app: FenetreApp<'_>) -> Result<(), String> {
     let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([420.0, 320.0]),
+        // Plus large que le tier 1 (fenêtre simple) : les conteneurs
+        // `ligne`/`colonne` juxtaposent des widgets côte à côte, qui ont
+        // besoin de plus de place horizontale.
+        viewport: egui::ViewportBuilder::default().with_inner_size([640.0, 420.0]),
         ..Default::default()
     };
     let titre = titre.to_string();
@@ -577,12 +677,8 @@ pub fn gui_fenetre(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> F
     };
     seed_defaults(&etat, &widgets);
 
-    let text_buffers: Vec<Option<String>> = widgets.iter().map(|w| match w {
-        WidgetKind::ChampTexte { cle, .. } => {
-            Some(etat.0.lock().unwrap().get(cle).map(|v| v.to_display()).unwrap_or_default())
-        }
-        _ => None,
-    }).collect();
+    let mut text_buffers = HashMap::new();
+    collecter_champs_texte(&widgets, &etat, &mut text_buffers);
 
     let error = Arc::new(Mutex::new(None));
     let app = FenetreApp {
@@ -807,5 +903,90 @@ mod tests {
         let map = etat.0.lock().unwrap();
         assert!(matches!(map.get("actif"), Some(Value::Bool(true))), "valeur préexistante non écrasée");
         assert!(matches!(map.get("nom"), Some(Value::Str(s)) if s.is_empty()), "défaut inséré pour la clé absente");
+    }
+
+    // ── Layout imbriqué : ligne/colonne/groupe ──────────────────────────
+
+    #[test]
+    fn parse_widget_specs_ligne_colonne_groupe_recursif() {
+        let widgets = widgets_list(vec![
+            dict_field(&[("type", Value::Str("ligne".into())), ("enfants", widgets_list(vec![
+                dict_field(&[("type", Value::Str("bouton".into())), ("texte", Value::Str("A".into()))]),
+                dict_field(&[("type", Value::Str("case".into())), ("cle", Value::Str("actif".into()))]),
+            ]))]),
+            dict_field(&[("type", Value::Str("groupe".into())), ("titre", Value::Str("Section".into())), ("enfants", widgets_list(vec![
+                dict_field(&[("type", Value::Str("colonne".into())), ("enfants", widgets_list(vec![
+                    dict_field(&[("type", Value::Str("separateur".into()))]),
+                ]))]),
+            ]))]),
+        ]);
+        let specs = parse_widget_specs(&widgets, 0).expect("parsing valide");
+        assert_eq!(specs.len(), 2);
+        match &specs[0] {
+            WidgetKind::Ligne(enfants) => {
+                assert_eq!(enfants.len(), 2);
+                assert!(matches!(&enfants[0], WidgetKind::Bouton { .. }));
+                assert!(matches!(&enfants[1], WidgetKind::Case { .. }));
+            }
+            _ => panic!("attendu WidgetKind::Ligne"),
+        }
+        match &specs[1] {
+            WidgetKind::Groupe { titre, enfants } => {
+                assert_eq!(titre.as_deref(), Some("Section"));
+                assert_eq!(enfants.len(), 1);
+                match &enfants[0] {
+                    WidgetKind::Colonne(petits_enfants) => assert_eq!(petits_enfants.len(), 1),
+                    _ => panic!("attendu WidgetKind::Colonne imbriquée"),
+                }
+            }
+            _ => panic!("attendu WidgetKind::Groupe"),
+        }
+    }
+
+    #[test]
+    fn parse_widget_specs_ligne_sans_enfants_erreur() {
+        let widgets = widgets_list(vec![dict_field(&[("type", Value::Str("ligne".into()))])]);
+        assert!(parse_widget_specs(&widgets, 0).is_err());
+    }
+
+    #[test]
+    fn default_for_conteneurs_retourne_none() {
+        assert!(default_for(&WidgetKind::Ligne(vec![])).is_none());
+        assert!(default_for(&WidgetKind::Colonne(vec![])).is_none());
+        assert!(default_for(&WidgetKind::Groupe { titre: None, enfants: vec![] }).is_none());
+    }
+
+    #[test]
+    fn seed_defaults_traverse_les_conteneurs() {
+        let etat = FariDict(Arc::new(Mutex::new(IndexMap::new())));
+        let widgets = vec![
+            WidgetKind::Groupe {
+                titre: None,
+                enfants: vec![
+                    WidgetKind::Ligne(vec![
+                        WidgetKind::Case { cle: "actif".to_string(), label: "Actif".to_string(), on_change: None },
+                        WidgetKind::ChampTexte { cle: "nom".to_string(), label: "Nom".to_string(), on_change: None },
+                    ]),
+                ],
+            },
+        ];
+        seed_defaults(&etat, &widgets);
+        let map = etat.0.lock().unwrap();
+        assert!(matches!(map.get("actif"), Some(Value::Bool(false))), "défaut inséré malgré l'imbrication ligne/groupe");
+        assert!(matches!(map.get("nom"), Some(Value::Str(s)) if s.is_empty()));
+    }
+
+    #[test]
+    fn collecter_champs_texte_traverse_les_conteneurs() {
+        let etat = FariDict(Arc::new(Mutex::new(IndexMap::new())));
+        etat.0.lock().unwrap().insert("nom".to_string(), Value::Str("Alice".to_string()));
+        let widgets = vec![
+            WidgetKind::Colonne(vec![
+                WidgetKind::ChampTexte { cle: "nom".to_string(), label: "Nom".to_string(), on_change: None },
+            ]),
+        ];
+        let mut buffers = HashMap::new();
+        collecter_champs_texte(&widgets, &etat, &mut buffers);
+        assert_eq!(buffers.get("nom").map(String::as_str), Some("Alice"));
     }
 }

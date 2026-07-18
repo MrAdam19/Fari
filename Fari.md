@@ -73,7 +73,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 
-### État langage : Fari 2.22 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub + GUI dialogues + GUI interactive + Agents IA + multi-agents)
+### État langage : Fari 2.23 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub + GUI dialogues + GUI interactive + layout imbriqué + Agents IA + multi-agents)
 Dernières corrections :
 - Précédence puissance/unaire : `-2 ** 2 == -4` (convention math),
   `2 ** -1 == 0.5`
@@ -375,9 +375,35 @@ fonction Fari imbriqué.
   inconnue sur `ia_envoyer`/`ia_historique`, introspection, fermeture — état
   pur, sans réseau). **200 tests Rust verts.**
 
+### `gui_fenetre` — layout imbriqué (FAIT, vérifié visuellement le 2026-07-18)
+Trois nouveaux types de widgets conteneurs, imbriquables récursivement à
+volonté : `ligne` (widgets côte à côte, `egui::Ui::horizontal`), `colonne`
+(widgets empilés, `egui::Ui::vertical` — utile imbriquée dans une `ligne`,
+le niveau racine étant déjà implicitement une colonne), `groupe`
+(regroupement visuel encadré, titre optionnel, `egui::Ui::group`). Chacun
+prend un champ `enfants` (liste de widgets, même format récursif).
+- Le rendu est passé d'une boucle plate à une méthode récursive
+  `FenetreApp::rendre_widget` ; `seed_defaults`/`collecter_champs_texte`
+  traversent aussi récursivement les conteneurs. `text_buffers` (état local
+  des `champ_texte`) est passé d'un `Vec` indexé par position à une
+  `HashMap` indexée par `cle` — nécessaire dès que les widgets peuvent être
+  imbriqués à des profondeurs variables.
+- ⚠️ **Bug trouvé et corrigé pendant la vérification visuelle** : par défaut
+  `ui.text_edit_singleline` réclame toute la largeur disponible ; deux
+  `champ_texte` dans une même `ligne` faisaient que le premier engloutissait
+  l'espace et poussait le second visuellement hors de la fenêtre. Corrigé en
+  fixant une largeur bornée (150px) via `egui::TextEdit::singleline(...).desired_width(150.0)`.
+  Fenêtre par défaut élargie à 640×420 (au lieu de 420×320) pour laisser de
+  la place aux layouts côte à côte.
+- ✅ **Vérifié visuellement le 2026-07-18** : script avec un groupe encadré
+  « Profil » contenant une ligne de deux champs texte côte à côte, plus une
+  ligne de deux colonnes côte à côte (case+curseur / liste) — layout
+  correctement affiché après correction de largeur, valeurs remplies dans
+  tous les widgets imbriqués récupérées correctement dans l'état final.
+- Tests : 5 nouveaux tests unitaires (parsing récursif, valeurs par défaut,
+  traversée des conteneurs). **205 tests Rust verts.**
+
 ### Reste à faire (idées, ordre libre)
-- Layout imbriqué pour `gui_fenetre` (lignes/colonnes/groupes) si un besoin
-  concret apparaît — scope volontairement limité en v1 à une liste verticale
 - Bugs de design mineurs à préciser au fil de l'eau
 
 ---
