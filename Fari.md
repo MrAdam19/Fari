@@ -73,7 +73,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 
-### État langage : Fari 2.20 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub + GUI dialogues + GUI interactive)
+### État langage : Fari 2.21 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub + GUI dialogues + GUI interactive + Agents IA)
 Dernières corrections :
 - Précédence puissance/unaire : `-2 ** 2 == -4` (convention math),
   `2 ** -1 == 0.5`
@@ -299,8 +299,40 @@ lambda Fari.
   `default_for`, `seed_defaults` — logique pure, séparée du rendu egui).
   Suite complète : **187 tests Rust verts**.
 
+### Agents IA — appel de Claude + boucle d'outils (FAIT, ⚠️ non vérifié en conditions réelles)
+Nouveau module `src/ia.rs`. « Agents IA » était une ligne de brainstorming
+jamais précisée depuis le tout premier commit du projet ; portée définie
+après examen du projet (pas de nouvelle dépendance : `ureq`/`serde_json`
+déjà présents, réutilise le pattern de callback Fari-depuis-Rust déjà établi
+par `filtrer`/`cartographier` et `gui_fenetre`). API Anthropic en HTTP brut
+(pas de SDK Rust officiel) : `POST https://api.anthropic.com/v1/messages`,
+headers `x-api-key`/`anthropic-version: 2023-06-01`.
+- **`ia_demander(prompt, options?)`** — appel simple, renvoie le texte de la
+  réponse. `options` : `systeme`, `modele` (défaut `claude-opus-4-8`),
+  `max_jetons` (défaut 4096), `reflexion` (active `thinking: adaptive`).
+- **`ia_agent(prompt, outils, options?)`** — boucle agentique (tool use).
+  `outils` : liste de dicts `{nom, description, schema, fonction}` où
+  `schema` est un JSON Schema écrit directement en syntaxe Fari (dict/liste)
+  et `fonction` une fonction Fari prenant le dict d'arguments du LLM. Boucle
+  jusqu'à `max_iterations` (défaut 10) : à chaque `tool_use`, l'outil Fari
+  correspondant est rappelé via `interp.call_user_func` (même mécanisme que
+  `gui_fenetre`), son résultat sérialisé en JSON comme `tool_result`. Erreur
+  d'un outil Fari → propagée normalement (`assaier/si damno` côté script).
+  Clé lue via `ANTHROPIC_API_KEY` (variable d'environnement, comme
+  `env_var`/`variable_systeme`) — erreur claire si absente.
+- **Limite connue (v1)** : pas de streaming — requête HTTP bloquante
+  classique (`ureq`), comme le reste du client HTTP de Fari. Le streaming
+  SSE serait une extension bien plus lourde, hors scope de ce premier jet.
+- ⚠️ **Non vérifié en conditions réelles** : `ANTHROPIC_API_KEY` absente du
+  bac à sable où le code a été écrit — impossible d'y faire un vrai appel
+  réseau. Compilation propre, 8 tests unitaires (`extraire_texte`,
+  `verifier_refus`, parsing des outils) sur la logique pure, sans réseau.
+  Adam doit tester `ia_demander`/`ia_agent` sur sa machine avant de retirer
+  cette réserve.
+- Tests : 8 nouveaux tests unitaires dans `src/ia.rs`. **195 tests Rust
+  verts.**
+
 ### Reste à faire (idées, ordre libre)
-- Agents IA
 - Layout imbriqué pour `gui_fenetre` (lignes/colonnes/groupes) si un besoin
   concret apparaît — scope volontairement limité en v1 à une liste verticale
 - Bugs de design mineurs à préciser au fil de l'eau

@@ -115,6 +115,10 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "gui_formulaire" => return crate::gui::gui_formulaire(args, line),
         "gui_fenetre" => return crate::gui::gui_fenetre(interp, args, line),
 
+        // ── Agents IA (Claude Messages API, HTTP brut via ureq) ─────────────
+        "ia_demander" => return crate::ia::ia_demander(args, line),
+        "ia_agent" => return crate::ia::ia_agent(interp, args, line),
+
         // ── MATH ──────────────────────────────────────────────────────
         "absolu" | "abs" => return math::absolu(args, line),
         "arrondir" | "round" => return math::arrondir(args, line),

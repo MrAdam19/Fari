@@ -6,6 +6,7 @@ mod interpreter;
 mod builtins;
 mod activitypub;
 mod gui;
+mod ia;
 
 use interpreter::Interpreter;
 use parser::Parser;
