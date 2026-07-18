@@ -73,7 +73,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 
-### État langage : Fari 2.19 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub + GUI dialogues)
+### État langage : Fari 2.20 (types optionnels + messages d'erreur + slice-assign texte + sockets TCP/UDP + ActivityPub + GUI dialogues + GUI interactive)
 Dernières corrections :
 - Précédence puissance/unaire : `-2 ** 2 == -4` (convention math),
   `2 ** -1 == 0.5`
@@ -259,10 +259,50 @@ supérieurs, à rediscuter séparément si utile.
   Suite complète : **176 tests Rust verts** (dont ces 6 nouveaux).
 - Crates ajoutées : `eframe` (feature `x11`), `egui` 0.35.
 
+### GUI — fenêtre interactive avec callbacks, tier 2 (FAIT, vérifié visuellement le 2026-07-17)
+Nouveau builtin unique `gui_fenetre(titre, widgets, etat)`. Contrairement à
+l'hypothèse initiale (qui envisageait un `unsafe` — raw pointer — pour
+contourner une contrainte `'static` supposée du trait `eframe::App`),
+vérification faite sur le code source vendored d'`eframe`/`winit` : **aucun
+`unsafe` n'est nécessaire**. `AppCreator<'app>`/`run_native`/`GlowWinitApp`/
+`WgpuWinitApp`/`WinitApp`/`run_app_on_demand` sont tous génériques sur une
+durée de vie empruntée, jamais figée à `'static` ; et `NativeOptions::default().run_and_return
+== true` (déjà le mode utilisé par le tier 1) bloque le thread appelant dans
+sa propre boucle d'événements — donc `FenetreApp<'a>` porte simplement
+`interp: &'a mut Interpreter`, exactement comme `filtrer`/`cartographier`
+(`src/builtins/algo.rs`) reçoivent `&mut Interpreter` pour rappeler une
+lambda Fari.
+- **Widgets** (liste de dicts, rendus verticalement, pas de layout imbriqué
+  en v1) : `etiquette` (statique ou réactive via `cle`, flag `gros`),
+  `bouton` (`on_clic` zéro-argument, flag `ferme` — annulable si le callback
+  retourne explicitement `faux`, pattern « Valider mais rester ouvert si
+  erreur »), `case` (bool), `champ_texte` (texte, buffer local pour ne pas
+  perturber la frappe), `curseur` (slider numérique, réel par défaut, flag
+  `entier`), `liste` (combo), `separateur`.
+- **`etat`** : dict Fari passé par le script, **déjà partagé** (`FariDict` =
+  `Arc<Mutex<...>>` en interne depuis la refonte concurrence) — aucune
+  nouvelle primitive de partage. Un thread Fari (`fil`) mutant le même dict
+  en parallèle voit ses changements reflétés dans la fenêtre (`request_repaint_after`
+  ~10Hz) et vice-versa. Les callbacks capturent `etat` par closure lexicale
+  normale, pas besoin de le passer en argument.
+- **Erreur dans un callback** : propagée comme `Err` de `gui_fenetre` après
+  fermeture de la fenêtre, attrapable par `assaier/si damno` côté script.
+- ✅ **Vérifié visuellement le 2026-07-17** : script `.fari` de bout en bout
+  avec compteur (`incrementer` incrémente `etat["n"]` en live), champ texte,
+  case, curseur et combo. Scénario de validation testé explicitement :
+  premier clic sur « Valider » avec champ vide → callback renvoie `faux` →
+  fenêtre reste ouverte (confirmé) ; second clic avec champ rempli → ferme
+  normalement (confirmé). Curseur re-testé isolément avec callback tracé à
+  chaque frame : ~60 événements `on_change` sur un seul glissement continu,
+  toutes les valeurs intermédiaires reçues correctement, entier arrondi.
+- Tests : 11 tests unitaires dans `src/gui.rs` (`parse_widget_specs`,
+  `default_for`, `seed_defaults` — logique pure, séparée du rendu egui).
+  Suite complète : **187 tests Rust verts**.
+
 ### Reste à faire (idées, ordre libre)
 - Agents IA
-- Fenêtre GUI interactive avec callbacks (tier 2, si le coût architectural
-  est jugé justifié après retour d'expérience sur les boîtes de dialogue)
+- Layout imbriqué pour `gui_fenetre` (lignes/colonnes/groupes) si un besoin
+  concret apparaît — scope volontairement limité en v1 à une liste verticale
 - Bugs de design mineurs à préciser au fil de l'eau
 
 ---

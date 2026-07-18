@@ -1,16 +1,34 @@
-//! Boîtes de dialogue GUI — pur Rust (`egui`/`eframe`, X11/Wayland via
-//! `winit`). Modèle **bloquant** : chaque verbe ouvre une fenêtre, attend sa
-//! fermeture (bouton ou croix), puis renvoie une valeur — aucun callback,
-//! aucune boucle d'événements à gérer côté script, aucun rappel réentrant
-//! dans l'interpréteur. Nécessite un serveur d'affichage (X11/Wayland) :
-//! erreur claire si absent, pas de panique.
+//! GUI — pur Rust (`egui`/`eframe`, X11/Wayland via `winit`).
+//!
+//! **Tier 1** (`gui_message`/`gui_confirmer`/`gui_saisir`/`gui_formulaire`) :
+//! modèle bloquant, chaque verbe ouvre une fenêtre, attend sa fermeture
+//! (bouton ou croix), puis renvoie une valeur — aucun callback.
+//!
+//! **Tier 2** (`gui_fenetre`) : fenêtre réactive. Les widgets peuvent
+//! déclarer des callbacks Fari (`on_clic`/`on_change`) rappelés en
+//! **réentrance synchrone, sur le même thread** — `eframe::run_native`
+//! (mode `run_and_return`, la valeur par défaut de `NativeOptions`) bloque le
+//! thread appelant dans sa propre boucle d'événements, il n'y a jamais de
+//! thread séparé, donc `FenetreApp` peut porter un simple emprunt
+//! `&mut Interpreter` (aucun `unsafe`), exactement comme `filtrer`/
+//! `cartographier` (`src/builtins/algo.rs`) reçoivent `interp: &mut
+//! Interpreter` pour rappeler une lambda. L'état de la fenêtre (`etat`, un
+//! dict Fari) est partagé par nature : `FariDict` est déjà `Arc<Mutex<...>>`
+//! en interne, donc un thread Fari (`fil`) qui lit/écrit le même dict en
+//! parallèle voit les mutations de la fenêtre et vice-versa, sans primitive
+//! de partage supplémentaire.
+//!
+//! Nécessite un serveur d'affichage (X11/Wayland) : erreur claire si absent,
+//! pas de panique.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use indexmap::IndexMap;
 
 use crate::error::{FariError, FariResult};
-use crate::value::{FariDict, Value};
+use crate::interpreter::Interpreter;
+use crate::value::{FariDict, FariFunc, Value};
 
 fn str_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<String> {
     args.get(i).map(|v| v.to_display())
@@ -274,6 +292,317 @@ pub fn gui_formulaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
     }
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// Tier 2 — fenêtre réactive avec callbacks Fari (`gui_fenetre`)
+// ═══════════════════════════════════════════════════════════════════════
+
+#[derive(Clone)]
+enum WidgetKind {
+    Etiquette { texte: Option<String>, cle: Option<String>, gros: bool },
+    Bouton { texte: String, on_clic: Option<Arc<FariFunc>>, ferme: bool },
+    Case { cle: String, label: String, on_change: Option<Arc<FariFunc>> },
+    ChampTexte { cle: String, label: String, on_change: Option<Arc<FariFunc>> },
+    Curseur { cle: String, label: String, min: f64, max: f64, entier: bool, on_change: Option<Arc<FariFunc>> },
+    Liste { cle: String, label: String, options: Vec<String>, on_change: Option<Arc<FariFunc>> },
+    Separateur,
+}
+
+fn opt_func(d: &IndexMap<String, Value>, key: &str) -> Option<Arc<FariFunc>> {
+    match d.get(key) {
+        Some(Value::Func(f)) => Some(f.clone()),
+        _ => None,
+    }
+}
+
+fn opt_bool(d: &IndexMap<String, Value>, key: &str) -> bool {
+    matches!(d.get(key), Some(v) if v.is_truthy())
+}
+
+fn opt_f64(d: &IndexMap<String, Value>, key: &str) -> Option<f64> {
+    match d.get(key) {
+        Some(Value::Int(i)) => Some(*i as f64),
+        Some(Value::Float(f)) => Some(*f),
+        _ => None,
+    }
+}
+
+/// Parsing déclaratif liste-de-dicts → widgets typés — pur, testable sans
+/// afficher de fenêtre, sur le modèle de `parse_field_specs`.
+fn parse_widget_specs(widgets: &Value, line: usize) -> FariResult<Vec<WidgetKind>> {
+    let Value::List(list) = widgets else {
+        return Err(FariError::at("gui_fenetre(): 'widgets' doit être une liste de dicts.", line));
+    };
+    let items = list.0.lock().unwrap().clone();
+    items.iter().map(|item| {
+        let Value::Dict(d) = item else {
+            return Err(FariError::at("gui_fenetre(): chaque widget doit être un dict {type, ...}.", line));
+        };
+        let d = d.0.lock().unwrap();
+        let type_str = d.get("type").map(|v| v.to_display()).unwrap_or_default();
+        let cle = d.get("cle").map(|v| v.to_display());
+        let label = d.get("label").map(|v| v.to_display()).unwrap_or_else(|| cle.clone().unwrap_or_default());
+        let texte = d.get("texte").map(|v| v.to_display());
+        let on_clic = opt_func(&d, "on_clic");
+        let on_change = opt_func(&d, "on_change");
+        let ferme = opt_bool(&d, "ferme");
+        let gros = opt_bool(&d, "gros");
+        match type_str.as_str() {
+            "etiquette" => Ok(WidgetKind::Etiquette { texte, cle, gros }),
+            "bouton" => Ok(WidgetKind::Bouton {
+                texte: texte.ok_or_else(|| FariError::at("gui_fenetre(): widget 'bouton' requiert 'texte'.", line))?,
+                on_clic, ferme,
+            }),
+            "case" => Ok(WidgetKind::Case {
+                cle: cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'case' requiert 'cle'.", line))?,
+                label, on_change,
+            }),
+            "champ_texte" => Ok(WidgetKind::ChampTexte {
+                cle: cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'champ_texte' requiert 'cle'.", line))?,
+                label, on_change,
+            }),
+            "curseur" => {
+                let cle = cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'curseur' requiert 'cle'.", line))?;
+                let min = opt_f64(&d, "min")
+                    .ok_or_else(|| FariError::at("gui_fenetre(): widget 'curseur' requiert 'min'.", line))?;
+                let max = opt_f64(&d, "max")
+                    .ok_or_else(|| FariError::at("gui_fenetre(): widget 'curseur' requiert 'max'.", line))?;
+                Ok(WidgetKind::Curseur { cle, label, min, max, entier: opt_bool(&d, "entier"), on_change })
+            }
+            "liste" => {
+                let cle = cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'liste' requiert 'cle'.", line))?;
+                let options: Vec<String> = match d.get("options") {
+                    Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_display()).collect(),
+                    _ => return Err(FariError::at("gui_fenetre(): widget 'liste' requiert 'options'.", line)),
+                };
+                Ok(WidgetKind::Liste { cle, label, options, on_change })
+            }
+            "separateur" => Ok(WidgetKind::Separateur),
+            other => Err(FariError::at(
+                format!("gui_fenetre(): type de widget '{}' inconnu (etiquette/bouton/case/champ_texte/curseur/liste/separateur).", other),
+                line,
+            )),
+        }
+    }).collect()
+}
+
+/// Valeur par défaut à insérer dans `etat` pour un widget dont la `cle` est
+/// absente — pur, testable, ne s'applique qu'aux widgets porteurs d'état.
+fn default_for(w: &WidgetKind) -> Option<(String, Value)> {
+    match w {
+        WidgetKind::Case { cle, .. } => Some((cle.clone(), Value::Bool(false))),
+        WidgetKind::ChampTexte { cle, .. } => Some((cle.clone(), Value::Str(String::new()))),
+        WidgetKind::Curseur { cle, min, entier, .. } => {
+            Some((cle.clone(), if *entier { Value::Int(*min as i64) } else { Value::Float(*min) }))
+        }
+        WidgetKind::Liste { cle, options, .. } => {
+            Some((cle.clone(), Value::Str(options.first().cloned().unwrap_or_default())))
+        }
+        WidgetKind::Etiquette { .. } | WidgetKind::Bouton { .. } | WidgetKind::Separateur => None,
+    }
+}
+
+/// N'écrase jamais une valeur déjà présente dans `etat` (le script a pu la
+/// préremplir avant d'ouvrir la fenêtre).
+fn seed_defaults(etat: &FariDict, widgets: &[WidgetKind]) {
+    let mut map = etat.0.lock().unwrap();
+    for w in widgets {
+        if let Some((cle, defaut)) = default_for(w) {
+            map.entry(cle).or_insert(defaut);
+        }
+    }
+}
+
+/// Fenêtre réactive : `interp` est un emprunt normal (aucun `unsafe`), valide
+/// car `eframe::run_native` (mode `run_and_return`, par défaut) bloque le
+/// thread appelant dans sa propre boucle d'événements — les rappels vers les
+/// callbacks Fari (`on_clic`/`on_change`) sont donc une réentrance synchrone
+/// sur ce même thread, exactement comme `filtrer`/`cartographier`
+/// (`src/builtins/algo.rs`) reçoivent `&mut Interpreter` pour rappeler une
+/// lambda.
+struct FenetreApp<'a> {
+    interp: &'a mut Interpreter,
+    widgets: Vec<WidgetKind>,
+    etat: FariDict,
+    /// Parallèle à `widgets` : `Some(buffer)` seulement pour `ChampTexte`,
+    /// initialisé une fois depuis `etat` puis source de vérité pour la
+    /// session (pas de re-sync depuis `etat` à chaque frame, pour ne pas
+    /// perturber la frappe si un thread Fari parallèle mute `etat`).
+    text_buffers: Vec<Option<String>>,
+    close_requested: bool,
+    error: Arc<Mutex<Option<FariError>>>,
+    line: usize,
+}
+
+impl FenetreApp<'_> {
+    fn appeler(&mut self, f: &Arc<FariFunc>, args: Vec<Value>) -> Option<Value> {
+        match self.interp.call_user_func(f, args, self.line) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                *self.error.lock().unwrap() = Some(e);
+                self.close_requested = true;
+                None
+            }
+        }
+    }
+}
+
+impl eframe::App for FenetreApp<'_> {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        // ~10Hz : réactivité live si un thread Fari parallèle mute `etat`,
+        // sans imposer un rendu continu (mode par défaut : sur événement seul).
+        ctx.request_repaint_after(Duration::from_millis(100));
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.close_requested = true;
+        }
+        if self.close_requested {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
+        let widgets = self.widgets.clone();
+        egui::CentralPanel::default().show(ui, |ui| {
+            for (i, w) in widgets.iter().enumerate() {
+                if self.close_requested {
+                    break;
+                }
+                match w {
+                    WidgetKind::Etiquette { texte, cle, gros } => {
+                        let affiche = match cle {
+                            Some(cle) => self.etat.0.lock().unwrap().get(cle).map(|v| v.to_display()).unwrap_or_default(),
+                            None => texte.clone().unwrap_or_default(),
+                        };
+                        if *gros { ui.heading(affiche); } else { ui.label(affiche); }
+                    }
+                    WidgetKind::Separateur => {
+                        ui.separator();
+                    }
+                    WidgetKind::Bouton { texte, on_clic, ferme } => {
+                        if ui.button(texte).clicked() {
+                            let mut doit_fermer = *ferme;
+                            if let Some(f) = on_clic {
+                                if let Some(Value::Bool(false)) = self.appeler(f, vec![]) {
+                                    doit_fermer = false;
+                                }
+                            }
+                            if doit_fermer {
+                                self.close_requested = true;
+                            }
+                        }
+                    }
+                    WidgetKind::Case { cle, label, on_change } => {
+                        let mut val = matches!(self.etat.0.lock().unwrap().get(cle), Some(v) if v.is_truthy());
+                        let response = ui.checkbox(&mut val, label.as_str());
+                        if response.changed() {
+                            self.etat.0.lock().unwrap().insert(cle.clone(), Value::Bool(val));
+                            if let Some(f) = on_change {
+                                self.appeler(f, vec![Value::Bool(val)]);
+                            }
+                        }
+                    }
+                    WidgetKind::ChampTexte { cle, label, on_change } => {
+                        ui.label(label.as_str());
+                        let buf = self.text_buffers[i].get_or_insert_with(String::new);
+                        let response = ui.text_edit_singleline(buf);
+                        if response.changed() {
+                            let nouveau = buf.clone();
+                            self.etat.0.lock().unwrap().insert(cle.clone(), Value::Str(nouveau.clone()));
+                            if let Some(f) = on_change {
+                                self.appeler(f, vec![Value::Str(nouveau)]);
+                            }
+                        }
+                    }
+                    WidgetKind::Curseur { cle, label, min, max, entier, on_change } => {
+                        let courant = match self.etat.0.lock().unwrap().get(cle) {
+                            Some(Value::Int(n)) => *n as f64,
+                            Some(Value::Float(f)) => *f,
+                            _ => *min,
+                        };
+                        let mut val = courant;
+                        let response = ui.add(egui::Slider::new(&mut val, *min..=*max).text(label.as_str()));
+                        if response.changed() {
+                            let nouveau = if *entier { Value::Int(val.round() as i64) } else { Value::Float(val) };
+                            self.etat.0.lock().unwrap().insert(cle.clone(), nouveau.clone());
+                            if let Some(f) = on_change {
+                                self.appeler(f, vec![nouveau]);
+                            }
+                        }
+                    }
+                    WidgetKind::Liste { cle, label, options, on_change } => {
+                        let courant = self.etat.0.lock().unwrap().get(cle).map(|v| v.to_display())
+                            .unwrap_or_else(|| options.first().cloned().unwrap_or_default());
+                        let mut selection = courant.clone();
+                        ui.horizontal(|ui| {
+                            ui.label(label.as_str());
+                            egui::ComboBox::from_id_salt(format!("gui_fenetre_{}", cle))
+                                .selected_text(selection.clone())
+                                .show_ui(ui, |ui| {
+                                    for opt in options {
+                                        ui.selectable_value(&mut selection, opt.clone(), opt);
+                                    }
+                                });
+                        });
+                        if selection != courant {
+                            self.etat.0.lock().unwrap().insert(cle.clone(), Value::Str(selection.clone()));
+                            if let Some(f) = on_change {
+                                self.appeler(f, vec![Value::Str(selection)]);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn run_fenetre(titre: &str, app: FenetreApp<'_>) -> Result<(), String> {
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([420.0, 320.0]),
+        ..Default::default()
+    };
+    let titre = titre.to_string();
+    eframe::run_native(&titre, native_options, Box::new(move |_cc| Ok(Box::new(app))))
+        .map_err(|e| format!("fenêtre GUI : {} (serveur d'affichage absent ou inaccessible ?)", e))
+}
+
+pub fn gui_fenetre(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let titre = str_arg(&args, 0, "gui_fenetre", line)?;
+    let widgets_val = args.get(1)
+        .ok_or_else(|| FariError::at("gui_fenetre(): 'widgets' (liste de dicts) requis.", line))?;
+    let widgets = parse_widget_specs(widgets_val, line)?;
+    let etat = match args.get(2) {
+        Some(Value::Dict(d)) => d.clone(),
+        None => FariDict(Arc::new(Mutex::new(IndexMap::new()))),
+        _ => return Err(FariError::at("gui_fenetre(): 'etat' doit être un dict.", line)),
+    };
+    seed_defaults(&etat, &widgets);
+
+    let text_buffers: Vec<Option<String>> = widgets.iter().map(|w| match w {
+        WidgetKind::ChampTexte { cle, .. } => {
+            Some(etat.0.lock().unwrap().get(cle).map(|v| v.to_display()).unwrap_or_default())
+        }
+        _ => None,
+    }).collect();
+
+    let error = Arc::new(Mutex::new(None));
+    let app = FenetreApp {
+        interp,
+        widgets,
+        etat: etat.clone(),
+        text_buffers,
+        close_requested: false,
+        error: error.clone(),
+        line,
+    };
+
+    run_fenetre(&titre, app).map_err(|e| FariError::at(e, line))?;
+
+    if let Some(e) = error.lock().unwrap().take() {
+        return Err(e);
+    }
+    Ok(Value::Dict(etat))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,5 +696,116 @@ mod tests {
         let Value::Dict(d) = result else { panic!("attendu un dict") };
         let map = d.0.lock().unwrap();
         assert!(matches!(map.get("age"), Some(Value::Null)));
+    }
+
+    // ── Tier 2 : gui_fenetre ──────────────────────────────────────────
+
+    fn dummy_func() -> Value {
+        Value::Func(Arc::new(FariFunc {
+            name: "f".to_string(),
+            params: vec![],
+            param_types: vec![],
+            defaults: IndexMap::new(),
+            body: vec![],
+            captured: IndexMap::new(),
+        }))
+    }
+
+    fn widgets_list(items: Vec<Value>) -> Value {
+        Value::List(FariList(Arc::new(Mutex::new(items))))
+    }
+
+    #[test]
+    fn parse_widget_specs_tous_types_valides() {
+        let widgets = widgets_list(vec![
+            dict_field(&[("type", Value::Str("etiquette".into())), ("texte", Value::Str("Salut".into()))]),
+            dict_field(&[("type", Value::Str("bouton".into())), ("texte", Value::Str("OK".into())), ("on_clic", dummy_func())]),
+            dict_field(&[("type", Value::Str("case".into())), ("cle", Value::Str("actif".into()))]),
+            dict_field(&[("type", Value::Str("champ_texte".into())), ("cle", Value::Str("nom".into()))]),
+            dict_field(&[("type", Value::Str("curseur".into())), ("cle", Value::Str("vol".into())), ("min", Value::Int(0)), ("max", Value::Int(100))]),
+            dict_field(&[("type", Value::Str("liste".into())), ("cle", Value::Str("role".into())),
+                ("options", Value::List(FariList(Arc::new(Mutex::new(vec![Value::Str("admin".into()), Value::Str("invite".into())])))))]),
+            dict_field(&[("type", Value::Str("separateur".into()))]),
+        ]);
+        let specs = parse_widget_specs(&widgets, 0).expect("parsing valide");
+        assert_eq!(specs.len(), 7);
+        assert!(matches!(&specs[0], WidgetKind::Etiquette { texte: Some(t), cle: None, .. } if t == "Salut"));
+        assert!(matches!(&specs[1], WidgetKind::Bouton { on_clic: Some(_), .. }));
+        assert!(matches!(&specs[2], WidgetKind::Case { cle, .. } if cle == "actif"));
+        assert!(matches!(&specs[3], WidgetKind::ChampTexte { cle, on_change: None, .. } if cle == "nom"));
+        assert!(matches!(&specs[4], WidgetKind::Curseur { min, max, .. } if *min == 0.0 && *max == 100.0));
+        assert!(matches!(&specs[5], WidgetKind::Liste { options, .. } if options.len() == 2));
+        assert!(matches!(&specs[6], WidgetKind::Separateur));
+    }
+
+    #[test]
+    fn parse_widget_specs_type_inconnu_erreur() {
+        let widgets = widgets_list(vec![dict_field(&[("type", Value::Str("bidule".into()))])]);
+        assert!(parse_widget_specs(&widgets, 0).is_err());
+    }
+
+    #[test]
+    fn parse_widget_specs_case_sans_cle_erreur() {
+        let widgets = widgets_list(vec![dict_field(&[("type", Value::Str("case".into()))])]);
+        assert!(parse_widget_specs(&widgets, 0).is_err());
+    }
+
+    #[test]
+    fn parse_widget_specs_curseur_sans_min_max_erreur() {
+        let widgets = widgets_list(vec![dict_field(&[("type", Value::Str("curseur".into())), ("cle", Value::Str("x".into()))])]);
+        assert!(parse_widget_specs(&widgets, 0).is_err());
+    }
+
+    #[test]
+    fn parse_widget_specs_liste_sans_options_erreur() {
+        let widgets = widgets_list(vec![dict_field(&[("type", Value::Str("liste".into())), ("cle", Value::Str("x".into()))])]);
+        assert!(parse_widget_specs(&widgets, 0).is_err());
+    }
+
+    #[test]
+    fn default_for_case_bool_faux() {
+        let w = WidgetKind::Case { cle: "actif".to_string(), label: "Actif".to_string(), on_change: None };
+        assert!(matches!(default_for(&w), Some((cle, Value::Bool(false))) if cle == "actif"));
+    }
+
+    #[test]
+    fn default_for_curseur_entier_vs_reel() {
+        let entier = WidgetKind::Curseur { cle: "n".to_string(), label: "N".to_string(), min: 3.0, max: 9.0, entier: true, on_change: None };
+        assert!(matches!(default_for(&entier), Some((_, Value::Int(3)))));
+        let reel = WidgetKind::Curseur { cle: "n".to_string(), label: "N".to_string(), min: 3.0, max: 9.0, entier: false, on_change: None };
+        assert!(matches!(default_for(&reel), Some((_, Value::Float(f))) if (f - 3.0).abs() < 1e-9));
+    }
+
+    #[test]
+    fn default_for_liste_premiere_option() {
+        let w = WidgetKind::Liste { cle: "role".to_string(), label: "Rôle".to_string(), options: vec!["admin".to_string(), "invite".to_string()], on_change: None };
+        assert!(matches!(default_for(&w), Some((_, Value::Str(s))) if s == "admin"));
+    }
+
+    #[test]
+    fn default_for_champ_texte_chaine_vide() {
+        let w = WidgetKind::ChampTexte { cle: "nom".to_string(), label: "Nom".to_string(), on_change: None };
+        assert!(matches!(default_for(&w), Some((_, Value::Str(s))) if s.is_empty()));
+    }
+
+    #[test]
+    fn default_for_etiquette_bouton_separateur_retourne_none() {
+        assert!(default_for(&WidgetKind::Etiquette { texte: Some("x".to_string()), cle: None, gros: false }).is_none());
+        assert!(default_for(&WidgetKind::Bouton { texte: "x".to_string(), on_clic: None, ferme: false }).is_none());
+        assert!(default_for(&WidgetKind::Separateur).is_none());
+    }
+
+    #[test]
+    fn seed_defaults_ne_ecrase_pas_valeur_existante() {
+        let etat = FariDict(Arc::new(Mutex::new(IndexMap::new())));
+        etat.0.lock().unwrap().insert("actif".to_string(), Value::Bool(true));
+        let widgets = vec![
+            WidgetKind::Case { cle: "actif".to_string(), label: "Actif".to_string(), on_change: None },
+            WidgetKind::ChampTexte { cle: "nom".to_string(), label: "Nom".to_string(), on_change: None },
+        ];
+        seed_defaults(&etat, &widgets);
+        let map = etat.0.lock().unwrap();
+        assert!(matches!(map.get("actif"), Some(Value::Bool(true))), "valeur préexistante non écrasée");
+        assert!(matches!(map.get("nom"), Some(Value::Str(s)) if s.is_empty()), "défaut inséré pour la clé absente");
     }
 }
