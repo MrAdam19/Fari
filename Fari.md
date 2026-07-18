@@ -299,7 +299,7 @@ lambda Fari.
   `default_for`, `seed_defaults` — logique pure, séparée du rendu egui).
   Suite complète : **187 tests Rust verts**.
 
-### Agents IA — appel de Claude + boucle d'outils (FAIT, ⚠️ non vérifié en conditions réelles)
+### Agents IA — appel de Claude + boucle d'outils (FAIT, vérifié en conditions réelles le 2026-07-18)
 Nouveau module `src/ia.rs`. « Agents IA » était une ligne de brainstorming
 jamais précisée depuis le tout premier commit du projet ; portée définie
 après examen du projet (pas de nouvelle dépendance : `ureq`/`serde_json`
@@ -323,12 +323,16 @@ headers `x-api-key`/`anthropic-version: 2023-06-01`.
 - **Limite connue (v1)** : pas de streaming — requête HTTP bloquante
   classique (`ureq`), comme le reste du client HTTP de Fari. Le streaming
   SSE serait une extension bien plus lourde, hors scope de ce premier jet.
-- ⚠️ **Non vérifié en conditions réelles** : `ANTHROPIC_API_KEY` absente du
-  bac à sable où le code a été écrit — impossible d'y faire un vrai appel
-  réseau. Compilation propre, 8 tests unitaires (`extraire_texte`,
-  `verifier_refus`, parsing des outils) sur la logique pure, sans réseau.
-  Adam doit tester `ia_demander`/`ia_agent` sur sa machine avant de retirer
-  cette réserve.
+- ✅ **Vérifié en conditions réelles le 2026-07-18** avec une vraie clé API
+  d'Adam et du crédit réel : `ia_demander("...")` → réponse texte correcte
+  reçue de `claude-opus-4-8`. `ia_agent(...)` avec un outil Fari `addition` →
+  trace ajoutée dans la fonction Fari confirmant l'appel réel (arguments
+  `{a: 47, b: 55}` reçus du modèle, pas de calcul mental côté LLM), résultat
+  final correct (« 47 plus 55 font 102 »). Boucle complète confirmée : requête
+  HTTP → bloc `tool_use` → `call_user_func` → `tool_result` → réponse finale.
+  Chemin d'erreur aussi vérifié en amont (solde insuffisant → message clair
+  de l'API correctement remonté). `modele` overridable confirmé (ex.
+  `claude-fable-5` à la place du défaut `claude-opus-4-8`).
 - Tests : 8 nouveaux tests unitaires dans `src/ia.rs`. **195 tests Rust
   verts.**
 
