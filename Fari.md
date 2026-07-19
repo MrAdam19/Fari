@@ -484,6 +484,85 @@ corrigés (Fari-Navigator laissé de côté, statut « complet » inchangé) :
 - Tests : 3 nouveaux tests unitaires (`est_auto_reference`, y compris
   insensibilité à la casse du domaine). **212 tests Rust verts.**
 
+### Chasse aux bugs — cœur du langage, builtins restants, Fari-Navigator (2026-07-19, Fari 2.23.3)
+Suite immédiate de la chasse précédente, sur demande explicite d'Adam
+(« continue à chercher tous les autres bugs »). Trois agents en parallèle
+sur les dernières zones non auditées : `parser.rs`/`ast.rs`/`error.rs`,
+les builtins restants (`math.rs`/`methods.rs`/`system.rs`/`text.rs`/
+`value.rs`), et `navigator.rs` (Fari-Navigator — maintenance/bugs
+uniquement, statut « complet » inchangé, aucune extension). **9 bugs réels
+trouvés et corrigés**, la plupart vérifiés en exécutant réellement le
+binaire (pas juste supposés depuis la lecture du code) :
+
+**Panics Rust (plantent tout le processus, contrairement à une `FariError`
+propre catchable par `assaier/si damno`)** — racine commune : des fonctions
+de découpage/troncature clampaient chaque borne indépendamment contre la
+longueur, sans jamais vérifier que `début <= fin` avant de trancher :
+- `l.pop(i)`/`l.depiler(i)` : indice hors limites → panique (`methods.rs`).
+  Corrigé : erreur Fari claire si l'indice est hors limites.
+- `l.sous_liste(a, b)`/`l.slice(a, b)` avec `a > b` (ex. `sous_liste(8, 3)`)
+  → panique. Corrigé : bornes réordonnées, renvoie une liste vide.
+- `.sous_chaine(a, b)` (méthode **et** fonction libre dans `text.rs`, code
+  dupliqué avec le même défaut) avec `a > b` → panique. Corrigé aux deux
+  endroits.
+- `fibonacci_liste(n)` avec `n` négatif → panique (magnitude `usize` qui
+  déborde). Corrigé : borné à 0.
+- `texte * n` (opérateur, `value.rs`) avec `n` négatif → panique
+  (« capacity overflow »). Incohérence trouvée avec `.repeter()`
+  (`methods.rs`), qui bornait déjà correctement — l'opérateur, lui, ne le
+  faisait pas. Corrigé pour matcher.
+- `bit_gauche`/`bit_droite`/`bit_mettre`/`bit_effacer`/`bit_teste`/
+  `bit_inverser` avec une position hors `0..64` : panique en debug, résultat
+  silencieusement faux en release (masquage modulo 64). Corrigé avec
+  `rem_euclid(64)`.
+
+**`parser.rs` — deux bugs de fond** :
+- `x < -5` (comparaison avec un négatif à droite) faisait planter le
+  parsing (« Expression non reconnue ») : un garde-fou destiné à distinguer
+  `x < -5` d'un `<-` collé faisait `.trim()` sur le texte à droite *avant*
+  de tester s'il commence par `-`, effaçant justement l'espace qui sert de
+  signal distinctif. Corrigé en testant le texte non tronqué.
+- Le littéral `-9223372036854775808` (`i64::MIN`) se convertissait
+  silencieusement en `Float` (perte de type) : sa magnitude positive dépasse
+  `i64::MAX`, donc l'ancienne approche (« parser la magnitude puis nier »)
+  échouait toujours pour cette valeur précise. Corrigé en tentant d'abord
+  le parse du littéral complet signe inclus.
+
+**`navigator.rs` (Fari-Navigator) — trois bugs** :
+- ⚠️ **Le plus sérieux** : tout script utilisant le navigateur sans appeler
+  `navigateur_fermer()` explicitement (présenté comme optionnel par la doc)
+  faisait planter **le processus entier** au tear-down des thread-locals à
+  la sortie de `main()` (accès à une TLS déjà détruite → SIGABRT, code de
+  sortie 134) — y compris quand le script avait **réussi**, ce qui
+  corromprait silencieusement `$?` pour tout pipeline/CI qui teste le code
+  de sortie. Corrigé en fermant explicitement la session par du code normal
+  (pas via le tear-down TLS) avant que `main()` ne retourne, sur les trois
+  chemins de sortie (fin de script normale, `sortir()`/`quitter()`, sortie
+  du REPL). **Vérifié en conditions réelles** : script sans
+  `navigateur_fermer()` → exit 0 (au lieu de 134).
+- Interception réseau (`bloquer`/`rediriger`/`substituer`/`reseau_ecouter`)
+  figée sur le premier onglet où elle a été installée : un booléen de
+  session (`intercept_on`) alors que l'interception CDP est strictement par
+  onglet. Après `onglet_nouveau()`/changement d'onglet, l'interception
+  semblait réussir (`vrai` renvoyé) mais restait silencieusement inactive
+  sur le nouvel onglet actif. Corrigé : `intercept_on` devient un ensemble
+  des `target_id` (CDP) déjà équipés, réinstalle l'interception sur
+  l'onglet actif si nécessaire.
+- Fuite d'écouteur d'événements si `capturer_flux` (enregistrement vidéo)
+  échoue à démarrer le screencast après avoir déjà posé son écouteur :
+  l'écouteur restait attaché à l'onglet indéfiniment. Corrigé : retiré
+  explicitement avant de propager l'erreur.
+- Tests : 16 nouveaux tests unitaires sur la logique pure des corrections
+  de panics/parsing (aucun test unitaire ajouté pour `navigator.rs` — pas
+  testable sans navigateur réel, cohérent avec le reste du fichier ; les
+  trois bugs restent vérifiés soit en conditions réelles soit par lecture
+  attentive croisée avec l'agent). **228 tests Rust verts.**
+- ⚠️ Leçon confirmée une troisième fois : le pattern « bornes non vérifiées
+  l'une par rapport à l'autre avant un slicing » et « état partagé qui
+  reste incohérent après une erreur mi-chemin » sont les deux angles morts
+  les plus productifs de ce projet — aucun des 9 bugs n'était détecté par
+  les 212 tests précédents.
+
 ### Reste à faire (idées, ordre libre)
 - Bugs de design mineurs à préciser au fil de l'eau
 

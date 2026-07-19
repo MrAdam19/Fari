@@ -50,8 +50,12 @@ struct Session {
     /// Règles d'interception **modificatrice** (bloquer/rediriger/substituer),
     /// consultées par l'intercepteur dans l'ordre — la première qui matche gagne.
     rules: Arc<Mutex<Vec<Regle>>>,
-    /// L'interception Fetch (unique) est-elle déjà installée ?
-    intercept_on: bool,
+    /// `target_id` (CDP) des onglets où l'interception Fetch est déjà
+    /// installée. L'interception est strictement **par onglet** côté CDP
+    /// (chaque `Tab` a son propre `session_id`) — un simple booléen de
+    /// session ferait croire l'interception active sur tous les onglets
+    /// alors qu'elle ne l'est que sur le premier où elle a été installée.
+    intercept_on: std::collections::HashSet<String>,
     /// Requêtes observées `(méthode, url, en-têtes)` (peuplé par l'intercepteur Fetch).
     req_log: Arc<Mutex<Vec<CapturedReq>>>,
     /// Correspondance `(requestId, url)` (event `Network.responseReceived`).
@@ -192,7 +196,7 @@ fn with_session<T>(line: usize, f: impl FnOnce(&mut Session) -> FariResult<T>) -
             *guard = Some(Session {
                 browser, tabs: vec![tab], active: 0,
                 net_log: Arc::new(Mutex::new(Vec::new())), logging: false,
-                rules: Arc::new(Mutex::new(Vec::new())), intercept_on: false,
+                rules: Arc::new(Mutex::new(Vec::new())), intercept_on: std::collections::HashSet::new(),
                 req_log: Arc::new(Mutex::new(Vec::new())),
                 rid_url: Arc::new(Mutex::new(Vec::new())),
                 set_cookie_log: Arc::new(Mutex::new(Vec::new())),
@@ -680,17 +684,20 @@ fn js_str(s: &str) -> String {
 
 // ─── Réseau : interception CDP (observation + modification) ─────────────────
 
-/// Installe **une seule** interception Fetch pour la session, si ce n'est pas déjà
-/// fait. L'intercepteur (thread transport) enregistre chaque URL dans `net_log`
-/// puis consulte `rules` : la première règle dont le motif matche l'URL décide
+/// Installe l'interception Fetch sur l'onglet **actif**, si ce n'est pas déjà
+/// fait sur CET onglet précis (l'interception CDP est par onglet, pas par
+/// session — voir le commentaire sur `Session.intercept_on`). L'intercepteur
+/// (thread transport) enregistre chaque URL dans `net_log` puis consulte
+/// `rules` : la première règle dont le motif matche l'URL décide
 /// (bloquer/rediriger/substituer) ; sinon la requête passe inchangée.
 fn ensure_interception(s: &mut Session, line: usize) -> FariResult<()> {
-    if s.intercept_on { return Ok(()); }
+    let tab = s.tabs.get(s.active)
+        .ok_or_else(|| FariError::at("Navigateur : aucun onglet actif.", line))?;
+    let target_id = tab.get_target_id().clone();
+    if s.intercept_on.contains(&target_id) { return Ok(()); }
     let log = s.net_log.clone();
     let reqs = s.req_log.clone();
     let rules = s.rules.clone();
-    let tab = s.tabs.get(s.active)
-        .ok_or_else(|| FariError::at("Navigateur : aucun onglet actif.", line))?;
     let interceptor: Arc<dyn RequestInterceptor + Send + Sync> = Arc::new(
         move |_t: Arc<Transport>, _s: SessionId, event: RequestPausedEvent| {
             let req = &event.params.request;
@@ -737,7 +744,7 @@ fn ensure_interception(s: &mut Session, line: usize) -> FariResult<()> {
     // que la crate route vers le gestionnaire posé par `tab.authenticate(...)`.
     tab.enable_fetch(None, Some(true)).map_err(|e| FariError::at(
         format!("Navigateur : activation de Fetch échouée : {e}"), line))?;
-    s.intercept_on = true;
+    s.intercept_on.insert(target_id);
     Ok(())
 }
 
@@ -1454,8 +1461,14 @@ fn capturer_flux(tab: &Arc<Tab>, format: StartScreencastFormatOption, duree_ms: 
     });
     let handle = tab.add_event_listener(listener).map_err(|e| FariError::at(
         format!("Navigateur : écoute du flux échouée : {e}"), line))?;
-    tab.start_screencast(Some(format), Some(80), max_l, None, Some(1)).map_err(|e| FariError::at(
-        format!("Navigateur : démarrage de l'enregistrement échoué : {e}"), line))?;
+    // Si `start_screencast` échoue, retirer l'écouteur déjà posé avant de
+    // propager l'erreur — sinon il reste attaché à l'onglet indéfiniment
+    // (fuite) et continuerait à consommer des frames en silence si un futur
+    // enregistrement réussissait sur ce même onglet.
+    if let Err(e) = tab.start_screencast(Some(format), Some(80), max_l, None, Some(1)) {
+        let _ = tab.remove_event_listener(&handle);
+        return Err(FariError::at(format!("Navigateur : démarrage de l'enregistrement échoué : {e}"), line));
+    }
     let mut n = 0usize;
     let deadline = Instant::now() + Duration::from_millis(duree_ms);
     loop {

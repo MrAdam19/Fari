@@ -217,7 +217,10 @@ impl Value {
             (Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 * b)),
             (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a * *b as f64)),
             (Value::Str(s), Value::Int(n)) | (Value::Int(n), Value::Str(s)) => {
-                Ok(Value::Str(s.repeat(*n as usize)))
+                // `n` négatif casté brut en `usize` explosait `String::repeat`
+                // (« capacity overflow », ex. `"ab" * -1`) — cohérent avec la
+                // méthode `.repeter()` (`methods.rs`) qui borne déjà à `.max(0)`.
+                Ok(Value::Str(s.repeat((*n).max(0) as usize)))
             }
             (Value::List(l), Value::Int(n)) => {
                 let orig = l.0.lock().unwrap().clone();
@@ -449,4 +452,22 @@ fn seq_lt(a: &[Value], b: &[Value]) -> Result<bool, FariError> {
     }
     // Préfixe commun : la plus courte est « inférieure »
     Ok(a.len() < b.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mul_texte_multiplicateur_negatif_ne_panique_pas() {
+        // Panique avant correction (« capacity overflow » dans String::repeat).
+        let r = Value::Str("ab".to_string()).mul(&Value::Int(-1)).expect("ne doit pas paniquer");
+        assert!(matches!(r, Value::Str(ref s) if s.is_empty()));
+    }
+
+    #[test]
+    fn mul_texte_multiplicateur_positif_ok() {
+        let r = Value::Str("ab".to_string()).mul(&Value::Int(3)).expect("valide");
+        assert!(matches!(r, Value::Str(ref s) if s == "ababab"));
+    }
 }

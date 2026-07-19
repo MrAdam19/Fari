@@ -104,7 +104,11 @@ pub fn sous_chaine(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let chars: Vec<char> = s.chars().collect();
     let a = (args.get(1).and_then(|v| v.to_int()).unwrap_or(1) - 1).max(0) as usize;
     let b = args.get(2).and_then(|v| v.to_int()).unwrap_or(chars.len() as i64) as usize;
-    Ok(Value::Str(chars[a.min(chars.len())..b.min(chars.len())].iter().collect()))
+    let start = a.min(chars.len());
+    // `.max(start)` : sinon l'indexation panique si `end < start`
+    // (ex. `sous_chaine("bonjour", 6, 2)`), au lieu de renvoyer "".
+    let end = b.min(chars.len()).max(start);
+    Ok(Value::Str(chars[start..end].iter().collect()))
 }
 pub fn chercher(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Sur une liste : index (base-1) du premier élément égal à la cible, sinon -1
@@ -529,4 +533,23 @@ pub fn compter_bits(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = args.get(0).and_then(|v| v.to_int())
         .ok_or_else(|| FariError::at("compter_bits(): entier requis.", line))?;
     Ok(Value::Int(n.count_ones() as i64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sous_chaine_bornes_inversees_ne_panique_pas() {
+        let args = vec![Value::Str("bonjour".to_string()), Value::Int(6), Value::Int(2)];
+        let r = sous_chaine(args, 0).expect("ne doit pas paniquer");
+        assert!(matches!(r, Value::Str(ref s) if s.is_empty()));
+    }
+
+    #[test]
+    fn sous_chaine_bornes_normales_ok() {
+        let args = vec![Value::Str("bonjour".to_string()), Value::Int(1), Value::Int(3)];
+        let r = sous_chaine(args, 0).expect("valide");
+        assert!(matches!(r, Value::Str(ref s) if s == "bon"));
+    }
 }

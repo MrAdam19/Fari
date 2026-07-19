@@ -32,7 +32,18 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 let i = args.get(0).and_then(|v| v.to_int());
                 let mut list = l.0.lock().unwrap();
                 if list.is_empty() { return Err(FariError::new("pop(): liste vide.")); }
-                let idx = i.map(|n| (n - 1) as usize).unwrap_or(list.len() - 1);
+                let idx = match i {
+                    Some(n) => {
+                        let idx = n - 1;
+                        if idx < 0 || idx as usize >= list.len() {
+                            return Err(FariError::new(format!(
+                                "pop(): indice {} hors limites (liste de {} élément(s)).", n, list.len()
+                            )));
+                        }
+                        idx as usize
+                    }
+                    None => list.len() - 1,
+                };
                 Ok(list.remove(idx))
             }
             "trier" | "sort" => {
@@ -82,7 +93,9 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 let list = l.0.lock().unwrap();
                 let b = args.get(1).and_then(|v| v.to_int()).unwrap_or(list.len() as i64) as usize;
                 let start = (a.saturating_sub(1)).min(list.len());
-                let end = b.min(list.len());
+                // `.max(start)` : sinon `list[start..end]` panique si `end < start`
+                // (ex. `l.sous_liste(8, 3)`), au lieu de renvoyer une liste vide.
+                let end = b.min(list.len()).max(start);
                 Ok(Value::List(FariList(Arc::new(Mutex::new(list[start..end].to_vec())))))
             }
             "joindre" | "join" => {
@@ -225,7 +238,11 @@ pub fn str_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
                 let chars: Vec<char> = s.chars().collect();
                 let a = (args.get(0).and_then(|v| v.to_int()).unwrap_or(1) - 1).max(0) as usize;
                 let b = args.get(1).and_then(|v| v.to_int()).unwrap_or(chars.len() as i64) as usize;
-                Ok(Value::Str(chars[a.min(chars.len())..b.min(chars.len())].iter().collect()))
+                let start = a.min(chars.len());
+                // `.max(start)` : sinon l'indexation panique si `end < start`
+                // (ex. `"bonjour".sous_chaine(6, 2)`), au lieu de renvoyer "".
+                let end = b.min(chars.len()).max(start);
+                Ok(Value::Str(chars[start..end].iter().collect()))
             }
             "est_numerique" | "is_numeric" => Ok(Value::Bool(s.trim().parse::<f64>().is_ok())),
             "est_vide" | "is_empty" => Ok(Value::Bool(s.trim().is_empty())),
@@ -345,4 +362,44 @@ pub fn stack_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Va
             _ => Err(FariError::new(format!("Méthode '{}' inconnue sur pile.", method))),
         }
     } else { Err(FariError::new("stack_method: pas une pile.")) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn liste(vals: Vec<Value>) -> Value {
+        Value::List(FariList(Arc::new(Mutex::new(vals))))
+    }
+
+    #[test]
+    fn pop_indice_hors_limites_erreur_pas_panic() {
+        let l = liste(vec![Value::Int(1), Value::Int(2), Value::Int(3)]);
+        let r = list_method(l, "pop", vec![Value::Int(10)]);
+        assert!(r.is_err(), "un indice hors limites doit renvoyer une erreur Fari, pas paniquer");
+    }
+
+    #[test]
+    fn pop_indice_valide_retire_le_bon_element() {
+        let l = liste(vec![Value::Int(1), Value::Int(2), Value::Int(3)]);
+        let r = list_method(l, "pop", vec![Value::Int(2)]).expect("indice valide");
+        assert!(matches!(r, Value::Int(2)));
+    }
+
+    #[test]
+    fn sous_liste_bornes_inversees_ne_panique_pas() {
+        let l = liste((1..=10).map(Value::Int).collect());
+        let r = list_method(l, "sous_liste", vec![Value::Int(8), Value::Int(3)])
+            .expect("ne doit pas paniquer");
+        let Value::List(res) = r else { panic!("attendu une liste") };
+        assert!(res.0.lock().unwrap().is_empty(), "bornes inversées → liste vide, pas de panic");
+    }
+
+    #[test]
+    fn sous_chaine_bornes_inversees_ne_panique_pas() {
+        let s = Value::Str("bonjour".to_string());
+        let r = str_method(s, "sous_chaine", vec![Value::Int(6), Value::Int(2)])
+            .expect("ne doit pas paniquer");
+        assert!(matches!(r, Value::Str(ref s) if s.is_empty()));
+    }
 }

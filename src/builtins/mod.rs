@@ -541,7 +541,14 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             std::thread::sleep(std::time::Duration::from_millis(ms as u64));
             return Ok(Value::Null);
         }
-        "sortir" | "quitter" => std::process::exit(0),
+        "sortir" | "quitter" => {
+            // Ferme la session Fari-Navigator (si ouverte) par du code
+            // normal avant `process::exit` — sinon sa fermeture n'arrive
+            // qu'au tear-down des thread-locals, qui accède alors à une
+            // autre TLS déjà détruite et fait paniquer/SIGABRT le processus.
+            let _ = navigator::fermer(vec![], line);
+            std::process::exit(0)
+        }
         "erreur" | "lever_erreur" => {
             let msg = args.into_iter().next().map(|v| v.to_display()).unwrap_or_default();
             return Err(FariError::at(msg, line));

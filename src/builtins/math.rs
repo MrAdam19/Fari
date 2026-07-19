@@ -194,7 +194,10 @@ pub fn fibonacci_liste(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = int_arg(&args, 0, "fibonacci_liste", line)?;
     let mut fibs = vec![Value::Int(0), Value::Int(1)];
     for i in 2..n { let (a, b) = (fibs[i as usize - 2].to_int().unwrap_or(0), fibs[i as usize - 1].to_int().unwrap_or(0)); fibs.push(Value::Int(a + b)); }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(fibs[..n as usize].to_vec())))))
+    // `n` négatif castée brute en `usize` explosait en un slice géant
+    // (ex. `fibonacci_liste(-3)`) — bornée à 0 et à la taille réelle de `fibs`.
+    let n = (n.max(0) as usize).min(fibs.len());
+    Ok(Value::List(FariList(Arc::new(Mutex::new(fibs[..n].to_vec())))))
 }
 
 pub fn fibonacci_mod(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -868,29 +871,75 @@ pub fn bit_xor(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn bit_non(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Int(!int_arg(&args, 0, "bit_non", line)?))
 }
+// `pos` négatif ou >= 64 fait paniquer `<<`/`>>` en debug (« attempt to shift
+// left with overflow ») et donne un résultat silencieusement faux en release
+// (masqué modulo 64 par la sémantique de décalage de Rust) — `.rem_euclid(64)`
+// borne toujours `pos` dans une plage valide, y compris pour un `pos` négatif.
+fn borner_pos(pos: i64) -> u32 {
+    pos.rem_euclid(64) as u32
+}
 pub fn bit_gauche(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    Ok(Value::Int(int_arg(&args, 0, "bit_gauche", line)? << int_arg(&args, 1, "bit_gauche", line)?))
+    let n = int_arg(&args, 0, "bit_gauche", line)?;
+    let pos = int_arg(&args, 1, "bit_gauche", line)?;
+    Ok(Value::Int(n << borner_pos(pos)))
 }
 pub fn bit_droite(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    Ok(Value::Int(int_arg(&args, 0, "bit_droite", line)? >> int_arg(&args, 1, "bit_droite", line)?))
+    let n = int_arg(&args, 0, "bit_droite", line)?;
+    let pos = int_arg(&args, 1, "bit_droite", line)?;
+    Ok(Value::Int(n >> borner_pos(pos)))
 }
 pub fn bit_mettre(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = int_arg(&args, 0, "bit_mettre", line)?;
     let pos = int_arg(&args, 1, "bit_mettre", line)?;
-    Ok(Value::Int(n | (1 << pos)))
+    Ok(Value::Int(n | (1 << borner_pos(pos))))
 }
 pub fn bit_effacer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = int_arg(&args, 0, "bit_effacer", line)?;
     let pos = int_arg(&args, 1, "bit_effacer", line)?;
-    Ok(Value::Int(n & !(1 << pos)))
+    Ok(Value::Int(n & !(1 << borner_pos(pos))))
 }
 pub fn bit_teste(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = int_arg(&args, 0, "bit_teste", line)?;
     let pos = int_arg(&args, 1, "bit_teste", line)?;
-    Ok(Value::Bool((n >> pos) & 1 == 1))
+    Ok(Value::Bool((n >> borner_pos(pos)) & 1 == 1))
 }
 pub fn bit_inverser(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = int_arg(&args, 0, "bit_inverser", line)?;
     let pos = int_arg(&args, 1, "bit_inverser", line)?;
-    Ok(Value::Int(n ^ (1 << pos)))
+    Ok(Value::Int(n ^ (1 << borner_pos(pos))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fibonacci_liste_n_negatif_ne_panique_pas() {
+        let r = fibonacci_liste(vec![Value::Int(-3)], 0).expect("ne doit pas paniquer");
+        let Value::List(l) = r else { panic!("attendu une liste") };
+        assert!(l.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fibonacci_liste_n_normal_ok() {
+        let r = fibonacci_liste(vec![Value::Int(5)], 0).expect("valide");
+        let Value::List(l) = r else { panic!("attendu une liste") };
+        let vals: Vec<i64> = l.0.lock().unwrap().iter().filter_map(|v| v.to_int()).collect();
+        assert_eq!(vals, vec![0, 1, 1, 2, 3]);
+    }
+
+    #[test]
+    fn borner_pos_gere_les_positions_hors_plage() {
+        assert_eq!(borner_pos(100), 36); // 100 % 64
+        assert_eq!(borner_pos(-1), 63);  // rem_euclid, jamais négatif
+        assert_eq!(borner_pos(0), 0);
+    }
+
+    #[test]
+    fn bit_gauche_position_hors_plage_ne_panique_pas() {
+        // Panique en debug avant correction (« attempt to shift left with
+        // overflow ») ; masquage silencieusement faux en release.
+        let r = bit_gauche(vec![Value::Int(1), Value::Int(100)], 0).expect("ne doit pas paniquer");
+        assert!(matches!(r, Value::Int(_)));
+    }
 }

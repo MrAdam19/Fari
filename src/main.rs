@@ -109,6 +109,10 @@ fn repl() {
             }
         }
     }
+    // Même correctif que pour le mode script (voir commentaire dans `main`) :
+    // ferme la session Fari-Navigator par du code normal avant que le REPL
+    // ne retourne, pour éviter le crash au tear-down des thread-locals.
+    let _ = builtins::navigator::fermer(vec![], 0);
     println!("Au revoir.");
 }
 
@@ -157,7 +161,15 @@ fn main() {
                 Ok(s) => s,
                 Err(e) => { eprintln!("✦ Sagrament rompu — impossible de lire '{}': {}", path, e); std::process::exit(1); }
             };
-            if let Err(e) = run_source(&source, path) {
+            let resultat = run_source(&source, path);
+            // Ferme explicitement la session Fari-Navigator (si ouverte) par
+            // du code normal, AVANT que le processus ne se termine — sinon
+            // sa fermeture n'arrive qu'au tear-down des thread-locals à la
+            // sortie de `main()`, qui accède alors à une autre TLS déjà
+            // détruite et fait paniquer/SIGABRT tout le processus (code de
+            // sortie 134 au lieu de 0/1, même quand le script a réussi).
+            let _ = builtins::navigator::fermer(vec![], 0);
+            if let Err(e) = resultat {
                 eprintln!("{}", e);
                 std::process::exit(1);
             }

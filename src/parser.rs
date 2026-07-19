@@ -1066,7 +1066,13 @@ impl<'a> Parser<'a> {
             if parts.len() == 2 {
                 let l_part = parts[0].trim();
                 let r_part = parts[1].trim();
-                if *op_str == "<" && parts[1].trim().starts_with('-') { continue; }
+                // Distingue `x < -5` (comparaison, RHS négatif) d'un `<-`
+                // collé (flèche d'affectation) : `normalize_expr_ops` insère
+                // un espace après `<` uniquement dans le premier cas — signal
+                // fiable UNIQUEMENT sur `parts[1]` non trimé (un `.trim()`
+                // ici effacerait justement cet espace distinctif et ferait
+                // échouer TOUT `<` suivi d'un négatif, pas seulement `<-`).
+                if *op_str == "<" && parts[1].starts_with('-') { continue; }
                 return Ok(Expr::BinOp {
                     left: Box::new(self.parse_add(l_part, line)?),
                     op: op.clone(),
@@ -1137,6 +1143,13 @@ impl<'a> Parser<'a> {
             let inner = inner.trim();
             // Littéral numérique négatif (accélération, préserve les types).
             if let Ok(n) = inner.parse::<i64>() { return Ok(Expr::Int(-n)); }
+            // Repli pour `i64::MIN` (-9223372036854775808) : sa magnitude
+            // positive (9223372036854775808) dépasse `i64::MAX`, donc le
+            // parse ci-dessus échoue toujours pour cette seule valeur —
+            // sans ce repli, elle se rabattait silencieusement sur `Float`
+            // (perte de type, et de précision pour d'autres valeurs proches
+            // de MIN). Parser le littéral complet signe inclus gère ce cas.
+            if let Ok(n) = format!("-{}", inner).parse::<i64>() { return Ok(Expr::Int(n)); }
             if let Ok(f) = inner.parse::<f64>() { return Ok(Expr::Float(-f)); }
             return Ok(Expr::UnaryOp {
                 op: UnOp::Neg,
@@ -2157,4 +2170,44 @@ fn bracket_depth_str(s: &str) -> i32 {
         i += 1;
     }
     depth
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(src: &str) -> FariResult<Expr> {
+        let lines: Vec<String> = Vec::new();
+        Parser::new(&lines, "<test>").parse_expr(src, 0)
+    }
+
+    #[test]
+    fn comparaison_inferieur_avec_rhs_negatif() {
+        // Avant correction : `.trim()` sur `parts[1]` effaçait l'espace qui
+        // distingue `x < -5` (comparaison) de `x<-5` (flèche `<-` collée),
+        // donc TOUT `<` suivi d'un négatif échouait, pas seulement `<-`.
+        assert!(matches!(parse("x < -5"), Ok(Expr::BinOp { op: BinOp::Lt, .. })),
+            "x < -5 doit parser comme une comparaison BinOp::Lt");
+    }
+
+    #[test]
+    fn comparaison_superieur_avec_rhs_negatif_toujours_ok() {
+        assert!(parse("x > -5").is_ok());
+    }
+
+    #[test]
+    fn comparaison_inferieur_egal_avec_rhs_negatif_toujours_ok() {
+        assert!(parse("x <= -5").is_ok());
+    }
+
+    #[test]
+    fn litteral_i64_min_reste_entier() {
+        // Avant correction : la magnitude positive (9223372036854775808)
+        // dépasse i64::MAX, le parse "magnitude puis négation" échouait
+        // silencieusement et repliait sur Expr::Float (perte de type).
+        match parse("-9223372036854775808") {
+            Ok(Expr::Int(n)) => assert_eq!(n, i64::MIN),
+            other => panic!("attendu Expr::Int(i64::MIN), obtenu {:?}", other.map(|_| ())),
+        }
+    }
 }
