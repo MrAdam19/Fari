@@ -4,6 +4,39 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.24.0 (2026-07-19) — Préparation v1.0 : licence, README, CI, CLI, exemples débutants
+
+Sur question d'Adam (« considère la v1.0, qu'est-ce qu'il manquerait ? »),
+audit livré puis implémenté intégralement : ce que le langage lui-même
+attendait était déjà en ordre (voir entrées ci-dessous), ce qui manquait
+relevait entièrement de ce qui entoure le code.
+
+- **`LICENSE`** : GPLv3 (choix d'Adam parmi MIT/Apache 2.0/GPLv3 proposés —
+  « le plus complet/complexe »). Mentionné dans `Cargo.toml` (`license`,
+  `repository`).
+- **`README.md`** (nouveau) : porte d'entrée pour un nouvel arrivant —
+  présentation, installation, exemple minimal (testé), liens vers
+  `Fari.md`/`NAVIGATOR.md`/`exemples/`. Absent jusqu'ici.
+- **`--version`/`-V` et `--help`/`-h`** ajoutés au binaire (`src/main.rs`).
+  Absents jusqu'ici.
+- **`.github/workflows/ci.yml`** (nouveau) : build + `cargo test` sur
+  push/PR vers `master`. Aucun test de la suite n'exige Chromium ni de
+  clé API Anthropic réelle, donc la CI tourne sans secret ni service
+  externe. Dépendances système X11/gtk installées via apt pour
+  `eframe`/`egui`.
+- **`exemples/bonjour.fari`** + **`exemples/premiers_pas.fari`** (nouveaux) :
+  les 3 exemples existants (blockchain/tris/héritage) étaient tous avancés,
+  sans point d'entrée pour un débutant absolu.
+- **`CHANGELOG.md`** (ce fichier, nouveau) : tout l'historique daté qui
+  vivait dans `Fari.md` (823 lignes) en a été extrait, du plus récent au
+  plus ancien, avec la correspondance version↔date vérifiée via
+  `git log`. `Fari.md` redevient une pure référence (contexte, build,
+  architecture, syntaxe) — ~200 lignes, plus gérable comme point d'entrée
+  de session.
+
+228 tests Rust toujours verts (aucun changement de code interpréteur,
+seul le CLI a un vrai changement de code).
+
 ## 2.23.3 (2026-07-19) — Chasse aux bugs : cœur du langage, builtins restants, Fari-Navigator
 
 Suite immédiate de la chasse précédente, sur demande explicite d'Adam
