@@ -1,0 +1,39 @@
+# ════════════════════════════════════════════════════════════════════════
+#  Premiers pas — fonctions, dict, gestion d'erreurs
+#  ----------------------------------------------------------------------
+#  Un cran au-dessus de bonjour.fari : fonctions avec valeur par défaut,
+#  dictionnaire, et un assaier/si damno.
+#
+#  Lancer :  cargo run -- exemples/premiers_pas.fari
+# ════════════════════════════════════════════════════════════════════════
+
+# ─── Fonction avec paramètre par défaut ─────────────────────────────────
+savir saluer(nom, politesse="Bonjour"):
+    rendre politesse + ", " + nom + " !"
+ci fine
+
+dist(saluer("Marie"))
+dist(saluer("Jean", "Salut"))
+
+# ─── Dictionnaire ────────────────────────────────────────────────────────
+quet personne <- {"nom": "Adam", "age": 30, "ville": "Paris"}
+por cadhuna cle, val in personne:
+    dist(cle + " -> " + texte(val))
+ci fine
+
+# ─── Gestion d'erreurs ───────────────────────────────────────────────────
+savir diviser(a, b):
+    si b == 0:
+        lever "division par zéro"
+    ci fine
+    rendre a / b
+ci fine
+
+assaier:
+    dist(texte(diviser(10, 2)))
+    dist(texte(diviser(10, 0)))
+si damno e:
+    dist("Erreur attrapée : " + texte(e))
+finalement:
+    dist("Fin du bloc assaier.")
+ci fine

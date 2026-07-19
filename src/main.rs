@@ -155,6 +155,18 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.len() {
         1 => repl(),
+        2 if args[1] == "--version" || args[1] == "-V" => {
+            println!("fari {}", env!("CARGO_PKG_VERSION"));
+        }
+        2 if args[1] == "--help" || args[1] == "-h" => {
+            println!("Fari — langage de script (syntaxe IXe siècle)");
+            println!();
+            println!("Usage:");
+            println!("  fari                 Lance le REPL interactif");
+            println!("  fari <fichier.fari>  Exécute un script");
+            println!("  fari --version, -V   Affiche la version");
+            println!("  fari --help, -h      Affiche cette aide");
+        }
         2 => {
             let path = &args[1];
             let source = match std::fs::read_to_string(path) {

@@ -3,6 +3,8 @@ name = "fari"
 version = "2.23.3"
 edition = "2021"
 description = "Fari — Langage de script (syntaxe IXe siècle, Serments de Strasbourg 842)"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/MrAdam19/fari"
 
 [[bin]]
 name = "fari"

@@ -1,0 +1,33 @@
+# ════════════════════════════════════════════════════════════════════════
+#  Premier programme Fari
+#  ----------------------------------------------------------------------
+#  Affichage, variables, condition, boucle : le strict minimum pour
+#  démarrer.
+#
+#  Lancer :  cargo run -- exemples/bonjour.fari
+# ════════════════════════════════════════════════════════════════════════
+
+dist("Bonjour, monde !")
+
+quet nom <- "Adam"
+dist("Salut, " + nom + " !")
+
+# Condition
+quet age <- 20
+si age >= 18:
+    dist(nom + " est majeur.")
+altresi:
+    dist(nom + " est mineur.")
+ci fine
+
+# Boucle bornée (jusques a = inclusive)
+dist("Table de multiplication par 3 :")
+de i <- 1 jusques a 10:
+    dist(texte(i) + " x 3 = " + texte(i * 3))
+ci fine
+
+# Boucle sur une liste
+quet fruits <- ["pomme", "poire", "abricot"]
+por cadhuna fruit in fruits:
+    dist("Fruit : " + fruit)
+ci fine
