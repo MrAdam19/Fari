@@ -431,6 +431,59 @@ un vrai appel réseau pour être exercée de bout en bout).
   échec — vérifie que *tous* reçoivent un `tool_result`). **209 tests Rust
   verts.**
 
+### Chasse aux bugs élargie au reste du projet (2026-07-19, Fari 2.23.2)
+Sur demande explicite d'Adam, recherche déléguée à deux agents en parallèle
+sur des zones non encore auditées cette session (`interpreter.rs`,
+`value.rs`, `algo.rs`, `net.rs`, `io.rs`, `activitypub/`) — même famille de
+piège que le bug précédent : état partagé/persistant qui reste incohérent
+si une erreur survient en cours d'opération. Trois bugs réels confirmés et
+corrigés (Fari-Navigator laissé de côté, statut « complet » inchangé) :
+
+- **`interpreter.rs` — pile d'appels désynchronisée** (`call_user_func`,
+  `call_module_func`, `call_instance_method`) : l'évaluation de la valeur
+  par défaut d'un paramètre manquant (`self.eval_expr(&expr)?`) pouvait
+  échouer *entre* `push_fn()` et `pop_fn()` sans jamais dépiler — contrai-
+  rement aux autres branches d'erreur de ces mêmes fonctions, qui appellent
+  déjà `pop_fn()` avant de propager. Exemple : `savir f(x, y = 1/0): ...`
+  puis `f(5)` (y non fourni → évaluation du défaut échoue) laissait un
+  cadre fantôme sur la pile, indéfiniment (l'`Env` est persistant entre
+  appels) — variables qui « fuient » entre appels sans rapport, pile qui
+  grandit à chaque occurrence. Corrigé aux trois endroits (même filet que
+  les branches déjà correctes).
+- **`algo.rs` — deadlock potentiel dans `grouper_par`/`compter_si`/`tout`/
+  `aucun`/`certains`** : ces cinq fonctions itéraient directement sur
+  `liste.0.lock().unwrap().iter()` en gardant le verrou pendant tout
+  l'appel de la lambda Fari (extension de durée de vie des temporaires
+  dans un `for`) — contrairement à `filtrer`/`cartographier`/`reduire`/
+  `partition`/`trier_par`, qui clonent puis relâchent le verrou avant
+  d'itérer. Une lambda qui referme sur la même liste (récursion, ou juste
+  une autre méthode sur la même liste) provoquait un **deadlock permanent**
+  (`Mutex` non réentrant). Corrigé en alignant les cinq fonctions sur le
+  pattern déjà correct des autres.
+- **`activitypub/server.rs` — DoS auto-infligé par auto-référence** (⚠️
+  sécurité, exposé au réseau) : le serveur HTTP d'un acteur est mono-thread
+  (une requête à la fois). La vérification de signature (`fetch_public_key`
+  sur le `keyId` de l'en-tête `Signature`) et le traitement d'un `Follow`
+  (`fetch_actor` sur l'`actor` de l'activité JSON, potentiellement forgé)
+  faisaient un GET HTTP synchrone sans jamais vérifier que le domaine cible
+  n'était pas... le serveur lui-même. Une requête forgée avec un `keyId`/
+  `actor` pointant vers le propre domaine du serveur le faisait attendre
+  une réponse de lui-même pendant tout le `HTTP_TIMEOUT` (8s) — DoS trivial
+  à répéter (une requête suffit à immobiliser le serveur 8s). Corrigé avec
+  un garde `est_auto_reference()` (compare l'hôte cible au domaine local
+  via `actor::split_url`) avant tout `fetch_actor`/`fetch_public_key`.
+- **`activitypub/storage.rs` — incohérence sous SQLite `BUSY`** (confiance
+  moyenne, corrigé par prudence) : aucun `busy_timeout` n'était configuré,
+  alors que chaque verbe AP ouvre sa propre connexion sur le même fichier
+  (voulu, pour la concurrence serveur/appelant). Sous contention réelle,
+  `add_follower` pouvait réussir puis `add_inbox_item` échouer
+  immédiatement (`SQLITE_BUSY` par défaut = échec sans attente) → abonné
+  enregistré mais `Accept` jamais construit ni livré, pair distant voyant
+  un 500 confus. Corrigé avec `conn.busy_timeout(5s)` (laisse SQLite
+  réessayer au lieu d'échouer tout de suite).
+- Tests : 3 nouveaux tests unitaires (`est_auto_reference`, y compris
+  insensibilité à la casse du domaine). **212 tests Rust verts.**
+
 ### Reste à faire (idées, ordre libre)
 - Bugs de design mineurs à préciser au fil de l'eau
 

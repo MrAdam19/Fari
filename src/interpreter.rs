@@ -1068,7 +1068,13 @@ impl Interpreter {
                 v
             } else if let Some(default_expr) = func.defaults.get(param) {
                 let expr = default_expr.clone();
-                self.eval_expr(&expr)?
+                match self.eval_expr(&expr) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.env.pop_fn();
+                        return Err(e);
+                    }
+                }
             } else {
                 self.env.pop_fn();
                 return Err(Self::err_at(
@@ -1113,7 +1119,16 @@ impl Interpreter {
                 }
                 v
             }
-                else if let Some(d) = func.defaults.get(param) { let e = d.clone(); self.eval_expr(&e)? }
+                else if let Some(d) = func.defaults.get(param) {
+                    let e = d.clone();
+                    match self.eval_expr(&e) {
+                        Ok(v) => v,
+                        Err(err) => {
+                            self.env.pop_fn();
+                            return Err(err);
+                        }
+                    }
+                }
                 else {
                     self.env.pop_fn();
                     return Err(Self::err_at(format!("'{}' : paramètre '{}' manquant.", func.name, param), line));
@@ -1232,7 +1247,13 @@ impl Interpreter {
                         v
                     } else if let Some(default_expr) = func.defaults.get(param) {
                         let expr = default_expr.clone();
-                        self.eval_expr(&expr)?
+                        match self.eval_expr(&expr) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                self.env.pop_fn();
+                                return Err(e);
+                            }
+                        }
                     } else {
                         Value::Null
                     };

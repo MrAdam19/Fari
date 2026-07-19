@@ -15,6 +15,14 @@ pub struct ActorRow {
 
 pub fn open(db_path: &str) -> Result<Connection, String> {
     let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    // Sans ça, `SQLITE_BUSY` (par défaut : échec immédiat) peut survenir dès
+    // qu'une autre connexion tient le verrou d'écriture au même instant — le
+    // commentaire ci-dessus décrit cet accès multi-connexions comme voulu,
+    // donc il faut laisser SQLite réessayer plutôt qu'échouer tout de suite.
+    // Exemple concret évité : `add_follower` réussit puis `add_inbox_item`
+    // échoue sous contention → abonné enregistré mais Accept jamais construit
+    // ni livré (état métier incohérent, pair distant voit un 500 confus).
+    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
     conn.execute_batch(
         "
         CREATE TABLE IF NOT EXISTS acteur (

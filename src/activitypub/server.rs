@@ -124,6 +124,16 @@ fn route(
     }
 }
 
+/// Une activité forgée peut prétendre qu'un acteur distant a pour URI/`keyId`
+/// notre propre domaine. Le serveur est mono-thread (une requête à la fois) :
+/// un `fetch` HTTP synchrone vers cette URL bloquerait alors indéfiniment (jusqu'au
+/// timeout) ce même thread qui est justement en train de traiter la requête
+/// courante — DoS trivial à répéter (une requête forgée immobilise le serveur
+/// `HTTP_TIMEOUT` secondes). Rejeté avant tout appel réseau sortant.
+fn est_auto_reference(url: &str, domaine: &str) -> bool {
+    actor::split_url(url).0.eq_ignore_ascii_case(domaine)
+}
+
 fn get_header(request: &tiny_http::Request, name: &str) -> Option<String> {
     request.headers().iter()
         .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
@@ -167,6 +177,9 @@ fn handle_inbox(
     }
     let signing_str = lines.join("\n");
 
+    if est_auto_reference(&parsed.key_id, domaine) {
+        return Err((401, json!({"erreur": "signature : keyId auto-référencé rejeté"}).to_string()));
+    }
     let public_pem = delivery::fetch_public_key(&parsed.key_id)
         .map_err(|e| (401, json!({"erreur": format!("clé de l'émetteur introuvable: {}", e)}).to_string()))?;
     let ok = crypto::verify(&public_pem, &signing_str, &parsed.signature)
@@ -193,6 +206,9 @@ fn process_activity(activity: &Json, raw_json: &str, nom: &str, domaine: &str, d
     match atype.as_str() {
         "Follow" => {
             let follower_uri = actor_uri.clone().ok_or("Follow sans 'actor'")?;
+            if est_auto_reference(&follower_uri, domaine) {
+                return Err("Follow : acteur auto-référencé rejeté".to_string());
+            }
             let follower_doc = delivery::fetch_actor(&follower_uri)?;
             let follower_inbox = follower_doc["inbox"].as_str()
                 .ok_or("acteur distant sans inbox déclarée")?.to_string();
@@ -251,5 +267,26 @@ fn process_activity(activity: &Json, raw_json: &str, nom: &str, domaine: &str, d
             storage::add_inbox_item(&conn, nom, domaine, &activity_id, &atype, actor_uri.as_deref(), None, raw_json)?;
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn est_auto_reference_detecte_le_meme_domaine() {
+        assert!(est_auto_reference("https://mondomaine.exemple/users/nom#main-key", "mondomaine.exemple"));
+        assert!(est_auto_reference("http://mondomaine.exemple/users/nom", "mondomaine.exemple"));
+    }
+
+    #[test]
+    fn est_auto_reference_ignore_la_casse_du_domaine() {
+        assert!(est_auto_reference("https://MonDomaine.Exemple/users/nom", "mondomaine.exemple"));
+    }
+
+    #[test]
+    fn est_auto_reference_faux_pour_un_domaine_distant() {
+        assert!(!est_auto_reference("https://ailleurs.exemple/users/nom#main-key", "mondomaine.exemple"));
     }
 }

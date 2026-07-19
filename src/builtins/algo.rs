@@ -878,8 +878,12 @@ pub fn grouper_par(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> F
         Some(Value::Func(f)) => f.clone(),
         _ => return Err(FariError::at("grouper_par(): fonction requise.", line)),
     };
+    // Cloné puis verrou relâché avant d'appeler la lambda Fari : sinon un
+    // rappel qui referme sur la même liste (ex. appel récursif) deadlock,
+    // `Mutex` n'étant pas réentrant.
+    let items = lst.0.lock().unwrap().clone();
     let mut groups: IndexMap<String, Vec<Value>> = IndexMap::new();
-    for item in lst.0.lock().unwrap().iter() {
+    for item in &items {
         let key = interp.call_user_func(&func, vec![item.clone()], line)?.to_display();
         groups.entry(key).or_default().push(item.clone());
     }
@@ -952,8 +956,10 @@ pub fn compter_si(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Fa
         Some(Value::Func(f)) => f.clone(),
         _ => return Err(FariError::at("compter_si(): fonction requise.", line)),
     };
+    // Cloné avant d'itérer : voir le commentaire de `grouper_par`.
+    let items = lst.0.lock().unwrap().clone();
     let mut count = 0i64;
-    for item in lst.0.lock().unwrap().iter() {
+    for item in &items {
         if interp.call_user_func(&func, vec![item.clone()], line)?.is_truthy() {
             count += 1;
         }
@@ -969,7 +975,9 @@ pub fn tout(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResu
     match args.get(1) {
         Some(Value::Func(f)) => {
             let f = f.clone();
-            for item in lst.0.lock().unwrap().iter() {
+            // Cloné avant d'itérer : voir le commentaire de `grouper_par`.
+            let items = lst.0.lock().unwrap().clone();
+            for item in &items {
                 if !interp.call_user_func(&f, vec![item.clone()], line)?.is_truthy() {
                     return Ok(Value::Bool(false));
                 }
@@ -988,7 +996,9 @@ pub fn aucun(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariRes
     match args.get(1) {
         Some(Value::Func(f)) => {
             let f = f.clone();
-            for item in lst.0.lock().unwrap().iter() {
+            // Cloné avant d'itérer : voir le commentaire de `grouper_par`.
+            let items = lst.0.lock().unwrap().clone();
+            for item in &items {
                 if interp.call_user_func(&f, vec![item.clone()], line)?.is_truthy() {
                     return Ok(Value::Bool(false));
                 }
@@ -1007,7 +1017,9 @@ pub fn certains(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Fari
     match args.get(1) {
         Some(Value::Func(f)) => {
             let f = f.clone();
-            for item in lst.0.lock().unwrap().iter() {
+            // Cloné avant d'itérer : voir le commentaire de `grouper_par`.
+            let items = lst.0.lock().unwrap().clone();
+            for item in &items {
                 if interp.call_user_func(&f, vec![item.clone()], line)?.is_truthy() {
                     return Ok(Value::Bool(true));
                 }
