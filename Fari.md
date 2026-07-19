@@ -403,6 +403,34 @@ prend un champ `enfants` (liste de widgets, même format récursif).
 - Tests : 5 nouveaux tests unitaires (parsing récursif, valeurs par défaut,
   traversée des conteneurs). **205 tests Rust verts.**
 
+### Bug corrigé — historique d'agent persistant corrompu par un échec d'outil (2026-07-18, Fari 2.23.1)
+Trouvé en relisant `src/ia.rs` (chasse aux bugs demandée par Adam, ciblée sur
+le code le plus récent/le moins éprouvé du projet — pas de tâche « reste à
+faire » concrète par ailleurs). Aucun test ne l'avait détecté : les tests
+unitaires existants sur `ia_agent`/`ia_envoyer` ne testent que la logique
+pure (parsing, options), jamais la boucle d'outils elle-même (qui nécessite
+un vrai appel réseau pour être exercée de bout en bout).
+- **Le bug** : dans `executer_boucle`, si un outil échoue (nom d'outil
+  inconnu appelé par le modèle, ou erreur Fari dans la fonction outil), le
+  `?` propageait l'erreur *avant* d'avoir ajouté le tour `tool_result`
+  correspondant à l'historique. Sans conséquence pour `ia_agent` (état
+  éphémère, jeté de toute façon), mais pour `ia_envoyer` (état
+  **persistant**) : l'historique restait bloqué avec un `tool_use` sans
+  réponse. L'API Anthropic exige un `tool_result` pour chaque `tool_use` du
+  tour précédent — toute requête suivante sur cet agent aurait échoué avec
+  une erreur HTTP confuse (400) au lieu d'une erreur Fari claire, rendant
+  l'agent **définitivement inutilisable** même après correction du script.
+- **La correction** : nouvelle fonction `executer_tour_outils` — produit un
+  `tool_result` pour *chaque* bloc `tool_use` du tour, même en cas d'erreur
+  (`is_error: true`, message de l'erreur comme contenu), avant de propager
+  la première erreur rencontrée. L'historique reste toujours valide côté
+  API ; l'erreur Fari continue d'être attrapable normalement par
+  `assaier/si damno`.
+- Tests : 4 nouveaux tests unitaires sur `executer_tour_outils` (outil
+  inconnu, succès, blocs non-`tool_use` ignorés, plusieurs blocs dont un en
+  échec — vérifie que *tous* reçoivent un `tool_result`). **209 tests Rust
+  verts.**
+
 ### Reste à faire (idées, ordre libre)
 - Bugs de design mineurs à préciser au fil de l'eau
 

@@ -200,6 +200,66 @@ fn outils_vers_json(outils: &[ToolSpec]) -> Json {
 /// persistants tier 3 (`ia_envoyer`, état conservé entre appels dans
 /// `Interpreter.ia_agents`). Mute `messages` en place : l'appelant décide
 /// s'il jette l'historique après (tier 2) ou le persiste (tier 3).
+/// Traite tous les blocs `tool_use` d'un tour de réponse et produit le
+/// contenu du tour `user` (`tool_result`) à ajouter à l'historique.
+///
+/// **Invariant important** : un `tool_result` est produit pour *chaque*
+/// bloc `tool_use`, même en cas d'erreur (`is_error: true`, message de
+/// l'erreur Fari comme contenu) — jamais de bloc `tool_use` laissé sans
+/// réponse. L'API Anthropic exige un `tool_result` pour chaque `tool_use`
+/// du tour précédent ; en laisser un sans réponse rend **toute requête
+/// suivante invalide**. Pour un agent persistant (`ia_envoyer`), ça
+/// corromprait irrémédiablement son historique — l'agent deviendrait
+/// inutilisable même après avoir corrigé le problème côté script.
+/// La première erreur rencontrée est retournée à part : l'appelant
+/// l'ajoute à l'historique (déjà cohérent) *avant* de la propager.
+fn executer_tour_outils(
+    interp: &mut Interpreter,
+    outils: &[ToolSpec],
+    content: &Json,
+    line: usize,
+) -> (Json, Option<FariError>) {
+    let mut resultats = Vec::new();
+    let mut premiere_erreur = None;
+
+    for bloc in content.as_array().cloned().unwrap_or_default() {
+        if bloc["type"] != "tool_use" {
+            continue;
+        }
+        let nom_outil = bloc["name"].as_str().unwrap_or_default();
+        let sortie = match outils.iter().find(|o| o.nom == nom_outil) {
+            None => Err(FariError::at(format!("le modèle a appelé l'outil inconnu '{}'.", nom_outil), line)),
+            Some(outil) => {
+                let arguments = json_to_value(bloc["input"].clone());
+                interp.call_user_func(&outil.fonction, vec![arguments], line)
+            }
+        };
+        match sortie {
+            Ok(resultat) => {
+                let resultat_json = serde_json::to_string(&value_to_json(resultat)).unwrap_or_default();
+                resultats.push(json!({
+                    "type": "tool_result",
+                    "tool_use_id": bloc["id"],
+                    "content": resultat_json,
+                }));
+            }
+            Err(e) => {
+                resultats.push(json!({
+                    "type": "tool_result",
+                    "tool_use_id": bloc["id"],
+                    "content": e.to_string(),
+                    "is_error": true,
+                }));
+                if premiere_erreur.is_none() {
+                    premiere_erreur = Some(e);
+                }
+            }
+        }
+    }
+
+    (Json::Array(resultats), premiere_erreur)
+}
+
 fn executer_boucle(
     interp: &mut Interpreter,
     opts: &Options,
@@ -221,24 +281,11 @@ fn executer_boucle(
             return Ok(extraire_texte(&reponse));
         }
 
-        let mut resultats = Vec::new();
-        for bloc in content.as_array().cloned().unwrap_or_default() {
-            if bloc["type"] != "tool_use" {
-                continue;
-            }
-            let nom_outil = bloc["name"].as_str().unwrap_or_default();
-            let outil = outils.iter().find(|o| o.nom == nom_outil)
-                .ok_or_else(|| FariError::at(format!("le modèle a appelé l'outil inconnu '{}'.", nom_outil), line))?;
-            let arguments = json_to_value(bloc["input"].clone());
-            let resultat = interp.call_user_func(&outil.fonction, vec![arguments], line)?;
-            let resultat_json = serde_json::to_string(&value_to_json(resultat)).unwrap_or_default();
-            resultats.push(json!({
-                "type": "tool_result",
-                "tool_use_id": bloc["id"],
-                "content": resultat_json,
-            }));
-        }
+        let (resultats, erreur) = executer_tour_outils(interp, outils, &content, line);
         messages.push(json!({"role": "user", "content": resultats}));
+        if let Some(e) = erreur {
+            return Err(e);
+        }
     }
 
     Err(FariError::at(
@@ -332,11 +379,14 @@ mod tests {
         Value::Dict(FariDict(Arc::new(Mutex::new(m))))
     }
 
+    /// Fonction Fari factice à un paramètre (corps vide → retourne `nul`),
+    /// pour pouvoir l'appeler réellement via `call_user_func` sans
+    /// déclencher l'erreur d'arité stricte de Fari (0 params vs 1 argument).
     fn dummy_func() -> Value {
         Value::Func(Arc::new(FariFunc {
             name: "f".to_string(),
-            params: vec![],
-            param_types: vec![],
+            params: vec!["args".to_string()],
+            param_types: vec![None],
             defaults: IndexMap::new(),
             body: vec![],
             captured: IndexMap::new(),
@@ -474,5 +524,77 @@ mod tests {
         let Value::Int(id) = id_val else { unreachable!() };
         ia_fermer_agent(&mut interp, vec![Value::Int(id)], 0).unwrap();
         assert!(interp.ia_agents.get(&id).is_none());
+    }
+
+    // ── Bug corrigé : un tool_use sans tool_result corrompt l'historique ──
+
+    #[test]
+    fn executer_tour_outils_outil_inconnu_produit_quand_meme_un_tool_result() {
+        let mut interp = Interpreter::new();
+        let content = json!([
+            {"type": "tool_use", "id": "toolu_1", "name": "inconnu", "input": {}}
+        ]);
+        let (resultats, erreur) = executer_tour_outils(&mut interp, &[], &content, 0);
+        assert!(erreur.is_some(), "l'outil inconnu doit produire une erreur");
+        let arr = resultats.as_array().expect("attendu un tableau");
+        assert_eq!(arr.len(), 1, "un tool_result doit être produit même en cas d'erreur");
+        assert_eq!(arr[0]["tool_use_id"], "toolu_1");
+        assert_eq!(arr[0]["is_error"], true);
+    }
+
+    #[test]
+    fn executer_tour_outils_succes_produit_tool_result_sans_erreur() {
+        let mut interp = Interpreter::new();
+        let outils = vec![ToolSpec {
+            nom: "f".to_string(),
+            description: "".to_string(),
+            schema: json!({"type": "object"}),
+            fonction: match dummy_func() { Value::Func(f) => f, _ => unreachable!() },
+        }];
+        let content = json!([
+            {"type": "tool_use", "id": "toolu_1", "name": "f", "input": {}}
+        ]);
+        let (resultats, erreur) = executer_tour_outils(&mut interp, &outils, &content, 0);
+        assert!(erreur.is_none());
+        let arr = resultats.as_array().expect("attendu un tableau");
+        assert_eq!(arr.len(), 1);
+        assert!(arr[0].get("is_error").is_none(), "pas de is_error sur un succès");
+    }
+
+    #[test]
+    fn executer_tour_outils_ignore_les_blocs_non_tool_use() {
+        let mut interp = Interpreter::new();
+        let content = json!([
+            {"type": "text", "text": "je vais utiliser un outil"}
+        ]);
+        let (resultats, erreur) = executer_tour_outils(&mut interp, &[], &content, 0);
+        assert!(erreur.is_none());
+        assert_eq!(resultats.as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn executer_tour_outils_plusieurs_blocs_tous_ont_un_resultat_malgre_une_erreur() {
+        // Si le premier outil échoue, le second doit quand même recevoir un
+        // tool_result — sinon lui aussi resterait sans réponse dans
+        // l'historique, avec la même corruption que le bug initial.
+        let mut interp = Interpreter::new();
+        let outils = vec![ToolSpec {
+            nom: "f".to_string(),
+            description: "".to_string(),
+            schema: json!({"type": "object"}),
+            fonction: match dummy_func() { Value::Func(f) => f, _ => unreachable!() },
+        }];
+        let content = json!([
+            {"type": "tool_use", "id": "toolu_1", "name": "inconnu", "input": {}},
+            {"type": "tool_use", "id": "toolu_2", "name": "f", "input": {}}
+        ]);
+        let (resultats, erreur) = executer_tour_outils(&mut interp, &outils, &content, 0);
+        assert!(erreur.is_some());
+        let arr = resultats.as_array().expect("attendu un tableau");
+        assert_eq!(arr.len(), 2, "les deux tool_use doivent recevoir un tool_result");
+        assert_eq!(arr[0]["tool_use_id"], "toolu_1");
+        assert_eq!(arr[0]["is_error"], true);
+        assert_eq!(arr[1]["tool_use_id"], "toolu_2");
+        assert!(arr[1].get("is_error").is_none());
     }
 }
