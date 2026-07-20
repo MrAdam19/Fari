@@ -1,6 +1,6 @@
 [package]
 name = "fari"
-version = "2.24.0"
+version = "2.24.1"
 edition = "2021"
 description = "Fari — Langage de script (syntaxe IXe siècle, Serments de Strasbourg 842)"
 license = "GPL-3.0-or-later"
@@ -29,7 +29,7 @@ hmac       = "0.12"
 indexmap   = "2"
 rusqlite   = { version = "0.31", features = ["bundled"] }
 ureq       = { version = "2", features = ["json"] }
-quick-xml  = "0.36"
+quick-xml  = "0.41"
 crossterm  = "0.27"
 toml       = "0.8"
 unicode-normalization = "0.1"

@@ -4,6 +4,52 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.24.1 (2026-07-19) — Maintenance : nettoyage clippy + correctif de sécurité quick-xml
+
+Suite de la préparation v1.0, en mode maintenance (le langage reste la
+priorité, pas de nouvelle fonctionnalité) : dette clippy et audit des
+dépendances (`cargo audit`, jusqu'ici jamais exécuté sur ce projet).
+
+- **Nettoyage clippy — `needless_return`** : 550 `return` explicites en fin
+  de bras de `match`/de fonction retirés, tous dans `src/builtins/mod.rs`
+  (le gros dispatcher de builtins). Fix mécanique via
+  `cargo clippy --fix`, aucune sémantique changée (vérifié par diff +
+  suite de tests complète). 644 avertissements clippy au départ ; 550
+  résolus par cette seule passe.
+- **`cargo audit`** (nouvel outil, jamais utilisé sur ce projet) : scan de
+  598 dépendances, 5 vulnérabilités connues trouvées :
+  - **`quick-xml` 0.36.2 → corrigé (bump vers 0.41)** : deux failles
+    sévérité haute (7.5) — temps quadratique sur la vérification
+    d'attributs dupliqués, et allocation non bornée sur les déclarations
+    d'espace de noms (DoS mémoire). Directement exploitable : `lire_xml`/
+    `xml_analyser` sont des builtins Fari exposés au script, donc à du XML
+    potentiellement non fiable (fichier lu, réponse HTTP...). Seule l'API
+    `Reader`/`Event` (lecture) est utilisée dans `io.rs`, stable entre les
+    deux versions — bump sans changement de code, vérifié manuellement
+    (`lire_xml` sur un XML avec attributs et enfants multiples) en plus de
+    la suite de tests (aucun test automatisé n'existait pour les fonctions
+    XML avant ce correctif).
+  - **`rsa` 0.9.10 — non corrigé, aucun fix disponible en amont**
+    (RUSTSEC-2023-0071, « Marvin Attack », canal auxiliaire temporel sur la
+    récupération de clé, sévérité moyenne 5.9). Utilisé par le module
+    ActivityPub pour les HTTP Signatures RSA-SHA256 — surface réseau
+    réelle. Un `rsa 0.10.0-rc` existe sur crates.io mais reste une
+    pré-version ; ne pas y basculer sans confirmation qu'elle corrige
+    réellement l'avis et sans plus de recul sur sa stabilité. **Risque
+    accepté et documenté**, à réévaluer si un correctif stable sort.
+  - **`ttf-parser` 0.25.1 — non actionnable directement** : simple avis
+    « non maintenu » (pas une vulnérabilité), dépendance transitive de la
+    pile `eframe`/`winit` (rendu de police pour la décoration de fenêtre
+    Wayland via `sctk-adwaita`) — dépend d'une mise à jour en amont.
+  - Une seconde alerte `quick-xml` (0.39.4) subsiste mais vient de
+    `wayland-scanner` (dépendance de **build** de la pile Wayland
+    d'`eframe`/`winit`, génère du code à la compilation à partir de
+    fichiers protocole XML fournis par le projet, aucune entrée
+    utilisateur) — hors de notre contrôle direct, pas de surface
+    d'attaque réelle.
+
+228 tests Rust toujours verts.
+
 ## 2.24.0 (2026-07-19) — Préparation v1.0 : licence, README, CI, CLI, exemples débutants
 
 Sur question d'Adam (« considère la v1.0, qu'est-ce qu'il manquerait ? »),
