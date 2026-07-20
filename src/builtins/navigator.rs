@@ -1995,7 +1995,7 @@ pub fn rapport(args: Vec<Value>, line: usize) -> FariResult<Value> {
             for s in &la { *net.entry(s.clone()).or_insert(0) -= 1; }
             for s in &lb { *net.entry(s.clone()).or_insert(0) += 1; }
             let li = |cls: &str, items: &[(&String, i64)]| -> String {
-                items.iter().flat_map(|(k, n)| std::iter::repeat(k).take(n.unsigned_abs() as usize))
+                items.iter().flat_map(|(k, n)| std::iter::repeat_n(k, n.unsigned_abs() as usize))
                     .map(|k| format!("<li class=\"{cls}\">{}</li>", echapper_html(k)))
                     .collect::<String>()
             };

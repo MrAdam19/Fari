@@ -422,10 +422,7 @@ impl Interpreter {
                     self.env.push();
                     let fin_result = self.exec_block(fin);
                     self.env.pop();
-                    match fin_result? {
-                        Some(sig) => return Ok(Some(sig)),
-                        None => {}
-                    }
+                    if let Some(sig) = fin_result? { return Ok(Some(sig)) }
                 }
                 outcome
             }

@@ -84,7 +84,7 @@ régression pour chaque fonctionnalité/correction (dans
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
 
-### État langage : Fari 2.24.1
+### État langage : Fari 2.24.2
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents

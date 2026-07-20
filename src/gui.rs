@@ -540,7 +540,7 @@ impl FenetreApp<'_> {
             }
             WidgetKind::ChampTexte { cle, label, on_change } => {
                 ui.label(label.as_str());
-                let buf = self.text_buffers.entry(cle.clone()).or_insert_with(String::new);
+                let buf = self.text_buffers.entry(cle.clone()).or_default();
                 // Largeur bornée plutôt que la largeur disponible par défaut
                 // (comportement par défaut d'egui) : sans ça, un seul champ
                 // texte dans une `ligne` avale tout l'espace horizontal et

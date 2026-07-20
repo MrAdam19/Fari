@@ -4,6 +4,49 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.24.2 (2026-07-20) — Maintenance : reste des lints clippy triés
+
+Suite du nettoyage clippy (2.24.1), reste des ~94 avertissements après le
+retrait des 550 `return` inutiles.
+
+- **`cargo clippy --fix` (passe générale, sans lint restreint)** : corrige
+  automatiquement `args.get(0)` → `.first()` (40), `strip_prefix`/
+  `strip_suffix` manuels là où l'auto-fix s'applique, `split_once` manuel
+  (5), `repeat().take()` (6), `map_or` simplifiable (3), et une poignée
+  d'autres lints ponctuels (`or_insert_with`, `format!` inutile, `if`
+  repliable, durée de vie élidable, `is_multiple_of` manuel, `?`
+  superflu). ~60 avertissements résolus sans risque sémantique.
+- **`src/builtins/mod.rs` — garde tautologique retirée** : l'arme de match
+  `"entier" | "int" | "en_nombre" if name != "en_nombre" || true =>` avait
+  une garde toujours vraie (`X || true`), donc sans aucun effet — vestige
+  de refactor, signalé par `overly_complex_bool_expr`. Retirée (comportement
+  strictement identique, vérifié manuellement : `en_nombre` reste un alias
+  de conversion entière).
+- **Deux fixes triviaux dans `parser.rs`** : commentaire de fichier `///`
+  suivi d'une ligne vide (documentait accidentellement le `use` suivant,
+  `empty_line_after_doc_comments`) changé en `//` ; un `.clone()` sur un
+  singleton remplacé par `std::slice::from_ref` (`cloned_ref_to_slice_refs`).
+- **~31 avertissements restants, examinés et volontairement non corrigés**
+  (style pur, sans bénéfice de sûreté, risque de régression disproportionné
+  vu qu'ils touchent `parser.rs`/`algo.rs`) :
+  - `manual_strip` (16, surtout `parser.rs`) : préfixes/suffixes toujours
+    ASCII (mots-clés, `':'`), donc déjà sûrs — pas de risque de panique de
+    frontière UTF-8 à corriger, contrairement à ce qu'on aurait pu craindre.
+  - `needless_range_loop` (9, `algo.rs` : `inverse_matrice`/déterminant) :
+    indexation 2D dans une table de programmation dynamique — le lint est
+    connu pour donner de mauvaises suggestions sur ce genre de code, pas
+    de gain réel à restructurer en itérateurs.
+  - `too_many_arguments` (`activitypub/storage.rs::add_inbox_item`, 8/7) :
+    regrouper les arguments dans une struct serait un vrai changement de
+    signature (et de tous les appelants) pour un gain cosmétique.
+  - `enum_variant_names`, méthode `to_*` qui devrait prendre `&self`,
+    type complexe à factoriser, paramètre `line` utilisé seulement dans la
+    récursion (`determinant`, threadé pour cohérence de signature avec les
+    autres builtins, jamais utilisé pour une erreur dans cette fonction —
+    pas un bug).
+
+228 tests Rust toujours verts.
+
 ## 2.24.1 (2026-07-19) — Maintenance : nettoyage clippy + correctif de sécurité quick-xml
 
 Suite de la préparation v1.0, en mode maintenance (le langage reste la

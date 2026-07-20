@@ -75,7 +75,7 @@ pub fn suggest<'a, I: IntoIterator<Item = &'a str>>(target: &str, candidates: I)
     for c in candidates {
         if c == target { continue; }
         let d = levenshtein(target, c);
-        if d <= threshold && best.map_or(true, |(bd, _)| d < bd) {
+        if d <= threshold && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, c));
         }
     }

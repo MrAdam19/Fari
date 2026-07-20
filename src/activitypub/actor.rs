@@ -69,7 +69,7 @@ pub fn webfinger_document(nom: &str, domaine: &str) -> Json {
 /// Host[:port] + chemin depuis une URL complète, sans dépendance à un
 /// parseur d'URL dédié (schéma connu, cas simples suffisent ici).
 pub fn split_url(url: &str) -> (String, String) {
-    let after_scheme = url.splitn(2, "://").nth(1).unwrap_or(url);
+    let after_scheme = url.split_once("://").map(|x| x.1).unwrap_or(url);
     match after_scheme.find('/') {
         Some(i) => (after_scheme[..i].to_string(), after_scheme[i..].to_string()),
         None => (after_scheme.to_string(), "/".to_string()),

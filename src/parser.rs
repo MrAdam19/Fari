@@ -1,5 +1,5 @@
-/// Parser Fari — transforme des lignes source en AST
-/// Architecture : ligne par ligne, récursif pour les blocs imbriqués
+// Parser Fari — transforme des lignes source en AST
+// Architecture : ligne par ligne, récursif pour les blocs imbriqués
 
 use crate::ast::*;
 use crate::error::{FariError, FariResult};
@@ -192,7 +192,7 @@ impl<'a> Parser<'a> {
 
         // ── dist / dire ──────────────────────────────────
         if l.starts_with("dist ") || l.starts_with("dire ") {
-            let expr_str = l.splitn(2, ' ').nth(1).unwrap_or("").trim();
+            let expr_str = l.split_once(' ').map(|x| x.1).unwrap_or("").trim();
             self.pos = end_pos;
             return Ok(Some(Stmt::Print {
                 expr: self.parse_expr(expr_str, line_num)?,
@@ -245,7 +245,7 @@ impl<'a> Parser<'a> {
 
         // ── returnar / rendre ────────────────────────────
         if l.starts_with("returnar ") || l.starts_with("rendre ") {
-            let expr_str = l.splitn(2, ' ').nth(1).unwrap_or("").trim();
+            let expr_str = l.split_once(' ').map(|x| x.1).unwrap_or("").trim();
             self.pos = end_pos;
             return Ok(Some(Stmt::Return {
                 value: Some(self.parse_expr(expr_str, line_num)?),
@@ -285,7 +285,7 @@ impl<'a> Parser<'a> {
 
         // ── global / partout ─────────────────────────────
         if l.starts_with("global ") || l.starts_with("partout ") {
-            let rest = l.splitn(2, ' ').nth(1).unwrap_or("").trim();
+            let rest = l.split_once(' ').map(|x| x.1).unwrap_or("").trim();
             let names: Vec<String> = rest.split(',').map(|n| n.trim().to_string()).collect();
             if names.is_empty() || !names.iter().all(|n| is_valid_ident(n)) {
                 return Err(FariError::at("Syntaxe : global <nom>[, <nom>...]", line_num));
@@ -561,7 +561,7 @@ impl<'a> Parser<'a> {
         // Collect body: inline (same line) or block (next lines)
         let then_rel = self.pos;
         let (then_body, branch_end) = if let Some(ref inl) = inline_body {
-            (self.sub_parse_abs(&[inl.clone()], line_num)?, self.pos)
+            (self.sub_parse_abs(std::slice::from_ref(inl), line_num)?, self.pos)
         } else {
             let (lines, end, _) = self.collect_if_branch();
             (self.sub_parse(&lines, then_rel)?, end)
@@ -1220,7 +1220,8 @@ impl<'a> Parser<'a> {
                             let lines = vec![body_str.to_string()];
                             let mut sub = self.sub_parser_abs(&lines, line);
                             // If it's a statement keyword, parse as stmt; otherwise as return expr
-                            let body_stmt = if body_str.starts_with("returnar ")
+                            
+                            if body_str.starts_with("returnar ")
                                 || body_str.starts_with("rendre ")
                                 || body_str.starts_with("dist")
                                 || body_str.starts_with("cessar")
@@ -1230,8 +1231,7 @@ impl<'a> Parser<'a> {
                             } else {
                                 let expr = self.parse_expr(body_str, line)?;
                                 vec![Stmt::Return { value: Some(expr), line }]
-                            };
-                            body_stmt
+                            }
                         };
                         return Ok(Expr::Lambda { params, body });
                     }
@@ -1273,7 +1273,7 @@ impl<'a> Parser<'a> {
            (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2) {
             let quote = s.chars().next().unwrap();
             let raw = &s[1..s.len() - 1];
-            return Ok(self.process_string(raw, quote, line)?);
+            return self.process_string(raw, quote, line);
         }
 
         // List literal [ ... ] (pas un index sur littéral comme [1,2][5])
@@ -1561,11 +1561,10 @@ fn find_keyword_in(s: &str) -> Option<usize> {
             if c == quote { in_str = false; }
         } else {
             if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if &s[i..i.min(s.len()).max(i+4).min(s.len())] == " in " {
-                if i + 4 <= s.len() && &s[i..i+4] == " in " {
+            else if &s[i..i.min(s.len()).max(i+4).min(s.len())] == " in "
+                && i + 4 <= s.len() && &s[i..i+4] == " in " {
                     return Some(i);
                 }
-            }
         }
         i += 1;
     }
@@ -1598,7 +1597,7 @@ fn rfind_outside_string(s: &str, pat: &str) -> Option<usize> {
     last
 }
 
-fn find_str_outside_string<'a>(s: &'a str, pat: &str) -> Option<usize> {
+fn find_str_outside_string(s: &str, pat: &str) -> Option<usize> {
     let mut in_str = false;
     let mut quote = ' ';
     let mut depth = 0i32;
@@ -1701,7 +1700,7 @@ fn normalize_expr_ops(s: &str) -> String {
             let prev = out.trim_end().chars().last();
             // Signe d'exposant scientifique : <chiffre>e<signe>  →  collé
             let exp_sign = matches!(prev, Some('e') | Some('E'))
-                && out.trim_end().chars().rev().nth(1).map_or(false, |d| d.is_ascii_digit());
+                && out.trim_end().chars().rev().nth(1).is_some_and(|d| d.is_ascii_digit());
             let binary = matches!(prev,
                 Some(ch) if ch.is_alphanumeric() || ch == '_' || ch == ')' || ch == ']' || ch == '}' || ch == '"' || ch == '\'' || ch == '.');
             if exp_sign {

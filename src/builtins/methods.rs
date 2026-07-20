@@ -13,7 +13,7 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 Ok(Value::Null)
             }
             "inserer" | "insert" => {
-                let i = args.get(0).and_then(|v| v.to_int()).unwrap_or(1) - 1;
+                let i = args.first().and_then(|v| v.to_int()).unwrap_or(1) - 1;
                 let v = args.into_iter().nth(1).unwrap_or(Value::Null);
                 let idx = (i.max(0)) as usize;
                 let mut list = l.0.lock().unwrap();
@@ -29,7 +29,7 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 Ok(Value::Null)
             }
             "pop" | "depiler" => {
-                let i = args.get(0).and_then(|v| v.to_int());
+                let i = args.first().and_then(|v| v.to_int());
                 let mut list = l.0.lock().unwrap();
                 if list.is_empty() { return Err(FariError::new("pop(): liste vide.")); }
                 let idx = match i {
@@ -89,7 +89,7 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             "premier" | "head" => l.0.lock().unwrap().first().cloned().ok_or_else(|| FariError::new("premier(): liste vide.")),
             "dernier" | "last" => l.0.lock().unwrap().last().cloned().ok_or_else(|| FariError::new("dernier(): liste vide.")),
             "sous_liste" | "slice" => {
-                let a = args.get(0).and_then(|v| v.to_int()).unwrap_or(1) as usize;
+                let a = args.first().and_then(|v| v.to_int()).unwrap_or(1) as usize;
                 let list = l.0.lock().unwrap();
                 let b = args.get(1).and_then(|v| v.to_int()).unwrap_or(list.len() as i64) as usize;
                 let start = (a.saturating_sub(1)).min(list.len());
@@ -156,7 +156,7 @@ pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             }
             "longueur" | "len" => Ok(Value::Int(d.0.lock().unwrap().len() as i64)),
             "definir" | "set" => {
-                let k = args.get(0).map(|v| v.to_display()).unwrap_or_default();
+                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
                 let v = args.into_iter().nth(1).unwrap_or(Value::Null);
                 d.0.lock().unwrap().insert(k, v);
                 Ok(Value::Null)
@@ -183,7 +183,7 @@ pub fn str_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
                 }))
             }
             "remplacer" | "replace" => {
-                let old = args.get(0).map(|v| v.to_display()).unwrap_or_default();
+                let old = args.first().map(|v| v.to_display()).unwrap_or_default();
                 let new = args.get(1).map(|v| v.to_display()).unwrap_or_default();
                 Ok(Value::Str(s.replace(&old, &new)))
             }
@@ -232,11 +232,11 @@ pub fn str_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
                 let pad_char = c.chars().next().unwrap_or(' ');
                 let len = s.chars().count();
                 if len >= n { Ok(Value::Str(s)) }
-                else { Ok(Value::Str(std::iter::repeat(pad_char).take(n - len).collect::<String>() + &s)) }
+                else { Ok(Value::Str(std::iter::repeat_n(pad_char, n - len).collect::<String>() + &s)) }
             }
             "sous_chaine" | "substring" | "slice" => {
                 let chars: Vec<char> = s.chars().collect();
-                let a = (args.get(0).and_then(|v| v.to_int()).unwrap_or(1) - 1).max(0) as usize;
+                let a = (args.first().and_then(|v| v.to_int()).unwrap_or(1) - 1).max(0) as usize;
                 let b = args.get(1).and_then(|v| v.to_int()).unwrap_or(chars.len() as i64) as usize;
                 let start = a.min(chars.len());
                 // `.max(start)` : sinon l'indexation panique si `end < start`

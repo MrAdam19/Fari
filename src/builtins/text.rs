@@ -26,7 +26,7 @@ pub fn capitaliser(args: Vec<Value>, line: usize) -> FariResult<Value> {
 // ─── Jointure / Division ─────────────────────────────────────────────────────
 
 pub fn joindre(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let list = match args.get(0) {
+    let list = match args.first() {
         Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
         _ => return Err(FariError::at("joindre(): liste requise.", line)),
     };
@@ -76,7 +76,7 @@ pub fn ord(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 
 pub fn chr(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.get(0).and_then(|v| v.to_int())
+    let n = args.first().and_then(|v| v.to_int())
         .ok_or_else(|| FariError::at("chr(): entier requis.", line))?;
     char::from_u32(n as u32).map(|c| Value::Str(c.to_string()))
         .ok_or_else(|| FariError::at(format!("chr(): {} invalide.", n), line))
@@ -152,7 +152,7 @@ pub fn aligner_droite(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let fill = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| " ".to_string());
     let fc = fill.chars().next().unwrap_or(' ');
     let len = s.chars().count();
-    Ok(Value::Str(if len >= n { s } else { std::iter::repeat(fc).take(n - len).collect::<String>() + &s }))
+    Ok(Value::Str(if len >= n { s } else { std::iter::repeat_n(fc, n - len).collect::<String>() + &s }))
 }
 pub fn aligner_gauche(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "aligner_gauche", line)?;
@@ -160,7 +160,7 @@ pub fn aligner_gauche(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let fill = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| " ".to_string());
     let fc = fill.chars().next().unwrap_or(' ');
     let len = s.chars().count();
-    Ok(Value::Str(if len >= n { s.clone() } else { s + &std::iter::repeat(fc).take(n - len).collect::<String>() }))
+    Ok(Value::Str(if len >= n { s.clone() } else { s + &std::iter::repeat_n(fc, n - len).collect::<String>() }))
 }
 pub fn centrer_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "centrer_texte", line)?;
@@ -171,7 +171,7 @@ pub fn centrer_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if len >= n { return Ok(Value::Str(s)); }
     let left = (n - len) / 2;
     let right = n - len - left;
-    Ok(Value::Str(std::iter::repeat(fc).take(left).collect::<String>() + &s + &std::iter::repeat(fc).take(right).collect::<String>()))
+    Ok(Value::Str(std::iter::repeat_n(fc, left).collect::<String>() + &s + &std::iter::repeat_n(fc, right).collect::<String>()))
 }
 pub fn tronquer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "tronquer", line)?;
@@ -407,7 +407,7 @@ pub fn valider_carte_bancaire(args: Vec<Value>, line: usize) -> FariResult<Value
         sum += n;
         double = !double;
     }
-    Ok(Value::Bool(sum % 10 == 0))
+    Ok(Value::Bool(sum.is_multiple_of(10)))
 }
 
 // ─── Regex ────────────────────────────────────────────────────────────────────
@@ -476,17 +476,17 @@ pub fn octets_vers_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
 // ─── Format numérique ─────────────────────────────────────────────────────────
 
 pub fn en_binaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.get(0).and_then(|v| v.to_int())
+    let n = args.first().and_then(|v| v.to_int())
         .ok_or_else(|| FariError::at("en_binaire(): entier requis.", line))?;
     Ok(Value::Str(format!("{:b}", n)))
 }
 pub fn en_hexadecimal(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.get(0).and_then(|v| v.to_int())
+    let n = args.first().and_then(|v| v.to_int())
         .ok_or_else(|| FariError::at("en_hexadecimal(): entier requis.", line))?;
     Ok(Value::Str(format!("{:x}", n)))
 }
 pub fn en_octal(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.get(0).and_then(|v| v.to_int())
+    let n = args.first().and_then(|v| v.to_int())
         .ok_or_else(|| FariError::at("en_octal(): entier requis.", line))?;
     Ok(Value::Str(format!("{:o}", n)))
 }
@@ -507,7 +507,7 @@ pub fn depuis_octal(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 
 pub fn formater_nombre(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.get(0).and_then(|v| v.to_number())
+    let n = args.first().and_then(|v| v.to_number())
         .ok_or_else(|| FariError::at("formater_nombre(): nombre requis.", line))?;
     let decimals = args.get(1).and_then(|v| v.to_int()).unwrap_or(2);
     let sep = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| " ".to_string());
@@ -520,7 +520,7 @@ pub fn formater_nombre(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 
 pub fn formater_duree(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let secs = args.get(0).and_then(|v| v.to_int()).unwrap_or(0);
+    let secs = args.first().and_then(|v| v.to_int()).unwrap_or(0);
     let h = secs / 3600;
     let m = (secs % 3600) / 60;
     let s = secs % 60;
@@ -530,7 +530,7 @@ pub fn formater_duree(args: Vec<Value>, _line: usize) -> FariResult<Value> {
 }
 
 pub fn compter_bits(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.get(0).and_then(|v| v.to_int())
+    let n = args.first().and_then(|v| v.to_int())
         .ok_or_else(|| FariError::at("compter_bits(): entier requis.", line))?;
     Ok(Value::Int(n.count_ones() as i64))
 }

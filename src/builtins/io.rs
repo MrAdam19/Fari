@@ -321,7 +321,7 @@ pub fn value_to_json(v: Value) -> serde_json::Value {
 // ─── YAML ─────────────────────────────────────────────────────────────────────
 
 pub fn builtin_lire_yaml(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = if Path::new(&args.get(0).map(|v| v.to_display()).unwrap_or_default()).exists() {
+    let s = if Path::new(&args.first().map(|v| v.to_display()).unwrap_or_default()).exists() {
         let path = str_arg(&args, 0, "lire_yaml", line)?;
         std::fs::read_to_string(&path).map_err(|e| FariError::at(e.to_string(), line))?
     } else {
@@ -342,7 +342,7 @@ pub fn builtin_ecrire_yaml(args: Vec<Value>, line: usize) -> FariResult<Value> {
 // ─── XML (simple) ─────────────────────────────────────────────────────────────
 
 pub fn builtin_lire_xml(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = if args.get(0).map(|v| Path::new(&v.to_display()).exists()).unwrap_or(false) {
+    let s = if args.first().map(|v| Path::new(&v.to_display()).exists()).unwrap_or(false) {
         let path = str_arg(&args, 0, "lire_xml", line)?;
         std::fs::read_to_string(&path).map_err(|e| FariError::at(e.to_string(), line))?
     } else {
@@ -425,7 +425,7 @@ pub fn builtin_creer_xml(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn builtin_xml_vers_chaine(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let v = args.into_iter().next().ok_or_else(|| FariError::at("xml_vers_chaine(): argument requis.", line))?;
-    Ok(Value::Str(format!("{}", v.to_display())))
+    Ok(Value::Str(v.to_display().to_string()))
 }
 
 // ─── Compression ──────────────────────────────────────────────────────────────

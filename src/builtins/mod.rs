@@ -223,7 +223,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             // Respecte __texte__ pour les instances (cohérent avec dist)
             Ok(Value::Str(interp.display_value(&v)))
         }
-        "entier" | "int" | "en_nombre" if name != "en_nombre" || true => math::conv_entier(args, line),
+        "entier" | "int" | "en_nombre" => math::conv_entier(args, line),
         "reel" | "float" => math::conv_reel(args, line),
         "bool_val" | "booleen" => {
             Ok(Value::Bool(args.into_iter().next().unwrap_or(Value::Null).is_truthy()))

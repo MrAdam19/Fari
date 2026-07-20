@@ -311,7 +311,7 @@ pub fn bisection(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 
 pub fn newton_raphson(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let func = match args.get(0) {
+    let func = match args.first() {
         Some(Value::Func(f)) => f.clone(),
         _ => return Err(FariError::at("newton_raphson(): fonction requise.", line)),
     };
@@ -332,7 +332,7 @@ pub fn newton_raphson(interp: &mut Interpreter, args: Vec<Value>, line: usize) -
 }
 
 pub fn integrale_numerique(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let func = match args.get(0) {
+    let func = match args.first() {
         Some(Value::Func(f)) => f.clone(),
         _ => return Err(FariError::at("integrale_numerique(): fonction requise.", line)),
     };
@@ -354,7 +354,7 @@ pub fn integrale_numerique(interp: &mut Interpreter, args: Vec<Value>, line: usi
 // ─── Nombres complexes (représentés comme Dict {re, im}) ───────────────────
 
 pub fn complexe_creer(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let re = args.get(0).and_then(|v| v.to_number()).unwrap_or(0.0);
+    let re = args.first().and_then(|v| v.to_number()).unwrap_or(0.0);
     let im = args.get(1).and_then(|v| v.to_number()).unwrap_or(0.0);
     let mut m = IndexMap::new();
     m.insert("re".to_string(), Value::Float(re));
@@ -443,22 +443,22 @@ pub fn fraction_creer(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn fraction_num(args: Vec<Value>, _line: usize) -> FariResult<Value> { Ok(Value::Int(get_frac(args.first().unwrap_or(&Value::Null)).0)) }
 pub fn fraction_den(args: Vec<Value>, _line: usize) -> FariResult<Value> { Ok(Value::Int(get_frac(args.first().unwrap_or(&Value::Null)).1)) }
 pub fn fraction_ajouter(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let (an, ad) = get_frac(args.get(0).unwrap_or(&Value::Null));
+    let (an, ad) = get_frac(args.first().unwrap_or(&Value::Null));
     let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
     Ok(make_frac(an * bd + bn * ad, ad * bd))
 }
 pub fn fraction_soustraire(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let (an, ad) = get_frac(args.get(0).unwrap_or(&Value::Null));
+    let (an, ad) = get_frac(args.first().unwrap_or(&Value::Null));
     let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
     Ok(make_frac(an * bd - bn * ad, ad * bd))
 }
 pub fn fraction_multiplier(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let (an, ad) = get_frac(args.get(0).unwrap_or(&Value::Null));
+    let (an, ad) = get_frac(args.first().unwrap_or(&Value::Null));
     let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
     Ok(make_frac(an * bn, ad * bd))
 }
 pub fn fraction_diviser(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let (an, ad) = get_frac(args.get(0).unwrap_or(&Value::Null));
+    let (an, ad) = get_frac(args.first().unwrap_or(&Value::Null));
     let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
     Ok(make_frac(an * bd, ad * bn))
 }
@@ -508,7 +508,7 @@ pub fn poly_deriver(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::List(FariList(Arc::new(Mutex::new(deriv)))))
 }
 pub fn poly_ajouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let a = match args.get(0) {
+    let a = match args.first() {
         Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("poly_ajouter(): liste requise.", line)),
     };
@@ -521,7 +521,7 @@ pub fn poly_ajouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
 }
 pub fn poly_multiplier(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let a = match args.get(0) {
+    let a = match args.first() {
         Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("poly_multiplier(): liste requise.", line)),
     };

@@ -79,7 +79,7 @@ fn repl() {
                 continue;
             }
             if source.starts_with(":charger ") || source.starts_with(":load ") {
-                let path = source.splitn(2, ' ').nth(1).unwrap_or("").trim();
+                let path = source.split_once(' ').map(|x| x.1).unwrap_or("").trim();
                 match std::fs::read_to_string(path) {
                     Err(_) => eprintln!("Impossible de lire '{}'", path),
                     Ok(src) => {

@@ -326,7 +326,7 @@ impl Value {
             (Value::Dict(a), Value::Dict(b)) => Arc::ptr_eq(&a.0, &b.0) || {
                 let (a, b) = (a.0.lock().unwrap(), b.0.lock().unwrap());
                 a.len() == b.len()
-                    && a.iter().all(|(k, v)| b.get(k).map_or(false, |w| v.compare_eq(w)))
+                    && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| v.compare_eq(w)))
             },
             // Égalité d'ensembles : mêmes éléments (les clés encodent str(val))
             (Value::Set(a), Value::Set(b)) => Arc::ptr_eq(&a.0, &b.0) || {
