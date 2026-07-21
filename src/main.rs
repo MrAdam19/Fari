@@ -1,24 +1,7 @@
-mod ast;
-mod error;
-mod parser;
-mod value;
-mod interpreter;
-mod builtins;
-mod activitypub;
-mod gui;
-mod ia;
-
-use interpreter::Interpreter;
-use parser::Parser;
-
-fn run_source(source: &str, file: &str) -> Result<(), error::FariError> {
-    let raw: Vec<String> = source.lines().map(|l| l.to_string()).collect();
-    let lines = parser::preprocess_lines(&raw);
-    let mut parser = Parser::new(&lines, file);
-    let ast = parser.parse_program()?;
-    let mut interp = Interpreter::new();
-    interp.exec_program(&ast)
-}
+use fari::builtins;
+use fari::interpreter::Interpreter;
+use fari::parser::{self, Parser};
+use fari::run_source;
 
 fn repl() {
     use rustyline::DefaultEditor;

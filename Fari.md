@@ -23,6 +23,13 @@ effectuées) est dans [`CHANGELOG.md`](CHANGELOG.md).
 - Tests : `cargo test --release` (228 tests, tous verts)
 - Suite Fari : `./target/release/fari tests/fari/regression.fari`
   → doit afficher « ✓ TOUS LES TESTS PASSENT »
+- Fuzzing (parser) : `fuzz/` (`cargo-fuzz`, cible `parser`, nécessite la
+  toolchain nightly). `cargo +nightly fuzz run parser -- -max_total_time=60`
+  — sur cette machine (peu de RAM, pas de swap), forcer un seul job de
+  compilation (`CARGO_BUILD_JOBS=1`) pour éviter un OOM en compilant
+  `headless_chrome`/`eframe` avec instrumentation ASAN. Crate exposée en
+  bibliothèque (`src/lib.rs`) pour permettre au fuzz target d'appeler
+  `fari::parse_only`.
 
 ### Consigne importante
 Toujours viser la qualité et la complétude **maximales**, jamais une
@@ -84,7 +91,7 @@ régression pour chaque fonctionnalité/correction (dans
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
 
-### État langage : Fari 2.24.2
+### État langage : Fari 2.24.3
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents

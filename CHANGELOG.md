@@ -4,6 +4,55 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.24.3 (2026-07-21) — Maintenance : mise en place du fuzzing (cargo-fuzz), premier bug trouvé
+
+Dernière étape de la ronde de maintenance (clippy → cargo audit → fuzzing).
+Objectif : détecter systématiquement le pattern de bug dominant de cette
+session (bornes de slice non vérifiées l'une par rapport à l'autre avant
+un slicing) au lieu de compter sur la relecture manuelle.
+
+- **`src/lib.rs`** (nouveau) : le crate n'exposait qu'un binaire
+  (`src/main.rs`), donc aucun module interne n'était atteignable depuis
+  l'extérieur — nécessaire pour que `cargo-fuzz` puisse appeler le parser.
+  Réexporte tous les modules (`ast`, `error`, `parser`, `value`,
+  `interpreter`, `builtins`, `activitypub`, `gui`, `ia`) + `run_source`
+  (déplacé depuis `main.rs`) + nouvelle fonction `parse_only(source)`
+  (lexage + parsing sans exécution, la cible du fuzzing). `Cargo.toml`
+  gagne une section `[lib]` ; `main.rs` importe désormais `fari::…` au
+  lieu de redéclarer ses propres `mod`. Comportement du binaire inchangé
+  (vérifié : `--version`, exemples, suite de tests complète).
+- **`fuzz/`** (nouveau, `cargo fuzz init` + `cargo fuzz add parser`) :
+  cible `fuzz/fuzz_targets/parser.rs` qui appelle `fari::parse_only` sur
+  une entrée arbitraire — une erreur de syntaxe est un `Err` normal,
+  toute panique est un vrai bug.
+  - Nécessite la toolchain **nightly** (installée localement,
+    `rustup toolchain install nightly`) : `cargo-fuzz`/libFuzzer
+    utilisent des drapeaux `-Z` (instrumentation ASAN + couverture)
+    réservés au compilateur nightly.
+  - **Contrainte mémoire de cette machine** (6,4 Go de RAM, pas de swap) :
+    la compilation instrumentée de la chaîne complète de dépendances
+    (`eframe`/`wgpu`/`headless_chrome`, aucun cache réutilisable avec le
+    profil ASAN) a fait sauter le OOM killer (`SIGKILL`, code 9) en
+    parallélisme par défaut. Corrigé en forçant un seul job de
+    compilation (`CARGO_BUILD_JOBS=1`) — plus lent (~15 min) mais stable.
+- **Premier bug trouvé dès la première minute de fuzzing** —
+  confirme la valeur de l'outil : `nouveau Classe(args)` (instanciation)
+  cherchait le premier `(` (`find`) et le dernier `)` (`rfind`) sans
+  jamais vérifier `lparen < rparen`. Une entrée comme `nouveau )(` a un
+  `)` **avant** le `(` — `rest[lparen+1..rparen]` panique alors avec
+  « byte range starts at 2 but ends at 0 » au lieu de renvoyer une
+  `FariError`. Même famille exacte que les bugs de bornes trouvés
+  manuellement en 2.23.3, mais détecté ici automatiquement. Corrigé avec
+  une vérification `rparen < lparen` avant le slicing. Test de régression
+  ajouté dans `src/parser.rs`.
+- Fuzzing volontairement de courte durée pour cette ronde (validation de
+  l'outillage + premier passage) — à relancer plus longtemps
+  ponctuellement, pas en continu (pas de CI dédiée pour l'instant, coût
+  mémoire trop élevé sur cette machine pour l'automatiser sans réglage
+  supplémentaire).
+
+229 tests Rust verts (228 + le nouveau test de régression).
+
 ## 2.24.2 (2026-07-20) — Maintenance : reste des lints clippy triés
 
 Suite du nettoyage clippy (2.24.1), reste des ~94 avertissements après le

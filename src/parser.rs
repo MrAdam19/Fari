@@ -1251,6 +1251,9 @@ impl<'a> Parser<'a> {
                 .ok_or_else(|| FariError::at("Syntaxe: nouveau Classe(args)", line))?;
             let rparen = rest.rfind(')')
                 .ok_or_else(|| FariError::at("Syntaxe: nouveau Classe(args)", line))?;
+            if rparen < lparen {
+                return Err(FariError::at("Syntaxe: nouveau Classe(args)", line));
+            }
             let class_name = rest[..lparen].trim().to_string();
             let args_str = rest[lparen+1..rparen].trim();
             let args = if args_str.is_empty() { vec![] } else {
@@ -2208,5 +2211,15 @@ mod tests {
             Ok(Expr::Int(n)) => assert_eq!(n, i64::MIN),
             other => panic!("attendu Expr::Int(i64::MIN), obtenu {:?}", other.map(|_| ())),
         }
+    }
+
+    #[test]
+    fn nouveau_avec_parentheses_inversees_erreur_propre() {
+        // Trouvé par cargo-fuzz (cible `fuzz/fuzz_targets/parser.rs`) dès la
+        // première minute : "nouveau )(" a un ')' AVANT le '(' — `find('(')`
+        // et `rfind(')')` trouvaient donc lparen > rparen, et
+        // `rest[lparen+1..rparen]` paniquait ("byte range starts at X but
+        // ends at Y") au lieu de renvoyer une FariError.
+        assert!(parse("nouveau )(").is_err());
     }
 }
