@@ -947,6 +947,7 @@ impl<'a> Parser<'a> {
         let rest = rhs[8..].trim();
         let lparen = match rest.find('(') { Some(p) => p, None => return Ok(None) };
         let rparen = match rest.rfind(')') { Some(p) => p, None => return Ok(None) };
+        if rparen < lparen { return Ok(None); }
         let class_name = rest[..lparen].trim().to_string();
         let args_str = rest[lparen + 1..rparen].trim();
         let args = parse_call_args(args_str, line_num)?
@@ -2221,5 +2222,16 @@ mod tests {
         // `rest[lparen+1..rparen]` paniquait ("byte range starts at X but
         // ends at Y") au lieu de renvoyer une FariError.
         assert!(parse("nouveau )(").is_err());
+    }
+
+    #[test]
+    fn nouveau_affectation_avec_parentheses_inversees_pas_de_panique() {
+        // Même bug que ci-dessus, mais dans `try_parse_new` (forme
+        // instruction `var <- nouveau Classe(args)`, code dupliqué avec le
+        // même défaut) — trouvé par un run de fuzzing plus long (30 min),
+        // cas minimisé par `cargo fuzz tmin` : "x <- nouveau )(".
+        let lines: Vec<String> = vec!["x <- nouveau )(".to_string()];
+        let result = Parser::new(&lines, "<test>").parse_program();
+        assert!(result.is_err(), "doit renvoyer une erreur, pas paniquer");
     }
 }
