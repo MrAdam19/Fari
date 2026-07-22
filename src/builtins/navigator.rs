@@ -184,6 +184,11 @@ fn launch(line: usize) -> FariResult<(Browser, Arc<Tab>)> {
         format!("Impossible de lancer le navigateur Chromium ({want}) : {e}"), line))?;
     let tab = browser.new_tab().map_err(|e| FariError::at(
         format!("Impossible d'ouvrir un onglet : {e}"), line))?;
+    // Sans ceci, Chromium garde au premier plan son onglet initial (page
+    // « nouvel onglet ») pendant que Fari pilote ce nouvel onglet en arrière-
+    // plan : en fenêtre visible, l'utilisateur ne voit jamais la navigation.
+    // Sans effet visible en mode headless, comme dans `onglet(n)`.
+    let _ = tab.bring_to_front();
     Ok((browser, tab))
 }
 
@@ -2792,6 +2797,7 @@ pub fn onglet_nouveau(args: Vec<Value>, line: usize) -> FariResult<Value> {
             format!("Navigateur : ouverture d'un onglet échouée : {e}"), line))?;
         s.tabs.push(tab);
         s.active = s.tabs.len() - 1;
+        let _ = s.tabs[s.active].bring_to_front();
         if let Some(u) = args.first().map(|v| v.to_display()).filter(|u| !u.is_empty()) {
             let t = &s.tabs[s.active];
             t.navigate_to(&u).and_then(|t| t.wait_until_navigated()).map_err(|e| FariError::at(
