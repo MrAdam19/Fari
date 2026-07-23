@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use headless_chrome::{Browser, LaunchOptions, Tab};
+use headless_chrome::util::Wait;
 use headless_chrome::types::PrintToPdfOptions;
 use headless_chrome::protocol::cdp::Page::{CaptureScreenshotFormatOption, Viewport, CreateIsolatedWorld, StartScreencastFormatOption};
 use headless_chrome::protocol::cdp::Runtime::Evaluate;
@@ -182,13 +183,20 @@ fn launch(line: usize) -> FariResult<(Browser, Arc<Tab>)> {
         .map_err(|e| FariError::at(format!("Configuration du navigateur invalide : {e}"), line))?;
     let browser = Browser::new(opts).map_err(|e| FariError::at(
         format!("Impossible de lancer le navigateur Chromium ({want}) : {e}"), line))?;
-    let tab = browser.new_tab().map_err(|e| FariError::at(
-        format!("Impossible d'ouvrir un onglet : {e}"), line))?;
-    // Sans ceci, Chromium garde au premier plan son onglet initial (page
-    // « nouvel onglet ») pendant que Fari pilote ce nouvel onglet en arrière-
-    // plan : en fenêtre visible, l'utilisateur ne voit jamais la navigation.
-    // Sans effet visible en mode headless, comme dans `onglet(n)`.
-    let _ = tab.bring_to_front();
+    // Réutilise l'onglet que Chromium ouvre lui-même au démarrage (page
+    // « nouvel onglet ») au lieu d'en créer un second via `new_tab()` :
+    // les deux onglets finissaient dans des fenêtres distinctes à l'écran,
+    // Fari pilotant l'une pendant que l'autre (non pilotée) restait visible
+    // — `bring_to_front()` n'y changeait rien, ce sont deux fenêtres, pas
+    // deux onglets d'une même fenêtre. Avec un seul onglet, la question ne
+    // se pose plus.
+    let existing = Wait::with_timeout(Duration::from_millis(500))
+        .until(|| browser.get_tabs().lock().unwrap().first().cloned());
+    let tab = match existing {
+        Ok(tab) => tab,
+        Err(_) => browser.new_tab().map_err(|e| FariError::at(
+            format!("Impossible d'ouvrir un onglet : {e}"), line))?,
+    };
     Ok((browser, tab))
 }
 
@@ -234,6 +242,12 @@ pub fn visita(args: Vec<Value>, line: usize) -> FariResult<Value> {
             format!("Navigateur : échec de navigation vers {url} : {e}"), line))?;
         tab.wait_until_navigated().map_err(|e| FariError::at(
             format!("Navigateur : chargement échoué : {e}"), line))?;
+        // Reasserte le premier plan une fois la page chargée : l'appel fait
+        // au lancement (`launch`) peut être doublé par Chromium qui reprend
+        // le focus sur son propre onglet initial pendant le démarrage —
+        // constaté en pratique (fenêtre restée sur « Google » malgré le
+        // premier appel). Sans effet visible en mode headless.
+        let _ = tab.bring_to_front();
         Ok(Value::Str(tab.get_url()))
     })
 }
