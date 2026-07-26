@@ -33,7 +33,7 @@ use crate::value::{FariFunc, Value};
 
 const API_URL: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const MODELE_DEFAUT: &str = "claude-opus-4-8";
+const MODELE_DEFAUT: &str = "claude-opus-5";
 const MAX_JETONS_DEFAUT: i64 = 4096;
 const MAX_ITERATIONS_DEFAUT: i64 = 10;
 /// Les réponses LLM peuvent prendre du temps — bien plus que le timeout de
