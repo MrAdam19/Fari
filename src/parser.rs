@@ -1565,10 +1565,9 @@ fn find_keyword_in(s: &str) -> Option<usize> {
             if c == quote { in_str = false; }
         } else {
             if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if &s[i..i.min(s.len()).max(i+4).min(s.len())] == " in "
-                && i + 4 <= s.len() && &s[i..i+4] == " in " {
-                    return Some(i);
-                }
+            else if s.is_char_boundary(i) && &s[i..i+4] == " in " {
+                return Some(i);
+            }
         }
         i += 1;
     }
@@ -2233,5 +2232,33 @@ mod tests {
         let lines: Vec<String> = vec!["x <- nouveau )(".to_string()];
         let result = Parser::new(&lines, "<test>").parse_program();
         assert!(result.is_err(), "doit renvoyer une erreur, pas paniquer");
+    }
+
+    #[test]
+    fn por_cadhuna_avec_caractere_multioctet_avant_in_pas_de_panique() {
+        // find_keyword_in avançait octet par octet (bytes[i] as char) mais
+        // testait ensuite `&s[i..i+4] == " in "` — une vraie slice `&str`,
+        // qui exige des frontières de caractère valides. Un caractère
+        // multi-octet (UTF-8) dans la ligne fait tomber `i` au milieu d'un
+        // caractère → panique "byte index X is not a char boundary". Trouvé
+        // par cargo-fuzz (run 30 min), minimisé avec `cargo fuzz tmin` :
+        // "por cadhuna \u{19659}k" (pas de " in ", mais crash avant même
+        // d'atteindre l'erreur de syntaxe attendue).
+        let lines: Vec<String> = vec!["por cadhuna \u{19659}k".to_string()];
+        let result = Parser::new(&lines, "<test>").parse_program();
+        assert!(result.is_err(), "doit renvoyer une erreur de syntaxe, pas paniquer");
+    }
+
+    #[test]
+    fn por_cadhuna_avec_caractere_multioctet_avant_in_toujours_ok() {
+        // Même zone de code, cas valide : un caractère multi-octet avant le
+        // " in " doit toujours être détecté correctement (pas de faux
+        // négatif introduit par le correctif).
+        let lines: Vec<String> = vec![
+            "por cadhuna é in [1, 2]:".to_string(),
+            "ci fine".to_string(),
+        ];
+        let result = Parser::new(&lines, "<test>").parse_program();
+        assert!(result.is_ok(), "attendu Ok, obtenu {:?}", result.map(|_| ()));
     }
 }
