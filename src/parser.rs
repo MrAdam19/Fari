@@ -1565,7 +1565,7 @@ fn find_keyword_in(s: &str) -> Option<usize> {
             if c == quote { in_str = false; }
         } else {
             if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if s.is_char_boundary(i) && &s[i..i+4] == " in " {
+            else if s.is_char_boundary(i) && s.is_char_boundary(i + 4) && &s[i..i+4] == " in " {
                 return Some(i);
             }
         }
@@ -2232,6 +2232,22 @@ mod tests {
         let lines: Vec<String> = vec!["x <- nouveau )(".to_string()];
         let result = Parser::new(&lines, "<test>").parse_program();
         assert!(result.is_err(), "doit renvoyer une erreur, pas paniquer");
+    }
+
+    #[test]
+    fn por_cadhuna_avec_caractere_multioctet_borne_fin_pas_de_panique() {
+        // Même bug que ci-dessous, correctif incomplet la première fois :
+        // vérifier `s.is_char_boundary(i)` seul ne suffit pas, il faut
+        // aussi `s.is_char_boundary(i+4)` — sinon c'est la borne de FIN de
+        // la slice `&s[i..i+4]` qui tombe au milieu d'un caractère
+        // multi-octet et panique ("end byte index 4 is not a char
+        // boundary"). Trouvé par une 2e passe de fuzzing (15 min) juste
+        // après le premier correctif, minimisé avec `cargo fuzz tmin` :
+        // "por cadhuna ('\0劀" (guillemet non fermé + octet nul + caractère
+        // multi-octet, dans la branche `in_str` du scan).
+        let lines: Vec<String> = vec!["por cadhuna ('\0劀".to_string()];
+        let result = Parser::new(&lines, "<test>").parse_program();
+        assert!(result.is_err(), "doit renvoyer une erreur de syntaxe, pas paniquer");
     }
 
     #[test]
