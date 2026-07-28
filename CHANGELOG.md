@@ -4,6 +4,41 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.24.4 (2026-07-27) — Fix : stack overflow sur expressions profondément imbriquées (fuzzing 1h)
+
+Suite du run de fuzzing (`cargo-fuzz`, cible `parser`) laissé tourner ~1h.
+Deux crashs distincts, même cause racine : `parse_primary`/`parse_unary`
+et `parse_or`/`parse_and`/`parse_add`/`parse_sub` n'ont aucune limite de
+profondeur.
+
+- **`src/parser.rs`** : nouveau champ `Parser::expr_depth` (`Cell<u32>`,
+  remis à 0 à chaque nouvelle instance de `Parser`, sous-parsers de bloc
+  inclus) + garde RAII `enter_expr_depth`/`ExprDepthGuard`, posée dans
+  `parse_primary`/`parse_unary` (auto-appels récursifs directs, hors du
+  chemin `parse_expr` normal, donc jusque-là sans aucune borne). `MAX_EXPR_DEPTH
+  = 200`, marge large pour tout script légitime.
+  1. Chaîne d'attributs très longue (`a.b.c...`, ~2000 points chaînés) :
+     récursion de parsing elle-même débordait la pile (ASAN stack
+     overflow).
+  2. Chaîne de moins unaires (`-----...5`, ~1000 niveaux) : le parsing ne
+     récursait pas (dépliée en boucle par `parse_sub`), mais l'`Expr`
+     résultant chaîné sur ~1000 niveaux faisait déborder la pile à la
+     désallocation (`Drop` récursif dérivé). Fix symétrique côté
+     construction : `check_chain_len` dans `parse_or`/`parse_and`/
+     `parse_add`/`parse_sub`, appliqué à la longueur de la chaîne
+     d'opérandes de même précédence avant de la replier en arbre `BinOp`.
+  Les deux cas renvoient désormais une `FariError` claire (« Expression
+  trop profondément imbriquée ») au lieu de planter le processus.
+- Tests : 2 nouveaux tests unitaires (`expression_profondement_imbriquee_
+  erreur_propre_pas_de_panique`, `expression_moderement_imbriquee_
+  toujours_ok` — vérifie l'absence de faux positif jusqu'à 50 niveaux
+  d'imbrication/chaînage/parenthésage). **235 tests Rust verts.**
+- Les 5 artefacts de crash accumulés dans `fuzz/artifacts/parser/`
+  (dont les 2 ci-dessus et 3 autres déjà couverts par les correctifs
+  `find_keyword_in`/`nouveau Classe(...)` des commits précédents)
+  re-vérifiés un par un contre le binaire instrumenté actuel : aucun ne
+  reproduit plus.
+
 ## 2.24.3 (2026-07-21) — Maintenance : mise en place du fuzzing (cargo-fuzz), premier bug trouvé
 
 Dernière étape de la ronde de maintenance (clippy → cargo audit → fuzzing).

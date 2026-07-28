@@ -12,11 +12,72 @@ pub struct Parser<'a> {
     /// Permet aux sous-parsers (corps de blocs) de produire des numéros
     /// de ligne absolus pour les diagnostics.
     line_offset: usize,
+    /// Profondeur courante de récursion dans le parsing d'expression
+    /// (`parse_primary`/`parse_unary`/`parse_mul`, qui s'auto-appellent
+    /// directement sans repasser par `parse_expr`). `Cell` car ces méthodes
+    /// prennent `&self` : un `Expr` du même flux immuable, pas un vrai état
+    /// partagé entre parsers. Remise à 0 à chaque nouvelle instance de
+    /// `Parser` (sous-parsers de bloc inclus) — la profondeur d'expression
+    /// ne doit pas s'accumuler à travers des instructions ou blocs distincts.
+    /// Sert aussi de borne pour `check_chain_len` (chaînes d'opérateurs
+    /// `+`/`-`/`ou`/`et` construites itérativement, cf. plus bas).
+    expr_depth: std::cell::Cell<u32>,
+}
+
+/// Empêche une expression très profondément imbriquée ou une très longue
+/// chaîne d'opérateurs de même précédence de faire déborder la pile —
+/// trouvé par cargo-fuzz (2026-07-26, run de 1h) : une chaîne de ~2000
+/// points chaînés (`a.b.c...`) faisait paniquer `parse_primary` en stack
+/// overflow ASAN pendant le parsing récursif ; une chaîne de ~1000 moins
+/// unaires (`-----...5`) ne récursait pas côté parsing (elle est réécrite
+/// en chaîne `- - - ...` par `normalize_expr_ops` puis dépliée en boucle
+/// par `parse_sub`) mais produisait un `Expr` chaîné sur ~1000 niveaux dont
+/// le `Drop` récursif débordait la pile à la désallocation — même symptôme,
+/// deux causes distinctes, d'où la borne appliquée à la fois à la
+/// récursion (`enter_expr_depth`) et à la longueur des chaînes construites
+/// itérativement (`check_chain_len`). Large marge (aucune expression
+/// légitime n'en approche) tout en bornant le pire cas.
+const MAX_EXPR_DEPTH: u32 = 200;
+
+/// RAII : décrémente `expr_depth` à la sortie de portée (y compris sur `?`
+/// anticipé), pour que la profondeur reflète toujours la pile d'appels
+/// réelle.
+struct ExprDepthGuard<'p, 'a>(&'p Parser<'a>);
+
+impl Drop for ExprDepthGuard<'_, '_> {
+    fn drop(&mut self) {
+        self.0.expr_depth.set(self.0.expr_depth.get() - 1);
+    }
 }
 
 impl<'a> Parser<'a> {
     pub fn new(lines: &'a [String], file: &str) -> Self {
-        Parser { lines, pos: 0, file: file.to_string(), line_offset: 0 }
+        Parser { lines, pos: 0, file: file.to_string(), line_offset: 0, expr_depth: std::cell::Cell::new(0) }
+    }
+
+    fn enter_expr_depth(&self, line: usize) -> FariResult<ExprDepthGuard<'_, 'a>> {
+        let d = self.expr_depth.get() + 1;
+        if d > MAX_EXPR_DEPTH {
+            return Err(FariError::at("Expression trop profondément imbriquée", line));
+        }
+        self.expr_depth.set(d);
+        Ok(ExprDepthGuard(self))
+    }
+
+    /// `parse_or`/`parse_and`/`parse_add`/`parse_sub` construisent leur arbre
+    /// `BinOp` dans une boucle *itérative* (un seul niveau d'appel récursif,
+    /// via `split_outside_string` qui coupe toutes les occurrences d'un
+    /// coup) — `enter_expr_depth` ne les protège donc pas : une chaîne de
+    /// milliers d'opérateurs de même précédence (`1 + 1 + 1 + ...`) ne fait
+    /// jamais grandir la pile *au parsing*, mais produit un `Expr` chaîné
+    /// sur des milliers de niveaux, dont le `Drop` récursif (dérivé) déborde
+    /// la pile à la désallocation. Même borne que `enter_expr_depth` : un
+    /// script légitime n'approche jamais ce nombre d'opérateurs chaînés.
+    fn check_chain_len(&self, len: usize, line: usize) -> FariResult<()> {
+        if len as u32 > MAX_EXPR_DEPTH {
+            return Err(FariError::at("Expression trop profondément imbriquée", line));
+        }
+        Ok(())
     }
 
     /// Numéro de ligne absolu (1-based) de la ligne à l'index relatif `rel`.
@@ -30,6 +91,7 @@ impl<'a> Parser<'a> {
             pos: 0,
             file: self.file.clone(),
             line_offset: self.line_offset + rel_start,
+            expr_depth: std::cell::Cell::new(0),
         }
     }
 
@@ -41,6 +103,7 @@ impl<'a> Parser<'a> {
             pos: 0,
             file: self.file.clone(),
             line_offset: first_line.saturating_sub(1),
+            expr_depth: std::cell::Cell::new(0),
         }
     }
 
@@ -1016,6 +1079,7 @@ impl<'a> Parser<'a> {
     fn parse_or(&self, s: &str, line: usize) -> FariResult<Expr> {
         let parts = split_outside_string(s, " ou ");
         if parts.len() > 1 {
+            self.check_chain_len(parts.len(), line)?;
             let mut result = self.parse_and(parts[0].trim(), line)?;
             for p in &parts[1..] {
                 result = Expr::BinOp {
@@ -1032,6 +1096,7 @@ impl<'a> Parser<'a> {
     fn parse_and(&self, s: &str, line: usize) -> FariResult<Expr> {
         let parts = split_outside_string(s, " et ");
         if parts.len() > 1 {
+            self.check_chain_len(parts.len(), line)?;
             let mut result = self.parse_not(parts[0].trim(), line)?;
             for p in &parts[1..] {
                 result = Expr::BinOp {
@@ -1087,6 +1152,7 @@ impl<'a> Parser<'a> {
     fn parse_add(&self, s: &str, line: usize) -> FariResult<Expr> {
         let parts = split_outside_string(s, " + ");
         if parts.len() > 1 {
+            self.check_chain_len(parts.len(), line)?;
             let mut result = self.parse_sub(parts[0].trim(), line)?;
             for p in &parts[1..] {
                 result = Expr::BinOp {
@@ -1103,6 +1169,7 @@ impl<'a> Parser<'a> {
     fn parse_sub(&self, s: &str, line: usize) -> FariResult<Expr> {
         let parts = split_outside_string(s, " - ");
         if parts.len() > 1 {
+            self.check_chain_len(parts.len(), line)?;
             let mut result = self.parse_mul(parts[0].trim(), line)?;
             for p in &parts[1..] {
                 result = Expr::BinOp {
@@ -1117,6 +1184,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_mul(&self, s: &str, line: usize) -> FariResult<Expr> {
+        let _depth_guard = self.enter_expr_depth(line)?;
         // Left-associative: find LAST occurrence of lowest-precedence operator first
         for (op_str, op) in &[
             (" % ", BinOp::Mod), (" / ", BinOp::Div), (" * ", BinOp::Mul),
@@ -1140,6 +1208,7 @@ impl<'a> Parser<'a> {
     // puissance, pas à sa base. Le côté droit de `**` autorise un signe
     // (`2 ** -1`) car `parse_pow` y rappelle `parse_unary`.
     fn parse_unary(&self, s: &str, line: usize) -> FariResult<Expr> {
+        let _depth_guard = self.enter_expr_depth(line)?;
         if let Some(inner) = s.strip_prefix('-') {
             let inner = inner.trim();
             // Littéral numérique négatif (accélération, préserve les types).
@@ -1203,6 +1272,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_primary(&self, s: &str, line: usize) -> FariResult<Expr> {
+        let _depth_guard = self.enter_expr_depth(line)?;
         if s.is_empty() { return Ok(Expr::Null); }
 
         // Lambda: savir(params): expr  OR  savir(params): corps multi-lignes
@@ -2211,6 +2281,39 @@ mod tests {
             Ok(Expr::Int(n)) => assert_eq!(n, i64::MIN),
             other => panic!("attendu Expr::Int(i64::MIN), obtenu {:?}", other.map(|_| ())),
         }
+    }
+
+    #[test]
+    fn expression_profondement_imbriquee_erreur_propre_pas_de_panique() {
+        // parse_primary (chaîne d'attributs "a.b.c...") et parse_unary
+        // (chaîne de moins unaires "----...5") s'auto-appellent directement,
+        // hors du chemin normal parse_expr → parse_unary → … → parse_primary
+        // — donc sans la garde de profondeur (MAX_EXPR_DEPTH), rien ne
+        // bornait cette récursion. Une entrée assez longue faisait déborder
+        // la pile (stack overflow ASAN, process aborted) au lieu de
+        // renvoyer une FariError. Trouvé par cargo-fuzz (run d'1h),
+        // minimisé avec `cargo fuzz tmin` : une chaîne de ~2000 points
+        // chaînés.
+        let dots = "a".to_string() + &".b".repeat(1000);
+        assert!(parse(&dots).is_err(), "chaîne de points trop profonde doit renvoyer une erreur, pas paniquer");
+
+        let minuses = "-".repeat(1000) + "5";
+        assert!(parse(&minuses).is_err(), "chaîne de moins unaires trop profonde doit renvoyer une erreur, pas paniquer");
+    }
+
+    #[test]
+    fn expression_moderement_imbriquee_toujours_ok() {
+        // Pas de faux négatif introduit par la garde de profondeur : une
+        // imbrication raisonnable (bien au-delà de ce qu'un script réel
+        // écrirait à la main) doit toujours parser normalement.
+        let dots = "a".to_string() + &".b".repeat(50);
+        assert!(parse(&dots).is_ok());
+
+        let minuses = "-".repeat(50) + "5";
+        assert!(parse(&minuses).is_ok());
+
+        let parens = "(".repeat(50) + "5" + &")".repeat(50);
+        assert!(parse(&parens).is_ok());
     }
 
     #[test]
