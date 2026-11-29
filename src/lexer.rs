@@ -10,17 +10,38 @@
 //! - **Sans mots réservés** : `et`, `si`, `in`, `pas`… sont des `Ident`. En Fari
 //!   ces mots sont contextuels (`pas <- 2` est une affectation valide, `obj.in`
 //!   un attribut) : seul le parser connaît le contexte. Voir `Token::is_word`.
-//! - **Lignes logiques** : `Newline` sépare des lignes *logiques*. Les règles de
-//!   continuation (crochets ouverts, opérateur en fin de ligne ou en tête de la
-//!   suivante, `\`) sont celles de `parser::preprocess_lines`.
+//! - **Lignes logiques** : `Newline` sépare des lignes *logiques*. Une ligne se
+//!   prolonge si un crochet reste ouvert, si elle finit par un opérateur, si la
+//!   suivante commence par un opérateur, ou avec `\`. Une commande « bareword »
+//!   (`visita https://exemple.com/`) ne se prolonge qu'avec `\`.
 //! - **Positions exactes** : chaque jeton porte ses bornes en octets dans la
 //!   source et sa ligne physique. Les bornes tombent toujours sur des frontières
 //!   de caractères.
 
 use crate::ast::BinOp;
 
+/// Verbes du navigateur utilisables sans parenthèses (`clic "#b"`).
+pub(crate) const COMMANDS: &[&str] = &[
+    "visita", "atende", "lit", "clic", "escriu", "captura", "depausa",
+    "pdf", "glisser", "permetre", "bloquer", "rediriger", "substituer",
+    "authentifier", "survoler", "focaliser", "selectionner", "cocher",
+    "soumettre", "touche", "taper", "atende_url", "atende_texte", "atende_absent",
+];
+
+/// `word` suivi de `rest` a-t-il la forme d'une commande ? Le verbe, un blanc,
+/// puis un argument — et non un opérateur (`lit <- 3`) ou un appel (`lit(x)`).
+pub(crate) fn is_command(word: &str, rest: &str) -> bool {
+    COMMANDS.contains(&word)
+        && rest.starts_with(is_blank)
+        && rest.trim_start_matches(is_blank).starts_with(|c: char| c == '"' || c == '.' || c.is_alphanumeric())
+}
+
 /// Imbrication maximale de chaînes interpolées (`"{f("{g("…")}")}"`).
 const MAX_INTERP_DEPTH: usize = 16;
+
+/// Nombre de chaînes mal formées au-delà duquel on ne cherche plus leurs
+/// interpolations imbriquées.
+const MAX_UNBALANCED: usize = 16;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tok {
@@ -130,7 +151,7 @@ struct Lexer<'s> {
     end: usize,
     line: usize,
     /// Ouvrants moins fermants de la ligne logique. Signé : `)(` ne laisse rien
-    /// d'ouvert, comme dans `parser::preprocess_lines`.
+    /// d'ouvert.
     brackets: isize,
     /// 0 pour le fichier, > 0 à l'intérieur d'une interpolation.
     interp_depth: usize,
@@ -142,6 +163,10 @@ struct Lexer<'s> {
     pending_newline: Option<(usize, usize)>,
     /// Un `\` de fin de ligne a été vu depuis le dernier jeton.
     explicit_cont: bool,
+    /// La ligne en cours est (ou finit par) une commande « bareword ».
+    command: bool,
+    /// Chaînes lues selon la règle simple, faute d'accolades équilibrées.
+    unbalanced: usize,
 }
 
 impl<'s> Lexer<'s> {
@@ -153,6 +178,8 @@ impl<'s> Lexer<'s> {
             tokens: Vec::new(),
             pending_newline: None,
             explicit_cont: false,
+            command: false,
+            unbalanced: 0,
         }
     }
 
@@ -203,9 +230,11 @@ impl<'s> Lexer<'s> {
     fn newline(&mut self) {
         let line = self.line;
         self.line += 1;
-        if self.pending_newline.is_some() || self.brackets > 0 || self.explicit_cont { return; }
+        if self.pending_newline.is_some() || self.explicit_cont { return; }
+        if self.brackets > 0 && !self.command { return; }
         match self.tokens.last() {
             None => {}
+            Some(_) if self.command => self.pending_newline = Some((self.pos, line)),
             Some(t) if self.ends_with_continuation(t) => {}
             Some(_) => self.pending_newline = Some((self.pos, line)),
         }
@@ -251,7 +280,7 @@ impl<'s> Lexer<'s> {
             .is_none_or(|c| c == '\n' || is_blank(c));
         let tok = Token { kind, start, end: self.pos, line, space_before };
         if let Some((pos, nl_line)) = self.pending_newline.take() {
-            if !self.starts_with_continuation(&tok) {
+            if self.command || !self.starts_with_continuation(&tok) {
                 // `tok` peut être lui-même un crochet déjà compté.
                 self.brackets = match tok.kind {
                     Tok::LParen | Tok::LBracket | Tok::LBrace => 1,
@@ -261,7 +290,17 @@ impl<'s> Lexer<'s> {
                 self.tokens.push(Token {
                     kind: Tok::Newline, start: pos, end: pos + 1, line: nl_line, space_before: false,
                 });
+                self.command = false;
             }
+        }
+        // Début d'instruction : en tête de ligne, ou après le `:` d'un en-tête.
+        if let Tok::Ident(w) = &tok.kind {
+            let first = match self.tokens.last().map(|t| &t.kind) {
+                None | Some(Tok::Newline) => true,
+                Some(Tok::Colon) => self.brackets == 0,
+                _ => false,
+            };
+            self.command |= first && !self.fragment && is_command(w, &self.src[tok.end..self.end]);
         }
         self.explicit_cont = false;
         self.tokens.push(tok);
@@ -378,24 +417,38 @@ impl<'s> Lexer<'s> {
 
     // ─── Chaînes ───────────────────────────────────────────────────────────
 
-    /// Une chaîne tient sur une ligne. Les guillemets placés dans une
+    /// Une chaîne tient sur une ligne ; entre crochets elle peut en occuper
+    /// plusieurs, recollées par une espace. Les guillemets placés dans une
     /// interpolation n'y mettent pas fin : `"{d["cle"]}"` est une seule chaîne.
     /// Si les accolades ne s'équilibrent pas, on retombe sur la règle simple :
     /// la chaîne s'arrête au premier guillemet non échappé.
     fn string(&mut self, quote: char) {
         let start = self.pos;
         let b = &self.src.as_bytes()[..self.end];
-        let (body_end, end, terminated, nested) = if let Some(e) = scan_string(b, start, 0) {
-            (e - 1, e, true, true)
-        } else if let Some(e) = scan_string_simple(b, start) {
-            (e - 1, e, true, false)
+        let eol = self.rest().find('\n').map_or(self.end, |n| self.pos + n);
+        let line_only = &b[..eol];
+        let multi = self.brackets > 0 && !self.command;
+        // Une chaîne aux accolades déséquilibrées est une erreur pour le parser :
+        // après quelques-unes, inutile de rechercher (coût quadratique).
+        let nested_allowed = self.unbalanced < MAX_UNBALANCED;
+        let aware = |b| if nested_allowed { scan_string(b, start, 0) } else { None };
+        let (end, terminated, nested) = if let Some(e) = aware(line_only) {
+            (e, true, true)
+        } else if let Some(e) = scan_string_simple(line_only, start) {
+            (e, true, false)
+        } else if let Some(e) = multi.then(|| aware(b)).flatten() {
+            (e, true, true)
+        } else if let Some(e) = multi.then(|| scan_string_simple(b, start)).flatten() {
+            (e, true, false)
         } else {
-            let e = self.rest().find('\n').map_or(self.end, |n| self.pos + n);
-            (e, e, false, false)
+            (eol, false, false)
         };
-        let parts = self.string_parts(start + 1, body_end, nested);
+        if !nested { self.unbalanced += 1; }
+        let parts = self.string_parts(start + 1, if terminated { end - 1 } else { end }, nested);
+        let line = self.line;
+        self.line += self.src[start..end].matches('\n').count();
         self.pos = end;
-        self.push(Tok::Str(StrLit { quote, parts, terminated }), start, self.line);
+        self.push(Tok::Str(StrLit { quote, parts, terminated }), start, line);
     }
 
     fn string_parts(&self, start: usize, end: usize, nested: bool) -> Vec<StrPart> {
@@ -407,6 +460,12 @@ impl<'s> Lexer<'s> {
             i += c.len_utf8();
             let next = self.src[i..end].chars().next();
             match (c, next) {
+                // Fin de ligne dans une chaîne (précédée ou non de `\`).
+                ('\n', _) | ('\\', Some('\n')) => {
+                    text.truncate(text.trim_end_matches(is_blank).len());
+                    text.push(' ');
+                    i = end - self.src[i..end].trim_start_matches(|c| c == '\n' || is_blank(c)).len();
+                }
                 ('\\', Some(n)) => {
                     i += n.len_utf8();
                     match n {
@@ -429,7 +488,8 @@ impl<'s> Lexer<'s> {
                     parts.push(if self.interp_depth >= MAX_INTERP_DEPTH {
                         StrPart::TooDeep
                     } else {
-                        let sub = Lexer::new(self.src, i, inner_end, self.line, self.interp_depth + 1);
+                        let line = self.line + self.src[start..i].matches('\n').count();
+                        let sub = Lexer::new(self.src, i, inner_end, line, self.interp_depth + 1);
                         StrPart::Interp { tokens: sub.run(), closed: close.is_some() }
                     });
                     i = close.map_or(end, |p| p + 1);
@@ -475,7 +535,6 @@ fn scan_string(b: &[u8], start: usize, depth: usize) -> Option<usize> {
     let mut i = start + 1;
     loop {
         match *b.get(i)? {
-            b'\n' => return None,
             b'\\' => i = skip_escape(b, i)?,
             b'{' if b.get(i + 1) == Some(&b'{') => i += 2,
             b'{' => i = scan_interp(b, i + 1, depth)?,
@@ -490,7 +549,6 @@ fn scan_interp(b: &[u8], mut i: usize, depth: usize) -> Option<usize> {
     let mut level = 1usize;
     loop {
         match *b.get(i)? {
-            b'\n' => return None,
             b'"' | b'\'' => { i = scan_string(b, i, depth + 1)?; continue; }
             b'{' => level += 1,
             b'}' => {
@@ -509,7 +567,6 @@ fn scan_string_simple(b: &[u8], start: usize) -> Option<usize> {
     let mut i = start + 1;
     loop {
         match *b.get(i)? {
-            b'\n' => return None,
             b'\\' => i = skip_escape(b, i)?,
             c if c == quote => return Some(i + 1),
             _ => i += 1,
@@ -520,10 +577,7 @@ fn scan_string_simple(b: &[u8], start: usize) -> Option<usize> {
 /// Saute `\x`. Si `x` est multi-octet on ne saute que son premier octet : les
 /// suivants ne sont jamais des délimiteurs ASCII.
 fn skip_escape(b: &[u8], i: usize) -> Option<usize> {
-    match *b.get(i + 1)? {
-        b'\n' => None,
-        _ => Some(i + 2),
-    }
+    b.get(i + 1).map(|_| i + 2)
 }
 
 /// `}` fermant, sans tenir compte des guillemets (règle simple).
@@ -780,6 +834,18 @@ mod tests {
     }
 
     #[test]
+    fn chaine_sur_plusieurs_lignes_entre_crochets() {
+        let k = kinds("f(\"un  \n\n   deux {x +\n 1}\", \"a \\\n b\")\ny");
+        let Tok::Str(s) = &k[2] else { panic!("{k:?}") };
+        assert_eq!(s.parts[0], StrPart::Text("un deux ".into()));
+        assert_eq!(interp(&s.parts[1]), [id("x"), Tok::Plus, Tok::Int(1)]);
+        assert!(matches!(&k[4], Tok::Str(s) if s.parts == text("a b")), "{k:?}");
+        assert_eq!(lex("f(\"a\nb\")\ny").iter().find(|t| t.is_word("y")).unwrap().line, 3);
+        // Hors crochets, la chaîne s'arrête en fin de ligne.
+        assert!(matches!(&kinds("x <- \"a\nb\"")[2], Tok::Str(StrLit { terminated: false, .. })));
+    }
+
+    #[test]
     fn interpolations_tres_imbriquees_bornees() {
         let src = "\"{".repeat(500) + &"}\"".repeat(500);
         lex(&src);
@@ -805,6 +871,18 @@ mod tests {
         assert_eq!(logical_lines("si a\n et b:"), 1);
         assert_eq!(logical_lines("s\n # note\n .trim()"), 1);
         assert_eq!(logical_lines("a\n != b"), 1);
+    }
+
+    #[test]
+    fn commandes_sans_continuation_implicite() {
+        assert_eq!(logical_lines("visita https://exemple.com/\ndist(1)"), 2);
+        assert_eq!(logical_lines("clic (a\n)"), 1);
+        assert_eq!(logical_lines("clic div>\nx"), 2);
+        assert_eq!(logical_lines("visita a(b\nx"), 2);
+        assert_eq!(logical_lines("si a: visita b/\nx"), 2);
+        assert_eq!(logical_lines("clic \"a\" \\\n \"b\"\nx"), 2);
+        // Pas une commande : `lit` est ici une variable.
+        assert_eq!(logical_lines("lit <- 1 +\n2"), 1);
     }
 
     #[test]

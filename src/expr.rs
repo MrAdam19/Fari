@@ -1,4 +1,5 @@
-//! Parser d'expressions : jetons du lexer → `Expr`.
+//! Parser d'expressions : jetons du lexer → `Expr`. Les instructions sont dans
+//! `parser.rs`, sur la même structure `Parser`.
 //!
 //! Descente récursive, opérateurs binaires par priorité. Du plus faible au plus
 //! fort :
@@ -23,7 +24,7 @@
 use crate::ast::*;
 use crate::error::{FariError, FariResult};
 use crate::lexer::{lex_fragment, StrLit, StrPart, Tok, Token};
-use crate::parser::{parse_param_list, Parser};
+use crate::parser::Parser;
 
 /// Imbrication maximale à l'analyse : borne la pile d'appels du parser.
 pub(crate) const MAX_DEPTH: u32 = 80;
@@ -32,10 +33,6 @@ pub(crate) const MAX_DEPTH: u32 = 80;
 /// la désallocation, y compris pour les longues chaînes `a + a + a…` ou
 /// `a.b.c…`, construites sans récursion.
 const MAX_HEIGHT: u32 = 250;
-
-/// Coût, en profondeur, d'un corps de lambda analysé comme une instruction
-/// (`savir(x): returnar …`) : il repasse par tout le parser d'instructions.
-const LAMBDA_STMT_DEPTH: u32 = 20;
 
 /// Au-delà, les morceaux d'une chaîne interpolée sont regroupés par paquets
 /// pour que la hauteur de l'arbre ne croisse pas avec leur nombre.
@@ -50,7 +47,7 @@ const SUB: u8 = 6;
 const MUL: u8 = 7;
 
 /// Expression et hauteur de son arbre.
-type Node = (Expr, u32);
+pub(crate) type Node = (Expr, u32);
 
 /// Opérateur en attente de son opérande droit.
 struct Pending {
@@ -64,34 +61,23 @@ enum PendingKind {
 }
 
 /// Analyse `src` comme une expression complète. Une source vide vaut `nul`.
-pub(crate) fn parse(src: &str, line: usize, file: &str, depth: u32) -> FariResult<Expr> {
+pub(crate) fn parse(src: &str, line: usize, depth: u32) -> FariResult<Expr> {
     let toks = lex_fragment(src);
-    let mut p = ExprParser { src, toks: &toks, pos: 0, line, file, depth };
-    Ok(p.full()?.0)
+    Ok(Parser::new(src, &toks, line, depth).full()?.0)
 }
 
-struct ExprParser<'t> {
-    src: &'t str,
-    /// Se termine toujours par `Eof`.
-    toks: &'t [Token],
-    pos: usize,
-    line: usize,
-    file: &'t str,
-    depth: u32,
-}
-
-impl<'t> ExprParser<'t> {
+impl<'t> Parser<'t> {
     // ─── Navigation ────────────────────────────────────────────────────────
 
-    fn at(&self, offset: usize) -> &'t Token {
+    pub(crate) fn at(&self, offset: usize) -> &'t Token {
         &self.toks[(self.pos + offset).min(self.toks.len() - 1)]
     }
 
-    fn peek(&self) -> &'t Tok { &self.at(0).kind }
+    pub(crate) fn peek(&self) -> &'t Tok { &self.at(0).kind }
 
-    fn is_word(&self, w: &str) -> bool { self.at(0).is_word(w) }
+    pub(crate) fn is_word(&self, w: &str) -> bool { self.at(0).is_word(w) }
 
-    fn eat(&mut self, kind: &Tok) -> bool {
+    pub(crate) fn eat(&mut self, kind: &Tok) -> bool {
         let hit = self.peek() == kind;
         if hit { self.pos += 1; }
         hit
@@ -101,25 +87,28 @@ impl<'t> ExprParser<'t> {
         if self.eat(kind) { Ok(()) } else { Err(self.unexpected()) }
     }
 
+    /// Fin de la ligne logique.
+    pub(crate) fn at_line_end(&self) -> bool {
+        matches!(self.peek(), Tok::Newline | Tok::Eof)
+    }
+
     /// Fin d'un élément de liste : rien à lire ici.
     fn at_item_end(&self) -> bool {
         matches!(self.peek(),
-            Tok::Eof | Tok::Comma | Tok::Colon | Tok::Arrow | Tok::RParen | Tok::RBracket | Tok::RBrace)
+            Tok::Newline | Tok::Eof | Tok::Comma | Tok::Colon | Tok::Arrow | Tok::RParen | Tok::RBracket | Tok::RBrace)
     }
 
     // ─── Erreurs et bornes ─────────────────────────────────────────────────
 
-    fn err(&self, msg: impl Into<String>) -> FariError {
+    pub(crate) fn err(&self, msg: impl Into<String>) -> FariError {
         FariError::at(msg, self.line)
     }
 
-    fn unexpected(&self) -> FariError {
+    pub(crate) fn unexpected(&self) -> FariError {
         let tok = self.at(0);
-        let last = self.toks.len() - 1;
-        let whole = self.src[self.toks[0].start..self.toks[last].start].trim();
-        let mut msg = format!("Expression non reconnue : '{whole}'");
+        let mut msg = format!("Expression non reconnue : '{}'", self.current_line());
         match &tok.kind {
-            Tok::Eof => msg.push_str(" — fin inattendue"),
+            Tok::Newline | Tok::Eof => msg.push_str(" — fin inattendue"),
             Tok::BadNumber(n) => msg = format!("Nombre invalide : '{n}'"),
             Tok::Str(s) if !s.terminated => msg = format!("Chaîne non fermée : {}", tok.text(self.src)),
             Tok::Arrow => msg.push_str(" — « <- » affecte ; pour comparer à un négatif, écrire « x < -5 »"),
@@ -134,11 +123,24 @@ impl<'t> ExprParser<'t> {
         self.err(msg)
     }
 
+    /// Texte de la ligne logique en cours, pour les messages (abrégé).
+    fn current_line(&self) -> String {
+        let pos = self.pos.min(self.toks.len() - 1);
+        let is_end = |t: &Token| matches!(t.kind, Tok::Newline | Tok::Eof);
+        let from = self.toks[..pos].iter().rposition(is_end).map_or(0, |i| i + 1);
+        let to = pos + self.toks[pos..].iter().position(is_end).unwrap_or(0);
+        let text = self.src[self.toks[from].start..self.toks[to].start.max(self.toks[from].start)].trim();
+        match text.char_indices().nth(120) {
+            Some((cut, _)) => format!("{}…", &text[..cut]),
+            None => text.to_string(),
+        }
+    }
+
     fn too_deep(&self) -> FariError {
         self.err("Expression trop profondément imbriquée")
     }
 
-    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> FariResult<T>) -> FariResult<T> {
+    pub(crate) fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> FariResult<T>) -> FariResult<T> {
         if self.depth >= MAX_DEPTH { return Err(self.too_deep()); }
         self.depth += 1;
         let r = f(self);
@@ -165,7 +167,7 @@ impl<'t> ExprParser<'t> {
         Ok(n)
     }
 
-    fn expr(&mut self) -> FariResult<Node> {
+    pub(crate) fn expr(&mut self) -> FariResult<Node> {
         self.nested(Self::ternary)
     }
 
@@ -407,7 +409,7 @@ impl<'t> ExprParser<'t> {
         let start = self.at(0).start;
         while !matches!(self.peek(), Tok::LParen | Tok::Eof) { self.pos += 1; }
         let class = self.src[start..self.at(0).start].trim().to_string();
-        let valid = class.split('.').all(crate::parser::is_valid_ident);
+        let valid = class.split('.').all(is_ident);
         if !valid || !self.eat(&Tok::LParen) {
             return Err(self.err("Syntaxe: nouveau Classe(args)"));
         }
@@ -416,7 +418,7 @@ impl<'t> ExprParser<'t> {
     }
 
     /// Un élément, `nul` s'il est vide (`f(, 1)`).
-    fn item(&mut self) -> FariResult<Node> {
+    pub(crate) fn item(&mut self) -> FariResult<Node> {
         if self.at_item_end() { Ok((Expr::Null, 1)) } else { self.expr() }
     }
 
@@ -532,61 +534,58 @@ impl<'t> ExprParser<'t> {
 
     /// `savir(params):` — sans le `:`, c'est un appel à une fonction `savir`.
     fn at_lambda(&self) -> bool {
-        self.is_word("savir")
-            && self.closing_paren(self.pos + 1).is_some_and(|c| self.toks[c + 1].kind == Tok::Colon)
+        self.lambda_colon().is_some()
+    }
+
+    /// Indice du `:` de la lambda qui commence ici.
+    pub(crate) fn lambda_colon(&self) -> Option<usize> {
+        if !self.is_word("savir") || self.at(1).kind != Tok::LParen { return None; }
+        let colon = self.closing_paren(self.pos + 1)? + 1;
+        (self.toks[colon].kind == Tok::Colon).then_some(colon)
     }
 
     fn lambda(&mut self) -> FariResult<Node> {
-        let open = self.pos + 1;
-        let close = self.closing_paren(open).ok_or_else(|| self.unexpected())?;
-        let text = &self.src[self.toks[open].end..self.toks[close].start];
-        let (line, file, depth) = (self.line, self.file, self.depth);
-        let params = self.nested(|_| parse_param_list(text, line, file, depth + 1))?;
-        self.pos = close + 2;
-        if self.at_item_end() {
-            return self.node(Expr::Lambda { params, body: vec![] }, 1);
-        }
-        if let Some(end) = self.statement_body_end() {
-            let body = vec![self.src[self.at(0).start..self.toks[end].start].trim().to_string()];
-            let depth = self.depth + LAMBDA_STMT_DEPTH;
-            if depth >= MAX_DEPTH { return Err(self.too_deep()); }
-            let stmts = Parser::inline(&body, self.file, self.line, depth).parse_program()?;
-            self.pos = end;
-            return self.node(Expr::Lambda { params, body: stmts }, 1);
-        }
-        let (value, h) = self.expr()?;
-        let body = vec![Stmt::Return { value: Some(value), line: self.line }];
-        self.node(Expr::Lambda { params, body }, h)
+        self.pos += 1;
+        let params = self.params()?;
+        self.expect(&Tok::Colon)?;
+        let line = self.line;
+        let (stmt, h) = match self.peek() {
+            _ if self.at_item_end() => return self.node(Expr::Lambda { params, body: vec![] }, 1),
+            Tok::Ident(w) => self.lambda_statement(w)?,
+            _ => None,
+        }.map_or_else(|| {
+            self.expr().map(|(value, h)| (Stmt::Return { value: Some(value), line }, h))
+        }, Ok)?;
+        self.node(Expr::Lambda { params, body: vec![stmt] }, h)
     }
 
-    /// Si le corps de lambda à la position courante est une instruction
-    /// (`returnar x`, `dist(x)`, `cessar`…), indice du jeton qui la termine.
-    fn statement_body_end(&self) -> Option<usize> {
-        let mut level = 0usize;
-        let mut end = self.pos;
-        loop {
-            match self.toks[end].kind {
-                Tok::Eof => break,
-                Tok::Comma if level == 0 => break,
-                Tok::LParen | Tok::LBracket | Tok::LBrace => level += 1,
-                Tok::RParen | Tok::RBracket | Tok::RBrace => {
-                    if level == 0 { break; }
-                    level -= 1;
-                }
-                _ if level == 0 && self.toks[end].is_word("por") && self.toks[end + 1].is_word("cadhuna") => break,
-                _ => {}
+    /// Corps de lambda qui est une instruction : `returnar x`, `dist(x)`,
+    /// `dist x`, `cessar`, `avant`.
+    fn lambda_statement(&mut self, word: &str) -> FariResult<Option<(Stmt, u32)>> {
+        let line = self.line;
+        let next = self.at(1);
+        let alone = matches!(next.kind,
+            Tok::Newline | Tok::Eof | Tok::Comma | Tok::RParen | Tok::RBracket | Tok::RBrace);
+        Ok(Some(match word {
+            "cessar" if alone => { self.pos += 1; (Stmt::Break { line }, 0) }
+            "avant" if alone => { self.pos += 1; (Stmt::Continue { line }, 0) }
+            "returnar" | "rendre" if alone => { self.pos += 1; (Stmt::Return { value: None, line }, 0) }
+            "returnar" | "rendre" if next.space_before => {
+                self.pos += 1;
+                let (value, h) = self.expr()?;
+                (Stmt::Return { value: Some(value), line }, h)
             }
-            end += 1;
-        }
-        let Tok::Ident(first) = self.peek() else { return None };
-        let alone = end == self.pos + 1;
-        let is_stmt = match first.as_str() {
-            "returnar" | "rendre" => alone || self.at(1).space_before,
-            "dist" => !alone,
-            "cessar" | "avant" => alone,
-            _ => false,
-        };
-        is_stmt.then_some(end)
+            "dist" if next.kind == Tok::LParen && !next.space_before => {
+                let (expr, h) = self.expr()?;
+                (Stmt::Expr { expr, line }, h)
+            }
+            "dist" if !alone && next.space_before => {
+                self.pos += 1;
+                let (expr, h) = self.expr()?;
+                (Stmt::Print { expr, line }, h)
+            }
+            _ => return Ok(None),
+        }))
     }
 
     // ─── Chaînes ───────────────────────────────────────────────────────────
@@ -604,9 +603,9 @@ impl<'t> ExprParser<'t> {
                 StrPart::Text(t) => (Expr::Str(t.clone()), 1),
                 StrPart::Interp { closed: false, .. } => return Err(self.err(
                     "Interpolation « { » non fermée (pour une accolade littérale, écrire « {{ »)")),
-                StrPart::Interp { tokens, .. } => self.nested(|p| ExprParser {
-                    src: p.src, toks: tokens, pos: 0, line: p.line, file: p.file, depth: p.depth,
-                }.full()).map_err(in_interpolation)?,
+                StrPart::Interp { tokens, .. } => self.nested(|p| {
+                    Parser::new(p.src, tokens, p.line, p.depth).full()
+                }).map_err(in_interpolation)?,
                 StrPart::TooDeep => return Err(self.too_deep()),
             });
         }
@@ -623,6 +622,10 @@ impl<'t> ExprParser<'t> {
         }
         Ok(result)
     }
+}
+
+fn is_ident(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_alphabetic() || c == '_') && s.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
 /// Une erreur dans « {…} » vient souvent d'une accolade voulue littérale
@@ -643,7 +646,7 @@ fn float_word(w: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
-    fn p(src: &str) -> FariResult<Expr> { parse(src, 1, "<test>", 0) }
+    fn p(src: &str) -> FariResult<Expr> { parse(src, 1, 0) }
 
     /// Forme préfixée lisible, pour vérifier l'arbre obtenu.
     fn show(e: &Expr) -> String {

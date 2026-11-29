@@ -40,7 +40,7 @@ régression pour chaque fonctionnalité/correction (dans
 ### Architecture (src/)
 - `lexer.rs` — source → jetons (jamais d'échec ni de panique)
 - `expr.rs` — jetons → expressions (priorités, postfixes, interpolation)
-- `parser.rs` — instructions, ligne par ligne → AST
+- `parser.rs` — jetons → instructions et blocs (AST)
 - `ast.rs` — types AST : Stmt, Expr, AssignTarget, BinOp, UnOp
 - `interpreter.rs` — évaluation de l'AST, environnements
 - `value.rs` — enum Value (Null, Bool, Int, Float, Str, List, Dict, Set,
@@ -93,7 +93,7 @@ régression pour chaque fonctionnalité/correction (dans
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
 
-### État langage : Fari 2.25.0
+### État langage : Fari 2.26.0
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
