@@ -4,6 +4,36 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.25.0 (2026-11-29) — Lexer et nouvelle lecture des expressions
+
+Les expressions ne sont plus lues en cherchant des morceaux de texte mais par
+jetons.
+
+- **`src/lexer.rs`** : découpe la source en jetons, sans jamais échouer ni
+  paniquer. Le parser de lignes s'en sert aussi pour ignorer le contenu des
+  chaînes (`mask_strings`), à la place de suivis de guillemets écrits à la main.
+- **`src/expr.rs`** : parser d'expressions (priorités inchangées, y compris `-`
+  plus fort que `+` : `"reste : " + n - 1`).
+- **Corrigé**, auparavant refusé : `10 / 2 * 5`, `10 % 3 * 2`, `2 * 7 // 2` ;
+  `f(")")`, `f("(")`, `d["]"]` ; `f("dit \"a, b\"")` ; `x1e-5` ;
+  `nouveau A().m()` ; `o.m(1)(2)` ; `x+<-1` ; `l[1.. pas 2]`.
+- **Corrigé**, auparavant lu de travers sans erreur : `x +<- nouveau A()`
+  (créait une variable « x + ») ; `x <- nouveau A() + 1` (perdait `+ 1`) ;
+  `savir(x): distance * x` (ne renvoyait rien, à cause de « dist »).
+- **Désormais une erreur claire**, auparavant accepté par accident :
+  guillemet non échappé (`'l'eau'`), `{1, 2}` (donnait `{}`), `"{"` (écrire
+  `"{{"`), JSON sans accolades doublées (`'{"cle": "v"}'`, texte tronqué),
+  `2.5 == 1 == x`.
+- **Bornes** : profondeur (80) et hauteur d'arbre (250) bornées, y compris les
+  compréhensions, lambdas, paramètres par défaut et `si a: si b: …` sur une
+  ligne. Le test d'imbrication de 2.24.4 débordait la pile de 2 Mo en debug ;
+  il passe.
+- **Comparaison avec l'ancien parser** : tous les programmes du dépôt donnent le
+  même arbre, sauf un test ActivityPub qui envoyait un JSON tronqué (corrigé :
+  accolades doublées). 552 515 expressions aléatoires identiques ; les 19
+  différentes sont des erreurs de l'ancien. Lecture environ 2× plus rapide.
+- Reste ligne par ligne : les instructions (`si`, `savir`, blocs…).
+
 ## 2.24.4 (2026-07-27) — Fix : stack overflow sur expressions profondément imbriquées (fuzzing 1h)
 
 Suite du run de fuzzing (`cargo-fuzz`, cible `parser`) laissé tourner ~1h.

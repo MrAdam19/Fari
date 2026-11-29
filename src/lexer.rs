@@ -102,7 +102,7 @@ impl Token {
     }
 
     /// Le jeton peut-il terminer une valeur ? (`x`, `3`, `"s"`, `)`, `]`, `}`)
-    fn ends_value(&self) -> bool {
+    pub(crate) fn ends_value(&self) -> bool {
         matches!(self.kind,
             Tok::Ident(_) | Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_)
             | Tok::BadNumber(_) | Tok::Str(_)
@@ -116,6 +116,14 @@ pub fn lex(src: &str) -> Vec<Token> {
     Lexer::new(src, 0, src.len(), 1, 0).run()
 }
 
+/// Découpe un fragment d'une ligne (une expression) : ni `Newline`, ni
+/// commentaires, seulement des jetons et `Eof`.
+pub fn lex_fragment(src: &str) -> Vec<Token> {
+    let mut lexer = Lexer::new(src, 0, src.len(), 1, 0);
+    lexer.fragment = true;
+    lexer.run()
+}
+
 struct Lexer<'s> {
     src: &'s str,
     pos: usize,
@@ -126,6 +134,8 @@ struct Lexer<'s> {
     brackets: isize,
     /// 0 pour le fichier, > 0 à l'intérieur d'une interpolation.
     interp_depth: usize,
+    /// Expression isolée ou interpolation : les sauts de ligne sont des blancs.
+    fragment: bool,
     tokens: Vec<Token>,
     /// Saut de ligne en attente : annulé si le jeton suivant est une
     /// continuation (`.`, `+`, `et`…).
@@ -139,6 +149,7 @@ impl<'s> Lexer<'s> {
         Lexer {
             src, pos: start, end, line,
             brackets: 0, interp_depth,
+            fragment: interp_depth > 0,
             tokens: Vec::new(),
             pending_newline: None,
             explicit_cont: false,
@@ -157,11 +168,11 @@ impl<'s> Lexer<'s> {
         while let Some(c) = self.peek() {
             match c {
                 '\n' => {
-                    self.newline();
+                    if self.fragment { self.line += 1 } else { self.newline() }
                     self.pos += 1;
                 }
                 c if is_blank(c) => self.pos += c.len_utf8(),
-                '#' if self.interp_depth == 0 => self.skip_comment(),
+                '#' if !self.fragment => self.skip_comment(),
                 '\\' if self.at_explicit_continuation() => {
                     self.explicit_cont = true;
                     self.pos += 1;
@@ -178,7 +189,7 @@ impl<'s> Lexer<'s> {
 
     fn finish(mut self) -> Vec<Token> {
         let (pos, line) = self.pending_newline.take().unwrap_or((self.end, self.line));
-        if self.interp_depth == 0 && !self.tokens.is_empty() {
+        if !self.fragment && !self.tokens.is_empty() {
             self.tokens.push(Token { kind: Tok::Newline, start: pos, end: pos, line, space_before: false });
         }
         self.tokens.push(Token {
@@ -229,7 +240,7 @@ impl<'s> Lexer<'s> {
 
     /// `\` suivi seulement de blancs (ou d'un commentaire) jusqu'à la fin de ligne.
     fn at_explicit_continuation(&self) -> bool {
-        self.interp_depth == 0
+        !self.fragment
             && matches!(
                 self.rest()[1..].trim_start_matches(is_blank).chars().next(),
                 None | Some('\n') | Some('#'))
@@ -316,10 +327,11 @@ impl<'s> Lexer<'s> {
 
     // ─── Nombres ───────────────────────────────────────────────────────────
 
-    /// `.5` est un nombre, sauf juste après une valeur (`x.5`, `t[1].5`).
+    /// `.5` est un nombre, sauf collé à une valeur (`x.5`, `t[1].5`). L'espace
+    /// compte : dans `non .5` ou `x et .5`, le mot qui précède est un opérateur.
     fn at_leading_dot_number(&self) -> bool {
         self.rest()[1..].starts_with(|c: char| c.is_ascii_digit())
-            && !self.tokens.last().is_some_and(Token::ends_value)
+            && !self.tokens.last().is_some_and(|t| t.end == self.pos && t.ends_value())
     }
 
     fn number(&mut self) {
@@ -650,6 +662,13 @@ mod tests {
     fn moins_apres_identifiant_finissant_par_e() {
         // L'ancienne normalisation prenait `x1e-5` pour un exposant.
         assert_eq!(line("x1e-5"), [id("x1e"), Tok::Minus, Tok::Int(5)]);
+    }
+
+    #[test]
+    fn point_initial_apres_un_mot() {
+        assert_eq!(line("non .5"), [id("non"), Tok::Float(0.5)]);
+        assert_eq!(line("x et .5"), [id("x"), id("et"), Tok::Float(0.5)]);
+        assert_eq!(line("x.5"), [id("x"), Tok::Dot, Tok::Int(5)]);
     }
 
     #[test]

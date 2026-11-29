@@ -459,6 +459,18 @@ fermer_udp(udp_b)
 attend_erreur("sockets: connexion refusée détectée", savir(): connecter_tcp("127.0.0.1", 1))
 attend_erreur("sockets: poignée TCP invalide détectée", savir(): envoyer_tcp(9999999, "x"))
 
+# ── Expressions lues par jetons (2.25) ──
+chk("expr: // puis *", 10 // 2 * 5, 25)
+chk("expr: % puis *", 10 % 4 * 3, 6)
+chk("expr: * puis //", 2 * 7 // 4, 3)
+chk("expr: parenthèse dans un texte", longueur(")("), 2)
+chk("expr: guillemet échappé et virgule", longueur("\"a, b\""), 6)
+quet expr_x1e <- 8
+chk("expr: nom en e moins nombre", expr_x1e-5, 3)
+quet expr_d <- {"]": 7}
+chk("expr: crochet dans une clé", expr_d["]"], 7)
+chk("expr: - plus fort que +", "r" + 5 - 1, "r4")
+
 # ════════════════════════════════════════════════════════════════════════
 si fails = 0:
     dist("")

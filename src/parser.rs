@@ -3,6 +3,8 @@
 
 use crate::ast::*;
 use crate::error::{FariError, FariResult};
+use crate::expr;
+use crate::lexer::{lex_fragment, Tok};
 
 pub struct Parser<'a> {
     lines: &'a [String],
@@ -12,72 +14,20 @@ pub struct Parser<'a> {
     /// Permet aux sous-parsers (corps de blocs) de produire des numéros
     /// de ligne absolus pour les diagnostics.
     line_offset: usize,
-    /// Profondeur courante de récursion dans le parsing d'expression
-    /// (`parse_primary`/`parse_unary`/`parse_mul`, qui s'auto-appellent
-    /// directement sans repasser par `parse_expr`). `Cell` car ces méthodes
-    /// prennent `&self` : un `Expr` du même flux immuable, pas un vrai état
-    /// partagé entre parsers. Remise à 0 à chaque nouvelle instance de
-    /// `Parser` (sous-parsers de bloc inclus) — la profondeur d'expression
-    /// ne doit pas s'accumuler à travers des instructions ou blocs distincts.
-    /// Sert aussi de borne pour `check_chain_len` (chaînes d'opérateurs
-    /// `+`/`-`/`ou`/`et` construites itérativement, cf. plus bas).
-    expr_depth: std::cell::Cell<u32>,
-}
-
-/// Empêche une expression très profondément imbriquée ou une très longue
-/// chaîne d'opérateurs de même précédence de faire déborder la pile —
-/// trouvé par cargo-fuzz (2026-07-26, run de 1h) : une chaîne de ~2000
-/// points chaînés (`a.b.c...`) faisait paniquer `parse_primary` en stack
-/// overflow ASAN pendant le parsing récursif ; une chaîne de ~1000 moins
-/// unaires (`-----...5`) ne récursait pas côté parsing (elle est réécrite
-/// en chaîne `- - - ...` par `normalize_expr_ops` puis dépliée en boucle
-/// par `parse_sub`) mais produisait un `Expr` chaîné sur ~1000 niveaux dont
-/// le `Drop` récursif débordait la pile à la désallocation — même symptôme,
-/// deux causes distinctes, d'où la borne appliquée à la fois à la
-/// récursion (`enter_expr_depth`) et à la longueur des chaînes construites
-/// itérativement (`check_chain_len`). Large marge (aucune expression
-/// légitime n'en approche) tout en bornant le pire cas.
-const MAX_EXPR_DEPTH: u32 = 200;
-
-/// RAII : décrémente `expr_depth` à la sortie de portée (y compris sur `?`
-/// anticipé), pour que la profondeur reflète toujours la pile d'appels
-/// réelle.
-struct ExprDepthGuard<'p, 'a>(&'p Parser<'a>);
-
-impl Drop for ExprDepthGuard<'_, '_> {
-    fn drop(&mut self) {
-        self.0.expr_depth.set(self.0.expr_depth.get() - 1);
-    }
+    /// Imbrication déjà atteinte quand ce parser a été créé. Nulle, sauf pour
+    /// les corps sur une ligne (`si a: si b: …`, lambdas) : sans elle, chacun
+    /// repartirait de zéro et l'imbrication ne serait jamais bornée.
+    depth: u32,
 }
 
 impl<'a> Parser<'a> {
     pub fn new(lines: &'a [String], file: &str) -> Self {
-        Parser { lines, pos: 0, file: file.to_string(), line_offset: 0, expr_depth: std::cell::Cell::new(0) }
+        Parser { lines, pos: 0, file: file.to_string(), line_offset: 0, depth: 0 }
     }
 
-    fn enter_expr_depth(&self, line: usize) -> FariResult<ExprDepthGuard<'_, 'a>> {
-        let d = self.expr_depth.get() + 1;
-        if d > MAX_EXPR_DEPTH {
-            return Err(FariError::at("Expression trop profondément imbriquée", line));
-        }
-        self.expr_depth.set(d);
-        Ok(ExprDepthGuard(self))
-    }
-
-    /// `parse_or`/`parse_and`/`parse_add`/`parse_sub` construisent leur arbre
-    /// `BinOp` dans une boucle *itérative* (un seul niveau d'appel récursif,
-    /// via `split_outside_string` qui coupe toutes les occurrences d'un
-    /// coup) — `enter_expr_depth` ne les protège donc pas : une chaîne de
-    /// milliers d'opérateurs de même précédence (`1 + 1 + 1 + ...`) ne fait
-    /// jamais grandir la pile *au parsing*, mais produit un `Expr` chaîné
-    /// sur des milliers de niveaux, dont le `Drop` récursif (dérivé) déborde
-    /// la pile à la désallocation. Même borne que `enter_expr_depth` : un
-    /// script légitime n'approche jamais ce nombre d'opérateurs chaînés.
-    fn check_chain_len(&self, len: usize, line: usize) -> FariResult<()> {
-        if len as u32 > MAX_EXPR_DEPTH {
-            return Err(FariError::at("Expression trop profondément imbriquée", line));
-        }
-        Ok(())
+    /// Parser d'un corps sur une ligne, pour `expr::lambda`.
+    pub(crate) fn inline(lines: &'a [String], file: &str, first_line: usize, depth: u32) -> Self {
+        Parser { lines, pos: 0, file: file.to_string(), line_offset: first_line.saturating_sub(1), depth }
     }
 
     /// Numéro de ligne absolu (1-based) de la ligne à l'index relatif `rel`.
@@ -91,19 +41,7 @@ impl<'a> Parser<'a> {
             pos: 0,
             file: self.file.clone(),
             line_offset: self.line_offset + rel_start,
-            expr_depth: std::cell::Cell::new(0),
-        }
-    }
-
-    /// Comme `sub_parser`, mais pour un corps synthétique (inline) dont on
-    /// connaît directement le numéro de ligne absolu de la première ligne.
-    fn sub_parser_abs<'b>(&self, body: &'b [String], first_line: usize) -> Parser<'b> {
-        Parser {
-            lines: body,
-            pos: 0,
-            file: self.file.clone(),
-            line_offset: first_line.saturating_sub(1),
-            expr_depth: std::cell::Cell::new(0),
+            depth: self.depth,
         }
     }
 
@@ -111,8 +49,13 @@ impl<'a> Parser<'a> {
         self.sub_parser(body, rel_start).parse_program()
     }
 
+    /// Comme `sub_parse`, mais pour un corps synthétique (inline) dont on
+    /// connaît directement le numéro de ligne absolu de la première ligne.
     fn sub_parse_abs(&self, body: &[String], first_line: usize) -> FariResult<Vec<Stmt>> {
-        self.sub_parser_abs(body, first_line).parse_program()
+        if self.depth >= expr::MAX_DEPTH {
+            return Err(FariError::at("Instruction trop profondément imbriquée", first_line));
+        }
+        Parser::inline(body, &self.file, first_line, self.depth + 1).parse_program()
     }
 
     #[allow(dead_code)]
@@ -227,7 +170,7 @@ impl<'a> Parser<'a> {
             let target = l[..ap].trim();
             let rhs = l[ap + 2..].trim();
             let close = matching_close(rhs, '(', ')');
-            let params = parse_param_list(&rhs[6..close], line_num, &self.file)?;
+            let params = parse_param_list(&rhs[6..close], line_num, &self.file, self.depth)?;
             let (body_lines, after) = self.collect_block(end_pos);
             let body = self.sub_parse(&body_lines, end_pos)?;
             self.pos = after;
@@ -450,12 +393,6 @@ impl<'a> Parser<'a> {
             return self.parse_try(line_num);
         }
 
-        // ── instanciation : var <- nouveau Classe(args) ──
-        if let Some(new_stmt) = self.try_parse_new(l, line_num)? {
-            self.pos = end_pos;
-            return Ok(Some(new_stmt));
-        }
-
         // ── affectation augmentée : x +<- val ────────────
         if let Some(stmt) = self.try_parse_augmented_assign(l, line_num)? {
             self.pos = end_pos;
@@ -527,76 +464,41 @@ impl<'a> Parser<'a> {
         if is_valid_ident(lhs) {
             return Ok(Some(AssignTarget::Variable(lhs.to_string())));
         }
-        // Opération postfixe la plus externe = indexation si la cible finit par `]`.
-        if lhs.ends_with(']') {
-            if let Some(lb) = find_last_bracket_open(lhs) {
-                if lb > 0 {
-                    let idx_str = lhs[lb + 1..lhs.len() - 1].trim();
-                    let obj = self.parse_primary(lhs[..lb].trim(), line)?;
-                    // Tranche : `obj[start..end] <- …` (avec `pas` optionnel).
-                    // Mêmes bornes que la lecture (cf. parse_primary).
-                    if let Some(dd) = find_str_outside_string(idx_str, "..") {
-                        let start_str = idx_str[..dd].trim();
-                        let after = idx_str[dd + 2..].trim();
-                        let (end_str, step_str) = if let Some(pp) = find_str_outside_string(after, " pas ") {
-                            (after[..pp].trim(), Some(after[pp + 5..].trim()))
-                        } else {
-                            (after, None)
-                        };
-                        let start = if start_str.is_empty() { None } else { Some(self.parse_expr(start_str, line)?) };
-                        let end   = if end_str.is_empty()   { None } else { Some(self.parse_expr(end_str, line)?) };
-                        let step  = step_str.map(|ss| self.parse_expr(ss, line)).transpose()?;
-                        return Ok(Some(AssignTarget::Slice { obj, start, end, step }));
-                    }
-                    let index = self.parse_expr(idx_str, line)?;
-                    return Ok(Some(AssignTarget::Index { obj, index }));
-                }
-            }
-            return Ok(None);
-        }
-        // Sinon : accès d'attribut sur le dernier point de niveau 0.
-        if let Some(dot) = find_last_dot_outside(lhs) {
-            if dot > 0 {
-                let attr = lhs[dot + 1..].trim();
-                if is_valid_ident(attr) {
-                    let obj = self.parse_primary(lhs[..dot].trim(), line)?;
-                    return Ok(Some(AssignTarget::Attribute { obj, attr: attr.to_string() }));
-                }
-            }
-        }
-        Ok(None)
+        Ok(match self.parse_expr(lhs, line) {
+            Ok(Expr::Index { obj, index }) => Some(AssignTarget::Index { obj: *obj, index: *index }),
+            Ok(Expr::Attr { obj, attr }) => Some(AssignTarget::Attribute { obj: *obj, attr }),
+            Ok(Expr::Slice { obj, start, end, step }) => Some(AssignTarget::Slice {
+                obj: *obj,
+                start: start.map(|e| *e),
+                end: end.map(|e| *e),
+                step: step.map(|e| *e),
+            }),
+            _ => None,
+        })
     }
 
     fn try_parse_augmented_assign(&self, l: &str, line_num: usize) -> FariResult<Option<Stmt>> {
-        for (op_sym, binop) in &[
-            (" **<- ", BinOp::Pow),
-            (" //<- ", BinOp::FloorDiv),
-            (" +<- ",  BinOp::Add),
-            (" -<- ",  BinOp::Sub),
-            (" *<- ",  BinOp::Mul),
-            (" /<- ",  BinOp::Div),
-            (" %<- ",  BinOp::Mod),
-        ] {
-            if let Some(pos) = find_str_outside_string(l, op_sym) {
-                let lhs = l[..pos].trim();
-                let rhs_str = l[pos + op_sym.len()..].trim();
-
-                // Cible quelconque (var, obj.attr, obj[i], obj.attr[i], arr[i][j]…).
-                if let Some(target) = self.assign_target(lhs, line_num)? {
+        let mut depth = 0i32;
+        for t in lex_fragment(l) {
+            match t.kind {
+                Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+                Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+                Tok::Arrow if depth == 0 => break,
+                Tok::OpArrow(op) if depth == 0 => {
+                    let lhs = l[..t.start].trim();
+                    // Cible quelconque (var, obj.attr, obj[i], obj.attr[i], arr[i][j]…).
+                    let Some(target) = self.assign_target(lhs, line_num)? else { break };
                     // `lhs op<- rhs`  ≡  `lhs <- (lhs op rhs)` : on relit la
                     // valeur courante via l'expression lvalue elle-même.
                     let left = self.parse_expr(lhs, line_num)?;
-                    let right = self.parse_expr(rhs_str, line_num)?;
+                    let right = self.parse_expr(&l[t.end..], line_num)?;
                     return Ok(Some(Stmt::Assign {
                         target,
-                        value: Expr::BinOp {
-                            left:  Box::new(left),
-                            op:    binop.clone(),
-                            right: Box::new(right),
-                        },
+                        value: Expr::BinOp { left: Box::new(left), op, right: Box::new(right) },
                         line: line_num,
                     }));
                 }
+                _ => {}
             }
         }
         Ok(None)
@@ -745,7 +647,7 @@ impl<'a> Parser<'a> {
         }
         let name = rest[..lparen].trim().to_string();
         let params_str = rest[lparen + 1..rparen].trim();
-        let params = parse_param_list(params_str, line_num, &self.file)?;
+        let params = parse_param_list(params_str, line_num, &self.file, self.depth)?;
 
         // Corps inline : `savir nom(params): corps` (une seule ligne, sans ci fine)
         let after = rest[rparen + 1..].trim();
@@ -997,37 +899,6 @@ impl<'a> Parser<'a> {
         lines
     }
 
-    fn try_parse_new(&self, l: &str, line_num: usize) -> FariResult<Option<Stmt>> {
-        // nom <- nouveau Classe(args)
-        if !l.contains("<-") || !l.contains("nouveau") { return Ok(None); }
-        let arrow_pos = match find_arrow(l) {
-            Some(p) => p,
-            None => return Ok(None),
-        };
-        let var_name = l[..arrow_pos].trim();
-        let rhs = l[arrow_pos + 2..].trim();
-        if !rhs.starts_with("nouveau ") { return Ok(None); }
-        let rest = rhs[8..].trim();
-        let lparen = match rest.find('(') { Some(p) => p, None => return Ok(None) };
-        let rparen = match rest.rfind(')') { Some(p) => p, None => return Ok(None) };
-        if rparen < lparen { return Ok(None); }
-        let class_name = rest[..lparen].trim().to_string();
-        let args_str = rest[lparen + 1..rparen].trim();
-        let args = parse_call_args(args_str, line_num)?
-            .into_iter()
-            .map(|s| self.parse_expr(&s, line_num))
-            .collect::<FariResult<Vec<_>>>()?;
-
-        // Cible quelconque : `var <- nouveau …` mais aussi `obj.attr <- nouveau …`.
-        let target = self.assign_target(var_name, line_num)?
-            .unwrap_or_else(|| AssignTarget::Variable(var_name.to_string()));
-        Ok(Some(Stmt::Assign {
-            target,
-            value: Expr::New { class: class_name, args, line: line_num },
-            line: line_num,
-        }))
-    }
-
     fn try_parse_assign(&self, l: &str, line_num: usize) -> FariResult<Option<Stmt>> {
         // `<lvalue> <- <expr>` : la lvalue peut être var, obj.attr, obj[i],
         // ou toute composition imbriquée (obj.attr[i], arr[i][j], d[k][i]…).
@@ -1048,534 +919,7 @@ impl<'a> Parser<'a> {
     // ─── Expression parser ─────────────────────────────────────────────────
 
     pub fn parse_expr(&self, src: &str, line: usize) -> FariResult<Expr> {
-        let normalized = normalize_expr_ops(src);
-        let s = normalized.trim();
-        if s.is_empty() {
-            return Ok(Expr::Null);
-        }
-        // Lambda shortcut: savir(params): body — parse before any operator splitting
-        if s.starts_with("savir(") {
-            if let Ok(Expr::Lambda { params, body }) = self.parse_primary(s, line) {
-                return Ok(Expr::Lambda { params, body });
-            }
-        }
-        // Ternary: THEN si COND autrement ELSE  (right-associative, first autrement)
-        if let Some(aut_pos) = find_str_outside_string(s, " autrement ") {
-            let left = s[..aut_pos].trim();
-            let else_str = s[aut_pos + 11..].trim();
-            if let Some(si_pos) = find_str_outside_string(left, " si ") {
-                let then_str = left[..si_pos].trim();
-                let cond_str = left[si_pos + 4..].trim();
-                return Ok(Expr::Ternary {
-                    cond:     Box::new(self.parse_or(cond_str, line)?),
-                    then_val: Box::new(self.parse_or(then_str, line)?),
-                    else_val: Box::new(self.parse_expr(else_str, line)?),
-                });
-            }
-        }
-        self.parse_or(s, line)
-    }
-
-    fn parse_or(&self, s: &str, line: usize) -> FariResult<Expr> {
-        let parts = split_outside_string(s, " ou ");
-        if parts.len() > 1 {
-            self.check_chain_len(parts.len(), line)?;
-            let mut result = self.parse_and(parts[0].trim(), line)?;
-            for p in &parts[1..] {
-                result = Expr::BinOp {
-                    left: Box::new(result),
-                    op: BinOp::Or,
-                    right: Box::new(self.parse_and(p.trim(), line)?),
-                };
-            }
-            return Ok(result);
-        }
-        self.parse_and(s, line)
-    }
-
-    fn parse_and(&self, s: &str, line: usize) -> FariResult<Expr> {
-        let parts = split_outside_string(s, " et ");
-        if parts.len() > 1 {
-            self.check_chain_len(parts.len(), line)?;
-            let mut result = self.parse_not(parts[0].trim(), line)?;
-            for p in &parts[1..] {
-                result = Expr::BinOp {
-                    left: Box::new(result),
-                    op: BinOp::And,
-                    right: Box::new(self.parse_not(p.trim(), line)?),
-                };
-            }
-            return Ok(result);
-        }
-        self.parse_not(s, line)
-    }
-
-    fn parse_not(&self, s: &str, line: usize) -> FariResult<Expr> {
-        if s.starts_with("non ") {
-            return Ok(Expr::UnaryOp {
-                op: UnOp::Not,
-                expr: Box::new(self.parse_not(s[4..].trim(), line)?),
-            });
-        }
-        self.parse_compare(s, line)
-    }
-
-    fn parse_compare(&self, s: &str, line: usize) -> FariResult<Expr> {
-        for (op_str, op) in &[
-            (" non in ", BinOp::NotIn),
-            (" in ",     BinOp::In),
-            ("!=", BinOp::Ne), ("<=", BinOp::Le), (">=", BinOp::Ge),
-            ("==", BinOp::Eq),
-            ("=", BinOp::Eq), ("<", BinOp::Lt), (">", BinOp::Gt),
-        ] {
-            let parts = split_outside_string(s, op_str);
-            if parts.len() == 2 {
-                let l_part = parts[0].trim();
-                let r_part = parts[1].trim();
-                // Distingue `x < -5` (comparaison, RHS négatif) d'un `<-`
-                // collé (flèche d'affectation) : `normalize_expr_ops` insère
-                // un espace après `<` uniquement dans le premier cas — signal
-                // fiable UNIQUEMENT sur `parts[1]` non trimé (un `.trim()`
-                // ici effacerait justement cet espace distinctif et ferait
-                // échouer TOUT `<` suivi d'un négatif, pas seulement `<-`).
-                if *op_str == "<" && parts[1].starts_with('-') { continue; }
-                return Ok(Expr::BinOp {
-                    left: Box::new(self.parse_add(l_part, line)?),
-                    op: op.clone(),
-                    right: Box::new(self.parse_add(r_part, line)?),
-                });
-            }
-        }
-        self.parse_add(s, line)
-    }
-
-    fn parse_add(&self, s: &str, line: usize) -> FariResult<Expr> {
-        let parts = split_outside_string(s, " + ");
-        if parts.len() > 1 {
-            self.check_chain_len(parts.len(), line)?;
-            let mut result = self.parse_sub(parts[0].trim(), line)?;
-            for p in &parts[1..] {
-                result = Expr::BinOp {
-                    left: Box::new(result),
-                    op: BinOp::Add,
-                    right: Box::new(self.parse_sub(p.trim(), line)?),
-                };
-            }
-            return Ok(result);
-        }
-        self.parse_sub(s, line)
-    }
-
-    fn parse_sub(&self, s: &str, line: usize) -> FariResult<Expr> {
-        let parts = split_outside_string(s, " - ");
-        if parts.len() > 1 {
-            self.check_chain_len(parts.len(), line)?;
-            let mut result = self.parse_mul(parts[0].trim(), line)?;
-            for p in &parts[1..] {
-                result = Expr::BinOp {
-                    left: Box::new(result),
-                    op: BinOp::Sub,
-                    right: Box::new(self.parse_mul(p.trim(), line)?),
-                };
-            }
-            return Ok(result);
-        }
-        self.parse_mul(s, line)
-    }
-
-    fn parse_mul(&self, s: &str, line: usize) -> FariResult<Expr> {
-        let _depth_guard = self.enter_expr_depth(line)?;
-        // Left-associative: find LAST occurrence of lowest-precedence operator first
-        for (op_str, op) in &[
-            (" % ", BinOp::Mod), (" / ", BinOp::Div), (" * ", BinOp::Mul),
-            (" // ", BinOp::FloorDiv),
-        ] {
-            if let Some(pos) = rfind_outside_string(s, op_str) {
-                let left = s[..pos].trim();
-                let right = s[pos + op_str.len()..].trim();
-                return Ok(Expr::BinOp {
-                    left: Box::new(self.parse_mul(left, line)?),
-                    op: op.clone(),
-                    right: Box::new(self.parse_unary(right, line)?),
-                });
-            }
-        }
-        self.parse_unary(s, line)
-    }
-
-    // Unaire au-dessus de la puissance : `-2 ** 2` == `-(2 ** 2)` == -4
-    // (convention mathématique / Python). Le signe s'applique au résultat de la
-    // puissance, pas à sa base. Le côté droit de `**` autorise un signe
-    // (`2 ** -1`) car `parse_pow` y rappelle `parse_unary`.
-    fn parse_unary(&self, s: &str, line: usize) -> FariResult<Expr> {
-        let _depth_guard = self.enter_expr_depth(line)?;
-        if let Some(inner) = s.strip_prefix('-') {
-            let inner = inner.trim();
-            // Littéral numérique négatif (accélération, préserve les types).
-            if let Ok(n) = inner.parse::<i64>() { return Ok(Expr::Int(-n)); }
-            // Repli pour `i64::MIN` (-9223372036854775808) : sa magnitude
-            // positive (9223372036854775808) dépasse `i64::MAX`, donc le
-            // parse ci-dessus échoue toujours pour cette seule valeur —
-            // sans ce repli, elle se rabattait silencieusement sur `Float`
-            // (perte de type, et de précision pour d'autres valeurs proches
-            // de MIN). Parser le littéral complet signe inclus gère ce cas.
-            if let Ok(n) = format!("-{}", inner).parse::<i64>() { return Ok(Expr::Int(n)); }
-            if let Ok(f) = inner.parse::<f64>() { return Ok(Expr::Float(-f)); }
-            return Ok(Expr::UnaryOp {
-                op: UnOp::Neg,
-                expr: Box::new(self.parse_unary(inner, line)?),
-            });
-        }
-        self.parse_pow(s, line)
-    }
-
-    fn parse_pow(&self, s: &str, line: usize) -> FariResult<Expr> {
-        // Associatif à droite : première occurrence. La base (`left`) est
-        // postfixe pure (sans signe) ; l'exposant (`right`) passe par
-        // `parse_unary` → autorise `2 ** -1` et `2 ** -3 ** 2`.
-        if let Some(pos) = find_str_outside_string(s, " ** ") {
-            let left = s[..pos].trim();
-            let right = s[pos + 4..].trim();
-            return Ok(Expr::BinOp {
-                left: Box::new(self.parse_postfix(left, line)?),
-                op: BinOp::Pow,
-                right: Box::new(self.parse_unary(right, line)?),
-            });
-        }
-        self.parse_postfix(s, line)
-    }
-
-    fn parse_postfix(&self, s: &str, line: usize) -> FariResult<Expr> {
-        // Parse primary then handle . and [] postfix
-        let expr = self.parse_primary(s, line)?;
-        // Note: for simplicity, primary handles chained . and [] directly
-        // since we're working on the full string
-        Ok(expr)
-    }
-
-    // Parse "var in iter [si cond]" pour les compréhensions
-    fn parse_comp_clause(&self, rest: &str, line: usize) -> FariResult<(String, Expr, Option<Expr>)> {
-        let in_pos = find_keyword_in(rest)
-            .ok_or_else(|| FariError::at("Compréhension : 'por cadhuna <var> in <collection>' attendu.", line))?;
-        let var = rest[..in_pos].trim().to_string();
-        if !is_valid_ident(&var) {
-            return Err(FariError::at(format!("Compréhension : '{}' n'est pas un nom valide.", var), line));
-        }
-        let after_in = rest[in_pos + 4..].trim();
-        let (iter_str, cond_str) = match find_str_outside_string(after_in, " si ") {
-            Some(p) => (after_in[..p].trim(), Some(after_in[p+4..].trim())),
-            None => (after_in, None),
-        };
-        let iter_e = self.parse_expr(iter_str, line)?;
-        let cond_e = cond_str.map(|c| self.parse_expr(c, line)).transpose()?;
-        Ok((var, iter_e, cond_e))
-    }
-
-    fn parse_primary(&self, s: &str, line: usize) -> FariResult<Expr> {
-        let _depth_guard = self.enter_expr_depth(line)?;
-        if s.is_empty() { return Ok(Expr::Null); }
-
-        // Lambda: savir(params): expr  OR  savir(params): corps multi-lignes
-        if s.starts_with("savir(") {
-            if let Some(_rp) = matching_close(s, '(', ')').checked_sub(0).filter(|&p| p < s.len()) {
-                let rp = matching_close(s, '(', ')');
-                if rp < s.len() {
-                    let params_str = &s[6..rp];
-                    let after = s[rp+1..].trim();
-                    if after.starts_with(':') {
-                        let body_str = after[1..].trim();
-                        let params = parse_param_list(params_str, line, &self.file)?;
-                        let body = if body_str.is_empty() {
-                            vec![]
-                        } else {
-                            let lines = vec![body_str.to_string()];
-                            let mut sub = self.sub_parser_abs(&lines, line);
-                            // If it's a statement keyword, parse as stmt; otherwise as return expr
-                            
-                            if body_str.starts_with("returnar ")
-                                || body_str.starts_with("rendre ")
-                                || body_str.starts_with("dist")
-                                || body_str.starts_with("cessar")
-                                || body_str.starts_with("avant")
-                            {
-                                sub.parse_program()?
-                            } else {
-                                let expr = self.parse_expr(body_str, line)?;
-                                vec![Stmt::Return { value: Some(expr), line }]
-                            }
-                        };
-                        return Ok(Expr::Lambda { params, body });
-                    }
-                }
-            }
-        }
-
-        // Null / Bool
-        if matches!(s, "NOIENT" | "nul" | "nulz") { return Ok(Expr::Null); }
-        if matches!(s, "VRAI" | "vrai") { return Ok(Expr::Bool(true)); }
-        if matches!(s, "FAUX" | "faux") { return Ok(Expr::Bool(false)); }
-
-        // nouveau Classe(args)
-        if s.starts_with("nouveau ") {
-            let rest = s[8..].trim();
-            let lparen = rest.find('(')
-                .ok_or_else(|| FariError::at("Syntaxe: nouveau Classe(args)", line))?;
-            let rparen = rest.rfind(')')
-                .ok_or_else(|| FariError::at("Syntaxe: nouveau Classe(args)", line))?;
-            if rparen < lparen {
-                return Err(FariError::at("Syntaxe: nouveau Classe(args)", line));
-            }
-            let class_name = rest[..lparen].trim().to_string();
-            let args_str = rest[lparen+1..rparen].trim();
-            let args = if args_str.is_empty() { vec![] } else {
-                parse_call_args(args_str, line)?
-                    .into_iter()
-                    .map(|a| self.parse_expr(&a, line))
-                    .collect::<FariResult<Vec<_>>>()?
-            };
-            return Ok(Expr::New { class: class_name, args, line });
-        }
-
-        // Integer
-        if let Ok(n) = s.parse::<i64>() { return Ok(Expr::Int(n)); }
-
-        // Float
-        if let Ok(f) = s.parse::<f64>() { return Ok(Expr::Float(f)); }
-
-        // String literal (with interpolation)
-        if (s.starts_with('"') && s.ends_with('"') && s.len() >= 2) ||
-           (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2) {
-            let quote = s.chars().next().unwrap();
-            let raw = &s[1..s.len() - 1];
-            return self.process_string(raw, quote, line);
-        }
-
-        // List literal [ ... ] (pas un index sur littéral comme [1,2][5])
-        if s.starts_with('[') && s.ends_with(']') && matching_close(s, '[', ']') == s.len() - 1 {
-            let inner = s[1..s.len()-1].trim();
-            if inner.is_empty() { return Ok(Expr::List(vec![])); }
-            // Compréhension : [expr por cadhuna var in iter si cond]
-            if let Some(pc) = find_str_outside_string(inner, " por cadhuna ") {
-                let expr_str = inner[..pc].trim();
-                let rest = inner[pc + 13..].trim();
-                let (var, iter_e, cond_e) = self.parse_comp_clause(rest, line)?;
-                return Ok(Expr::ListComp {
-                    expr: Box::new(self.parse_expr(expr_str, line)?),
-                    var, iter: Box::new(iter_e), cond: cond_e.map(Box::new),
-                });
-            }
-            let parts = split_outside_string_delim(inner, ',');
-            let elems = parts.iter()
-                .map(|p| self.parse_expr(p.trim(), line))
-                .collect::<FariResult<Vec<_>>>()?;
-            return Ok(Expr::List(elems));
-        }
-
-        // Dict literal { ... }
-        if s.starts_with('{') && s.ends_with('}') {
-            let inner = s[1..s.len()-1].trim();
-            if inner.is_empty() { return Ok(Expr::Dict(vec![])); }
-            // Compréhension : {clé: val por cadhuna var in iter si cond}
-            if let Some(pc) = find_str_outside_string(inner, " por cadhuna ") {
-                let kv_str = inner[..pc].trim();
-                let rest = inner[pc + 13..].trim();
-                let colon = find_colon_outside_string(kv_str)
-                    .ok_or_else(|| FariError::at("Compréhension de dict : 'clé: valeur' attendu.", line))?;
-                let (var, iter_e, cond_e) = self.parse_comp_clause(rest, line)?;
-                return Ok(Expr::DictComp {
-                    key: Box::new(self.parse_expr(kv_str[..colon].trim(), line)?),
-                    val: Box::new(self.parse_expr(kv_str[colon+1..].trim(), line)?),
-                    var, iter: Box::new(iter_e), cond: cond_e.map(Box::new),
-                });
-            }
-            let pairs_str = split_outside_string_delim(inner, ',');
-            let mut pairs = Vec::new();
-            for pair in pairs_str {
-                let pair = pair.trim();
-                // Try : separator first, then <-
-                if let Some(colon) = find_colon_outside_string(pair) {
-                    let k = pair[..colon].trim();
-                    let v = pair[colon+1..].trim();
-                    pairs.push((self.parse_expr(k, line)?, self.parse_expr(v, line)?));
-                } else if let Some(arrow) = find_arrow(pair) {
-                    let k = pair[..arrow].trim();
-                    let v = pair[arrow+2..].trim();
-                    pairs.push((self.parse_expr(k, line)?, self.parse_expr(v, line)?));
-                }
-            }
-            return Ok(Expr::Dict(pairs));
-        }
-
-        // Parenthesized expression
-        if s.starts_with('(') && s.ends_with(')') && matching_close(s, '(', ')') == s.len() - 1 {
-            return self.parse_expr(&s[1..s.len()-1], line);
-        }
-
-        // Index / Slice : se termine par `[...]`. Doit passer AVANT le bloc
-        // point car l'indexation est l'opération postfixe la plus externe :
-        // `obj.attr[i]` = `(obj.attr)[i]`, pas `obj.(attr[i])`.
-        if s.ends_with(']') {
-            if let Some(lb) = find_last_bracket_open(s) {
-                if lb > 0 {
-                    let obj_str = &s[..lb];
-                    let idx_str = &s[lb+1..s.len()-1];
-                    // Slice: obj[start..end] or obj[start..end pas step]
-                    if let Some(dd) = find_str_outside_string(idx_str, "..") {
-                        let start_str = idx_str[..dd].trim();
-                        let after = idx_str[dd+2..].trim();
-                        let (end_str, step_str) = if let Some(pp) = find_str_outside_string(after, " pas ") {
-                            (after[..pp].trim(), Some(after[pp+5..].trim()))
-                        } else {
-                            (after, None)
-                        };
-                        let start_e = if start_str.is_empty() { None } else { Some(Box::new(self.parse_expr(start_str, line)?)) };
-                        let end_e   = if end_str.is_empty()   { None } else { Some(Box::new(self.parse_expr(end_str, line)?)) };
-                        let step_e  = step_str.map(|ss| self.parse_expr(ss, line).map(Box::new)).transpose()?;
-                        return Ok(Expr::Slice {
-                            obj:   Box::new(self.parse_primary(obj_str, line)?),
-                            start: start_e,
-                            end:   end_e,
-                            step:  step_e,
-                        });
-                    }
-                    return Ok(Expr::Index {
-                        obj: Box::new(self.parse_primary(obj_str, line)?),
-                        index: Box::new(self.parse_expr(idx_str, line)?),
-                    });
-                }
-            }
-        }
-
-        // Method call / attribute access: find LAST unquoted dot (enables chaining)
-        if let Some(dot_pos) = find_last_dot_outside(s) {
-            if dot_pos > 0 {
-                let obj_str = &s[..dot_pos];
-                let rest = &s[dot_pos+1..];
-                let obj = self.parse_primary(obj_str, line)?;
-                // Method call: rest = methode(args)
-                if let Some(lp) = rest.find('(') {
-                    if rest.ends_with(')') {
-                        let method = rest[..lp].trim().to_string();
-                        let args_str = rest[lp+1..rest.len()-1].trim();
-                        let args = if args_str.is_empty() { vec![] } else {
-                            parse_call_args(args_str, line)?
-                                .into_iter()
-                                .map(|s| self.parse_expr(&s, line))
-                                .collect::<FariResult<Vec<_>>>()?
-                        };
-                        return Ok(Expr::MethodCall { obj: Box::new(obj), method, args, line });
-                    }
-                }
-                // Attribute
-                return Ok(Expr::Attr { obj: Box::new(obj), attr: rest.trim().to_string() });
-            }
-        }
-
-        // Function call: name(args)
-        if s.ends_with(')') {
-            if let Some(lp) = find_lparen_for_call(s) {
-                let callee_str = s[..lp].trim();
-                let args_str = s[lp+1..s.len()-1].trim();
-                let args = if args_str.is_empty() { vec![] } else {
-                    parse_call_args(args_str, line)?
-                        .into_iter()
-                        .map(|a| self.parse_expr(&a, line))
-                        .collect::<FariResult<Vec<_>>>()?
-                };
-                // Nom simple → Call (résolution builtin / fonction par nom).
-                // Sinon (ex. f(a)(b), (lambda)(x), tab[i](y)) → appel sur expression.
-                if is_valid_ident(callee_str) {
-                    return Ok(Expr::Call { name: callee_str.to_string(), args, line });
-                }
-                return Ok(Expr::CallExpr {
-                    callee: Box::new(self.parse_primary(callee_str, line)?),
-                    args,
-                    line,
-                });
-            }
-        }
-
-        // Variable
-        if is_valid_ident(s) {
-            return Ok(Expr::Ident(s.to_string()));
-        }
-
-        Err(FariError::at(format!("Expression non reconnue : '{}'", s), line))
-    }
-
-    fn process_string(&self, raw: &str, _quote: char, line: usize) -> FariResult<Expr> {
-        // Process escape sequences and {expr} interpolation
-        let _result = String::new();
-        let mut parts: Vec<Expr> = Vec::new();
-        let mut current = String::new();
-        let mut chars = raw.chars().peekable();
-
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                match chars.next() {
-                    Some('n') => current.push('\n'),
-                    Some('t') => current.push('\t'),
-                    Some('r') => current.push('\r'),
-                    Some('"') => current.push('"'),
-                    Some('\'') => current.push('\''),
-                    Some('\\') => current.push('\\'),
-                    Some(c) => { current.push('\\'); current.push(c); }
-                    None => {}
-                }
-            } else if c == '{' {
-                // `{{` → accolade littérale (échappement), pas une interpolation.
-                if chars.peek() == Some(&'{') {
-                    chars.next();
-                    current.push('{');
-                    continue;
-                }
-                // Start of interpolation
-                let mut depth = 1;
-                let mut inner = String::new();
-                for ic in chars.by_ref() {
-                    if ic == '{' { depth += 1; inner.push(ic); }
-                    else if ic == '}' {
-                        depth -= 1;
-                        if depth == 0 { break; }
-                        inner.push(ic);
-                    } else {
-                        inner.push(ic);
-                    }
-                }
-                // We have interpolated content
-                if !current.is_empty() {
-                    parts.push(Expr::Str(current.clone()));
-                    current.clear();
-                }
-                parts.push(self.parse_expr(&inner, line)?);
-            } else if c == '}' {
-                // `}}` → accolade littérale ; `}` seul → `}` littéral.
-                if chars.peek() == Some(&'}') { chars.next(); }
-                current.push('}');
-            } else {
-                current.push(c);
-            }
-        }
-
-        if parts.is_empty() {
-            return Ok(Expr::Str(current));
-        }
-
-        if !current.is_empty() {
-            parts.push(Expr::Str(current));
-        }
-
-        // Base texte vide : une interpolation produit toujours une chaîne,
-        // même seule (« {x} » → texte de x, jamais la valeur brute).
-        let mut result_expr = Expr::Str(String::new());
-        for part in parts {
-            result_expr = Expr::BinOp {
-                left: Box::new(result_expr),
-                op: BinOp::Add,
-                right: Box::new(part),
-            };
-        }
-        Ok(result_expr)
+        expr::parse(src, line, &self.file, self.depth)
     }
 }
 
@@ -1594,218 +938,50 @@ fn is_lambda_assign_header(l: &str) -> bool {
     }
 }
 
-fn find_arrow(s: &str) -> Option<usize> {
-    let mut in_str = false;
-    let mut quote = ' ';
-    let mut depth = 0i32;
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i] as char;
-        if in_str {
-            if c == '\\' { i += 2; continue; }
-            if c == quote { in_str = false; }
-        } else {
-            if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if c == '(' || c == '[' || c == '{' { depth += 1; }
-            else if c == ')' || c == ']' || c == '}' { depth -= 1; }
-            else if c == '<' && i + 1 < bytes.len() && bytes[i+1] == b'-' && depth == 0 {
-                return Some(i);
-            }
-        }
-        i += 1;
+/// Octets de `s`, contenu des chaînes masqué : les recherches de délimiteurs
+/// qui suivent ne voient que du code, avec les mêmes positions que dans `s`.
+fn mask_strings(s: &str) -> Vec<u8> {
+    let mut b = s.as_bytes().to_vec();
+    for t in lex_fragment(s) {
+        if matches!(t.kind, Tok::Str(_)) { b[t.start..t.end].fill(b'"'); }
     }
-    None
+    b
+}
+
+/// Positions de `pat` hors chaînes et hors crochets.
+fn find_outside(s: &str, pat: &str) -> impl Iterator<Item = usize> {
+    let b = mask_strings(s);
+    let pat = pat.as_bytes().to_vec();
+    let mut depth = 0i32;
+    (0..b.len()).filter(move |&i| {
+        match b[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            _ => return depth == 0 && b[i..].starts_with(&pat),
+        }
+        false
+    })
+}
+
+fn find_str_outside_string(s: &str, pat: &str) -> Option<usize> {
+    find_outside(s, pat).next()
+}
+
+fn find_arrow(s: &str) -> Option<usize> {
+    find_str_outside_string(s, "<-")
 }
 
 fn has_arrow_outside_string(s: &str) -> bool {
     find_arrow(s).is_some()
 }
 
+fn find_colon_outside_string(s: &str) -> Option<usize> {
+    find_str_outside_string(s, ":")
+}
+
+/// Position de " in " (séparateur de `var in collection`) hors chaînes.
 fn find_keyword_in(s: &str) -> Option<usize> {
-    // Find " in " as a keyword separator in "var in collection"
-    let mut in_str = false;
-    let mut quote = ' ';
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i + 4 <= bytes.len() {
-        let c = bytes[i] as char;
-        if in_str {
-            if c == '\\' { i += 2; continue; }
-            if c == quote { in_str = false; }
-        } else {
-            if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if s.is_char_boundary(i) && s.is_char_boundary(i + 4) && &s[i..i+4] == " in " {
-                return Some(i);
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-fn rfind_outside_string(s: &str, pat: &str) -> Option<usize> {
-    let mut last = None;
-    let mut in_str = false;
-    let mut quote = ' ';
-    let mut depth = 0i32;
-    let bytes = s.as_bytes();
-    let pb = pat.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i] as char;
-        if in_str {
-            if c == '\\' { i += 2; continue; }
-            if c == quote { in_str = false; }
-        } else {
-            if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if c == '(' || c == '[' || c == '{' { depth += 1; }
-            else if c == ')' || c == ']' || c == '}' { depth -= 1; }
-            else if depth == 0 && i + pb.len() <= bytes.len() && &bytes[i..i+pb.len()] == pb {
-                last = Some(i);
-            }
-        }
-        i += 1;
-    }
-    last
-}
-
-fn find_str_outside_string(s: &str, pat: &str) -> Option<usize> {
-    let mut in_str = false;
-    let mut quote = ' ';
-    let mut depth = 0i32;
-    let bytes = s.as_bytes();
-    let pb = pat.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i] as char;
-        if in_str {
-            if c == '\\' { i += 2; continue; }
-            if c == quote { in_str = false; }
-        } else {
-            if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if c == '(' || c == '[' || c == '{' { depth += 1; }
-            else if c == ')' || c == ']' || c == '}' { depth -= 1; }
-            else if depth == 0 && i + pb.len() <= bytes.len() && &bytes[i..i+pb.len()] == pb {
-                return Some(i);
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Normalise l'espacement des opérateurs dans une expression : `2*10` → `2 * 10`.
-///
-/// Le parser d'expressions découpe sur des opérateurs entourés d'espaces ; cette
-/// passe insère ces espaces de façon sûre, sans toucher :
-/// - au contenu des chaînes (copié verbatim) ;
-/// - aux séquences `..` (slice) et `<-` (affectation) ;
-/// - aux `.` (décimaux / accès méthode) ;
-/// - aux signes d'exposant scientifique (`1e-10`) ;
-/// - au `-`/`+` unaire (collé à son opérande).
-fn normalize_expr_ops(s: &str) -> String {
-    // Itération par *caractères* (et non octets) : un contenu non-ASCII
-    // (accents, etc.) doit traverser la normalisation sans être altéré.
-    // Une version octet-par-octet (`bytes[i] as char`) double-encodait l'UTF-8
-    // (`é` → `Ã©`), corrompant chaînes et identifiants accentués.
-    let chars: Vec<char> = s.chars().collect();
-    let n = chars.len();
-    let mut out = String::with_capacity(s.len() + 16);
-
-    fn sep_before(out: &mut String) {
-        if !out.is_empty() && !out.ends_with(' ') { out.push(' '); }
-    }
-
-    let mut i = 0;
-    while i < n {
-        let c = chars[i];
-
-        // Chaîne littérale : copier verbatim (guillemets simples ou doubles)
-        if c == '"' || c == '\'' {
-            let quote = c;
-            out.push(c);
-            i += 1;
-            while i < n {
-                let d = chars[i];
-                out.push(d);
-                if d == '\\' && i + 1 < n {
-                    out.push(chars[i + 1]);
-                    i += 2;
-                    continue;
-                }
-                i += 1;
-                if d == quote { break; }
-            }
-            continue;
-        }
-
-        // Espaces : on les normalise à un seul (hors chaînes l'espacement n'est pas signifiant)
-        if c == ' ' || c == '\t' {
-            sep_before(&mut out);
-            i += 1;
-            continue;
-        }
-
-        let c1 = if i + 1 < n { chars[i + 1] } else { '\0' };
-
-        // Séquences préservées telles quelles (pas d'espaces ajoutés)
-        if (c, c1) == ('.', '.') || (c, c1) == ('<', '-') {
-            out.push(c);
-            out.push(c1);
-            i += 2;
-            continue;
-        }
-
-        // Opérateurs binaires à deux caractères
-        if matches!((c, c1),
-            ('*', '*') | ('/', '/') | ('<', '=') | ('>', '=') | ('=', '=') | ('!', '=')) {
-            sep_before(&mut out);
-            out.push(c);
-            out.push(c1);
-            out.push(' ');
-            i += 2;
-            continue;
-        }
-
-        // '+' / '-' : distinguer unaire de binaire
-        if c == '-' || c == '+' {
-            let prev = out.trim_end().chars().last();
-            // Signe d'exposant scientifique : <chiffre>e<signe>  →  collé
-            let exp_sign = matches!(prev, Some('e') | Some('E'))
-                && out.trim_end().chars().rev().nth(1).is_some_and(|d| d.is_ascii_digit());
-            let binary = matches!(prev,
-                Some(ch) if ch.is_alphanumeric() || ch == '_' || ch == ')' || ch == ']' || ch == '}' || ch == '"' || ch == '\'' || ch == '.');
-            if exp_sign {
-                out.push(c); // partie du littéral, collé
-            } else if binary {
-                sep_before(&mut out);
-                out.push(c);
-                out.push(' ');
-            } else {
-                // Unaire : séparé du token précédent mais collé à l'opérande
-                sep_before(&mut out);
-                out.push(c);
-            }
-            i += 1;
-            continue;
-        }
-
-        // Opérateurs binaires à un caractère
-        if matches!(c, '*' | '/' | '%' | '<' | '>' | '=') {
-            sep_before(&mut out);
-            out.push(c);
-            out.push(' ');
-            i += 1;
-            continue;
-        }
-
-        // Caractère ordinaire
-        out.push(c);
-        i += 1;
-    }
-
-    out
+    mask_strings(s).windows(4).position(|w| w == b" in ")
 }
 
 /// Découpe les arguments d'une commande bareword (`visita "url"`, `escriu "#c" "t"`)
@@ -1838,187 +1014,34 @@ fn split_bareword_args(s: &str) -> Vec<String> {
     tokens
 }
 
-fn split_outside_string(s: &str, sep: &str) -> Vec<String> {
-    // Itération par caractères : `current` doit conserver l'UTF-8 verbatim.
-    // (Une version octet-par-octet corrompait le contenu non-ASCII des chaînes
-    // opérandes, ex. `"é" + "!"` → `Ã©!`.) Les séparateurs visés sont ASCII,
-    // donc `s[i..].starts_with(sep)` est correct au niveau caractère.
-    let mut parts = Vec::new();
-    let mut in_str = false;
-    let mut quote = ' ';
-    let mut depth = 0i32;
-    let mut current = String::new();
-    let sep_len = sep.chars().count();
-    let mut it = s.char_indices().peekable();
-    while let Some((i, c)) = it.next() {
-        if in_str {
-            if c == '\\' {
-                current.push(c);
-                if let Some((_, d)) = it.next() { current.push(d); }
-                continue;
-            }
-            if c == quote { in_str = false; }
-            current.push(c);
-        } else {
-            if c == '"' || c == '\'' { in_str = true; quote = c; current.push(c); }
-            else if c == '(' || c == '[' || c == '{' { depth += 1; current.push(c); }
-            else if c == ')' || c == ']' || c == '}' { depth -= 1; current.push(c); }
-            else if depth == 0 && s[i..].starts_with(sep) {
-                parts.push(current.clone());
-                current.clear();
-                // `c` (1er caractère de `sep`) déjà consommé : avaler le reste.
-                for _ in 0..sep_len - 1 { it.next(); }
-                continue;
-            } else {
-                current.push(c);
-            }
-        }
-    }
-    parts.push(current);
-    parts
-}
-
+/// Découpe sur `sep` hors chaînes et crochets ; un dernier morceau blanc
+/// (virgule finale) est ignoré.
 fn split_outside_string_delim(s: &str, sep: char) -> Vec<String> {
     let mut parts = Vec::new();
-    let mut in_str = false;
-    let mut quote = ' ';
-    let mut depth = 0i32;
-    let mut current = String::new();
-    for c in s.chars() {
-        if in_str {
-            if c == quote { in_str = false; }
-            current.push(c);
-        } else {
-            if c == '"' || c == '\'' { in_str = true; quote = c; current.push(c); }
-            else if c == '(' || c == '[' || c == '{' { depth += 1; current.push(c); }
-            else if c == ')' || c == ']' || c == '}' { depth -= 1; current.push(c); }
-            else if c == sep && depth == 0 {
-                parts.push(current.clone());
-                current.clear();
-            } else {
-                current.push(c);
-            }
-        }
+    let mut from = 0;
+    for i in find_outside(s, sep.encode_utf8(&mut [0; 4])) {
+        parts.push(s[from..i].to_string());
+        from = i + sep.len_utf8();
     }
-    if !current.trim().is_empty() { parts.push(current); }
+    if !s[from..].trim().is_empty() { parts.push(s[from..].to_string()); }
     parts
 }
 
-fn find_colon_outside_string(s: &str) -> Option<usize> {
-    let mut in_str = false;
-    let mut quote = ' ';
-    let mut depth = 0i32;
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i] as char;
-        if in_str {
-            if c == '\\' { i += 2; continue; }
-            if c == quote { in_str = false; }
-        } else {
-            if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if c == '(' || c == '[' || c == '{' { depth += 1; }
-            else if c == ')' || c == ']' || c == '}' { depth -= 1; }
-            else if c == ':' && depth == 0 { return Some(i); }
-        }
-        i += 1;
-    }
-    None
-}
-
-fn find_last_dot_outside(s: &str) -> Option<usize> {
-    let mut last = None;
-    let mut in_str = false;
-    let mut quote = ' ';
-    let mut depth = 0i32;
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i] as char;
-        if in_str {
-            if c == '\\' { i += 2; continue; }
-            if c == quote { in_str = false; }
-        } else {
-            if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if c == '(' || c == '[' || c == '{' { depth += 1; }
-            else if c == ')' || c == ']' || c == '}' { depth -= 1; }
-            else if c == '.' && depth == 0 && i > 0 {
-                last = Some(i);
-            }
-        }
-        i += 1;
-    }
-    last
-}
-
-fn find_last_bracket_open(s: &str) -> Option<usize> {
-    // Find the '[' that matches the last ']'
-    if !s.ends_with(']') { return None; }
-    let bytes = s.as_bytes();
-    let mut depth = 0i32;
-    let mut i = bytes.len() - 1;
-    loop {
-        let c = bytes[i] as char;
-        if c == ']' { depth += 1; }
-        else if c == '[' {
-            depth -= 1;
-            if depth == 0 { return Some(i); }
-        }
-        if i == 0 { break; }
-        i -= 1;
-    }
-    None
-}
-
-fn find_lparen_for_call(s: &str) -> Option<usize> {
-    if !s.ends_with(')') { return None; }
-    let bytes = s.as_bytes();
-    let mut depth = 0i32;
-    let mut i = bytes.len() - 1;
-    let in_str = false;
-    let _quote = ' ';
-    // Track from end
-    loop {
-        let c = bytes[i] as char;
-        if !in_str {
-            if c == ')' { depth += 1; }
-            else if c == '(' {
-                depth -= 1;
-                if depth == 0 {
-                    // Préfixe non vide = appelable (nom simple → Call ;
-                    // expression → CallExpr). Vide = simple parenthésage, pas un appel.
-                    let name_part = s[..i].trim();
-                    if name_part.is_empty() { return None; }
-                    return Some(i);
-                }
-            }
-        }
-        if i == 0 { break; }
-        i -= 1;
-    }
-    None
-}
-
+/// Position du `close` qui ferme le premier `open`, ou `s.len()`.
 fn matching_close(s: &str, open: char, close: char) -> usize {
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let mut quote = ' ';
-    for (i, c) in s.char_indices() {
-        if in_str {
-            if c == quote { in_str = false; }
-        } else {
-            if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if c == open { depth += 1; }
-            else if c == close {
-                depth -= 1;
-                if depth == 0 { return i; }
-            }
+    let mut depth = 0i32;
+    for (i, &c) in mask_strings(s).iter().enumerate() {
+        if c == open as u8 {
+            depth += 1;
+        } else if c == close as u8 {
+            depth -= 1;
+            if depth <= 0 { return if depth == 0 { i } else { s.len() }; }
         }
     }
     s.len()
 }
 
-fn is_valid_ident(s: &str) -> bool {
+pub(crate) fn is_valid_ident(s: &str) -> bool {
     if s.is_empty() { return false; }
     let mut chars = s.chars();
     let first = chars.next().unwrap();
@@ -2026,38 +1049,16 @@ fn is_valid_ident(s: &str) -> bool {
 }
 
 fn find_eq_default(s: &str) -> Option<usize> {
-    let mut in_str = false;
-    let mut quote = ' ';
-    let mut depth = 0i32;
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let c = bytes[i] as char;
-        if in_str {
-            if c == '\\' { i += 2; continue; }
-            if c == quote { in_str = false; }
-        } else {
-            if c == '"' || c == '\'' { in_str = true; quote = c; }
-            else if c == '(' || c == '[' || c == '{' { depth += 1; }
-            else if c == ')' || c == ']' || c == '}' { depth -= 1; }
-            else if c == '=' && depth == 0 {
-                let prev = if i > 0 { bytes[i-1] as char } else { ' ' };
-                let next = if i + 1 < bytes.len() { bytes[i+1] as char } else { ' ' };
-                if prev != '!' && prev != '<' && prev != '>' && prev != '=' && next != '=' {
-                    return Some(i);
-                }
-            }
-        }
-        i += 1;
-    }
-    None
+    let b = mask_strings(s);
+    find_outside(s, "=").find(|&i| {
+        let prev = if i > 0 { b[i - 1] } else { b' ' };
+        !matches!(prev, b'!' | b'<' | b'>' | b'=') && b.get(i + 1) != Some(&b'=')
+    })
 }
 
-fn parse_param_list(s: &str, line: usize, file: &str) -> FariResult<Vec<Param>> {
+pub(crate) fn parse_param_list(s: &str, line: usize, file: &str, depth: u32) -> FariResult<Vec<Param>> {
     if s.trim().is_empty() { return Ok(vec![]); }
     let parts = split_outside_string_delim(s, ',');
-    let empty: Vec<String> = vec![];
-    let temp_parser = Parser::new(&empty, file);
     let mut params = Vec::new();
     for p in parts {
         let p = p.trim();
@@ -2066,7 +1067,7 @@ fn parse_param_list(s: &str, line: usize, file: &str) -> FariResult<Vec<Param>> 
             .or_else(|| find_arrow(p).map(|i| (i, 2usize)));
         let (head, default) = if let Some((pos, len)) = sep {
             let default_str = p[pos+len..].trim();
-            let default_expr = temp_parser.parse_expr(default_str, line)?;
+            let default_expr = expr::parse(default_str, line, file, depth)?;
             (p[..pos].trim(), Some(default_expr))
         } else {
             (p, None)
@@ -2082,14 +1083,6 @@ fn parse_param_list(s: &str, line: usize, file: &str) -> FariResult<Vec<Param>> 
         params.push(Param { name, type_ann, default });
     }
     Ok(params)
-}
-
-pub fn parse_call_args(s: &str, _line: usize) -> FariResult<Vec<String>> {
-    if s.trim().is_empty() { return Ok(vec![]); }
-    Ok(split_outside_string_delim(s, ',')
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .collect())
 }
 
 fn selon_cond(switch_expr: &Expr, values: Vec<Expr>) -> Expr {
