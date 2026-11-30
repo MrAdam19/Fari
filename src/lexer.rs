@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn nombres() {
-        assert_eq!(line("3.14"), [Tok::Float(3.14)]);
+        assert_eq!(line("3.25"), [Tok::Float(3.25)]);
         assert_eq!(line(".5"), [Tok::Float(0.5)]);
         assert_eq!(line("5."), [Tok::Float(5.0)]);
         assert_eq!(line("1e-10"), [Tok::Float(1e-10)]);

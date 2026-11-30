@@ -400,19 +400,17 @@ impl Interpreter {
                 let outcome = match result {
                     Ok(sig) => Ok(sig),
                     Err(err) => {
-                        let mut handled = None;
-                        for handler in handlers {
-                            self.env.push();
-                            if let Some(var) = &handler.err_var {
-                                self.env.set_local(var, Value::Str(err.message.clone()));
+                        // `si damno` ne filtre pas : le premier attrape tout.
+                        match handlers.first() {
+                            Some(handler) => {
+                                self.env.push();
+                                if let Some(var) = &handler.err_var {
+                                    self.env.set_local(var, Value::Str(err.message.clone()));
+                                }
+                                let r = self.exec_block(&handler.body);
+                                self.env.pop();
+                                r
                             }
-                            let r = self.exec_block(&handler.body);
-                            self.env.pop();
-                            handled = Some(r);
-                            break;
-                        }
-                        match handled {
-                            Some(r) => r,
                             None => Err(err),
                         }
                     }

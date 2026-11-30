@@ -5,7 +5,7 @@ use fari::run_source;
 
 fn repl() {
     use rustyline::DefaultEditor;
-    println!("✦ Fari 2.7 — Serments de Strasbourg, 842");
+    println!("✦ Fari {} — Serments de Strasbourg, 842", env!("CARGO_PKG_VERSION"));
     println!("  'sortir()' pour quitter, 'aide()' pour l'aide.\n");
 
     let mut rl = match DefaultEditor::new() {
@@ -16,7 +16,6 @@ fn repl() {
     let mut interp = Interpreter::new();
     let mut buf = String::new();
     let mut in_block = false;
-    let mut depth: i32 = 0;
 
     loop {
         let prompt = if in_block { "... " } else { ">>> " };
@@ -28,14 +27,13 @@ fn repl() {
         };
 
         let _ = rl.add_history_entry(&line);
-        let trimmed = line.trim();
-
-        // Track block depth
-        if opens_block(trimmed) { depth += 1; in_block = true; }
-        if is_block_end(trimmed) { depth -= 1; if depth <= 0 { depth = 0; in_block = false; } }
 
         if !buf.is_empty() { buf.push('\n'); }
         buf.push_str(&line);
+
+        // Après une erreur de syntaxe, on lit quand même le bloc jusqu'au bout :
+        // ses lignes suivantes ne doivent pas s'exécuter une à une.
+        in_block = parser::block_left_open(&buf).unwrap_or_else(|_| block_depth(&buf) > 0);
 
         if !in_block && !buf.trim().is_empty() {
             let source = buf.trim().to_string();
@@ -91,6 +89,14 @@ fn repl() {
     // ne retourne, pour éviter le crash au tear-down des thread-locals.
     let _ = builtins::navigator::fermer(vec![], 0);
     println!("Au revoir.");
+}
+
+/// Nombre de blocs ouverts, estimé ligne par ligne : ne sert que si la source ne
+/// se laisse pas analyser.
+fn block_depth(src: &str) -> i32 {
+    src.lines().map(str::trim).fold(0, |depth, l| {
+        if opens_block(l) { depth + 1 } else if is_block_end(l) { (depth - 1).max(0) } else { depth }
+    })
 }
 
 fn strip_colon(l: &str) -> &str {

@@ -20,7 +20,7 @@ effectuées) est dans [`CHANGELOG.md`](CHANGELOG.md).
 - Build : `cargo build --release` → binaire `target/release/fari`
 - REPL : `cargo run`
 - Fichier : `cargo run -- fichier.fari`
-- Tests : `cargo test --release` (228 tests, tous verts)
+- Tests : `cargo test --release`
 - Suite Fari : `./target/release/fari tests/fari/regression.fari`
   → doit afficher « ✓ TOUS LES TESTS PASSENT »
 - Fuzzing (parser) : `fuzz/` (`cargo-fuzz`, cible `parser`, nécessite la
@@ -93,7 +93,7 @@ régression pour chaque fonctionnalité/correction (dans
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
 
-### État langage : Fari 2.26.0
+### État langage : Fari 2.26.1
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents

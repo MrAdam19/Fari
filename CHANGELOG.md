@@ -4,6 +4,19 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.26.1 (2026-11-29) — Numéros de version et mode interactif
+
+- Version affichée : le mode interactif (« Fari 2.7 »), `fari_version()`
+  (« 2.0.0 »), `systeme_version()` et `aide()` (« Fari 2.0 ») donnent maintenant
+  celle de `Cargo.toml`. Un script qui comparait `fari_version()` à "2.0.0" est
+  à adapter.
+- Mode interactif : la fin d'un bloc est décidée par le parser
+  (`parser::block_left_open`). Un en-tête sans `:` final qui contient un `:`
+  (`si d["a:b"]`) attend désormais son `ci fine`.
+- Clippy ne signale plus d'erreur : boucle qui ne bouclait jamais dans `assaier`
+  (`interpreter.rs`), remplacée sans changer le comportement, et `3.14` dans un
+  test du lexer.
+
 ## 2.26.0 (2026-11-29) — Instructions lues par jetons
 
 Suite de 2.25.0 : `src/parser.rs` est réécrit. Les instructions et les blocs

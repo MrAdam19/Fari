@@ -17,6 +17,15 @@ pub fn parse(src: &str) -> FariResult<Vec<Stmt>> {
     Parser::new(src, &toks, 1, 0).program()
 }
 
+/// La source s'arrête-t-elle au milieu d'un bloc (`ci fine` manquant) ? Pour le
+/// mode interactif, qui doit alors attendre la suite.
+pub fn block_left_open(src: &str) -> FariResult<bool> {
+    let toks = lex(src);
+    let mut parser = Parser::new(src, &toks, 1, 0);
+    parser.program()?;
+    Ok(parser.left_open)
+}
+
 pub(crate) struct Parser<'t> {
     pub(crate) src: &'t str,
     /// Se termine toujours par `Eof`.
@@ -28,6 +37,8 @@ pub(crate) struct Parser<'t> {
     pub(crate) depth: u32,
     /// Ce qui, en plus de `ci fine`, termine le bloc en cours.
     stop: Stop,
+    /// Un bloc s'est terminé par la fin du fichier au lieu de `ci fine`.
+    left_open: bool,
 }
 
 /// Mot qui ouvre la section suivante d'une instruction à plusieurs blocs.
@@ -41,7 +52,7 @@ enum Stop {
 
 impl<'t> Parser<'t> {
     pub(crate) fn new(src: &'t str, toks: &'t [Token], line: usize, depth: u32) -> Self {
-        Parser { src, toks, pos: 0, line, depth, stop: Stop::Nothing }
+        Parser { src, toks, pos: 0, line, depth, stop: Stop::Nothing, left_open: false }
     }
 
     // ─── Reconnaissance ────────────────────────────────────────────────────
@@ -134,7 +145,10 @@ impl<'t> Parser<'t> {
             let mut out = Vec::new();
             loop {
                 while p.eat(&Tok::Newline) {}
-                if *p.peek() == Tok::Eof || p.block_end().is_some() || p.at_stop(stop) { return Ok(out); }
+                if *p.peek() == Tok::Eof || p.block_end().is_some() || p.at_stop(stop) {
+                    p.left_open |= *p.peek() == Tok::Eof;
+                    return Ok(out);
+                }
                 out.push(p.statement()?);
                 p.end_line()?;
             }
@@ -453,6 +467,7 @@ impl<'t> Parser<'t> {
                 else_body = Some(body);
             }
         }
+        self.left_open |= self.block_end().is_none();
         self.close();
         Ok(Stmt::If { branches, else_body, line })
     }
@@ -488,6 +503,7 @@ impl<'t> Parser<'t> {
         if *self.peek() != Tok::Eof && self.block_end().is_none() {
             return Err(self.err("assaier : « ci fine » attendu"));
         }
+        self.left_open |= self.block_end().is_none();
         self.close();
         Ok(Stmt::Try { body, handlers, finally_body, line })
     }
@@ -888,6 +904,20 @@ mod tests {
     fn ci_fine_manquant_ou_en_trop_tolere() {
         shape("si a:\n dist 1", "si[dist]");
         shape("dist 1\nci fine\nfin\ndist 2", "dist dist");
+    }
+
+    #[test]
+    fn bloc_reste_ouvert() {
+        for src in ["si a:", "si a\n dist 1", "si a: si b:", "selon a:", "selon a:\n cas 1: dist 1", "assaier:\n dist 1",
+                    "assaier:\n dist 1\nsi damno e: dist 2", "savir f():\n si a:\n ci fine", "x <- savir():",
+                    "archet A:", "si d[\"a:b\"]", "si a: dist 1\naltresi:"] {
+            assert_eq!(block_left_open(src).ok(), Some(true), "{src}");
+            let closed = format!("{src}\nci fine");
+            assert_eq!(block_left_open(&closed).ok(), Some(false), "{closed}");
+        }
+        for src in ["dist 1", "si a: dist 1", "savir f(x): x", "por cadhuna x in l: dist x", "", "ci fine"] {
+            assert_eq!(block_left_open(src).ok(), Some(false), "{src}");
+        }
     }
 
     #[test]

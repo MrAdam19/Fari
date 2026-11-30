@@ -526,9 +526,9 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "env_charger_dotenv" => system::env_charger_dotenv(args, line),
         "systeme_os" => Ok(Value::Str(std::env::consts::OS.to_string())),
         "systeme_machine" => Ok(Value::Str(std::env::consts::ARCH.to_string())),
-        "systeme_version" => Ok(Value::Str("Fari 2.0 (Rust)".to_string())),
+        "systeme_version" => Ok(Value::Str(concat!("Fari ", env!("CARGO_PKG_VERSION"), " (Rust)").to_string())),
         "systeme_processeur" => Ok(Value::Str(std::env::consts::ARCH.to_string())),
-        "fari_version" => Ok(Value::Str("2.0.0".to_string())),
+        "fari_version" => Ok(Value::Str(env!("CARGO_PKG_VERSION").to_string())),
         "nom_hote_local" => system::nom_hote_local(line),
         "ip_locale" => system::ip_locale(line),
         "ping_hote" => system::ping_hote(args, line),
@@ -569,7 +569,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "variables_disponibles" | "afficher_variables" => system::variables_disponibles(interp, line),
         "aide" | "help" => {
             println!("╔══════════════════════════════════════════════════╗");
-            println!("║           Fari 2.0 — Aide rapide                 ║");
+            println!("║{:<50}║", concat!("           Fari ", env!("CARGO_PKG_VERSION"), " — Aide rapide"));
             println!("╠══════════════════════════════════════════════════╣");
             println!("║ Déclaration  : quet x <- 42                      ║");
             println!("║ Affichage    : dist \"Bonjour {{nom}}\"             ║");
