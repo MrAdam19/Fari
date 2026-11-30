@@ -1,6 +1,6 @@
 use fari::builtins;
 use fari::interpreter::Interpreter;
-use fari::parser::{self, Parser};
+use fari::parser;
 use fari::run_source;
 
 fn repl() {
@@ -66,10 +66,7 @@ fn repl() {
                 match std::fs::read_to_string(path) {
                     Err(_) => eprintln!("Impossible de lire '{}'", path),
                     Ok(src) => {
-                        let raw: Vec<String> = src.lines().map(|l| l.to_string()).collect();
-                        let ls = parser::preprocess_lines(&raw);
-                        let mut p = Parser::new(&ls, path);
-                        match p.parse_program() {
+                        match parser::parse(&src) {
                             Err(e) => eprintln!("{}", e),
                             Ok(ast) => { if let Err(e) = interp.exec_program(&ast) { eprintln!("{}", e); } }
                         }
@@ -79,10 +76,7 @@ fn repl() {
                 continue;
             }
 
-            let raw: Vec<String> = source.lines().map(|l| l.to_string()).collect();
-            let lines = parser::preprocess_lines(&raw);
-            let mut p = Parser::new(&lines, "<repl>");
-            match p.parse_program() {
+            match parser::parse(&source) {
                 Err(e) => eprintln!("{}", e),
                 Ok(ast) => {
                     if let Err(e) = interp.exec_program(&ast) {

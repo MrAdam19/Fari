@@ -4,6 +4,65 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.26.0 (2026-11-29) — Instructions lues par jetons
+
+Suite de 2.25.0 : `src/parser.rs` est réécrit. Les instructions et les blocs
+sont lus directement sur les jetons, sans recopier ni redécouper les lignes.
+
+- **Corrigé**, auparavant lu de travers :
+  - `si a: x` suivi d'`altresi:` dans une fonction (le `ci fine` fermait la
+    fonction) ;
+  - en-tête sans `:` final contenant un `:` (`si d["a:b"]`, `savir f(x: entier)`)
+    dans un bloc, refermé trop tôt ;
+  - `si a: si b:` + bloc (le corps s'exécutait toujours) ;
+  - `visita https://exemple.com/` (avalait la ligne suivante) ;
+  - `si damno: x` sur une ligne (corps ignoré) ; `si damnoiselle` (pris pour un
+    gestionnaire d'erreur) ; `querre "pas de ça"` (coupé sur « de »).
+- **Désormais accepté** : corps sur une ligne pour `altresi`, `in quant`,
+  `por cadhuna`, `de`, `finalement` ; `autrement: x` après un `cas` à bloc ;
+  `si(a):` ; `returnar savir(x):` à bloc ; un mot-clé comme variable
+  (`selon <- 3`).
+- **Désormais une erreur claire**, auparavant accepté sans effet utile :
+  `quet x: entier <- 5` (créait une variable « x: entier »), `archet A(B)`,
+  `altresi` sans `si`, ligne perdue dans un `selon` (ignorée), texte entre `)`
+  et `:` dans `savir f(x) -> type:`.
+- **Bornes** : blocs imbriqués limités comme les expressions (80 au total).
+- Une commande « bareword » ne se prolonge à la ligne qu'avec `\`.
+- **Comparaison avec 2.25.0** : même arbre, lignes comprises, pour tous les
+  programmes du dépôt ; plusieurs centaines de milliers de programmes aléatoires
+  à blocs imbriqués, sans différence autre que les corrections ci-dessus.
+  Lecture environ 2× plus rapide (4× depuis 2.24.4).
+- API : `parser::parse(source)` remplace `preprocess_lines` + `Parser::new`.
+
+## 2.25.0 (2026-11-29) — Lexer et nouvelle lecture des expressions
+
+Les expressions ne sont plus lues en cherchant des morceaux de texte mais par
+jetons.
+
+- **`src/lexer.rs`** : découpe la source en jetons, sans jamais échouer ni
+  paniquer. Le parser de lignes s'en sert aussi pour ignorer le contenu des
+  chaînes (`mask_strings`), à la place de suivis de guillemets écrits à la main.
+- **`src/expr.rs`** : parser d'expressions (priorités inchangées, y compris `-`
+  plus fort que `+` : `"reste : " + n - 1`).
+- **Corrigé**, auparavant refusé : `10 / 2 * 5`, `10 % 3 * 2`, `2 * 7 // 2` ;
+  `f(")")`, `f("(")`, `d["]"]` ; `f("dit \"a, b\"")` ; `x1e-5` ;
+  `nouveau A().m()` ; `o.m(1)(2)` ; `x+<-1` ; `l[1.. pas 2]`.
+- **Corrigé**, auparavant lu de travers sans erreur : `x +<- nouveau A()`
+  (créait une variable « x + ») ; `x <- nouveau A() + 1` (perdait `+ 1`) ;
+  `savir(x): distance * x` (ne renvoyait rien, à cause de « dist »).
+- **Désormais une erreur claire**, auparavant accepté par accident :
+  guillemet non échappé (`'l'eau'`), `{1, 2}` (donnait `{}`), `"{"` (écrire
+  `"{{"`), JSON sans accolades doublées (`'{"cle": "v"}'`, texte tronqué),
+  `2.5 == 1 == x`.
+- **Bornes** : profondeur (80) et hauteur d'arbre (250) bornées, y compris les
+  compréhensions, lambdas, paramètres par défaut et `si a: si b: …` sur une
+  ligne. Le test d'imbrication de 2.24.4 débordait la pile de 2 Mo en debug ;
+  il passe.
+- **Comparaison avec l'ancien parser** : tous les programmes du dépôt donnent le
+  même arbre, sauf un test ActivityPub qui envoyait un JSON tronqué (corrigé :
+  accolades doublées). 552 515 expressions aléatoires identiques ; les 19
+  différentes sont des erreurs de l'ancien. Lecture environ 2× plus rapide.
+
 ## 2.24.4 (2026-07-27) — Fix : stack overflow sur expressions profondément imbriquées (fuzzing 1h)
 
 Suite du run de fuzzing (`cargo-fuzz`, cible `parser`) laissé tourner ~1h.

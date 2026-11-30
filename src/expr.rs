@@ -1,0 +1,925 @@
+//! Parser d'expressions : jetons du lexer → `Expr`. Les instructions sont dans
+//! `parser.rs`, sur la même structure `Parser`.
+//!
+//! Descente récursive, opérateurs binaires par priorité. Du plus faible au plus
+//! fort :
+//!
+//! | Niveau       | Opérateurs                                 | Associativité |
+//! |--------------|--------------------------------------------|---------------|
+//! | ternaire     | `a si c autrement b`                       | droite        |
+//! | `ou`         |                                            | gauche        |
+//! | `et`         |                                            | gauche        |
+//! | `non`        |                                            | préfixe       |
+//! | comparaisons | `=` `==` `!=` `<` `<=` `>` `>=` `in` `non in` | aucune     |
+//! | `+`          |                                            | gauche        |
+//! | `-`          |                                            | gauche        |
+//! | `* / // %`   |                                            | gauche        |
+//! | `-x`         |                                            | préfixe       |
+//! | `**`         |                                            | droite        |
+//! | postfixes    | `f(x)` `t[i]` `t[a..b pas c]` `o.m(x)` `o.a` | gauche      |
+//!
+//! `-` est volontairement plus fort que `+` : `"reste : " + n - 1` vaut
+//! `"reste : " + (n - 1)`, ce sur quoi des programmes Fari reposent.
+
+use crate::ast::*;
+use crate::error::{FariError, FariResult};
+use crate::lexer::{lex_fragment, StrLit, StrPart, Tok, Token};
+use crate::parser::Parser;
+
+/// Imbrication maximale à l'analyse : borne la pile d'appels du parser.
+pub(crate) const MAX_DEPTH: u32 = 80;
+
+/// Hauteur maximale de l'arbre produit : borne la pile de l'évaluation et de
+/// la désallocation, y compris pour les longues chaînes `a + a + a…` ou
+/// `a.b.c…`, construites sans récursion.
+const MAX_HEIGHT: u32 = 250;
+
+/// Au-delà, les morceaux d'une chaîne interpolée sont regroupés par paquets
+/// pour que la hauteur de l'arbre ne croisse pas avec leur nombre.
+const INTERP_CHUNK: usize = 64;
+
+const OR: u8 = 1;
+const AND: u8 = 2;
+const NOT: u8 = 3;
+const CMP: u8 = 4;
+const ADD: u8 = 5;
+const SUB: u8 = 6;
+const MUL: u8 = 7;
+
+/// Expression et hauteur de son arbre.
+pub(crate) type Node = (Expr, u32);
+
+/// Opérateur en attente de son opérande droit.
+struct Pending {
+    prec: u8,
+    kind: PendingKind,
+}
+
+enum PendingKind {
+    Not,
+    Binary(BinOp, Node),
+}
+
+/// Analyse `src` comme une expression complète. Une source vide vaut `nul`.
+pub(crate) fn parse(src: &str, line: usize, depth: u32) -> FariResult<Expr> {
+    let toks = lex_fragment(src);
+    Ok(Parser::new(src, &toks, line, depth).full()?.0)
+}
+
+impl<'t> Parser<'t> {
+    // ─── Navigation ────────────────────────────────────────────────────────
+
+    pub(crate) fn at(&self, offset: usize) -> &'t Token {
+        &self.toks[(self.pos + offset).min(self.toks.len() - 1)]
+    }
+
+    pub(crate) fn peek(&self) -> &'t Tok { &self.at(0).kind }
+
+    pub(crate) fn is_word(&self, w: &str) -> bool { self.at(0).is_word(w) }
+
+    pub(crate) fn eat(&mut self, kind: &Tok) -> bool {
+        let hit = self.peek() == kind;
+        if hit { self.pos += 1; }
+        hit
+    }
+
+    fn expect(&mut self, kind: &Tok) -> FariResult<()> {
+        if self.eat(kind) { Ok(()) } else { Err(self.unexpected()) }
+    }
+
+    /// Fin de la ligne logique.
+    pub(crate) fn at_line_end(&self) -> bool {
+        matches!(self.peek(), Tok::Newline | Tok::Eof)
+    }
+
+    /// Fin d'un élément de liste : rien à lire ici.
+    fn at_item_end(&self) -> bool {
+        matches!(self.peek(),
+            Tok::Newline | Tok::Eof | Tok::Comma | Tok::Colon | Tok::Arrow | Tok::RParen | Tok::RBracket | Tok::RBrace)
+    }
+
+    // ─── Erreurs et bornes ─────────────────────────────────────────────────
+
+    pub(crate) fn err(&self, msg: impl Into<String>) -> FariError {
+        FariError::at(msg, self.line)
+    }
+
+    pub(crate) fn unexpected(&self) -> FariError {
+        let tok = self.at(0);
+        let mut msg = format!("Expression non reconnue : '{}'", self.current_line());
+        match &tok.kind {
+            Tok::Newline | Tok::Eof => msg.push_str(" — fin inattendue"),
+            Tok::BadNumber(n) => msg = format!("Nombre invalide : '{n}'"),
+            Tok::Str(s) if !s.terminated => msg = format!("Chaîne non fermée : {}", tok.text(self.src)),
+            Tok::Arrow => msg.push_str(" — « <- » affecte ; pour comparer à un négatif, écrire « x < -5 »"),
+            _ => msg.push_str(&format!(" — « {} » inattendu", tok.text(self.src))),
+        }
+        // `"il dit "oui""`, `'l'eau'` : guillemet non échappé dans un texte.
+        if let Some(Token { kind: Tok::Str(prev), .. }) = self.pos.checked_sub(1).map(|p| &self.toks[p]) {
+            if tok.ends_value() {
+                msg.push_str(&format!(" (guillemet dans un texte ? écrire \\{})", prev.quote));
+            }
+        }
+        self.err(msg)
+    }
+
+    /// Texte de la ligne logique en cours, pour les messages (abrégé).
+    fn current_line(&self) -> String {
+        let pos = self.pos.min(self.toks.len() - 1);
+        let is_end = |t: &Token| matches!(t.kind, Tok::Newline | Tok::Eof);
+        let from = self.toks[..pos].iter().rposition(is_end).map_or(0, |i| i + 1);
+        let to = pos + self.toks[pos..].iter().position(is_end).unwrap_or(0);
+        let text = self.src[self.toks[from].start..self.toks[to].start.max(self.toks[from].start)].trim();
+        match text.char_indices().nth(120) {
+            Some((cut, _)) => format!("{}…", &text[..cut]),
+            None => text.to_string(),
+        }
+    }
+
+    fn too_deep(&self) -> FariError {
+        self.err("Expression trop profondément imbriquée")
+    }
+
+    pub(crate) fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> FariResult<T>) -> FariResult<T> {
+        if self.depth >= MAX_DEPTH { return Err(self.too_deep()); }
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        r
+    }
+
+    /// Nœud dont l'enfant le plus haut a la hauteur `child`.
+    fn node(&self, expr: Expr, child: u32) -> FariResult<Node> {
+        if child >= MAX_HEIGHT { return Err(self.too_deep()); }
+        Ok((expr, child + 1))
+    }
+
+    fn binop(&self, op: BinOp, (l, lh): Node, (r, rh): Node) -> FariResult<Node> {
+        self.node(Expr::BinOp { left: Box::new(l), op, right: Box::new(r) }, lh.max(rh))
+    }
+
+    // ─── Expressions ───────────────────────────────────────────────────────
+
+    fn full(&mut self) -> FariResult<Node> {
+        if *self.peek() == Tok::Eof { return Ok((Expr::Null, 1)); }
+        let n = self.expr()?;
+        if *self.peek() != Tok::Eof { return Err(self.unexpected()); }
+        Ok(n)
+    }
+
+    pub(crate) fn expr(&mut self) -> FariResult<Node> {
+        self.nested(Self::ternary)
+    }
+
+    fn ternary(&mut self) -> FariResult<Node> {
+        let then = self.operators()?;
+        if !self.is_word("si") { return Ok(then); }
+        self.pos += 1;
+        let cond = self.operators()?;
+        if !self.is_word("autrement") { return Err(self.unexpected()); }
+        self.pos += 1;
+        let other = self.expr()?;
+        let h = then.1.max(cond.1).max(other.1);
+        self.node(Expr::Ternary {
+            cond: Box::new(cond.0),
+            then_val: Box::new(then.0),
+            else_val: Box::new(other.0),
+        }, h)
+    }
+
+    /// Opérateur binaire à la position courante : priorité, opérateur, jetons.
+    fn binary_op(&self) -> Option<(u8, BinOp, usize)> {
+        Some(match self.peek() {
+            Tok::Ident(w) => match w.as_str() {
+                "ou" => (OR, BinOp::Or, 1),
+                "et" => (AND, BinOp::And, 1),
+                "in" => (CMP, BinOp::In, 1),
+                "non" if self.at(1).is_word("in") => (CMP, BinOp::NotIn, 2),
+                _ => return None,
+            },
+            Tok::Eq | Tok::EqEq => (CMP, BinOp::Eq, 1),
+            Tok::NotEq => (CMP, BinOp::Ne, 1),
+            Tok::Lt => (CMP, BinOp::Lt, 1),
+            Tok::Le => (CMP, BinOp::Le, 1),
+            Tok::Gt => (CMP, BinOp::Gt, 1),
+            Tok::Ge => (CMP, BinOp::Ge, 1),
+            Tok::Plus => (ADD, BinOp::Add, 1),
+            Tok::Minus => (SUB, BinOp::Sub, 1),
+            Tok::Star => (MUL, BinOp::Mul, 1),
+            Tok::Slash => (MUL, BinOp::Div, 1),
+            Tok::SlashSlash => (MUL, BinOp::FloorDiv, 1),
+            Tok::Percent => (MUL, BinOp::Mod, 1),
+            _ => return None,
+        })
+    }
+
+    /// Tous les opérateurs de `ou` à `*`, par réduction sur une pile explicite :
+    /// un seul appel quel que soit le nombre de niveaux de priorité en jeu.
+    fn operators(&mut self) -> FariResult<Node> {
+        let mut pending: Vec<Pending> = Vec::new();
+        loop {
+            // `non` n'est un préfixe qu'en tête ou après `ou` / `et` / `non`.
+            while self.at_not() && pending.last().is_none_or(|p| p.prec <= NOT) {
+                self.pos += 1;
+                pending.push(Pending { prec: NOT, kind: PendingKind::Not });
+            }
+            let mut value = self.unary()?;
+            let next = self.binary_op();
+            let next_prec = next.as_ref().map_or(0, |n| n.0);
+            while let Some(top) = pending.pop_if(|top| top.prec >= next_prec) {
+                value = match top.kind {
+                    PendingKind::Not => self.node(Expr::UnaryOp { op: UnOp::Not, expr: Box::new(value.0) }, value.1)?,
+                    PendingKind::Binary(..) if top.prec == CMP && next_prec == CMP => return Err(self.err(
+                        "Comparaisons enchaînées : relier les deux par « et » (1 < x et x < 10)")),
+                    PendingKind::Binary(op, left) => self.binop(op, left, value)?,
+                };
+            }
+            let Some((prec, op, width)) = next else { return Ok(value) };
+            self.pos += width;
+            pending.push(Pending { prec, kind: PendingKind::Binary(op, value) });
+        }
+    }
+
+    /// `non` est un opérateur s'il est suivi d'un opérande ; sinon c'est un nom.
+    fn at_not(&self) -> bool {
+        let next = self.at(1);
+        self.is_word("non") && match next.kind {
+            Tok::Ident(_) | Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_) | Tok::BadNumber(_)
+            | Tok::Str(_) | Tok::LParen => true,
+            Tok::LBracket | Tok::LBrace | Tok::Minus | Tok::Plus => next.space_before,
+            _ => false,
+        }
+    }
+
+    fn unary(&mut self) -> FariResult<Node> {
+        match self.peek() {
+            Tok::Minus => {
+                self.pos += 1;
+                if let Some(lit) = self.negated_literal() {
+                    self.pos += 1;
+                    return Ok((lit, 1));
+                }
+                let (e, h) = self.nested(Self::unary)?;
+                self.node(Expr::UnaryOp { op: UnOp::Neg, expr: Box::new(e) }, h)
+            }
+            // `+5` : seulement collé à un nombre.
+            Tok::Plus if !self.at(1).space_before
+                && matches!(self.at(1).kind, Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_)) => {
+                self.pos += 1;
+                self.power()
+            }
+            _ => self.power(),
+        }
+    }
+
+    /// Nombre nu juste après un `-` (`-5`, mais ni `-5 ** 2` ni `-5.texte()`).
+    fn negated_literal(&self) -> Option<Expr> {
+        if matches!(self.at(1).kind, Tok::StarStar | Tok::Dot | Tok::LBracket | Tok::LParen) { return None; }
+        match self.peek() {
+            Tok::Int(n) => Some(Expr::Int(-n)),
+            Tok::IntOverflow(s) => Some(match format!("-{s}").parse() {
+                Ok(n) => Expr::Int(n),
+                Err(_) => Expr::Float(-s.parse::<f64>().ok()?),
+            }),
+            Tok::Float(f) => Some(Expr::Float(-f)),
+            Tok::Ident(w) => float_word(w).map(|f| Expr::Float(-f)),
+            _ => None,
+        }
+    }
+
+    fn power(&mut self) -> FariResult<Node> {
+        let base = self.postfix()?;
+        if !self.eat(&Tok::StarStar) { return Ok(base); }
+        let exp = self.nested(Self::unary)?;
+        self.binop(BinOp::Pow, base, exp)
+    }
+
+    // ─── Postfixes ─────────────────────────────────────────────────────────
+
+    fn postfix(&mut self) -> FariResult<Node> {
+        // Un nom nu suivi de `(` est un appel par nom (builtin ou fonction).
+        let mut left = if let (Tok::Ident(name), Tok::LParen) = (self.peek(), &self.at(1).kind) {
+            if self.at_lambda() { return self.lambda(); }
+            self.pos += 2;
+            let (args, h) = self.items(&Tok::RParen)?;
+            self.node(Expr::Call { name: name.clone(), args, line: self.line }, h)?
+        } else {
+            self.primary()?
+        };
+        loop {
+            left = match self.peek() {
+                Tok::Dot => {
+                    self.pos += 1;
+                    let Tok::Ident(attr) = self.peek() else { return Err(self.unexpected()) };
+                    self.pos += 1;
+                    let (obj, h) = (Box::new(left.0), left.1);
+                    if self.eat(&Tok::LParen) {
+                        let (args, ah) = self.items(&Tok::RParen)?;
+                        self.node(Expr::MethodCall { obj, method: attr.clone(), args, line: self.line }, h.max(ah))?
+                    } else {
+                        self.node(Expr::Attr { obj, attr: attr.clone() }, h)?
+                    }
+                }
+                Tok::LBracket => {
+                    self.pos += 1;
+                    self.subscript(left)?
+                }
+                Tok::LParen => {
+                    self.pos += 1;
+                    let (args, ah) = self.items(&Tok::RParen)?;
+                    self.node(Expr::CallExpr { callee: Box::new(left.0), args, line: self.line }, left.1.max(ah))?
+                }
+                _ => return Ok(left),
+            };
+        }
+    }
+
+    /// `[` déjà consommé : `i]`, `a..b]`, `..b]`, `a..]`, `a..b pas c]`.
+    fn subscript(&mut self, (obj, oh): Node) -> FariResult<Node> {
+        let obj = Box::new(obj);
+        let start = if *self.peek() == Tok::DotDot { None } else { Some(self.item()?) };
+        if !self.eat(&Tok::DotDot) {
+            self.expect(&Tok::RBracket)?;
+            let (index, h) = start.unwrap_or((Expr::Null, 1));
+            return self.node(Expr::Index { obj, index: Box::new(index) }, oh.max(h));
+        }
+        let end = if *self.peek() == Tok::RBracket || self.at_step_keyword() { None } else { Some(self.expr()?) };
+        let step = if self.is_word("pas") {
+            self.pos += 1;
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        self.expect(&Tok::RBracket)?;
+        let h = [&start, &end, &step].into_iter().flatten().map(|n| n.1).max().unwrap_or(0).max(oh);
+        let boxed = |n: Option<Node>| n.map(|n| Box::new(n.0));
+        self.node(Expr::Slice { obj, start: boxed(start), end: boxed(end), step: boxed(step) }, h)
+    }
+
+    /// Juste après `..` : `pas` est-il le mot-clé (`t[1.. pas 2]`) ou une
+    /// variable (`t[1..pas]`, `t[1..pas - 1]`) ?
+    fn at_step_keyword(&self) -> bool {
+        self.is_word("pas")
+            && match &self.at(1).kind {
+                Tok::Ident(w) => !matches!(w.as_str(), "pas" | "et" | "ou" | "in" | "non" | "si"),
+                Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_) | Tok::BadNumber(_) | Tok::Str(_) => true,
+                _ => false,
+            }
+    }
+
+    // ─── Primaires ─────────────────────────────────────────────────────────
+
+    fn primary(&mut self) -> FariResult<Node> {
+        let leaf = match self.peek() {
+            Tok::Int(n) => Expr::Int(*n),
+            Tok::IntOverflow(s) => Expr::Float(s.parse().map_err(|_| self.unexpected())?),
+            Tok::Float(f) => Expr::Float(*f),
+            Tok::Str(s) if s.terminated => {
+                let n = self.string(s)?;
+                self.pos += 1;
+                return Ok(n);
+            }
+            Tok::LParen => {
+                self.pos += 1;
+                let n = if *self.peek() == Tok::RParen { (Expr::Null, 1) } else { self.expr()? };
+                self.expect(&Tok::RParen)?;
+                return Ok(n);
+            }
+            Tok::LBracket => { self.pos += 1; return self.list(); }
+            Tok::LBrace => { self.pos += 1; return self.dict(); }
+            Tok::Ident(w) => match w.as_str() {
+                "NOIENT" | "nul" | "nulz" => Expr::Null,
+                "VRAI" | "vrai" => Expr::Bool(true),
+                "FAUX" | "faux" => Expr::Bool(false),
+                "nouveau" if matches!(self.at(1).kind, Tok::Ident(_)) => return self.instance(),
+                _ => match float_word(w) {
+                    Some(f) => Expr::Float(f),
+                    None => Expr::Ident(w.clone()),
+                },
+            },
+            _ => return Err(self.unexpected()),
+        };
+        self.pos += 1;
+        Ok((leaf, 1))
+    }
+
+    /// `nouveau Classe(args)`
+    fn instance(&mut self) -> FariResult<Node> {
+        self.pos += 1;
+        let start = self.at(0).start;
+        while !matches!(self.peek(), Tok::LParen | Tok::Eof) { self.pos += 1; }
+        let class = self.src[start..self.at(0).start].trim().to_string();
+        let valid = class.split('.').all(is_ident);
+        if !valid || !self.eat(&Tok::LParen) {
+            return Err(self.err("Syntaxe: nouveau Classe(args)"));
+        }
+        let (args, h) = self.items(&Tok::RParen)?;
+        self.node(Expr::New { class, args, line: self.line }, h)
+    }
+
+    /// Un élément, `nul` s'il est vide (`f(, 1)`).
+    pub(crate) fn item(&mut self) -> FariResult<Node> {
+        if self.at_item_end() { Ok((Expr::Null, 1)) } else { self.expr() }
+    }
+
+    /// Éléments séparés par des virgules jusqu'à `close` inclus ; virgule finale
+    /// admise. L'ouvrant est déjà consommé. Renvoie aussi la hauteur maximale.
+    fn items(&mut self, close: &Tok) -> FariResult<(Vec<Expr>, u32)> {
+        let mut out = Vec::new();
+        let mut h = 0;
+        while !self.eat(close) {
+            let (e, eh) = self.item()?;
+            out.push(e);
+            h = h.max(eh);
+            self.separator(close)?;
+        }
+        Ok((out, h))
+    }
+
+    /// Après un élément : `,` (consommée) ou `close` (laissé en place).
+    fn separator(&mut self, close: &Tok) -> FariResult<()> {
+        if self.eat(&Tok::Comma) || self.peek() == close { Ok(()) } else { Err(self.unexpected()) }
+    }
+
+    fn at_comprehension(&self) -> bool {
+        self.is_word("por") && self.at(1).is_word("cadhuna")
+    }
+
+    fn list(&mut self) -> FariResult<Node> {
+        let open = self.pos;
+        if !self.at_item_end() {
+            let (expr, eh) = self.expr()?;
+            if self.at_comprehension() {
+                let (var, iter, cond, h) = self.comprehension(&Tok::RBracket)?;
+                return self.node(Expr::ListComp { expr: Box::new(expr), var, iter, cond }, h.max(eh));
+            }
+            // Pas une compréhension : on garde ce premier élément.
+            self.separator(&Tok::RBracket)?;
+            let (rest, rh) = self.items(&Tok::RBracket)?;
+            let mut all = Vec::with_capacity(rest.len() + 1);
+            all.push(expr);
+            all.extend(rest);
+            return self.node(Expr::List(all), eh.max(rh));
+        }
+        self.pos = open;
+        let (all, h) = self.items(&Tok::RBracket)?;
+        self.node(Expr::List(all), h)
+    }
+
+    fn dict(&mut self) -> FariResult<Node> {
+        let mut pairs = Vec::new();
+        let mut h = 0;
+        while !self.eat(&Tok::RBrace) {
+            if self.eat(&Tok::Comma) { continue; }
+            let (key, kh) = self.item()?;
+            if !self.eat(&Tok::Colon) && !self.eat(&Tok::Arrow) {
+                return Err(self.err("Dictionnaire : « clé: valeur » attendu"));
+            }
+            let (val, vh) = self.item()?;
+            h = h.max(kh).max(vh);
+            if pairs.is_empty() && self.at_comprehension() {
+                let (var, iter, cond, ch) = self.comprehension(&Tok::RBrace)?;
+                return self.node(Expr::DictComp {
+                    key: Box::new(key), val: Box::new(val), var, iter, cond,
+                }, h.max(ch));
+            }
+            pairs.push((key, val));
+            self.separator(&Tok::RBrace)?;
+        }
+        self.node(Expr::Dict(pairs), h)
+    }
+
+    /// `por cadhuna var in iter [si cond]` et le fermant.
+    #[allow(clippy::type_complexity)]
+    fn comprehension(&mut self, close: &Tok) -> FariResult<(String, Box<Expr>, Option<Box<Expr>>, u32)> {
+        self.pos += 2;
+        let var = match self.peek() {
+            Tok::Ident(v) if self.at(1).is_word("in") => v.clone(),
+            Tok::Ident(_) | Tok::Eof => {
+                return Err(self.err("Compréhension : 'por cadhuna <var> in <collection>' attendu."));
+            }
+            _ => return Err(self.err(format!(
+                "Compréhension : '{}' n'est pas un nom valide.", self.at(0).text(self.src)))),
+        };
+        self.pos += 2;
+        let (iter, ih) = self.nested(Self::operators)?;
+        let cond = if self.is_word("si") {
+            self.pos += 1;
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        self.expect(close)?;
+        let h = cond.as_ref().map_or(0, |c| c.1).max(ih);
+        Ok((var, Box::new(iter), cond.map(|c| Box::new(c.0)), h))
+    }
+
+    // ─── Lambdas ───────────────────────────────────────────────────────────
+
+    /// Indice du `)` qui ferme le `(` d'indice `open`.
+    fn closing_paren(&self, open: usize) -> Option<usize> {
+        let mut level = 0usize;
+        for (i, t) in self.toks.iter().enumerate().skip(open) {
+            match t.kind {
+                Tok::LParen => level += 1,
+                Tok::RParen => {
+                    level -= 1;
+                    if level == 0 { return Some(i); }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// `savir(params):` — sans le `:`, c'est un appel à une fonction `savir`.
+    fn at_lambda(&self) -> bool {
+        self.lambda_colon().is_some()
+    }
+
+    /// Indice du `:` de la lambda qui commence ici.
+    pub(crate) fn lambda_colon(&self) -> Option<usize> {
+        if !self.is_word("savir") || self.at(1).kind != Tok::LParen { return None; }
+        let colon = self.closing_paren(self.pos + 1)? + 1;
+        (self.toks[colon].kind == Tok::Colon).then_some(colon)
+    }
+
+    fn lambda(&mut self) -> FariResult<Node> {
+        self.pos += 1;
+        let params = self.params()?;
+        self.expect(&Tok::Colon)?;
+        let line = self.line;
+        let (stmt, h) = match self.peek() {
+            _ if self.at_item_end() => return self.node(Expr::Lambda { params, body: vec![] }, 1),
+            Tok::Ident(w) => self.lambda_statement(w)?,
+            _ => None,
+        }.map_or_else(|| {
+            self.expr().map(|(value, h)| (Stmt::Return { value: Some(value), line }, h))
+        }, Ok)?;
+        self.node(Expr::Lambda { params, body: vec![stmt] }, h)
+    }
+
+    /// Corps de lambda qui est une instruction : `returnar x`, `dist(x)`,
+    /// `dist x`, `cessar`, `avant`.
+    fn lambda_statement(&mut self, word: &str) -> FariResult<Option<(Stmt, u32)>> {
+        let line = self.line;
+        let next = self.at(1);
+        let alone = matches!(next.kind,
+            Tok::Newline | Tok::Eof | Tok::Comma | Tok::RParen | Tok::RBracket | Tok::RBrace);
+        Ok(Some(match word {
+            "cessar" if alone => { self.pos += 1; (Stmt::Break { line }, 0) }
+            "avant" if alone => { self.pos += 1; (Stmt::Continue { line }, 0) }
+            "returnar" | "rendre" if alone => { self.pos += 1; (Stmt::Return { value: None, line }, 0) }
+            "returnar" | "rendre" if next.space_before => {
+                self.pos += 1;
+                let (value, h) = self.expr()?;
+                (Stmt::Return { value: Some(value), line }, h)
+            }
+            "dist" if next.kind == Tok::LParen && !next.space_before => {
+                let (expr, h) = self.expr()?;
+                (Stmt::Expr { expr, line }, h)
+            }
+            "dist" if !alone && next.space_before => {
+                self.pos += 1;
+                let (expr, h) = self.expr()?;
+                (Stmt::Print { expr, line }, h)
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    // ─── Chaînes ───────────────────────────────────────────────────────────
+
+    /// Sans interpolation : un texte. Sinon une concaténation qui part d'un
+    /// texte vide, pour que le résultat soit toujours un texte.
+    fn string(&mut self, lit: &StrLit) -> FariResult<Node> {
+        if let [] | [StrPart::Text(_)] = lit.parts.as_slice() {
+            let text = match lit.parts.first() { Some(StrPart::Text(t)) => t.clone(), _ => String::new() };
+            return Ok((Expr::Str(text), 1));
+        }
+        let mut parts = Vec::with_capacity(lit.parts.len());
+        for part in &lit.parts {
+            parts.push(match part {
+                StrPart::Text(t) => (Expr::Str(t.clone()), 1),
+                StrPart::Interp { closed: false, .. } => return Err(self.err(
+                    "Interpolation « { » non fermée (pour une accolade littérale, écrire « {{ »)")),
+                StrPart::Interp { tokens, .. } => self.nested(|p| {
+                    Parser::new(p.src, tokens, p.line, p.depth).full()
+                }).map_err(in_interpolation)?,
+                StrPart::TooDeep => return Err(self.too_deep()),
+            });
+        }
+        let empty = || (Expr::Str(String::new()), 1);
+        if parts.len() <= INTERP_CHUNK {
+            return parts.into_iter().try_fold(empty(), |acc, p| self.binop(BinOp::Add, acc, p));
+        }
+        let mut result = empty();
+        let mut parts = parts.into_iter().peekable();
+        while parts.peek().is_some() {
+            let chunk = parts.by_ref().take(INTERP_CHUNK)
+                .try_fold(empty(), |acc, p| self.binop(BinOp::Add, acc, p))?;
+            result = self.binop(BinOp::Add, result, chunk)?;
+        }
+        Ok(result)
+    }
+}
+
+fn is_ident(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_alphabetic() || c == '_') && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Une erreur dans « {…} » vient souvent d'une accolade voulue littérale
+/// (`'{"cle": 1}'`) : le rappeler.
+fn in_interpolation(mut e: FariError) -> FariError {
+    if !e.message.contains("{{") {
+        e.message.push_str(" (dans « {…} » d'un texte ; accolade littérale : écrire « {{ » et « }} »)");
+    }
+    e
+}
+
+/// `inf`, `nan`, `infinity` (toutes casses) sont des flottants.
+fn float_word(w: &str) -> Option<f64> {
+    w.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(src: &str) -> FariResult<Expr> { parse(src, 1, 0) }
+
+    /// Forme préfixée lisible, pour vérifier l'arbre obtenu.
+    fn show(e: &Expr) -> String {
+        let list = |v: &[Expr]| v.iter().map(show).collect::<Vec<_>>().join(" ");
+        let opt = |v: &Option<Box<Expr>>| v.as_ref().map_or("_".into(), |e| show(e));
+        match e {
+            Expr::Null => "nul".into(),
+            Expr::Bool(b) => b.to_string(),
+            Expr::Int(n) => n.to_string(),
+            Expr::Float(f) => format!("{f:?}"),
+            Expr::Str(s) => format!("{s:?}"),
+            Expr::Ident(s) => s.clone(),
+            Expr::List(v) => format!("[{}]", list(v)),
+            Expr::Dict(v) => format!("{{{}}}", v.iter()
+                .map(|(k, v)| format!("{}:{}", show(k), show(v))).collect::<Vec<_>>().join(" ")),
+            Expr::BinOp { left, op, right } => format!("({op:?} {} {})", show(left), show(right)),
+            Expr::UnaryOp { op, expr } => format!("({op:?} {})", show(expr)),
+            Expr::Call { name, args, .. } => format!("{name}({})", list(args)),
+            Expr::CallExpr { callee, args, .. } => format!("<{}>({})", show(callee), list(args)),
+            Expr::New { class, args, .. } => format!("new {class}({})", list(args)),
+            Expr::MethodCall { obj, method, args, .. } => format!("{}.{method}({})", show(obj), list(args)),
+            Expr::Index { obj, index } => format!("{}[{}]", show(obj), show(index)),
+            Expr::Attr { obj, attr } => format!("{}.{attr}", show(obj)),
+            Expr::Lambda { params, body } => format!("λ{}:{}",
+                params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(","),
+                body.iter().map(|s| match s {
+                    Stmt::Return { value: Some(e), .. } => show(e),
+                    other => format!("{other:?}"),
+                }).collect::<Vec<_>>().join(";")),
+            Expr::Ternary { cond, then_val, else_val } =>
+                format!("({} ? {} : {})", show(cond), show(then_val), show(else_val)),
+            Expr::Slice { obj, start, end, step } =>
+                format!("{}[{}..{}/{}]", show(obj), opt(start), opt(end), opt(step)),
+            Expr::ListComp { expr, var, iter, cond } =>
+                format!("[{} | {var} {} {}]", show(expr), show(iter), opt(cond)),
+            Expr::DictComp { key, val, var, iter, cond } =>
+                format!("{{{}:{} | {var} {} {}}}", show(key), show(val), show(iter), opt(cond)),
+        }
+    }
+
+    #[track_caller]
+    fn ok(src: &str, want: &str) {
+        match p(src) {
+            Ok(e) => assert_eq!(show(&e), want, "source : {src}"),
+            Err(e) => panic!("{src} : {}", e.message),
+        }
+    }
+
+    #[track_caller]
+    fn err(src: &str, needle: &str) {
+        match p(src) {
+            Ok(e) => panic!("{src} aurait dû échouer, obtenu {}", show(&e)),
+            Err(e) => assert!(e.message.contains(needle), "{src} : {}", e.message),
+        }
+    }
+
+    // ── bugs de l'ancien parser ──
+
+    #[test]
+    fn multiplications_et_divisions_de_gauche_a_droite() {
+        ok("10 / 2 * 5", "(Mul (Div 10 2) 5)");
+        ok("10 % 3 * 2", "(Mul (Mod 10 3) 2)");
+        ok("2 * 7 // 2", "(FloorDiv (Mul 2 7) 2)");
+        ok("a / b // c % d * e", "(Mul (Mod (FloorDiv (Div a b) c) d) e)");
+    }
+
+    #[test]
+    fn delimiteurs_dans_un_texte() {
+        ok(r#"f(")")"#, r#"f(")")"#);
+        ok(r#"f("(")"#, r#"f("(")"#);
+        ok(r#"d["]"]"#, r#"d["]"]"#);
+        ok(r#"d["["].m("a)b")"#, r#"d["["].m("a)b")"#);
+        ok(r#"f("dit \"a, b\"", 2)"#, r#"f("dit \"a, b\"" 2)"#);
+    }
+
+    #[test]
+    fn moins_apres_un_nom_finissant_par_e() {
+        ok("x1e-5", "(Sub x1e 5)");
+    }
+
+    #[test]
+    fn expression_apres_nouveau() {
+        ok("nouveau A(1).m(2)", "new A(1).m(2)");
+        ok("nouveau A(1) + nouveau B()", "(Add new A(1) new B())");
+    }
+
+    #[test]
+    fn appel_du_resultat_dune_methode() {
+        ok("o.m(1)(2)", "<o.m(1)>(2)");
+    }
+
+    #[test]
+    fn lambda_dont_le_corps_commence_comme_un_mot_cle() {
+        ok("savir(d): distance * d", "λd:(Mul distance d)");
+        ok("savir(avant): avant + 1", "λavant:(Add avant 1)");
+    }
+
+    // ── priorités ──
+
+    #[test]
+    fn priorites() {
+        ok("a ou b et non c = d + e * f", "(Or a (And b (Not (Eq c (Add d (Mul e f))))))");
+        ok("a + b - c", "(Add a (Sub b c))");
+        ok("a - b + c - d", "(Add (Sub a b) (Sub c d))");
+        ok("a - b - c", "(Sub (Sub a b) c)");
+        ok("-2 ** 2", "(Neg (Pow 2 2))");
+        ok("2 ** -1", "(Pow 2 -1)");
+        ok("2 ** 3 ** 2", "(Pow 2 (Pow 3 2))");
+        ok("-a * b", "(Mul (Neg a) b)");
+        ok("(a + b) * c", "(Mul (Add a b) c)");
+    }
+
+    #[test]
+    fn comparaisons() {
+        ok("x < -5", "(Lt x -5)");
+        ok("a in b et c non in d", "(And (In a b) (NotIn c d))");
+        ok("non a in b", "(Not (In a b))");
+        ok("non(a) ou b", "(Or (Not a) b)");
+        ok("a < b ou c < d", "(Or (Lt a b) (Lt c d))");
+        err("1 < x < 10", "enchaînées");
+        err("a = b = c", "enchaînées");
+        err("x <-5", "affecte");
+    }
+
+    #[test]
+    fn ternaire() {
+        ok("a si c autrement b", "(c ? a : b)");
+        ok("a si c autrement b si d autrement e", "(c ? a : (d ? b : e))");
+        err("a si b", "fin inattendue");
+    }
+
+    // ── littéraux ──
+
+    #[test]
+    fn nombres() {
+        ok("-9223372036854775808", "-9223372036854775808");
+        ok("9223372036854775808", "9.223372036854776e18");
+        ok("+5", "5");
+        ok("-inf", "-inf");
+        ok("inf()", "inf()");
+        ok("5.texte()", "5.texte()");
+        ok("-5.abs()", "(Neg 5.abs())");
+        err("2x", "Nombre invalide");
+    }
+
+    #[test]
+    fn listes_et_dictionnaires() {
+        ok("[1, 2,]", "[1 2]");
+        ok("[]", "[]");
+        ok("[[1], [2, 3]][1][2]", "[[1] [2 3]][1][2]");
+        ok("{\"a\": 1, b <- 2,}", "{\"a\":1 b:2}");
+        ok("{}", "{}");
+        ok("{\"f\": savir(x): x + 1, \"g\": 2}", "{\"f\":λx:(Add x 1) \"g\":2}");
+        err("{1, 2}", "clé: valeur");
+        err("[1 2]", "« 2 » inattendu");
+        err("(1, 2)", "« , » inattendu");
+        err("[1", "fin inattendue");
+    }
+
+    #[test]
+    fn elements_vides_valent_nul() {
+        ok("", "nul");
+        ok("()", "nul");
+        ok("f(, 1)", "f(nul 1)");
+        ok("[1,,2]", "[1 nul 2]");
+    }
+
+    #[test]
+    fn comprehensions() {
+        ok("[x * 2 por cadhuna x in l si x > 0]", "[(Mul x 2) | x l (Gt x 0)]");
+        ok("[a si a autrement b por cadhuna a in f(1, 2)]", "[(a ? a : b) | a f(1 2) _]");
+        ok("{k: v por cadhuna k in l}", "{k:v | k l _}");
+        err("[x por cadhuna 1 in l]", "n'est pas un nom valide");
+        err("[x por cadhuna x]", "attendu");
+    }
+
+    #[test]
+    fn tranches() {
+        ok("l[2..5]", "l[2..5/_]");
+        ok("l[..3]", "l[_..3/_]");
+        ok("l[4..]", "l[4.._/_]");
+        ok("l[1..7 pas 2]", "l[1..7/2]");
+        ok("l[1.. pas 2]", "l[1.._/2]");
+        ok("l[1..pas]", "l[1..pas/_]");
+        ok("l[1..pas - 1]", "l[1..(Sub pas 1)/_]");
+        ok("l[1..pas pas 2]", "l[1..pas/2]");
+        ok("l[-3..-1]", "l[-3..-1/_]");
+    }
+
+    // ── postfixes et mots contextuels ──
+
+    #[test]
+    fn postfixes() {
+        ok("a.b.c(1)[2].d", "a.b.c(1)[2].d");
+        ok("f(a)(b)", "<f(a)>(b)");
+        ok("(f)(x)", "<f>(x)");
+        ok("(savir(x): x)(3)", "<λx:x>(3)");
+        ok("t[i](y)", "<t[i]>(y)");
+        ok("obj.in + obj.si", "(Add obj.in obj.si)");
+        err("x.", "fin inattendue");
+    }
+
+    #[test]
+    fn mots_cles_utilisables_comme_noms() {
+        ok("pas + si", "(Add pas si)");
+        ok("et et et", "(And et et)");
+        ok("non", "non");
+    }
+
+    #[test]
+    fn lambdas() {
+        ok("savir(): 1", "λ:1");
+        ok("savir(a, b=2): a + b", "λa,b:(Add a b)");
+        ok("f(savir(x): x, 2)", "f(λx:x 2)");
+        ok("savir(x): savir(y): x + y", "λx:λy:(Add x y)");
+        ok("savir(x): returnar x + 1", "λx:(Add x 1)");
+        ok("savir(x)", "savir(x)");
+        ok("savir(x): a si x autrement b", "λx:(x ? a : b)");
+        assert!(matches!(p("f(savir(x): dist(x), 2)"), Ok(Expr::Call { args, .. }) if args.len() == 2));
+    }
+
+    // ── chaînes ──
+
+    #[test]
+    fn interpolation() {
+        ok("\"a{x}b\"", "(Add (Add (Add \"\" \"a\") x) \"b\")");
+        ok("\"{x}\"", "(Add \"\" x)");
+        ok("\"{}\"", "(Add \"\" nul)");
+        ok("\"{d[\"k\"]}\"", "(Add \"\" d[\"k\"])");
+        ok("\"{{x}}\"", "\"{x}\"");
+        err("\"{\"", "non fermée");
+        err("\"{x +}\"", "fin inattendue");
+        err("'{\"cle\": 1}'", "écrire « {{ »");
+    }
+
+    #[test]
+    fn chaines_fautives() {
+        err("\"abc", "Chaîne non fermée");
+        err("\"il dit \"oui\" fort\"", "écrire \\\"");
+        err("'l'eau'", "écrire \\'");
+        err("a @ b", "« @ » inattendu");
+    }
+
+    #[test]
+    fn beaucoup_dinterpolations() {
+        let src = format!("\"{}\"", "{x} ".repeat(5000));
+        assert!(p(&src).is_ok());
+    }
+
+    // ── bornes ──
+
+    #[test]
+    fn entrees_enormes_sans_debordement() {
+        for (unit, tail) in [
+            ("(", ""), ("[", ""), ("{", ""), ("-", "5"), ("non ", "x"), ("2 ** ", "2"), ("a.", "b"),
+            ("a + ", "a"), ("a - ", "a"), ("a * ", "a"), ("a ou ", "a"), ("a et ", "a"), ("f(", ""),
+            ("a si b autrement ", "c"), ("savir(x): ", "1"), ("savir(x): returnar ", "1"),
+            ("savir(a=", ""), ("\"{", ""), ("x[", ""), ("nouveau A(", ""),
+            ("[x por cadhuna x in ", ""), ("{1: ", ""),
+            // Le pire cas : tous les niveaux de priorité à chaque parenthèse.
+            ("a ou a et a = a + a - a * -a ** (", "1"),
+            ("non a ou \"{f(", ""),
+        ] {
+            let src = unit.repeat(3000) + tail;
+            assert!(p(&src).is_err(), "{unit} aurait dû être refusé");
+        }
+        for post in ["[1]", "(1)", ".a", ".m()"] {
+            assert!(p(&("x".to_string() + &post.repeat(3000))).is_err(), "{post}");
+        }
+        // Équilibré et juste sous la borne : accepté, sans déborder.
+        let n = MAX_DEPTH as usize - 1;
+        let worst = "a ou a et a = a + a - a * (".repeat(n) + "1" + &")".repeat(n);
+        let _ = p(&worst);
+        assert!(p(&("(".repeat(n) + "1" + &")".repeat(n))).is_ok());
+    }
+}

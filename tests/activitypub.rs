@@ -141,7 +141,7 @@ savir lancer(nom, domaine, bd, port, s):
 ci fine
 quet t <- fil(lancer, "dave", "127.0.0.1:{p}", "{db}", {p}, stop)
 attendre(400)
-http_post("http://127.0.0.1:{p}/users/dave/inbox", '{{"type": "Follow"}}')
+http_post("http://127.0.0.1:{p}/users/dave/inbox", '{{{{"type": "Follow"}}}}')
 stop.ecrire(vrai)
 attendre_fil(t)
 "#, p = p, db = db);

@@ -1,6 +1,6 @@
 [package]
 name = "fari"
-version = "2.24.4"
+version = "2.26.0"
 edition = "2021"
 description = "Fari — Langage de script (syntaxe IXe siècle, Serments de Strasbourg 842)"
 license = "GPL-3.0-or-later"

@@ -453,10 +453,7 @@ impl Interpreter {
                 let path = if module.ends_with(".fari") { module.clone() } else { format!("{}.fari", module) };
                 let source = std::fs::read_to_string(&path)
                     .map_err(|_| FariError::at(format!("'querre': impossible de lire '{}'.", path), *line))?;
-                let raw: Vec<String> = source.lines().map(|l| l.to_string()).collect();
-                let lines = crate::parser::preprocess_lines(&raw);
-                let mut parser = crate::parser::Parser::new(&lines, &path);
-                let ast = parser.parse_program()
+                let ast = crate::parser::parse(&source)
                     .map_err(|e| FariError::at(format!("'querre' erreur dans '{}': {}", path, e.message), *line))?;
 
                 if alias.is_none() && only.is_none() {
