@@ -22,6 +22,9 @@ pub enum Stmt {
     Raise { expr: Expr, line: usize },
     Global { names: Vec<String>, line: usize },
     Expr { expr: Expr, line: usize },
+    /// `$ commande` : ligne de commande du shell, analysée à l'exécution (les
+    /// alias peuvent changer entre-temps).
+    Shell { cmd: String, line: usize },
 }
 
 impl Stmt {
@@ -45,7 +48,8 @@ impl Stmt {
             | Stmt::Unpack { line, .. }
             | Stmt::Raise { line, .. }
             | Stmt::Global { line, .. }
-            | Stmt::Expr { line, .. } => *line,
+            | Stmt::Expr { line, .. }
+            | Stmt::Shell { line, .. } => *line,
         }
     }
 }
@@ -115,6 +119,8 @@ pub enum Expr {
     Slice { obj: Box<Expr>, start: Option<Box<Expr>>, end: Option<Box<Expr>>, step: Option<Box<Expr>> },
     ListComp { expr: Box<Expr>, var: String, iter: Box<Expr>, cond: Option<Box<Expr>> },
     DictComp { key: Box<Expr>, val: Box<Expr>, var: String, iter: Box<Expr>, cond: Option<Box<Expr>> },
+    /// `$(commande)` : sortie standard de la commande.
+    Capture { cmd: String, line: usize },
 }
 
 #[derive(Debug, Clone, PartialEq)]

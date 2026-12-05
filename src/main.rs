@@ -1,7 +1,6 @@
 use fari::builtins;
 use fari::interpreter::Interpreter;
 use fari::parser;
-use fari::run_source;
 
 fn repl() {
     use rustyline::DefaultEditor;
@@ -16,6 +15,8 @@ fn repl() {
     let mut interp = Interpreter::new();
     let mut buf = String::new();
     let mut in_block = false;
+    // Ctrl-C interrompt le code en cours au lieu de quitter le REPL.
+    fari::interruption::installer();
 
     loop {
         let prompt = if in_block { "... " } else { ">>> " };
@@ -33,7 +34,7 @@ fn repl() {
 
         // Après une erreur de syntaxe, on lit quand même le bloc jusqu'au bout :
         // ses lignes suivantes ne doivent pas s'exécuter une à une.
-        in_block = parser::block_left_open(&buf).unwrap_or_else(|_| block_depth(&buf) > 0);
+        in_block = parser::wants_more(&buf).unwrap_or_else(|| block_depth(&buf) > 0);
 
         if !in_block && !buf.trim().is_empty() {
             let source = buf.trim().to_string();
@@ -82,6 +83,8 @@ fn repl() {
                     }
                 }
             }
+            fari::interruption::effacer();
+            fari::tui::restaurer();
         }
     }
     // Même correctif que pour le mode script (voir commentaire dans `main`) :
@@ -136,42 +139,78 @@ fn print_help() {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    match args.len() {
-        1 => repl(),
-        2 if args[1] == "--version" || args[1] == "-V" => {
+    let code = match args.get(1).map(String::as_str) {
+        None => { repl(); 0 }
+        Some("--version" | "-V") => {
             println!("fari {}", env!("CARGO_PKG_VERSION"));
+            0
         }
-        2 if args[1] == "--help" || args[1] == "-h" => {
+        Some("--help" | "-h") => {
             println!("Fari — langage de script (syntaxe IXe siècle)");
             println!();
             println!("Usage:");
-            println!("  fari                 Lance le REPL interactif");
-            println!("  fari <fichier.fari>  Exécute un script");
-            println!("  fari --version, -V   Affiche la version");
-            println!("  fari --help, -h      Affiche cette aide");
+            println!("  fari                          Lance le REPL interactif");
+            println!("  fari <fichier.fari> [args]    Exécute un script");
+            println!("  fari --shell, -s              Shell interactif : commandes Linux et Fari mêlées");
+            println!("  fari --shell -c \"commande\"    Exécute une ligne du shell");
+            println!("  fari --shell <script> [args]  Exécute un script du shell (lignes aiguillées)");
+            println!("  fari --terminal, -t           Terminal graphique (onglets ; « fari -t --help »)");
+            println!("  fari --version, -V            Affiche la version");
+            println!("  fari --help, -h               Affiche cette aide");
+            0
         }
-        2 => {
-            let path = &args[1];
-            let source = match std::fs::read_to_string(path) {
-                Ok(s) => s,
-                Err(e) => { eprintln!("✦ Sagrament rompu — impossible de lire '{}': {}", path, e); std::process::exit(1); }
-            };
-            let resultat = run_source(&source, path);
-            // Ferme explicitement la session Fari-Navigator (si ouverte) par
-            // du code normal, AVANT que le processus ne se termine — sinon
-            // sa fermeture n'arrive qu'au tear-down des thread-locals à la
-            // sortie de `main()`, qui accède alors à une autre TLS déjà
-            // détruite et fait paniquer/SIGABRT tout le processus (code de
-            // sortie 134 au lieu de 0/1, même quand le script a réussi).
-            let _ = builtins::navigator::fermer(vec![], 0);
-            if let Err(e) = resultat {
-                eprintln!("{}", e);
-                std::process::exit(1);
+        Some("--shell" | "-s") => shell(&args[2..]),
+        Some("--terminal" | "-t") => fari::terminal::lancer(&args[2..]),
+        Some(option) if option.starts_with('-') && option.len() > 1 => {
+            eprintln!("fari : option inconnue « {option} » (voir fari --help)");
+            2
+        }
+        Some(path) => script(path, &args[2..]),
+    };
+    std::process::exit(code);
+}
+
+fn script(path: &str, arguments: &[String]) -> i32 {
+    let source = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => { eprintln!("✦ Sagrament rompu — impossible de lire '{}': {}", path, e); return 1; }
+    };
+    let mut argv = vec![path.to_string()];
+    argv.extend_from_slice(arguments);
+    let resultat = fari::run_source_avec(&source, path, argv);
+    fari::tui::restaurer();
+    // Ferme explicitement la session Fari-Navigator (si ouverte) par
+    // du code normal, AVANT que le processus ne se termine — sinon
+    // sa fermeture n'arrive qu'au tear-down des thread-locals à la
+    // sortie de `main()`, qui accède alors à une autre TLS déjà
+    // détruite et fait paniquer/SIGABRT tout le processus (code de
+    // sortie 134 au lieu de 0/1, même quand le script a réussi).
+    let _ = builtins::navigator::fermer(vec![], 0);
+    match resultat {
+        Ok(()) => 0,
+        // `fari script.fari | head` : sortie fermée, on s'arrête sans bruit.
+        Err(e) if e.message == fari::interpreter::SORTIE_FERMEE => 141,
+        // Ctrl-C (installé par tui_ouvrir) : code 130, comme un shell.
+        Err(e) if fari::interruption::demandee() => { eprintln!("{}", e); 130 }
+        Err(e) => { eprintln!("{}", e); 1 }
+    }
+}
+
+fn shell(args: &[String]) -> i32 {
+    use fari::shell::interactif;
+    match args.first().map(String::as_str) {
+        None => interactif::lancer(),
+        Some("-c") => match args.get(1) {
+            Some(texte) => {
+                let mut argv = vec!["fari".to_string()];
+                argv.extend_from_slice(&args[2..]);
+                interactif::lancer_texte(texte, "-c", argv)
             }
-        }
-        _ => {
-            eprintln!("Usage: fari [fichier.fari]");
-            std::process::exit(1);
-        }
+            None => { eprintln!("fari --shell -c : commande attendue"); 2 }
+        },
+        Some(fichier) => match std::fs::read_to_string(fichier) {
+            Ok(texte) => interactif::lancer_texte(&texte, fichier, args.to_vec()),
+            Err(e) => { eprintln!("fari : {} : {}", fichier, e); 127 }
+        },
     }
 }

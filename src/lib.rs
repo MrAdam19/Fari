@@ -9,12 +9,23 @@ pub mod builtins;
 pub mod activitypub;
 pub mod gui;
 pub mod ia;
+pub mod interruption;
+pub mod shell;
+pub mod terminal;
+pub mod tui;
 
 use interpreter::Interpreter;
 
-pub fn run_source(source: &str, _file: &str) -> Result<(), error::FariError> {
+pub fn run_source(source: &str, file: &str) -> Result<(), error::FariError> {
+    run_source_avec(source, file, vec![file.to_string()])
+}
+
+/// Exécute un script ; `arguments` (le script puis ses arguments) sont `$0`,
+/// `$1`… dans ses commandes `$ …`.
+pub fn run_source_avec(source: &str, _file: &str, arguments: Vec<String>) -> Result<(), error::FariError> {
     let ast = parser::parse(source)?;
     let mut interp = Interpreter::new();
+    interp.shell.arguments = arguments;
     interp.exec_program(&ast)
 }
 

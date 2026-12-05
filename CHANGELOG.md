@@ -4,6 +4,90 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.27.0 (2026-12-05) — Shell, écran plein et terminal graphique
+
+Fari devient un terminal Linux, en trois parties.
+
+### Shell Fari (`fari --shell`)
+
+- Shell interactif où commandes Linux et Fari se mêlent : chaque ligne est
+  aiguillée (mot-clé Fari, affectation, appel `f(…)` → Fari ; alias,
+  commande interne, programme du `PATH`, chemin → commande). Dans un bloc
+  Fari tapé sur plusieurs lignes, les lignes de commande sont exécutées
+  comme des `$ …`.
+- Tuyaux, `&&`, `||`, `;`, `!`, `&`, redirections (`<`, `>`, `>>`, `2>&1`,
+  `&>`, `>|`, `<<<`, documents `<<FIN`, `<<-FIN`, `<<'FIN'`), jokers
+  (`*`, `?`, `[a-z]`), accolades (`{a,b}`, `{1..10}`, `{01..10..2}`),
+  tilde (`~`, `~user`, `~+`, `~-`), variables d'environnement et Fari,
+  `${expression Fari}`, `$(commande)`, alias.
+- Contrôle des tâches : groupes de processus, Ctrl-Z, `jobs`, `fg`, `bg`,
+  `kill %n`, `wait`, avis « Fini » / « Stoppé ».
+- Commandes internes : `cd` (`cd -`), `pwd`, `echo`, `export`, `unset`,
+  `alias`, `unalias`, `history`, `jobs`, `fg`, `bg`, `kill`, `wait`, `type`,
+  `source`/`.`, `true`, `false`, `exit`/`sortir`, `aide`.
+- Une fonction Fari s'appelle comme une commande (`salut Adam | tr a-z A-Z`).
+- Édition de ligne : historique (`~/.fari_historique`), complétion
+  (commandes, chemins, variables, noms Fari), coloration, suggestions tirées
+  de l'historique, invite avec dossier, branche git, tâches et dernier
+  statut ; invite personnalisable par une fonction Fari `invite()` ;
+  fichier de démarrage `~/.farirc`.
+- « commande introuvable » avec suggestion (`gti` → « git ») ; la distance
+  de suggestion compte une transposition comme une seule faute.
+- `fari --shell -c "texte"` et `fari --shell script` (arguments `$1`…).
+
+### Commandes dans le langage
+
+- `$ commande` en début d'instruction (sur plusieurs lignes si elle n'est
+  pas finie : guillemet ouvert, `|` final, document) et `$(commande)` dans
+  une expression (texte, sans les fins de ligne finales). Une liste Fari
+  devient un argument par élément.
+- Fonctions `sh`, `sh_sortie`, `sh_lignes`, `sh_statut` (alias `shell_*`).
+- Ctrl-C interrompt un script ou une ligne du REPL (« Interrompu
+  (Ctrl-C). », code 130) ; `attendre` est interruptible ; `assaier` ne
+  l'attrape pas.
+- `sortir(code)` accepte un code de sortie.
+- Sortie fermée (`fari script | head`) : arrêt silencieux, code 141, sans
+  panique.
+- REPL et shell : une ligne qui finit par un opérateur, une virgule ou un
+  crochet ouvert attend la suite (`parser::wants_more`).
+- rustyline garde l'entrée tapée d'avance entre deux lignes (fonction
+  `buffer-redux`) : un collage de plusieurs lignes n'en perd plus.
+
+### Écran plein (`tui_*`)
+
+- `tui_ouvrir`, `tui_fermer`, `tui_ouvert`, `tui_taille`, `tui_effacer`,
+  `tui_ecrire`, `tui_remplir`, `tui_cadre` (simple, double, arrondi,
+  épais, ascii), `tui_barre` (au huitième de case), `tui_rafraichir`
+  (seules les cases changées sont envoyées), `tui_curseur`, `tui_touche`,
+  `tui_evenement` (touches, souris, redimensionnement, collage),
+  `tui_menu`, `tui_saisie`, `tui_contenu`, `tui_largeur_texte`.
+- Styles : couleurs par nom, `#rrggbb`, `[r, g, b]` ou 0-255, gras,
+  atténué, italique, souligné, inverse, barré. Caractères larges et
+  combinants pris en compte. Coordonnées à partir de 1.
+- Le terminal est toujours rétabli (fin, erreur, Ctrl-C). Écran virtuel
+  (`{"virtuel": vrai}`) pour les tests. Démo : `exemples/ecran.fari`.
+
+### Terminal graphique (`fari --terminal`)
+
+- Fenêtre egui à onglets ; chaque onglet lance le shell Fari (ou `-e
+  programme`) dans un pseudo-terminal émulé par `alacritty_terminal`.
+- Couleurs 16/256/vraies couleurs, gras, italique, soulignés (simple,
+  double, ondulé, pointillé, tirets, en couleur), barré, atténué, inverse ;
+  écran alternatif, souris (X10/SGR), collage encadré, titres, liens OSC 8,
+  presse-papiers OSC 52 (écriture seule), historique de 10 000 lignes.
+- Traits de cadre, blocs, braille et flèches powerline dessinés à la case
+  près ; DejaVu Sans Mono (gras, oblique) si elle est installée.
+- Sélection (glisser, double clic : mot, triple clic : ligne, Maj+clic :
+  étendre), Ctrl+Maj+C/V, clic du milieu, Ctrl+clic sur un lien, menu au
+  clic droit, zoom (Ctrl+ +/-/0), Maj+PgPréc/PgSuiv, nouvel onglet dans le
+  dossier de l'onglet actif, nouvelle fenêtre, fichiers déposés insérés
+  comme chemins, thèmes `sombre` et `clair`, `--police`, `--dossier`.
+
+### Corrigé
+
+- Shell : un texte collé sur plusieurs lignes faisait boucler la
+  coloration de la ligne.
+
 ## 2.26.1 (2026-11-29) — Numéros de version et mode interactif
 
 - Version affichée : le mode interactif (« Fari 2.7 »), `fari_version()`

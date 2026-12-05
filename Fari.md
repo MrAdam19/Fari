@@ -20,6 +20,7 @@ effectuées) est dans [`CHANGELOG.md`](CHANGELOG.md).
 - Build : `cargo build --release` → binaire `target/release/fari`
 - REPL : `cargo run`
 - Fichier : `cargo run -- fichier.fari`
+- Shell : `cargo run -- --shell` ; terminal graphique : `cargo run -- --terminal`
 - Tests : `cargo test --release`
 - Suite Fari : `./target/release/fari tests/fari/regression.fari`
   → doit afficher « ✓ TOUS LES TESTS PASSENT »
@@ -46,7 +47,19 @@ régression pour chaque fonctionnalité/correction (dans
 - `value.rs` — enum Value (Null, Bool, Int, Float, Str, List, Dict, Set,
   Queue, Stack, Instance, Func, Bytes, Cellule, Fil)
 - `error.rs` — FariError, Signal (Return/Break/Continue)
-- `main.rs` — REPL + chargement de fichier
+- `main.rs` — REPL, chargement de fichier, `--shell`, `--terminal`
+- `shell/` — shell Fari : `syntaxe.rs` (analyse des commandes),
+  `expansion.rs` (variables, `${…}`, jokers, accolades, tilde),
+  `execution.rs` (tuyaux, redirections, groupes de processus, tâches),
+  `commandes.rs` (commandes internes), `aiguillage.rs` (ligne Fari ou
+  commande ?), `completion.rs` (complétion, coloration), `interactif.rs`
+  (boucle interactive, invite, historique)
+- `tui.rs` — écran plein `tui_*` (crossterm, double tampon)
+- `terminal/` — terminal graphique (egui + `alacritty_terminal`) :
+  `session.rs` (pseudo-terminal), `app.rs` (fenêtre, onglets, rendu),
+  `clavier.rs` (séquences xterm), `dessin.rs` (cadres, blocs, braille),
+  `theme.rs` (couleurs)
+- `interruption.rs` — Ctrl-C (SIGINT) vérifié à chaque instruction
 - `gui.rs` — boîtes de dialogue et fenêtre interactive (egui/eframe)
 - `ia.rs` — Agents IA (appel Claude, boucle d'outils, multi-agents)
 - `activitypub/` — serveur fédéré (acteur, crypto, livraison, stockage)
@@ -92,12 +105,22 @@ régression pour chaque fonctionnalité/correction (dans
   (opt-in, vérifié à l'appel)
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
+- Commandes : `$ ls -la | grep x` (instruction ; suite sur plusieurs lignes
+  si elle est inachevée) ; `$(commande)` (expression : texte sans fins de
+  ligne finales) ; `$x` = variable Fari puis d'environnement, `${expr}` =
+  expression Fari, une liste donne un argument par élément ;
+  `sh(cmd)` → statut, `sh_sortie`, `sh_lignes`, `sh_statut()`
+- Écran plein : `tui_ouvrir()`, `tui_ecrire(x, y, texte, style)`,
+  `tui_cadre`, `tui_barre`, `tui_menu`, `tui_saisie`, `tui_touche`,
+  `tui_rafraichir()`, `tui_fermer()` (coordonnées base 1)
 
-### État langage : Fari 2.26.1
+### État langage : Fari 2.27.0
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
-persistants), Fari-Navigator complet. Historique complet et daté :
+persistants), Fari-Navigator complet, shell Fari (`fari --shell`,
+`$ commande`, `$(…)`), écran plein `tui_*`, terminal graphique
+(`fari --terminal`). Historique complet et daté :
 [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Reste à faire (idées, ordre libre)

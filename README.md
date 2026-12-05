@@ -28,6 +28,13 @@ ci fine
   agents persistants multi-agents
 - **Fari-Navigator** — pilotage d'un navigateur Chromium réel (CDP), en
   pur Rust, sans Electron/Node
+- **Shell** (`fari --shell`) — commandes Linux et code Fari sur la même
+  ligne de commande : tuyaux, redirections, jokers, tâches de fond,
+  complétion, historique ; `$ commande` et `$(commande)` dans les scripts
+- **Écran plein** — fonctions `tui_*` : cadres, menus, champs de saisie,
+  barres de progression, clavier et souris
+- **Terminal graphique** (`fari --terminal`) — fenêtre à onglets, couleurs
+  vraies, souris, sélection, copier-coller, zoom
 
 ## Installation
 
@@ -49,6 +56,21 @@ Le binaire est produit dans `target/release/fari`.
 
 # Exécuter un script
 ./target/release/fari chemin/vers/script.fari
+
+# Shell : commandes Linux et Fari mêlées
+./target/release/fari --shell
+
+# Terminal graphique (onglets ; aide : fari --terminal --help)
+./target/release/fari --terminal
+```
+
+Dans le shell comme dans un script :
+
+```
+quet fichiers <- $(ls *.fari)
+$ grep -c "savir" ${fichiers.split("\n")} | sort -t: -k2 -n
+savir salut(nom): dist "Salut {nom}"
+salut Adam | tr a-z A-Z
 ```
 
 ## Exemples

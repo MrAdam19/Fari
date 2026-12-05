@@ -71,6 +71,12 @@ pub enum Tok {
     /// Fin de ligne logique.
     Newline,
     Eof,
+    /// `$ commande` en début d'instruction : la commande (sans le `$`), qui
+    /// se prolonge sur les lignes suivantes tant que le shell la juge
+    /// incomplète (guillemet ouvert, `|` final, document `<<FIN`…).
+    Shell(String),
+    /// `$(commande)` ; `closed` vaut faux si le `)` manque.
+    Capture { cmd: String, closed: bool },
     /// Caractère sans signification en Fari.
     Unknown(char),
 }
@@ -126,7 +132,7 @@ impl Token {
     pub(crate) fn ends_value(&self) -> bool {
         matches!(self.kind,
             Tok::Ident(_) | Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_)
-            | Tok::BadNumber(_) | Tok::Str(_)
+            | Tok::BadNumber(_) | Tok::Str(_) | Tok::Capture { .. }
             | Tok::RParen | Tok::RBracket | Tok::RBrace)
     }
 }
@@ -208,6 +214,7 @@ impl<'s> Lexer<'s> {
                 c if c.is_ascii_digit() => self.number(),
                 '.' if self.at_leading_dot_number() => self.number(),
                 c if is_ident_start(c) => self.ident(),
+                '$' => self.dollar(),
                 _ => self.operator(c),
             }
         }
@@ -244,7 +251,7 @@ impl<'s> Lexer<'s> {
     /// ou `et` / `ou` / `non`.
     fn ends_with_continuation(&self, t: &Token) -> bool {
         match &t.kind {
-            Tok::Str(_) => false,
+            Tok::Str(_) | Tok::Shell(_) | Tok::Capture { .. } => false,
             Tok::Ident(w) => t.space_before && matches!(w.as_str(), "et" | "ou" | "non"),
             _ => t.text(self.src).ends_with(
                 ['+', '-', '*', '/', '%', '<', '>', '=', ',', '&', '|', '^']),
@@ -254,7 +261,7 @@ impl<'s> Lexer<'s> {
     /// Le jeton, en tête de ligne, prolonge-t-il la ligne précédente ?
     fn starts_with_continuation(&self, t: &Token) -> bool {
         match &t.kind {
-            Tok::Str(_) => false,
+            Tok::Str(_) | Tok::Shell(_) | Tok::Capture { .. } => false,
             Tok::Ident(w) => matches!(w.as_str(), "et" | "ou")
                 && self.src[t.end..].chars().next().is_none_or(|c| c == '#' || c == '\n' || is_blank(c)),
             Tok::NotEq => true,
@@ -304,6 +311,59 @@ impl<'s> Lexer<'s> {
         }
         self.explicit_cont = false;
         self.tokens.push(tok);
+    }
+
+    // ─── Commandes du shell ──────────────────────────────────────────────
+
+    /// `$(commande)` partout ; `$ commande` en début d'instruction ; sinon un
+    /// `$` inconnu.
+    fn dollar(&mut self) {
+        let start = self.pos;
+        let line = self.line;
+        let apres = &self.src[start + 1..self.end];
+        if apres.starts_with('(') {
+            let debut = start + 2;
+            let (cmd, closed, fin) = match crate::shell::syntaxe::fin_parenthese(&self.src[..self.end], debut) {
+                Some(f) => (self.src[debut..f].to_string(), true, f + 1),
+                None => (self.src[debut..self.end].to_string(), false, self.end),
+            };
+            self.line += self.src[start..fin].matches('\n').count();
+            self.pos = fin;
+            self.push(Tok::Capture { cmd, closed }, start, line);
+            return;
+        }
+        if !self.fragment && self.at_statement_start() && apres.chars().next().is_none_or(|c| c == '\n' || is_blank(c)) {
+            // Jusqu'au bout de la ligne, et au-delà tant que le shell trouve la
+            // commande incomplète.
+            let debut = start + 1;
+            let mut fin = self.end_of_line(debut);
+            while fin < self.end
+                && crate::shell::syntaxe::analyser(&self.src[debut..fin]) == Err(crate::shell::syntaxe::Erreur::Incomplete)
+            {
+                fin = self.end_of_line(fin + 1);
+            }
+            let cmd = self.src[debut..fin].trim().to_string();
+            self.line += self.src[start..fin].matches('\n').count();
+            self.pos = fin;
+            self.push(Tok::Shell(cmd), start, line);
+            return;
+        }
+        self.pos += 1;
+        self.push(Tok::Unknown('$'), start, line);
+    }
+
+    fn end_of_line(&self, from: usize) -> usize {
+        self.src[from..self.end].find('\n').map_or(self.end, |n| from + n)
+    }
+
+    /// Le prochain jeton commence-t-il une instruction ?
+    fn at_statement_start(&self) -> bool {
+        self.pending_newline.is_some()
+            || match self.tokens.last().map(|t| &t.kind) {
+                None | Some(Tok::Newline) => true,
+                Some(Tok::Colon) => self.brackets == 0,
+                _ => false,
+            }
     }
 
     // ─── Mots et opérateurs ────────────────────────────────────────────────

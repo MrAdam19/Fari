@@ -245,7 +245,7 @@ impl<'t> Parser<'t> {
         let next = self.at(1);
         self.is_word("non") && match next.kind {
             Tok::Ident(_) | Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_) | Tok::BadNumber(_)
-            | Tok::Str(_) | Tok::LParen => true,
+            | Tok::Str(_) | Tok::Capture { .. } | Tok::LParen => true,
             Tok::LBracket | Tok::LBrace | Tok::Minus | Tok::Plus => next.space_before,
             _ => false,
         }
@@ -362,7 +362,7 @@ impl<'t> Parser<'t> {
         self.is_word("pas")
             && match &self.at(1).kind {
                 Tok::Ident(w) => !matches!(w.as_str(), "pas" | "et" | "ou" | "in" | "non" | "si"),
-                Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_) | Tok::BadNumber(_) | Tok::Str(_) => true,
+                Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_) | Tok::BadNumber(_) | Tok::Str(_) | Tok::Capture { .. } => true,
                 _ => false,
             }
     }
@@ -384,6 +384,13 @@ impl<'t> Parser<'t> {
                 let n = if *self.peek() == Tok::RParen { (Expr::Null, 1) } else { self.expr()? };
                 self.expect(&Tok::RParen)?;
                 return Ok(n);
+            }
+            Tok::Capture { cmd, closed } => {
+                if !closed { return Err(self.err("« $( » sans « ) »")); }
+                if cmd.trim().is_empty() { return Err(self.err("« $() » : commande attendue")); }
+                crate::shell::verifier_syntaxe(cmd)
+                    .map_err(|m| self.err(format!("$({}) : {}", cmd.trim(), m)))?;
+                Expr::Capture { cmd: cmd.clone(), line: self.line }
             }
             Tok::LBracket => { self.pos += 1; return self.list(); }
             Tok::LBrace => { self.pos += 1; return self.dict(); }
@@ -684,6 +691,7 @@ mod tests {
                 format!("[{} | {var} {} {}]", show(expr), show(iter), opt(cond)),
             Expr::DictComp { key, val, var, iter, cond } =>
                 format!("{{{}:{} | {var} {} {}}}", show(key), show(val), show(iter), opt(cond)),
+            Expr::Capture { cmd, .. } => format!("$({cmd})"),
         }
     }
 

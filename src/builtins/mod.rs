@@ -18,7 +18,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "dist" | "dire" | "afficher" | "imprimer" | "ecrire_ecran" => {
             let mut parts = Vec::with_capacity(args.len());
             for a in &args { parts.push(interp.display_value(a)); }
-            println!("{}", parts.join(" "));
+            crate::interpreter::ecrire_ligne(&parts.join(" "))?;
             Ok(Value::Null)
         }
         "dire_err" => {
@@ -538,7 +538,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "mesurer_temps" | "benchmark" => system::mesurer_temps(interp, args, line),
         "attendre" => {
             let ms = args.first().and_then(|v| v.to_int()).unwrap_or(0);
-            std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+            crate::interruption::dormir(ms.max(0) as u64).map_err(|e| FariError::at(e.message, line))?;
             Ok(Value::Null)
         }
         "sortir" | "quitter" => {
@@ -547,7 +547,10 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             // qu'au tear-down des thread-locals, qui accède alors à une
             // autre TLS déjà détruite et fait paniquer/SIGABRT le processus.
             let _ = navigator::fermer(vec![], line);
-            std::process::exit(0)
+            crate::tui::restaurer();
+            let code = args.first().and_then(|v| v.to_int()).unwrap_or(0);
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            std::process::exit(code.clamp(0, 255) as i32)
         }
         "erreur" | "lever_erreur" => {
             let msg = args.into_iter().next().map(|v| v.to_display()).unwrap_or_default();
@@ -587,6 +590,10 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             println!("║ Interrompre  : cessar  |  Continuer : avant      ║");
             println!("║ Essayer      : assaier ... si damno e ... ci fine ║");
             println!("║ Surcharge    : __ajouter__ __texte__ __egal__ ... ║");
+            println!("║ Commande     : $ ls -la | grep fari              ║");
+            println!("║ Capture      : quet t <- $(date +%H:%M)          ║");
+            println!("║ Écran plein  : tui_ouvrir() tui_ecrire(x, y, t)  ║");
+            println!("║ Shell/fenêtre: fari --shell  |  fari --terminal  ║");
             println!("╚══════════════════════════════════════════════════╝");
             Ok(Value::Null)
         }
@@ -768,9 +775,73 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             args.into_iter().next().unwrap_or(Value::Null), line),
         "attendre_fils" | "joindre_tout" | "joindre_fils" => attendre_tout(args, line),
 
+        // ── SHELL ─────────────────────────────────────────────────────
+        "sh" | "shell" => {
+            let cmd = texte_commande(&args, name, line)?;
+            crate::shell::executer(interp, &cmd, line).map(|s| Value::Int(s as i64))
+        }
+        "sh_sortie" | "shell_sortie" => {
+            let cmd = texte_commande(&args, name, line)?;
+            crate::shell::capturer(interp, &cmd, line).map(Value::Str)
+        }
+        "sh_lignes" | "shell_lignes" => {
+            let cmd = texte_commande(&args, name, line)?;
+            let sortie = crate::shell::capturer(interp, &cmd, line)?;
+            let lignes = sortie.lines().map(|l| Value::Str(l.to_string())).collect();
+            Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(lignes)))))
+        }
+        "sh_statut" | "shell_statut" => Ok(Value::Int(interp.shell.statut as i64)),
+
+        // ── ÉCRAN PLEIN (TUI) ─────────────────────────────────────────
+        n if n.starts_with("tui_") && crate::tui::NOMS.contains(&n) => crate::tui::appeler(n, args, line),
+
         // ── INCONNU ───────────────────────────────────────────────────
         _ => Err(FariError::at(format!("Fonction '{}' inconnue.", name), line)),
     }
+}
+
+/// Texte de commande, premier argument de `sh(…)` et compagnie.
+fn texte_commande(args: &[Value], name: &str, line: usize) -> FariResult<String> {
+    match args.first() {
+        Some(Value::Str(s)) if !s.trim().is_empty() => Ok(s.clone()),
+        _ => Err(FariError::at(format!("{name}(commande) : un texte de commande est attendu."), line)),
+    }
+}
+
+/// Noms des fonctions prédéfinies (complétion du shell, `type`), relevés une
+/// fois pour toutes dans les motifs de `call`.
+pub fn noms() -> &'static [&'static str] {
+    static NOMS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    NOMS.get_or_init(|| {
+        let src: &'static str = include_str!("mod.rs");
+        let debut = src.find("pub fn call(").unwrap_or(0);
+        let corps = &src[debut..];
+        let corps = &corps[..corps.find("\n}\n").unwrap_or(corps.len())];
+        let mut noms = Vec::new();
+        for ligne in corps.lines() {
+            let l = ligne.trim_start();
+            let l = l.strip_prefix('|').map(str::trim_start).unwrap_or(l);
+            if !l.starts_with('"') { continue; }
+            let motif = match l.find("=>") {
+                Some(i) => &l[..i],
+                None if l.trim_end().ends_with('|') => l,
+                None => continue,
+            };
+            let motif = motif.split(" if ").next().unwrap_or(motif);
+            let morceaux: Vec<&str> = motif.split('|').map(str::trim).filter(|m| !m.is_empty()).collect();
+            let valides = morceaux.iter().all(|m| {
+                m.len() > 2 && m.starts_with('"') && m.ends_with('"')
+                    && m[1..m.len() - 1].chars().all(|c| c.is_alphanumeric() || c == '_')
+            });
+            if valides {
+                noms.extend(morceaux.iter().map(|m| &m[1..m.len() - 1]));
+            }
+        }
+        noms.extend_from_slice(crate::tui::NOMS);
+        noms.sort_unstable();
+        noms.dedup();
+        noms
+    })
 }
 
 pub use methods::{list_method, dict_method, str_method, set_method, queue_method, stack_method};

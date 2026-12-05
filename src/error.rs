@@ -37,7 +37,7 @@ impl fmt::Display for FariError {
     }
 }
 
-/// Distance de Levenshtein (édition) entre deux chaînes — utilisée pour les
+/// Distance d'édition (Levenshtein, inversions de voisines comprises) entre deux chaînes — utilisée pour les
 /// suggestions « vouliez-vous dire… ? » sur les noms inconnus.
 fn levenshtein(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
@@ -54,6 +54,10 @@ fn levenshtein(a: &str, b: &str) -> usize {
             dp[i][j] = (dp[i - 1][j] + 1)
                 .min(dp[i][j - 1] + 1)
                 .min(dp[i - 1][j - 1] + cost);
+            // Deux lettres voisines inversées (`gti` → `git`) : une seule faute.
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                dp[i][j] = dp[i][j].min(dp[i - 2][j - 2] + 1);
+            }
         }
     }
     dp[la][lb]
@@ -71,12 +75,16 @@ fn suggestion_threshold(len: usize) -> usize {
 /// Renvoie `None` si rien n'est assez proche pour être une suggestion utile.
 pub fn suggest<'a, I: IntoIterator<Item = &'a str>>(target: &str, candidates: I) -> Option<String> {
     let threshold = suggestion_threshold(target.chars().count());
-    let mut best: Option<(usize, &str)> = None;
+    let first = target.chars().next();
+    // À distance égale : même première lettre d'abord, puis l'ordre alphabétique
+    // (résultat stable, quel que soit l'ordre des candidats).
+    let mut best: Option<((usize, bool, &str), &str)> = None;
     for c in candidates {
         if c == target { continue; }
         let d = levenshtein(target, c);
-        if d <= threshold && best.is_none_or(|(bd, _)| d < bd) {
-            best = Some((d, c));
+        let key = (d, c.chars().next() != first, c);
+        if d <= threshold && best.is_none_or(|(bk, _)| key < bk) {
+            best = Some((key, c));
         }
     }
     best.map(|(_, s)| s.to_string())
