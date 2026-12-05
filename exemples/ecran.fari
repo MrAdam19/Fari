@@ -1,0 +1,73 @@
+# Démo de la bibliothèque d'écran plein (tui_*) : une liste de tâches au
+# clavier. Flèches pour choisir, Entrée pour cocher, « a » pour ajouter,
+# « s » pour supprimer, « q » ou Échap pour quitter.
+#
+#     fari exemples/ecran.fari
+
+quet taches <- [
+    {"texte": "Lire la doc de Fari", "fait": faux},
+    {"texte": "Essayer fari --shell", "fait": vrai},
+    {"texte": "Écrire un jeu avec tui_*", "fait": faux},
+]
+quet choix <- 1
+quet aide <- " ↑↓ choisir   Entrée cocher   a ajouter   s supprimer   q quitter"
+
+savir dessiner():
+    quet t <- tui_taille()
+    quet l <- t[1]
+    quet h <- t[2]
+    tui_effacer()
+    tui_cadre(1, 1, l, h - 1, "Tâches", {"bordure": "arrondi", "couleur": "cyan"})
+    quet faites <- len([x por cadhuna x in taches si x["fait"]])
+    de i <- 1 jusques a len(taches):
+        si i + 1 < h - 3:
+            quet tache <- taches[i]
+            quet case <- "[x]" si tache["fait"] autrement "[ ]"
+            quet style <- {"barre": tache["fait"], "attenue": tache["fait"]}
+            si i == choix: style <- {"inverse": vrai, "gras": vrai}
+            tui_ecrire(3, i + 1, " " + case + " " + tache["texte"] + " ", style)
+        ci fine
+    ci fine
+    si len(taches) == 0: tui_ecrire(3, 2, "Rien à faire. « a » pour ajouter.", {"italique": vrai})
+    si len(taches) > 0:
+        tui_ecrire(3, h - 2, "Avancement", {"gras": vrai})
+        tui_barre(15, h - 2, l - 22, faites / len(taches), {"couleur": "vert"})
+        tui_ecrire(l - 6, h - 2, "{faites}/{len(taches)}")
+    ci fine
+    tui_ecrire(1, h, aide, {"couleur": "gris"})
+    tui_rafraichir()
+ci fine
+
+tui_ouvrir()
+quet continuer <- vrai
+in quant continuer:
+    dessiner()
+    quet k <- tui_touche()
+    selon k:
+        cas "haut":
+            choix <- choix - 1 si choix > 1 autrement len(taches)
+        cas "bas":
+            choix <- choix + 1 si choix < len(taches) autrement 1
+        cas "entree", " ":
+            si len(taches) > 0: taches[choix]["fait"] <- non taches[choix]["fait"]
+        cas "a":
+            quet h <- tui_taille()[2]
+            tui_remplir(1, h, tui_taille()[1], 1)
+            tui_ecrire(1, h, " Nouvelle tâche : ", {"gras": vrai})
+            quet texte <- tui_saisie(19, h, 40)
+            si texte != nul et texte.trim() != "":
+                taches.append({"texte": texte.trim(), "fait": faux})
+                choix <- len(taches)
+            ci fine
+        cas "s":
+            si len(taches) > 0:
+                taches.pop(choix)
+                si choix > len(taches): choix <- len(taches)
+                si choix < 1: choix <- 1
+            ci fine
+        cas "q", "echap":
+            continuer <- faux
+    ci fine
+ci fine
+tui_fermer()
+dist "Au revoir ! {len(taches)} tâche(s) dans la liste."

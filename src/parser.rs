@@ -26,6 +26,34 @@ pub fn block_left_open(src: &str) -> FariResult<bool> {
     Ok(parser.left_open)
 }
 
+/// Le mode interactif doit-il lire une ligne de plus ? Bloc sans `ci fine`,
+/// crochet ouvert, ligne qui finit par un opérateur, `$(` sans `)`, commande
+/// `$ …` incomplète. `None` si la source ne se laisse pas analyser.
+pub fn wants_more(src: &str) -> Option<bool> {
+    let toks = lex(src);
+    let mut depth = 0i64;
+    for t in &toks {
+        match &t.kind {
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+            Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+            _ => {}
+        }
+    }
+    if depth > 0 { return Some(true); }
+    let last = toks.iter().rev().find(|t| !matches!(t.kind, Tok::Newline | Tok::Eof));
+    let open_end = match last.map(|t| &t.kind) {
+        Some(Tok::Capture { closed, .. }) => !closed,
+        Some(Tok::Shell(cmd)) => crate::shell::syntaxe::analyser(cmd) == Err(crate::shell::syntaxe::Erreur::Incomplete),
+        Some(Tok::Plus | Tok::Minus | Tok::Star | Tok::StarStar | Tok::Slash | Tok::SlashSlash | Tok::Percent
+            | Tok::Eq | Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge
+            | Tok::Arrow | Tok::OpArrow(_) | Tok::Comma | Tok::DotDot) => true,
+        Some(Tok::Ident(w)) => matches!(w.as_str(), "et" | "ou" | "non"),
+        _ => false,
+    };
+    if open_end { return Some(true); }
+    block_left_open(src).ok()
+}
+
 pub(crate) struct Parser<'t> {
     pub(crate) src: &'t str,
     /// Se termine toujours par `Eof`.
@@ -181,6 +209,13 @@ impl<'t> Parser<'t> {
     /// Une instruction ; laisse la fin de ligne en place.
     fn statement(&mut self) -> FariResult<Stmt> {
         self.line = self.at(0).line;
+        if let Tok::Shell(cmd) = self.peek() {
+            let cmd = cmd.clone();
+            if cmd.is_empty() { return Err(self.err("« $ » seul : une commande est attendue")); }
+            crate::shell::verifier_syntaxe(&cmd).map_err(|m| self.err(format!("$ {cmd} : {m}")))?;
+            self.pos += 1;
+            return Ok(Stmt::Shell { cmd, line: self.line });
+        }
         let Tok::Ident(word) = self.peek() else { return self.assignment_or_expr() };
         match word.as_str() {
             "dist" | "dire" if self.keyword_then(word) => self.print(),
@@ -796,6 +831,7 @@ mod tests {
             Stmt::Global { names, .. } => format!("global {}", names.join(",")),
             Stmt::Expr { expr: Expr::Call { name, args, .. }, .. } => format!("{name}/{}", args.len()),
             Stmt::Expr { .. } => "expr".into(),
+            Stmt::Shell { cmd, .. } => format!("$[{cmd}]"),
         }
     }
 
@@ -940,5 +976,50 @@ mod tests {
         assert!(program(&"si a:\n".repeat(50)).is_ok());
         // Beaucoup d'`altresi si` à la suite n'est pas une imbrication.
         assert!(program(&format!("si a:\n dist 1\n{}ci fine", "altresi si b:\n dist 2\n".repeat(2000))).is_ok());
+    }
+
+    #[test]
+    fn commandes_du_shell() {
+        shape("$ ls -la", "$[ls -la]");
+        shape("$ ls | wc -l\ndist 1", "$[ls | wc -l] dist");
+        shape("si a: $ echo oui", "si[$[echo oui]]");
+        shape("por cadhuna f in l:\n    $ cp $f /tmp\nci fine", "por f[$[cp $f /tmp]]");
+        // Continuation : guillemet ouvert, `|` final, `\`, document <<FIN.
+        shape("$ echo 'a\nb'\ndist 1", "$[echo 'a\nb'] dist");
+        shape("$ ls |\n  wc -l\ndist 1", "$[ls |\n  wc -l] dist");
+        shape("$ echo a \\\n b\ndist 1", "$[echo a \\\n b] dist");
+        shape("$ cat <<FIN\nun\nFIN\ndist 1", "$[cat <<FIN\nun\nFIN] dist");
+        // `#` appartient à la commande.
+        shape("$ ls # liste", "$[ls # liste]");
+        // `$x` hors début d'instruction : toujours une erreur.
+        refuse("x <- $ y", "« $ » inattendu");
+        refuse("$", "une commande est attendue");
+        refuse("$ ls |", "incomplète");
+        refuse("$ ls ; ; ls", "inattendu");
+        refuse("$ (ls)", "sous-shell");
+    }
+
+    #[test]
+    fn captures_du_shell() {
+        shape("quet x <- $(ls -a)", "quet x");
+        shape("dist $(date).majuscules()", "dist");
+        shape("x <- $(echo \"(\")", "x<-");
+        refuse("x <- $(ls", "sans « ) »");
+        refuse("x <- $()", "commande attendue");
+        refuse("x <- $(echo 'a)", "sans « ) »");
+        let p = program("dist 1\nquet x <- $(echo a\necho b)\ndist 2\n$ ls\ndist 3").unwrap();
+        assert_eq!(p.iter().map(Stmt::line).collect::<Vec<_>>(), [1, 2, 4, 5, 6]);
+        let p = program("$ ls |\nwc\ndist 3").unwrap();
+        assert_eq!(p.iter().map(Stmt::line).collect::<Vec<_>>(), [1, 3]);
+    }
+
+    #[test]
+    fn lignes_attendues() {
+        for src in ["quet x <- [1, 2", "x <- 1 +", "f(a,", "si a:\n dist 1", "quet x <- $(ls", "$ ls |", "x <- vrai et", "d <- {\"a\": 1,"] {
+            assert_eq!(wants_more(src), Some(true), "{src:?}");
+        }
+        for src in ["quet x <- [1, 2]", "x <- 1 + 2", "si a: dist 1", "si a:\n dist 1\nfin.", "cessar.", "$ ls | wc", "dist \"(\""] {
+            assert_eq!(wants_more(src), Some(false), "{src:?}");
+        }
     }
 }

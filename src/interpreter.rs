@@ -162,6 +162,20 @@ impl Env {
     }
 }
 
+/// Message de l'erreur levée quand la sortie standard est un tuyau fermé
+/// (`fari script.fari | head`) : le script s'arrête au lieu de paniquer.
+pub const SORTIE_FERMEE: &str = "Sortie standard fermée (tuyau rompu).";
+
+/// Écrit une ligne sur la sortie standard ; un tuyau fermé devient une erreur.
+pub fn ecrire_ligne(s: &str) -> FariResult<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    match writeln!(out, "{s}") {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Err(FariError::new(SORTIE_FERMEE)),
+        _ => Ok(()),
+    }
+}
+
 // ─── Interpreter ──────────────────────────────────────────────────────────────
 
 pub struct Interpreter {
@@ -177,6 +191,8 @@ pub struct Interpreter {
     /// Agents IA persistants (`ia_creer_agent`/`ia_envoyer`) — même schéma de
     /// poignée que les ressources ci-dessus.
     pub ia_agents: HashMap<i64, crate::ia::EtatAgent>,
+    /// État du shell : statut `$?`, alias, tâches (`$ commande`, `fari --shell`).
+    pub shell: crate::shell::Etat,
 }
 
 impl Interpreter {
@@ -189,6 +205,7 @@ impl Interpreter {
             tcp_listeners: HashMap::new(),
             udp_sockets: HashMap::new(),
             ia_agents: HashMap::new(),
+            shell: crate::shell::Etat::default(),
         }
     }
 
@@ -211,6 +228,7 @@ impl Interpreter {
 
     fn exec_stmt(&mut self, stmt: &Stmt) -> FariResult<Option<Signal>> {
         let line = stmt.line();
+        crate::interruption::verifier().map_err(|e| FariError::at(e.message, line))?;
         self.exec_stmt_inner(stmt).map_err(|mut e| {
             if e.line.is_none() {
                 e.line = Some(line);
@@ -224,7 +242,7 @@ impl Interpreter {
             Stmt::Print { expr, .. } => {
                 let val = self.eval_expr(expr)?;
                 let s = self.display_value(&val);
-                println!("{}", s);
+                ecrire_ligne(&s)?;
                 Ok(None)
             }
 
@@ -399,6 +417,8 @@ impl Interpreter {
                 };
                 let outcome = match result {
                     Ok(sig) => Ok(sig),
+                    // Ctrl-C traverse les `assaier` : rien ne doit l'attraper.
+                    Err(err) if crate::interruption::demandee() => Err(err),
                     Err(err) => {
                         // `si damno` ne filtre pas : le premier attrape tout.
                         match handlers.first() {
@@ -486,6 +506,11 @@ impl Interpreter {
 
             Stmt::Expr { expr, .. } => {
                 self.eval_expr(expr)?;
+                Ok(None)
+            }
+
+            Stmt::Shell { cmd, line } => {
+                crate::shell::executer(self, cmd, *line)?;
                 Ok(None)
             }
         }
@@ -659,6 +684,8 @@ impl Interpreter {
             Expr::Int(n) => Ok(Value::Int(*n)),
             Expr::Float(f) => Ok(Value::Float(*f)),
             Expr::Str(s) => Ok(Value::Str(s.clone())),
+
+            Expr::Capture { cmd, line } => crate::shell::capturer(self, cmd, *line).map(Value::Str),
 
             Expr::Ident(name) => {
                 self.env.get(name).ok_or_else(|| {

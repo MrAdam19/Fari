@@ -471,6 +471,30 @@ quet expr_d <- {"]": 7}
 chk("expr: crochet dans une clé", expr_d["]"], 7)
 chk("expr: - plus fort que +", "r" + 5 - 1, "r4")
 
+# ── Shell : $ commande, $(capture), sh_* (2.27) ──
+quet sh_n <- 21
+chk("shell: capture simple", $(echo bonjour), "bonjour")
+chk("shell: capture avec variable Fari", $(echo ${sh_n * 2}), "42")
+chk("shell: capture sans fins de ligne", $(printf 'a\nb\n\n'), "a\nb")
+chk("shell: liste Fari = un argument par élément", $(printf '[%s]' ${["a b", "c"]}), "[a b][c]")
+$ printf '%s' "$sh_n" > /dev/null
+chk("shell: statut d'une instruction $", sh_statut(), 0)
+chk("shell: sh() rend le statut", sh("sh -c 'exit 3'"), 3)
+chk("shell: sh_sortie", sh_sortie("echo un; echo deux"), "un\ndeux")
+chk("shell: sh_lignes", sh_lignes("printf 'x\ny\n'"), ["x", "y"])
+chk("shell: tuyau et redirection", $(echo abc | tr a-z A-Z 2>/dev/null), "ABC")
+
+# ── Écran plein tui_* sur écran virtuel (2.27) ──
+tui_ouvrir({"virtuel": vrai, "largeur": 10, "hauteur": 3})
+tui_cadre(1, 1, 10, 3, "", {"bordure": "ascii"})
+tui_ecrire(2, 2, "ok")
+tui_rafraichir()
+chk("tui: contenu d'un cadre", tui_contenu(), ["+--------+", "|ok      |", "+--------+"])
+chk("tui: taille", tui_taille(), [10, 3])
+tui_fermer()
+chk("tui: fermé", tui_ouvert(), faux)
+attend_erreur("tui: écrire sans écran ouvert", savir(): tui_ecrire(1, 1, "x"))
+
 # ════════════════════════════════════════════════════════════════════════
 si fails = 0:
     dist("")
