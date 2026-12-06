@@ -35,6 +35,9 @@ ci fine
   barres de progression, clavier et souris
 - **Terminal graphique** (`fari --terminal`) — fenêtre à onglets, couleurs
   vraies, souris, sélection, copier-coller, zoom
+- **Tout en Rust** — hors bibliothèques du système (libc, affichage,
+  OpenGL), aucun code C : HTTPS (rustls + RustCrypto), bases SQL
+  compatibles SQLite (Turso), archives zip, téléchargement de Chromium
 
 ## Installation
 
