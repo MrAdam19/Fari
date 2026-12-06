@@ -5,6 +5,7 @@ pub mod lexer;
 pub mod parser;
 pub mod value;
 pub mod interpreter;
+pub mod bd;
 pub mod builtins;
 pub mod activitypub;
 pub mod gui;
@@ -13,6 +14,7 @@ pub mod interruption;
 pub mod shell;
 pub mod terminal;
 pub mod tui;
+pub mod web;
 
 use interpreter::Interpreter;
 

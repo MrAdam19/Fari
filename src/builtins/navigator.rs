@@ -162,6 +162,59 @@ fn eval_num(tab: &Tab, expr: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Révision de Chromium téléchargée par `FARI_NAVIGATOR_CHROME=auto` : la même
+/// que celle de la fonction « fetch » de headless_chrome, avec le même dossier
+/// de cache, pour réutiliser un Chromium déjà téléchargé par l'ancienne voie.
+const CHROMIUM_REVISION: &str = "1095492";
+
+/// Dossier de cache : `$XDG_DATA_HOME/headless-chrome` ou
+/// `~/.local/share/headless-chrome`.
+fn dossier_chromium() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
+    Some(base.join("headless-chrome"))
+}
+
+/// Chemin du Chromium en cache ; le télécharge (≈ 150 Mo, HTTPS en Rust) et le
+/// décompresse (zip en Rust) au premier appel.
+fn chromium_auto(line: usize) -> FariResult<PathBuf> {
+    use std::io::{BufWriter, Write};
+    let erreur = |m: String| FariError::at(format!("Téléchargement de Chromium : {m}"), line);
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err(erreur("seul Linux x86_64 est pris en charge ; indiquez un Chromium avec FARI_NAVIGATOR_CHROME.".into()));
+    }
+    let racine = dossier_chromium().ok_or_else(|| erreur("dossier personnel introuvable (HOME).".into()))?;
+    let dossier = racine.join(format!("linux-{CHROMIUM_REVISION}"));
+    let chrome = dossier.join("chrome-linux").join("chrome");
+    if chrome.is_file() {
+        return Ok(chrome);
+    }
+    std::fs::create_dir_all(&racine).map_err(|e| erreur(format!("{}: {e}", racine.display())))?;
+    let url = format!("https://storage.googleapis.com/chromium-browser-snapshots/Linux_x64/{CHROMIUM_REVISION}/chrome-linux.zip");
+    eprintln!("Fari-Navigator : téléchargement de Chromium {CHROMIUM_REVISION} (≈ 150 Mo, une seule fois)…");
+    let reponse = crate::web::get(&url).call().map_err(|e| erreur(format!("{url}: {e}")))?;
+    // Téléchargé à côté puis renommé : un téléchargement interrompu ne laisse
+    // jamais une archive tronquée prise pour bonne.
+    let partiel = racine.join(format!("linux-{CHROMIUM_REVISION}.zip.partiel"));
+    let archive = racine.join(format!("linux-{CHROMIUM_REVISION}.zip"));
+    {
+        let mut sortie = BufWriter::new(std::fs::File::create(&partiel).map_err(|e| erreur(format!("{}: {e}", partiel.display())))?);
+        std::io::copy(&mut reponse.into_body().into_reader(), &mut sortie).map_err(|e| erreur(e.to_string()))?;
+        sortie.flush().map_err(|e| erreur(e.to_string()))?;
+    }
+    std::fs::rename(&partiel, &archive).map_err(|e| erreur(e.to_string()))?;
+    let fichier = std::fs::File::open(&archive).map_err(|e| erreur(e.to_string()))?;
+    let mut zip = zip::ZipArchive::new(fichier).map_err(|e| erreur(format!("archive invalide : {e}")))?;
+    // `extract` refuse les chemins qui sortiraient du dossier et rétablit les
+    // droits Unix (exécutable de chrome compris).
+    zip.extract(&dossier).map_err(|e| erreur(format!("décompression : {e}")))?;
+    let _ = std::fs::remove_file(&archive);
+    if !chrome.is_file() {
+        return Err(erreur(format!("{} absent après décompression.", chrome.display())));
+    }
+    Ok(chrome)
+}
+
 /// Lance Chromium et ouvre un premier onglet.
 fn launch(line: usize) -> FariResult<(Browser, Arc<Tab>)> {
     let want = chrome_path();
@@ -172,10 +225,9 @@ fn launch(line: usize) -> FariResult<(Browser, Arc<Tab>)> {
         .window_size(Some((1280, 900)))
         .args(flags.to_vec());
     if want == "auto" {
-        // `path` None + feature "fetch" → headless_chrome télécharge un
-        // Chromium-for-Testing (révision figée) et le met en cache. Utile
+        // Chromium téléchargé et mis en cache par Fari (révision figée). Utile
         // quand le Chromium système est absent ou cassé (ex. Crostini).
-        builder.path(None);
+        builder.path(Some(chromium_auto(line)?));
     } else {
         builder.path(Some(PathBuf::from(&want)));
     }

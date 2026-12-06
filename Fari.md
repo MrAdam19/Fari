@@ -63,6 +63,12 @@ régression pour chaque fonctionnalité/correction (dans
 - `gui.rs` — boîtes de dialogue et fenêtre interactive (egui/eframe)
 - `ia.rs` — Agents IA (appel Claude, boucle d'outils, multi-agents)
 - `activitypub/` — serveur fédéré (acteur, crypto, livraison, stockage)
+- `web.rs` — client HTTP(S) commun (`ureq` 3 + `rustls`, cryptographie
+  RustCrypto, racines Mozilla) : `http_get`/`http_post`/`telecharger_json`,
+  IA, ActivityPub, téléchargement de Chromium
+- `bd.rs` — bases SQL (`ouvrir_bd`, `executer_sql`, `requete_sql`…) :
+  moteur Turso, compatible SQLite (mêmes fichiers `.db`), une seule base
+  partagée par fichier dans le processus
 - `builtins/` — ~400 fonctions natives (algo, io, math, methods, net,
   system, text, navigator, mod)
 
@@ -117,13 +123,27 @@ régression pour chaque fonctionnalité/correction (dans
   `tui_cadre`, `tui_barre`, `tui_menu`, `tui_saisie`, `tui_touche`,
   `tui_rafraichir()`, `tui_fermer()` (coordonnées base 1)
 
-### État langage : Fari 2.27.0
+### Tout en Rust
+Hors système (libc, X11/Wayland, OpenGL), Fari ne compile plus de C :
+HTTPS (`web.rs`), SQL (`bd.rs`, Turso), archives zip (deflate, bzip2, xz,
+lzma, deflate64, ppmd en Rust ; zstd, seul format encore en C, n'est pas
+activé), téléchargement de Chromium (`navigator.rs`). Vérifier après un
+changement de dépendances :
+`cargo tree -e normal -i <crate>` pour `ring`, `aws-lc-sys`, `openssl-sys`,
+`libsqlite3-sys`, `zstd-sys`, `bzip2-sys`, `lzma-sys` → aucun ne doit
+apparaître.
+Particularités de Turso face à SQLite : un fichier ouvert passe en mode
+WAL (lisible par SQLite), un `-wal` vide peut rester à côté, et
+`AUTOINCREMENT` ajoute une table interne `__turso_internal_seq_*` visible
+dans `sqlite_master`.
+
+### État langage : Fari 2.27.2
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
 persistants), Fari-Navigator complet, shell Fari (`fari --shell`,
 `$ commande`, `$(…)`), écran plein `tui_*`, terminal graphique
-(`fari --terminal`). Historique complet et daté :
+(`fari --terminal`), dépendances tout en Rust (hors système). Historique complet et daté :
 [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Reste à faire (idées, ordre libre)
@@ -152,8 +172,9 @@ Doc complète : `NAVIGATOR.md`.
   session (Browser + onglet) thread-local, lancée paresseusement.
 - Navigation/clic/saisie via commandes CDP natives ; lecture/écriture de DOM
   via un court fragment JS *comme donnée* (l'API DOM est en JS).
-- Chromium : `FARI_NAVIGATOR_CHROME` (défaut `/usr/bin/chromium`, ou `auto` pour
-  télécharger un Chromium-for-Testing — pur Rust, sans Node, ~150 Mo en cache),
+- Chromium : `FARI_NAVIGATOR_CHROME` (défaut `/usr/bin/chromium`, ou `auto` :
+  Fari télécharge lui-même un Chromium, révision figée 1095492, Linux x86_64,
+  ~160 Mo, en cache dans `~/.local/share/headless-chrome/`),
   `FARI_NAVIGATOR_HEADLESS=0` pour une fenêtre visible.
 
 ### Syntaxe Fari (implémentée)

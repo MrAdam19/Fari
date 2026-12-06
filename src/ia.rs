@@ -1,5 +1,5 @@
 //! Agents IA — appel du modèle Claude (Anthropic Messages API) depuis un
-//! script Fari, en HTTP brut via `ureq` (pas de SDK officiel Rust, déjà la
+//! script Fari, en HTTP brut via `crate::web` (pas de SDK officiel Rust, déjà la
 //! dépendance HTTP unique du projet — cf. `src/activitypub/delivery.rs`).
 //!
 //! **Tier 1** (`ia_demander`) : un appel simple, retourne le texte de la
@@ -96,28 +96,26 @@ fn corps_base(opts: &Options, messages: Json, tools: Option<Json>) -> Json {
 }
 
 /// POST vers l'API Messages, avec parsing d'un éventuel corps d'erreur JSON
-/// pour un message clair plutôt que l'erreur `ureq` brute.
+/// pour un message clair plutôt que l'erreur HTTP brute.
 fn appeler_api(corps: &Json, line: usize) -> FariResult<Json> {
     let cle = cle_api(line)?;
     let corps_str = serde_json::to_string(corps).map_err(|e| FariError::at(e.to_string(), line))?;
-    let requete = ureq::post(API_URL)
-        .set("x-api-key", &cle)
-        .set("anthropic-version", ANTHROPIC_VERSION)
-        .set("Content-Type", "application/json")
-        .timeout(TIMEOUT)
-        .send_string(&corps_str);
-    let reponse = match requete {
-        Ok(r) => r,
-        Err(ureq::Error::Status(_, r)) => {
-            let corps_erreur: Json = r.into_json().unwrap_or(Json::Null);
-            let message = corps_erreur["error"]["message"].as_str()
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| "requête refusée par l'API Anthropic.".to_string());
-            return Err(FariError::at(format!("ia_demander/ia_agent : {}", message), line));
-        }
-        Err(e) => return Err(FariError::at(format!("appel API Anthropic : {}", e), line)),
-    };
-    reponse.into_json::<Json>().map_err(|e| FariError::at(e.to_string(), line))
+    let requete = crate::web::post(API_URL)
+        .header("x-api-key", &cle)
+        .header("anthropic-version", ANTHROPIC_VERSION)
+        .header("Content-Type", "application/json");
+    let requete = crate::web::sans_erreur_de_statut(crate::web::delai(requete, TIMEOUT));
+    let reponse = requete.send(&corps_str)
+        .map_err(|e| FariError::at(format!("appel API Anthropic : {}", e), line))?;
+    let statut = reponse.status();
+    if statut.is_client_error() || statut.is_server_error() {
+        let corps_erreur: Json = crate::web::json(reponse).unwrap_or(Json::Null);
+        let message = corps_erreur["error"]["message"].as_str()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("requête refusée par l'API Anthropic (statut {}).", statut.as_u16()));
+        return Err(FariError::at(format!("ia_demander/ia_agent : {}", message), line));
+    }
+    crate::web::json(reponse).map_err(|e| FariError::at(e.to_string(), line))
 }
 
 fn verifier_refus(reponse: &Json, line: usize) -> FariResult<()> {

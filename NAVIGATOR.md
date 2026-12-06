@@ -20,9 +20,12 @@ maintenir.
 ## Pré-requis
 
 Un Chromium/Chrome installé, **ou** `FARI_NAVIGATOR_CHROME=auto` pour laisser
-Fari télécharger un Chromium-for-Testing (pur Rust, sans Node ; ~150 Mo au
-premier usage, mis en cache et réutilisé). Utile quand le Chromium système est
-absent ou cassé (ex. le Chromium Debian de certains conteneurs Crostini).
+Fari télécharger lui-même un Chromium (révision figée 1095492 ; HTTPS et
+décompression en Rust ; ~160 Mo au premier usage, mis en cache dans
+`~/.local/share/headless-chrome/` et réutilisé). Utile quand le Chromium
+système est absent ou cassé (ex. le Chromium Debian de certains conteneurs
+Crostini). Téléchargement disponible sous Linux x86_64 ; ailleurs, indiquer
+le chemin d'un Chromium dans `FARI_NAVIGATOR_CHROME`.
 
 | Variable                  | Rôle                                              | Défaut              |
 |---------------------------|---------------------------------------------------|---------------------|

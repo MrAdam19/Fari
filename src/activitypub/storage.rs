@@ -1,20 +1,21 @@
-//! Stockage SQLite d'un acteur ActivityPub : clés, abonnés, suivis, boîtes de
-//! réception/envoi. Une connexion par appel (ouverte/fermée à chaque fonction) —
-//! SQLite gère nativement l'accès concurrent multi-connexions sur un même
-//! fichier, ce qui est exactement ce qu'il faut ici : le thread serveur
-//! (dans un `fil`) et le thread appelant peuvent toucher la même base sans
-//! état Rust partagé (indispensable puisque `fil()` ne fait pas traverser les
+//! Stockage d'un acteur ActivityPub (base compatible SQLite, `crate::bd`) :
+//! clés, abonnés, suivis, boîtes de réception/envoi. Une connexion par appel
+//! (ouverte/fermée à chaque fonction) ; les ouvertures d'un même fichier
+//! partagent une seule base dans le processus (`crate::bd`), ce qui est
+//! exactement ce qu'il faut ici : le thread serveur (dans un `fil`) et le
+//! thread appelant peuvent toucher la même base sans état Rust partagé de
+//! leur côté (indispensable puisque `fil()` ne fait pas traverser les
 //! ressources internes de l'Interpreter — seulement les `Value` Fari).
 
-use rusqlite::{params, Connection};
+use crate::bd::{lire_texte, texte, texte_ou_nul, Connexion, Valeur};
 
 pub struct ActorRow {
     pub private_pem: String,
     pub public_pem: String,
 }
 
-pub fn open(db_path: &str) -> Result<Connection, String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+pub fn open(db_path: &str) -> Result<Connexion, String> {
+    let conn = crate::bd::ouvrir(db_path)?;
     // Sans ça, `SQLITE_BUSY` (par défaut : échec immédiat) peut survenir dès
     // qu'une autre connexion tient le verrou d'écriture au même instant — le
     // commentaire ci-dessus décrit cet accès multi-connexions comme voulu,
@@ -22,8 +23,8 @@ pub fn open(db_path: &str) -> Result<Connection, String> {
     // Exemple concret évité : `add_follower` réussit puis `add_inbox_item`
     // échoue sous contention → abonné enregistré mais Accept jamais construit
     // ni livré (état métier incohérent, pair distant voit un 500 confus).
-    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
-    conn.execute_batch(
+    // (Délai d'attente de 5 s fixé par `crate::bd::ouvrir`.)
+    conn.executer_lot(
         "
         CREATE TABLE IF NOT EXISTS acteur (
             nom TEXT NOT NULL,
@@ -72,7 +73,7 @@ pub fn open(db_path: &str) -> Result<Connection, String> {
             publie_le TEXT NOT NULL
         );
         "
-    ).map_err(|e| e.to_string())?;
+    )?;
     Ok(conn)
 }
 
@@ -86,91 +87,91 @@ pub fn open(db_path: &str) -> Result<Connection, String> {
 /// perdante ne fait rien au lieu d'échouer sur la contrainte UNIQUE), et la
 /// relecture systématique après coup renvoie toujours la ligne canonique
 /// (les clés de la perdante, si elle en a généré, sont simplement jetées).
-pub fn get_or_create_actor(conn: &Connection, nom: &str, domaine: &str) -> Result<ActorRow, String> {
+///
+/// Dans un même processus, un verrou par acteur évite en plus de générer deux
+/// paires de clés RSA pour rien : le second appelant attend la clé du premier.
+/// Sans lui, le serveur (qui crée l'acteur au démarrage) restait occupé à
+/// générer une clé destinée à être jetée — plusieurs secondes sur une machine
+/// chargée — et ne répondait pas aux pairs qui venaient lire le profil pour
+/// vérifier une signature (délai dépassé → 401).
+pub fn get_or_create_actor(conn: &Connexion, nom: &str, domaine: &str) -> Result<ActorRow, String> {
+    if let Some(row) = get_actor(conn, nom, domaine)? {
+        return Ok(row);
+    }
+    let verrou = verrou_creation(nom, domaine);
+    let _garde = verrou.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(row) = get_actor(conn, nom, domaine)? {
         return Ok(row);
     }
     let (priv_pem, pub_pem) = crate::activitypub::crypto::generate_keypair()?;
     let now = chrono::Utc::now().to_rfc3339();
-    conn.execute(
+    conn.executer(
         "INSERT OR IGNORE INTO acteur (nom, domaine, cle_privee_pem, cle_publique_pem, cree_le) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![nom, domaine, priv_pem, pub_pem, now],
-    ).map_err(|e| e.to_string())?;
+        vec![texte(nom), texte(domaine), texte(&priv_pem), texte(&pub_pem), texte(&now)],
+    )?;
     get_actor(conn, nom, domaine)?
         .ok_or_else(|| "get_or_create_actor(): échec inattendu après insertion.".to_string())
 }
 
-pub fn get_actor(conn: &Connection, nom: &str, domaine: &str) -> Result<Option<ActorRow>, String> {
-    conn.query_row(
+pub fn get_actor(conn: &Connexion, nom: &str, domaine: &str) -> Result<Option<ActorRow>, String> {
+    let (_, lignes) = conn.requete(
         "SELECT cle_privee_pem, cle_publique_pem FROM acteur WHERE nom = ?1 AND domaine = ?2",
-        params![nom, domaine],
-        |row| Ok(ActorRow { private_pem: row.get(0)?, public_pem: row.get(1)? }),
-    ).map_or_else(
-        |e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e.to_string()) },
-        |r| Ok(Some(r)),
-    )
+        vec![texte(nom), texte(domaine)],
+    )?;
+    match lignes.first() {
+        None => Ok(None),
+        Some(l) => Ok(Some(ActorRow { private_pem: requis(&l[0])?, public_pem: requis(&l[1])? })),
+    }
 }
 
-pub fn add_follower(conn: &Connection, nom: &str, domaine: &str, actor_uri: &str, inbox_uri: &str) -> Result<(), String> {
+pub fn add_follower(conn: &Connexion, nom: &str, domaine: &str, actor_uri: &str, inbox_uri: &str) -> Result<(), String> {
     let now = chrono::Utc::now().to_rfc3339();
-    conn.execute(
+    conn.executer(
         "INSERT OR REPLACE INTO abonnes (nom, domaine, acteur_uri, inbox_uri, ajoute_le) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![nom, domaine, actor_uri, inbox_uri, now],
-    ).map_err(|e| e.to_string())?;
+        vec![texte(nom), texte(domaine), texte(actor_uri), texte(inbox_uri), texte(&now)],
+    )?;
     Ok(())
 }
 
-pub fn remove_follower(conn: &Connection, nom: &str, domaine: &str, actor_uri: &str) -> Result<(), String> {
-    conn.execute(
+pub fn remove_follower(conn: &Connexion, nom: &str, domaine: &str, actor_uri: &str) -> Result<(), String> {
+    conn.executer(
         "DELETE FROM abonnes WHERE nom = ?1 AND domaine = ?2 AND acteur_uri = ?3",
-        params![nom, domaine, actor_uri],
-    ).map_err(|e| e.to_string())?;
+        vec![texte(nom), texte(domaine), texte(actor_uri)],
+    )?;
     Ok(())
 }
 
-pub fn list_followers(conn: &Connection, nom: &str, domaine: &str) -> Result<Vec<(String, String)>, String> {
-    let mut stmt = conn.prepare(
-        "SELECT acteur_uri, inbox_uri FROM abonnes WHERE nom = ?1 AND domaine = ?2 ORDER BY ajoute_le"
-    ).map_err(|e| e.to_string())?;
-    let rows = stmt.query_map(params![nom, domaine], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    }).map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+pub fn list_followers(conn: &Connexion, nom: &str, domaine: &str) -> Result<Vec<(String, String)>, String> {
+    paires(conn, "SELECT acteur_uri, inbox_uri FROM abonnes WHERE nom = ?1 AND domaine = ?2 ORDER BY ajoute_le", nom, domaine)
 }
 
-pub fn add_following(conn: &Connection, nom: &str, domaine: &str, actor_uri: &str, inbox_uri: &str, statut: &str) -> Result<(), String> {
+pub fn add_following(conn: &Connexion, nom: &str, domaine: &str, actor_uri: &str, inbox_uri: &str, statut: &str) -> Result<(), String> {
     let now = chrono::Utc::now().to_rfc3339();
-    conn.execute(
+    conn.executer(
         "INSERT OR REPLACE INTO suivis (nom, domaine, acteur_uri, inbox_uri, statut, ajoute_le) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![nom, domaine, actor_uri, inbox_uri, statut, now],
-    ).map_err(|e| e.to_string())?;
+        vec![texte(nom), texte(domaine), texte(actor_uri), texte(inbox_uri), texte(statut), texte(&now)],
+    )?;
     Ok(())
 }
 
-pub fn mark_following_accepted(conn: &Connection, nom: &str, domaine: &str, actor_uri: &str) -> Result<(), String> {
-    conn.execute(
+pub fn mark_following_accepted(conn: &Connexion, nom: &str, domaine: &str, actor_uri: &str) -> Result<(), String> {
+    conn.executer(
         "UPDATE suivis SET statut = 'accepte' WHERE nom = ?1 AND domaine = ?2 AND acteur_uri = ?3",
-        params![nom, domaine, actor_uri],
-    ).map_err(|e| e.to_string())?;
+        vec![texte(nom), texte(domaine), texte(actor_uri)],
+    )?;
     Ok(())
 }
 
-pub fn list_following(conn: &Connection, nom: &str, domaine: &str) -> Result<Vec<(String, String)>, String> {
-    let mut stmt = conn.prepare(
-        "SELECT acteur_uri, statut FROM suivis WHERE nom = ?1 AND domaine = ?2 ORDER BY ajoute_le"
-    ).map_err(|e| e.to_string())?;
-    let rows = stmt.query_map(params![nom, domaine], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    }).map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+pub fn list_following(conn: &Connexion, nom: &str, domaine: &str) -> Result<Vec<(String, String)>, String> {
+    paires(conn, "SELECT acteur_uri, statut FROM suivis WHERE nom = ?1 AND domaine = ?2 ORDER BY ajoute_le", nom, domaine)
 }
 
-pub fn add_inbox_item(conn: &Connection, nom: &str, domaine: &str, activity_id: &str, activity_type: &str, sender: Option<&str>, content: Option<&str>, raw_json: &str) -> Result<(), String> {
+pub fn add_inbox_item(conn: &Connexion, nom: &str, domaine: &str, activity_id: &str, activity_type: &str, sender: Option<&str>, content: Option<&str>, raw_json: &str) -> Result<(), String> {
     let now = chrono::Utc::now().to_rfc3339();
-    conn.execute(
+    conn.executer(
         "INSERT INTO boite_reception (nom, domaine, activite_id, type_activite, expediteur, contenu, json_brut, recu_le) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![nom, domaine, activity_id, activity_type, sender, content, raw_json, now],
-    ).map_err(|e| e.to_string())?;
+        vec![texte(nom), texte(domaine), texte(activity_id), texte(activity_type), texte_ou_nul(sender), texte_ou_nul(content), texte(raw_json), texte(&now)],
+    )?;
     Ok(())
 }
 
@@ -182,26 +183,24 @@ pub struct InboxItem {
     pub received_at: String,
 }
 
-pub fn list_inbox(conn: &Connection, nom: &str, domaine: &str, limit: i64) -> Result<Vec<InboxItem>, String> {
-    let mut stmt = conn.prepare(
+pub fn list_inbox(conn: &Connexion, nom: &str, domaine: &str, limit: i64) -> Result<Vec<InboxItem>, String> {
+    let (_, lignes) = conn.requete(
         "SELECT activite_id, type_activite, expediteur, contenu, recu_le FROM boite_reception \
-         WHERE nom = ?1 AND domaine = ?2 ORDER BY id DESC LIMIT ?3"
-    ).map_err(|e| e.to_string())?;
-    let rows = stmt.query_map(params![nom, domaine, limit], |row| {
-        Ok(InboxItem {
-            activity_id: row.get(0)?, activity_type: row.get(1)?,
-            sender: row.get(2)?, content: row.get(3)?, received_at: row.get(4)?,
-        })
-    }).map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+         WHERE nom = ?1 AND domaine = ?2 ORDER BY id DESC LIMIT ?3",
+        vec![texte(nom), texte(domaine), Valeur::Integer(limit)],
+    )?;
+    lignes.iter().map(|l| Ok(InboxItem {
+        activity_id: requis(&l[0])?, activity_type: requis(&l[1])?,
+        sender: lire_texte(&l[2])?, content: lire_texte(&l[3])?, received_at: requis(&l[4])?,
+    })).collect()
 }
 
-pub fn add_outbox_item(conn: &Connection, nom: &str, domaine: &str, activity_id: &str, activity_type: &str, content: Option<&str>, raw_json: &str) -> Result<(), String> {
+pub fn add_outbox_item(conn: &Connexion, nom: &str, domaine: &str, activity_id: &str, activity_type: &str, content: Option<&str>, raw_json: &str) -> Result<(), String> {
     let now = chrono::Utc::now().to_rfc3339();
-    conn.execute(
+    conn.executer(
         "INSERT INTO boite_envoi (nom, domaine, activite_id, type_activite, contenu, json_brut, publie_le) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![nom, domaine, activity_id, activity_type, content, raw_json, now],
-    ).map_err(|e| e.to_string())?;
+        vec![texte(nom), texte(domaine), texte(activity_id), texte(activity_type), texte_ou_nul(content), texte(raw_json), texte(&now)],
+    )?;
     Ok(())
 }
 
@@ -213,16 +212,36 @@ pub struct OutboxItem {
     pub published_at: String,
 }
 
-pub fn list_outbox(conn: &Connection, nom: &str, domaine: &str, limit: i64) -> Result<Vec<OutboxItem>, String> {
-    let mut stmt = conn.prepare(
+pub fn list_outbox(conn: &Connexion, nom: &str, domaine: &str, limit: i64) -> Result<Vec<OutboxItem>, String> {
+    let (_, lignes) = conn.requete(
         "SELECT activite_id, type_activite, contenu, json_brut, publie_le FROM boite_envoi \
-         WHERE nom = ?1 AND domaine = ?2 ORDER BY id DESC LIMIT ?3"
-    ).map_err(|e| e.to_string())?;
-    let rows = stmt.query_map(params![nom, domaine, limit], |row| {
-        Ok(OutboxItem {
-            activity_id: row.get(0)?, activity_type: row.get(1)?, content: row.get(2)?,
-            raw_json: row.get(3)?, published_at: row.get(4)?,
-        })
-    }).map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+         WHERE nom = ?1 AND domaine = ?2 ORDER BY id DESC LIMIT ?3",
+        vec![texte(nom), texte(domaine), Valeur::Integer(limit)],
+    )?;
+    lignes.iter().map(|l| Ok(OutboxItem {
+        activity_id: requis(&l[0])?, activity_type: requis(&l[1])?, content: lire_texte(&l[2])?,
+        raw_json: requis(&l[3])?, published_at: requis(&l[4])?,
+    })).collect()
+}
+
+/// Verrous de création, par acteur (`nom`, `domaine`).
+type Verrous = std::sync::Mutex<std::collections::HashMap<(String, String), std::sync::Arc<std::sync::Mutex<()>>>>;
+
+/// Verrou de création propre à un acteur (`nom`, `domaine`).
+fn verrou_creation(nom: &str, domaine: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::sync::OnceLock;
+    static VERROUS: OnceLock<Verrous> = OnceLock::new();
+    let mut table = VERROUS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    table.entry((nom.to_string(), domaine.to_string())).or_default().clone()
+}
+
+/// Colonne texte obligatoire.
+fn requis(v: &Valeur) -> Result<String, String> {
+    lire_texte(v)?.ok_or_else(|| "valeur NULL inattendue dans la base ActivityPub.".to_string())
+}
+
+/// Requête rendant deux colonnes texte, filtrée par `nom` et `domaine`.
+fn paires(conn: &Connexion, sql: &str, nom: &str, domaine: &str) -> Result<Vec<(String, String)>, String> {
+    let (_, lignes) = conn.requete(sql, vec![texte(nom), texte(domaine)])?;
+    lignes.iter().map(|l| Ok((requis(&l[0])?, requis(&l[1])?))).collect()
 }

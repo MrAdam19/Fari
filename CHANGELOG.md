@@ -4,6 +4,58 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.27.2 (2026-12-05) — Dépendances tout en Rust
+
+Hors bibliothèques du système (libc, X11/Wayland, OpenGL), Fari ne compile
+plus aucun code C. Mêmes fonctions, mêmes scripts.
+
+### Changé
+
+- **HTTPS** (`http_get`, `http_post`, `telecharger_json`, agents IA,
+  ActivityPub) : `ureq` 3 + `rustls` avec la cryptographie de RustCrypto et
+  les certificats racines de Mozilla, au lieu de `ring` (C et assembleur).
+  Client commun dans `src/web.rs` (connexions réutilisées, corps de réponse
+  limités à 64 Mio). Un statut 4xx/5xx reste une erreur.
+- **SQL** (`ouvrir_bd`, `executer_sql`, `requete_sql`, `requete_une_sql`,
+  `fermer_bd`, stockage ActivityPub) : moteur Turso, compatible SQLite et
+  écrit en Rust, au lieu de SQLite en C (`rusqlite`). Mêmes fichiers `.db`,
+  lisibles et modifiables par SQLite dans les deux sens (vérifié). Un fichier
+  ouvert par Fari passe en mode WAL ; un `-wal` vide peut rester à côté ;
+  `AUTOINCREMENT` ajoute une table interne `__turso_internal_seq_*`. Code
+  dans `src/bd.rs` : toutes les ouvertures d'un même fichier dans un
+  processus partagent une seule base.
+- **Archives zip** : bzip2, xz/lzma et deflate décodés en Rust ; zstd, seul
+  format encore en C, n'est plus activé.
+- **Fari-Navigator**, `FARI_NAVIGATOR_CHROME=auto` : Fari télécharge et
+  décompresse lui-même Chromium (même révision et même dossier de cache
+  qu'avant, donc un Chromium déjà téléchargé est réutilisé), au lieu de la
+  fonction « fetch » de `headless_chrome`, qui tirait du C (HTTPS, zstd).
+  Téléchargement écrit à côté puis renommé : une coupure ne laisse jamais
+  une archive tronquée.
+
+### Corrigé
+
+- SQL : un paramètre `octets(…)` est enregistré comme BLOB (il devenait le
+  texte « Octets(n) »).
+- ActivityPub : l'échec intermittent de
+  `follow_accept_et_publication_note_bout_en_bout` (délai dépassé, puis
+  401). Le serveur et `ap_acteur_creer` généraient chacun une clé RSA pour
+  le même acteur ; le serveur, occupé plusieurs secondes à générer une clé
+  destinée à être jetée, ne répondait pas aux pairs venus lire le profil.
+  Un verrou par acteur fait attendre le second appelant. Sous charge :
+  8 réussites sur 8 au lieu de 6, en deux fois moins de temps.
+- ActivityPub : une livraison refusée affiche la raison donnée par le
+  serveur distant (signature invalide, clé introuvable…), plus seulement le
+  statut HTTP.
+
+### Ajouté
+
+- Tests : `tests/sql.rs` (types, erreurs, fichier relu par un autre
+  processus, format SQLite, deux ouvertures du même fichier),
+  `tests/zip.rs` (création, formats bzip2/xz/deflate, archive invalide),
+  tests de `src/bd.rs`, et une section SQL dans
+  `tests/fari/regression.fari`.
+
 ## 2.27.1 (2026-12-05) — Terminal graphique sur Chromebook
 
 ### Corrigé

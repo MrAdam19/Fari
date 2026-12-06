@@ -495,6 +495,20 @@ tui_fermer()
 chk("tui: fermé", tui_ouvert(), faux)
 attend_erreur("tui: écrire sans écran ouvert", savir(): tui_ecrire(1, 1, "x"))
 
+# ── SQL : base compatible SQLite, moteur Turso en Rust (2.27.2) ──
+quet sql_bd <- ouvrir_bd(":memory:")
+executer_sql(sql_bd, "CREATE TABLE t (id INTEGER PRIMARY KEY, nom TEXT, prix REAL, donnees BLOB)")
+executer_sql(sql_bd, "INSERT INTO t (nom, prix, donnees) VALUES (?1, ?2, ?3)", "Pomme é", 1.5, octets("abc"))
+executer_sql(sql_bd, "INSERT INTO t (nom, prix, donnees) VALUES (?1, ?2, ?3)", "Poire", 2.25, nul)
+quet sql_l <- requete_sql(sql_bd, "SELECT id, nom, prix FROM t ORDER BY id")
+chk("sql: lignes", sql_l, [{"id": 1, "nom": "Pomme é", "prix": 1.5}, {"id": 2, "nom": "Poire", "prix": 2.25}])
+chk("sql: agrégat", requete_une_sql(sql_bd, "SELECT count(*) AS n, sum(prix) AS s FROM t"), {"n": 2, "s": 3.75})
+chk("sql: octets en BLOB", requete_une_sql(sql_bd, "SELECT typeof(donnees) AS ty, length(donnees) AS l FROM t WHERE id = 1"), {"ty": "blob", "l": 3})
+chk("sql: aucune ligne", requete_une_sql(sql_bd, "SELECT * FROM t WHERE id = 99"), nul)
+attend_erreur("sql: table inexistante", savir(): executer_sql(sql_bd, "SELECT * FROM inexistante"))
+fermer_bd(sql_bd)
+attend_erreur("sql: connexion fermée", savir(): requete_sql(sql_bd, "SELECT 1"))
+
 # ════════════════════════════════════════════════════════════════════════
 si fails = 0:
     dist("")
