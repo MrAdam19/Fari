@@ -509,6 +509,15 @@ attend_erreur("sql: table inexistante", savir(): executer_sql(sql_bd, "SELECT * 
 fermer_bd(sql_bd)
 attend_erreur("sql: connexion fermée", savir(): requete_sql(sql_bd, "SELECT 1"))
 
+# ── IA : option effort vérifiée avant tout appel (2.27.3) ──
+quet ia_msg <- ""
+assaier:
+    ia_demander("x", {"effort": "fort"})
+si damno e:
+    ia_msg <- texte(e)
+ci fine
+chk("ia: effort inconnu refusé avant l'appel", ia_msg.contient("option effort"), vrai)
+
 # ════════════════════════════════════════════════════════════════════════
 si fails = 0:
     dist("")

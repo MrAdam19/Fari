@@ -4,6 +4,24 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.27.3 (2026-12-05) — Effort des agents IA
+
+### Ajouté
+
+- Option `effort` de `ia_demander`, `ia_agent` et `ia_creer_agent` :
+  profondeur de réflexion du modèle et dépense de jetons, envoyée comme
+  `output_config.effort` de l'API Messages. Valeurs : `bas`, `moyen`,
+  `haut`, `tres_haut`, `max` (casse, accents et espaces tolérés : « Très
+  haut ») ou leurs noms d'API `low`, `medium`, `high`, `xhigh`, `max`.
+  Sans l'option, le modèle garde son défaut (`high` sur Claude Opus 5).
+  Une valeur inconnue est refusée avant tout appel, avec la liste des
+  valeurs permises.
+
+```
+ia_demander("Résume ce texte : …", {"effort": "bas"})
+quet agent <- ia_creer_agent("Tu es un relecteur.", [], {"effort": "tres_haut"})
+```
+
 ## 2.27.2 (2026-12-05) — Dépendances tout en Rust
 
 Hors bibliothèques du système (libc, X11/Wayland, OpenGL), Fari ne compile

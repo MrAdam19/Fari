@@ -119,6 +119,12 @@ régression pour chaque fonctionnalité/correction (dans
   ligne finales) ; `$x` = variable Fari puis d'environnement, `${expr}` =
   expression Fari, une liste donne un argument par élément ;
   `sh(cmd)` → statut, `sh_sortie`, `sh_lignes`, `sh_statut()`
+- Agents IA (clé dans `ANTHROPIC_API_KEY`) : `ia_demander(prompt, options)`,
+  `ia_agent(prompt, outils, options)`, `ia_creer_agent(systeme, outils,
+  options)` + `ia_envoyer(agent, message)` ; `options` = dict `{modele,
+  systeme, max_jetons, reflexion, effort, max_iterations}`. `effort` :
+  `bas`, `moyen`, `haut`, `tres_haut` ou `max` (ou `low` … `max`), envoyé
+  comme `output_config.effort` ; absent → défaut du modèle
 - Écran plein : `tui_ouvrir()`, `tui_ecrire(x, y, texte, style)`,
   `tui_cadre`, `tui_barre`, `tui_menu`, `tui_saisie`, `tui_touche`,
   `tui_rafraichir()`, `tui_fermer()` (coordonnées base 1)
@@ -137,7 +143,7 @@ WAL (lisible par SQLite), un `-wal` vide peut rester à côté, et
 `AUTOINCREMENT` ajoute une table interne `__turso_internal_seq_*` visible
 dans `sqlite_master`.
 
-### État langage : Fari 2.27.2
+### État langage : Fari 2.27.3
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
