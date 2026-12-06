@@ -52,29 +52,62 @@ fn cle_api(line: usize) -> FariResult<String> {
     ))
 }
 
-/// Lit les options communes (`systeme`, `modele`, `max_jetons`, `reflexion`)
-/// depuis un dict Fari optionnel — pur, sans effet de bord.
+/// Lit les options communes (`systeme`, `modele`, `max_jetons`, `reflexion`,
+/// `effort`, `max_iterations`) depuis un dict Fari optionnel — sans effet de
+/// bord ; seule une valeur d'`effort` inconnue est une erreur.
 struct Options {
     systeme: Option<String>,
     modele: String,
     max_jetons: i64,
     reflexion: bool,
+    /// Valeur d'API (`low` … `max`) ; `None` : défaut du modèle.
+    effort: Option<&'static str>,
     max_iterations: i64,
 }
 
-fn lire_options(args: &[Value], idx: usize) -> Options {
+/// Niveaux d'effort : nom français (Fari) → valeur de l'API
+/// (`output_config.effort`). Les noms de l'API sont aussi acceptés.
+const EFFORTS: [(&str, &str); 5] = [
+    ("bas", "low"),
+    ("moyen", "medium"),
+    ("haut", "high"),
+    ("tres_haut", "xhigh"),
+    ("max", "max"),
+];
+
+/// Valeur d'API d'un niveau d'effort écrit en français ou en anglais
+/// (casse, accents et espaces tolérés : « Très haut » = `tres_haut`).
+fn effort_api(texte: &str) -> Option<&'static str> {
+    let t: String = texte.trim().to_lowercase()
+        .replace(['é', 'è', 'ê'], "e")
+        .replace([' ', '-'], "_");
+    EFFORTS.iter().find(|(fr, api)| t == *fr || t == *api).map(|(_, api)| *api)
+}
+
+fn lire_options(args: &[Value], idx: usize, line: usize) -> FariResult<Options> {
     let dict = match args.get(idx) {
         Some(Value::Dict(d)) => Some(d.0.lock().unwrap().clone()),
         _ => None,
     };
     let get = |cle: &str| dict.as_ref().and_then(|d| d.get(cle).cloned());
-    Options {
+    let effort = match get("effort") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let texte = v.to_display();
+            Some(effort_api(&texte).ok_or_else(|| FariError::at(format!(
+                "option effort : « {} » inconnu (attendu : bas, moyen, haut, tres_haut ou max — ou low, medium, high, xhigh, max).",
+                texte
+            ), line))?)
+        }
+    };
+    Ok(Options {
         systeme: get("systeme").map(|v| v.to_display()),
         modele: get("modele").map(|v| v.to_display()).unwrap_or_else(|| MODELE_DEFAUT.to_string()),
         max_jetons: match get("max_jetons") { Some(Value::Int(n)) => n, _ => MAX_JETONS_DEFAUT },
         reflexion: matches!(get("reflexion"), Some(v) if v.is_truthy()),
+        effort,
         max_iterations: match get("max_iterations") { Some(Value::Int(n)) => n, _ => MAX_ITERATIONS_DEFAUT },
-    }
+    })
 }
 
 fn corps_base(opts: &Options, messages: Json, tools: Option<Json>) -> Json {
@@ -88,6 +121,12 @@ fn corps_base(opts: &Options, messages: Json, tools: Option<Json>) -> Json {
     }
     if opts.reflexion {
         corps["thinking"] = json!({"type": "adaptive"});
+    }
+    if let Some(e) = opts.effort {
+        // Profondeur de réflexion et dépense de jetons ; sans l'option, le
+        // modèle garde son défaut (`high` sur Claude Opus 5, `medium` sur
+        // Claude Opus 5.5).
+        corps["output_config"] = json!({"effort": e});
     }
     if let Some(t) = tools {
         corps["tools"] = t;
@@ -142,7 +181,7 @@ fn extraire_texte(reponse: &Json) -> String {
 
 pub fn ia_demander(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let prompt = str_arg(&args, 0, "ia_demander", line)?;
-    let opts = lire_options(&args, 1);
+    let opts = lire_options(&args, 1, line)?;
     let messages = json!([{"role": "user", "content": prompt}]);
     let corps = corps_base(&opts, messages, None);
     let reponse = appeler_api(&corps, line)?;
@@ -297,7 +336,7 @@ pub fn ia_agent(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Fari
     let outils_val = args.get(1)
         .ok_or_else(|| FariError::at("ia_agent(): 'outils' (liste de dicts) requis.", line))?;
     let outils = parse_outils(outils_val, line)?;
-    let opts = lire_options(&args, 2);
+    let opts = lire_options(&args, 2, line)?;
     let mut messages: Vec<Json> = vec![json!({"role": "user", "content": prompt})];
     let texte = executer_boucle(interp, &opts, &outils, &mut messages, line)?;
     Ok(Value::Str(texte))
@@ -324,7 +363,7 @@ pub fn ia_creer_agent(interp: &mut Interpreter, args: Vec<Value>, line: usize) -
         Some(v) => parse_outils(v, line)?,
         None => Vec::new(),
     };
-    let mut opts = lire_options(&args, 2);
+    let mut opts = lire_options(&args, 2, line)?;
     opts.systeme = Some(systeme);
 
     let id = interp.handle_next_id;
@@ -474,6 +513,56 @@ mod tests {
         let j = outils_vers_json(&outils);
         assert_eq!(j[0]["name"], "addition");
         assert_eq!(j[0]["input_schema"]["type"], "object");
+    }
+
+    // ── Option effort ────────────────────────────────────────────────
+
+    #[test]
+    fn effort_api_francais_anglais_et_variantes() {
+        assert_eq!(effort_api("bas"), Some("low"));
+        assert_eq!(effort_api("moyen"), Some("medium"));
+        assert_eq!(effort_api("haut"), Some("high"));
+        assert_eq!(effort_api("tres_haut"), Some("xhigh"));
+        assert_eq!(effort_api("Très haut"), Some("xhigh"));
+        assert_eq!(effort_api("très-haut"), Some("xhigh"));
+        assert_eq!(effort_api("max"), Some("max"));
+        assert_eq!(effort_api(" XHIGH "), Some("xhigh"));
+        assert_eq!(effort_api("medium"), Some("medium"));
+        assert_eq!(effort_api("moyenne"), None);
+        assert_eq!(effort_api(""), None);
+    }
+
+    #[test]
+    fn lire_options_effort() {
+        let opts = lire_options(&[dict_field(&[("effort", Value::Str("haut".into()))])], 0, 1).unwrap();
+        assert_eq!(opts.effort, Some("high"));
+        let opts = lire_options(&[dict_field(&[("modele", Value::Str("claude-opus-5".into()))])], 0, 1).unwrap();
+        assert_eq!(opts.effort, None);
+        let opts = lire_options(&[dict_field(&[("effort", Value::Null)])], 0, 1).unwrap();
+        assert_eq!(opts.effort, None);
+        let opts = lire_options(&[], 0, 1).unwrap();
+        assert_eq!(opts.effort, None);
+        let Err(e) = lire_options(&[dict_field(&[("effort", Value::Str("enorme".into()))])], 0, 7) else {
+            panic!("un effort inconnu doit être refusé");
+        };
+        assert!(e.message.contains("enorme") && e.message.contains("tres_haut"), "{}", e.message);
+    }
+
+    #[test]
+    fn corps_base_ajoute_output_config_seulement_avec_effort() {
+        let avec = lire_options(&[dict_field(&[("effort", Value::Str("max".into()))])], 0, 1).unwrap();
+        let corps = corps_base(&avec, json!([]), None);
+        assert_eq!(corps["output_config"], json!({"effort": "max"}));
+        let sans = lire_options(&[], 0, 1).unwrap();
+        assert!(corps_base(&sans, json!([]), None).get("output_config").is_none());
+    }
+
+    #[test]
+    fn ia_demander_effort_invalide_erreur_avant_tout_appel() {
+        // Refusé avant de chercher la clé API ou d'appeler le réseau.
+        let r = ia_demander(vec![Value::Str("Bonjour".into()), dict_field(&[("effort", Value::Str("fort".into()))])], 3);
+        let Err(e) = r else { panic!("attendu une erreur") };
+        assert!(e.message.contains("option effort"), "{}", e.message);
     }
 
     // ── Tier 3 : agents persistants ──────────────────────────────────
