@@ -13,6 +13,9 @@ quet choix <- 1
 quet aide <- " ↑↓ choisir   Entrée cocher   a ajouter   s supprimer   q quitter"
 
 savir dessiner():
+    # Une fonction voit les variables globales telles qu'elles étaient à sa
+    # définition ; « partout » lui fait lire la valeur actuelle de choix.
+    partout choix
     quet t <- tui_taille()
     quet l <- t[1]
     quet h <- t[2]

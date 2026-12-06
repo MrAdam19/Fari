@@ -1,6 +1,6 @@
 [package]
 name = "fari"
-version = "2.27.0"
+version = "2.27.1"
 edition = "2021"
 description = "Fari — Langage de script (syntaxe IXe siècle, Serments de Strasbourg 842)"
 license = "GPL-3.0-or-later"
@@ -44,6 +44,8 @@ headless_chrome = { version = "1", features = ["fetch"] }
 rsa = { version = "0.9.10", features = ["sha2", "pem"] }
 tiny_http = "0.12.0"
 eframe = { version = "0.35.0", features = ["x11"] }
+# Choix X11 ou Wayland pour la fenêtre du terminal (même version que celle d'eframe).
+winit = { version = "0.30", default-features = false, features = ["x11", "wayland"] }
 egui = "0.35.0"
 libc = "0.2"
 unicode-width = "0.2"

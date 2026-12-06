@@ -76,7 +76,10 @@ régression pour chaque fonctionnalité/correction (dans
   `por cadhuna v in liste: …` (+ destructuration :
   `por cadhuna cle, val in dict:`) — fin par `ci fine`
 - Fonction : `savir nom(a, b=defaut): … ci fine` ; lambda :
-  `savir(x): expr`
+  `savir(x): expr`. Une fonction garde une copie des variables telles
+  qu'elles étaient à sa définition : un nombre ou un texte global modifié
+  ensuite y garde l'ancienne valeur (listes et dicts sont partagés) ;
+  `partout x` dans la fonction lit et modifie la variable globale actuelle
 - Classe : `archet Nom: … ci fine` ; instance : `x <- nouveau Nom(args)`
   ; héritage : `heriter("Enfant", "Parent")` ; self : `soi`
 - Méthodes spéciales : `__init__`, `__ajouter__` … `__ge__`, `__texte__`,
