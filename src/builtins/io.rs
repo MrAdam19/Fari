@@ -462,7 +462,7 @@ pub fn builtin_creer_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
     };
     let file = std::fs::File::create(&path).map_err(|e| FariError::at(e.to_string(), line))?;
     let mut zip = zip::ZipWriter::new(file);
-    let opts: zip::write::FileOptions<'_, ()> = zip::write::FileOptions::default();
+    let opts = zip::write::SimpleFileOptions::default();
     for f in &files {
         zip.start_file(Path::new(f).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), opts)
             .map_err(|e| FariError::at(e.to_string(), line))?;
@@ -496,9 +496,9 @@ pub fn builtin_lister_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn builtin_http_get(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let url = str_arg(&args, 0, "http_get", line)?;
-    let response = ureq::get(&url).call()
+    let response = crate::web::get(&url).call()
         .map_err(|e| FariError::at(format!("http_get '{}': {}", url, e), line))?;
-    let body = response.into_string()
+    let body = crate::web::texte(response)
         .map_err(|e| FariError::at(e.to_string(), line))?;
     Ok(Value::Str(body))
 }
@@ -508,29 +508,29 @@ pub fn builtin_http_post(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let data = args.get(1).map(|v| v.to_display()).unwrap_or_default();
     let content_type = args.get(2).map(|v| v.to_display())
         .unwrap_or_else(|| "application/json".to_string());
-    let response = ureq::post(&url)
-        .set("Content-Type", &content_type)
-        .send_string(&data)
+    let response = crate::web::post(&url)
+        .header("Content-Type", &content_type)
+        .send(&data)
         .map_err(|e| FariError::at(format!("http_post '{}': {}", url, e), line))?;
-    let body = response.into_string()
+    let body = crate::web::texte(response)
         .map_err(|e| FariError::at(e.to_string(), line))?;
     Ok(Value::Str(body))
 }
 
 pub fn builtin_telecharger_json(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let url = str_arg(&args, 0, "telecharger_json", line)?;
-    let response = ureq::get(&url).call()
+    let response = crate::web::get(&url).call()
         .map_err(|e| FariError::at(format!("telecharger_json '{}': {}", url, e), line))?;
-    let body = response.into_string()
+    let body = crate::web::texte(response)
         .map_err(|e| FariError::at(e.to_string(), line))?;
     builtin_json_analyser(vec![Value::Str(body)], line)
 }
 
-// ─── SQLite ───────────────────────────────────────────────────────────────────
+// ─── SQL (base compatible SQLite, moteur Turso en Rust — voir crate::bd) ───────
 
 pub fn builtin_ouvrir_bd(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = args.first().map(|v| v.to_display()).unwrap_or_else(|| ":memory:".to_string());
-    let conn = rusqlite::Connection::open(&path)
+    let conn = crate::bd::ouvrir(&path)
         .map_err(|e| FariError::at(format!("ouvrir_bd '{}': {}", path, e), line))?;
     let id = interp.handle_next_id;
     interp.handle_next_id += 1;
@@ -544,64 +544,50 @@ pub fn builtin_fermer_bd(interp: &mut Interpreter, args: Vec<Value>, _line: usiz
     Ok(Value::Null)
 }
 
+/// Paramètres SQL (`?1`, `?2`…) depuis des valeurs Fari.
+fn params_sql(params: Vec<Value>) -> Vec<crate::bd::Valeur> {
+    use crate::bd::Valeur;
+    params.into_iter().map(|v| match v {
+        Value::Int(n) => Valeur::Integer(n),
+        Value::Float(f) => Valeur::Real(f),
+        Value::Null => Valeur::Null,
+        Value::Bytes(b) => Valeur::Blob(b),
+        other => Valeur::Text(other.to_display()),
+    }).collect()
+}
+
 pub fn builtin_executer_sql(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
     let id = args.first().and_then(|v| v.to_int()).unwrap_or(0);
     let sql = args.get(1).map(|v| v.to_display())
         .ok_or_else(|| FariError::at("executer_sql(): SQL requis.", line))?;
-    let params: Vec<Value> = args.into_iter().skip(2).collect();
+    let params = params_sql(args.into_iter().skip(2).collect());
     let conn = interp.db_connections.get(&id)
         .ok_or_else(|| FariError::at("executer_sql(): connexion invalide.", line))?;
-    let param_refs: Vec<Box<dyn rusqlite::ToSql>> = params.iter()
-        .map(|v| -> Box<dyn rusqlite::ToSql> {
-            match v {
-                Value::Int(n) => Box::new(*n),
-                Value::Float(f) => Box::new(*f),
-                Value::Null => Box::new(rusqlite::types::Null),
-                other => Box::new(other.to_display()),
-            }
-        }).collect();
-    let refs: Vec<&dyn rusqlite::ToSql> = param_refs.iter().map(|b| b.as_ref()).collect();
-    conn.execute(&sql, refs.as_slice())
+    conn.executer(&sql, params)
         .map_err(|e| FariError::at(format!("SQL: {}", e), line))?;
     Ok(Value::Null)
 }
 
 pub fn builtin_requete_sql(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    use crate::bd::Valeur;
     let id = args.first().and_then(|v| v.to_int()).unwrap_or(0);
     let sql = args.get(1).map(|v| v.to_display())
         .ok_or_else(|| FariError::at("requete_sql(): SQL requis.", line))?;
-    let params: Vec<Value> = args.into_iter().skip(2).collect();
+    let params = params_sql(args.into_iter().skip(2).collect());
     let conn = interp.db_connections.get(&id)
         .ok_or_else(|| FariError::at("requete_sql(): connexion invalide.", line))?;
-    let param_refs: Vec<Box<dyn rusqlite::ToSql>> = params.iter()
-        .map(|v| -> Box<dyn rusqlite::ToSql> {
-            match v {
-                Value::Int(n) => Box::new(*n),
-                Value::Float(f) => Box::new(*f),
-                Value::Null => Box::new(rusqlite::types::Null),
-                other => Box::new(other.to_display()),
-            }
-        }).collect();
-    let refs: Vec<&dyn rusqlite::ToSql> = param_refs.iter().map(|b| b.as_ref()).collect();
-    let mut stmt = conn.prepare(&sql).map_err(|e| FariError::at(format!("SQL prepare: {}", e), line))?;
-    let col_names: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
-    let rows_result: Result<Vec<Value>, _> = stmt.query_map(refs.as_slice(), |row| {
-        let mut m = IndexMap::new();
-        for (i, name) in col_names.iter().enumerate() {
-            let v: rusqlite::Result<rusqlite::types::Value> = row.get(i);
-            let fv = match v.unwrap_or(rusqlite::types::Value::Null) {
-                rusqlite::types::Value::Null => Value::Null,
-                rusqlite::types::Value::Integer(n) => Value::Int(n),
-                rusqlite::types::Value::Real(f) => Value::Float(f),
-                rusqlite::types::Value::Text(s) => Value::Str(s),
-                rusqlite::types::Value::Blob(b) => Value::Bytes(b),
-            };
-            m.insert(name.clone(), fv);
-        }
-        Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
-    }).map_err(|e| FariError::at(format!("SQL query: {}", e), line))?
-    .collect();
-    let rows = rows_result.map_err(|e| FariError::at(format!("SQL row: {}", e), line))?;
+    let (noms, lignes) = conn.requete(&sql, params)
+        .map_err(|e| FariError::at(format!("SQL: {}", e), line))?;
+    let rows: Vec<Value> = lignes.into_iter().map(|ligne| {
+        let m: IndexMap<String, Value> = noms.iter().cloned().zip(ligne.into_iter().map(|v| match v {
+            Valeur::Null => Value::Null,
+            Valeur::Integer(n) => Value::Int(n),
+            Valeur::Real(f) => Value::Float(f),
+            Valeur::Text(s) => Value::Str(s),
+            Valeur::Blob(b) => Value::Bytes(b),
+        })).collect();
+        Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+    }).collect();
     Ok(Value::List(FariList(Arc::new(Mutex::new(rows)))))
 }
 

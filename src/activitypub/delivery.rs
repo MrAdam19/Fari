@@ -1,12 +1,12 @@
 //! Requêtes HTTP **sortantes** : récupération de documents d'acteurs distants
 //! (WebFinger, profil) et livraison signée d'activités dans un inbox distant.
-//! Basé sur `ureq` (déjà utilisé par le client HTTP — io.rs), pas de nouvelle
-//! dépendance HTTP.
+//! Basé sur le client HTTP(S) commun de Fari (`crate::web`, tout en Rust).
 
 use serde_json::Value as Json;
 use std::time::Duration;
 
 use super::actor::split_url;
+use crate::web;
 use super::crypto;
 
 /// Toutes les requêtes sortantes ont un délai borné : un pair distant qui ne
@@ -15,12 +15,10 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Récupère le document JSON-LD d'un acteur (profil) à son URI.
 pub fn fetch_actor(actor_uri: &str) -> Result<Json, String> {
-    let resp = ureq::get(actor_uri)
-        .set("Accept", "application/activity+json")
-        .timeout(HTTP_TIMEOUT)
+    let resp = web::delai(web::get(actor_uri).header("Accept", "application/activity+json"), HTTP_TIMEOUT)
         .call()
         .map_err(|e| format!("récupération de l'acteur '{}': {}", actor_uri, e))?;
-    resp.into_json::<Json>().map_err(|e| e.to_string())
+    web::json(resp).map_err(|e| e.to_string())
 }
 
 /// Résout `@nom@domaine` (ou une URI directe) en URI d'acteur via WebFinger.
@@ -33,8 +31,8 @@ pub fn resolve(identifier: &str) -> Result<String, String> {
         .ok_or_else(|| format!("identifiant invalide (attendu @user@domaine ou URI) : '{}'", identifier))?;
     let base = super::actor::base_url(domain);
     let wf_url = format!("{}/.well-known/webfinger?resource=acct:{}@{}", base, user, domain);
-    let resp = ureq::get(&wf_url).timeout(HTTP_TIMEOUT).call().map_err(|e| format!("webfinger '{}': {}", wf_url, e))?;
-    let doc: Json = resp.into_json().map_err(|e| e.to_string())?;
+    let resp = web::delai(web::get(&wf_url), HTTP_TIMEOUT).call().map_err(|e| format!("webfinger '{}': {}", wf_url, e))?;
+    let doc: Json = web::json(resp).map_err(|e| e.to_string())?;
     doc["links"].as_array()
         .and_then(|links| links.iter().find(|l| l["rel"] == "self"))
         .and_then(|l| l["href"].as_str())
@@ -62,14 +60,26 @@ pub fn deliver(sender_priv_pem: &str, sender_key_id: &str, target_inbox: &str, b
         "keyId=\"{}\",algorithm=\"rsa-sha256\",headers=\"(request-target) host date digest\",signature=\"{}\"",
         sender_key_id, signature
     );
-    ureq::post(target_inbox)
-        .set("Host", &host)
-        .set("Date", &date)
-        .set("Digest", &digest)
-        .set("Signature", &sig_header)
-        .set("Content-Type", "application/activity+json")
-        .timeout(HTTP_TIMEOUT)
-        .send_string(body)
+    let requete = web::post(target_inbox)
+        .header("Host", &host)
+        .header("Date", &date)
+        .header("Digest", &digest)
+        .header("Signature", &sig_header)
+        .header("Content-Type", "application/activity+json");
+    let reponse = web::sans_erreur_de_statut(web::delai(requete, HTTP_TIMEOUT))
+        .send(body)
         .map_err(|e| format!("livraison vers '{}': {}", target_inbox, e))?;
+    let statut = reponse.status();
+    if statut.is_client_error() || statut.is_server_error() {
+        // Le corps d'erreur du serveur distant dit pourquoi il refuse
+        // (signature, digest, clé introuvable…) : le garder dans le message.
+        let raison = web::texte(reponse).unwrap_or_default();
+        let raison: String = raison.trim().chars().take(300).collect();
+        return Err(if raison.is_empty() {
+            format!("livraison vers '{}': statut HTTP {}", target_inbox, statut.as_u16())
+        } else {
+            format!("livraison vers '{}': statut HTTP {} — {}", target_inbox, statut.as_u16(), raison)
+        });
+    }
     Ok(())
 }

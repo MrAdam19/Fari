@@ -1,6 +1,6 @@
 [package]
 name = "fari"
-version = "2.27.1"
+version = "2.27.2"
 edition = "2021"
 description = "Fari — Langage de script (syntaxe IXe siècle, Serments de Strasbourg 842)"
 license = "GPL-3.0-or-later"
@@ -24,15 +24,23 @@ rand       = { version = "0.8", features = ["small_rng"] }
 chrono     = { version = "0.4", features = ["serde"] }
 base64     = "0.22"
 flate2     = "1"
-zip        = "2"
+# Tous les formats en Rust (bzip2 : libbz2-rs, xz/lzma : lzma-rust2, deflate :
+# zlib-rs) ; zstd, seul format encore en C, n'est pas activé.
+zip        = { version = "8.6", default-features = false, features = ["aes-crypto", "bzip2", "deflate64", "deflate", "lzma", "ppmd", "time", "xz"] }
 csv        = "1"
 uuid       = { version = "1", features = ["v4", "v1", "v3", "v5"] }
 sha2       = "0.10"
 md-5       = "0.10"
 hmac       = "0.12"
 indexmap   = "2"
-rusqlite   = { version = "0.31", features = ["bundled"] }
-ureq       = { version = "2", features = ["json"] }
+# SQL compatible SQLite (mêmes fichiers .db) en Rust : Turso, sans SQLite en C
+# (voir src/bd.rs). Version figée : préversion, Cargo.lock n'est pas suivi.
+turso      = { version = "=0.9.0-pre.8", default-features = false, features = ["pure-rust-crypto"] }
+pollster   = "0.4"
+# HTTPS entièrement en Rust : rustls + cryptographie RustCrypto (voir src/web.rs).
+ureq       = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip", "json"] }
+rustls     = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls-rustcrypto = "=0.1.0-pre.0"
 quick-xml  = "0.41"
 crossterm  = "0.27"
 toml       = "0.8"
@@ -40,7 +48,9 @@ unicode-normalization = "0.1"
 num-integer = "0.1"
 hostname = "0.4"
 rustc-hash = "2"
-headless_chrome = { version = "1", features = ["fetch"] }
+# Sans la fonction « fetch » (HTTPS et zstd en C) : Fari télécharge
+# lui-même Chromium (src/builtins/navigator.rs, via src/web.rs).
+headless_chrome = "1"
 rsa = { version = "0.9.10", features = ["sha2", "pem"] }
 tiny_http = "0.12.0"
 eframe = { version = "0.35.0", features = ["x11"] }

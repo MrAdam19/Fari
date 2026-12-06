@@ -12,7 +12,6 @@ use crate::ast::{Stmt, Expr, BinOp, UnOp, AssignTarget, MethodDef};
 use crate::error::{FariError, FariResult, Signal};
 use crate::value::{Value, FariList, FariDict, FariInstance, FariFunc};
 use crate::builtins;
-extern crate rusqlite;
 
 // ─── Environment ──────────────────────────────────────────────────────────────
 
@@ -180,7 +179,7 @@ pub fn ecrire_ligne(s: &str) -> FariResult<()> {
 
 pub struct Interpreter {
     pub env: Env,
-    pub db_connections: HashMap<i64, rusqlite::Connection>,
+    pub db_connections: HashMap<i64, crate::bd::Connexion>,
     /// Compteur d'identifiants partagé entre toutes les ressources à poignée
     /// (connexions SQL, sockets TCP/UDP…) — chaque catégorie a sa propre table,
     /// donc un compteur commun évite juste la confusion « id 3 : lequel ? ».

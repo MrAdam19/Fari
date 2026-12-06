@@ -115,7 +115,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "gui_formulaire" => crate::gui::gui_formulaire(args, line),
         "gui_fenetre" => crate::gui::gui_fenetre(interp, args, line),
 
-        // ── Agents IA (Claude Messages API, HTTP brut via ureq) ─────────────
+        // ── Agents IA (Claude Messages API, HTTP brut via crate::web) ─────────────
         "ia_demander" => crate::ia::ia_demander(args, line),
         "ia_agent" => crate::ia::ia_agent(interp, args, line),
         "ia_creer_agent" => crate::ia::ia_creer_agent(interp, args, line),
