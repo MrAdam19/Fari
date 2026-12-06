@@ -62,6 +62,57 @@ impl Essai {
     }
 }
 
+/// Journal de diagnostic (variable `FARI_TERMINAL_JOURNAL=fichier`) : une
+/// ligne par image où quelque chose change (événements reçus, taille,
+/// échelle, focus), et le nombre d'images dessinées chaque seconde.
+struct Journal {
+    fichier: std::fs::File,
+    debut: Instant,
+    images: u64,
+    images_seconde: u64,
+    seconde: u64,
+    etat: String,
+}
+
+impl Journal {
+    fn depuis_env() -> Option<Journal> {
+        let chemin = std::env::var_os("FARI_TERMINAL_JOURNAL")?;
+        let fichier = std::fs::File::create(chemin).ok()?;
+        Some(Journal { fichier, debut: Instant::now(), images: 0, images_seconde: 0, seconde: 0, etat: String::new() })
+    }
+
+    fn noter(&mut self, ctx: &egui::Context, app: String) {
+        use std::io::Write;
+        self.images += 1;
+        self.images_seconde += 1;
+        let t = self.debut.elapsed().as_secs_f64();
+        if t as u64 > self.seconde {
+            let _ = writeln!(self.fichier, "{t:8.3} -- {} image(s) dans la seconde {}", self.images_seconde, self.seconde);
+            self.seconde = t as u64;
+            self.images_seconde = 0;
+        }
+        let (evenements, etat) = ctx.input(|i| {
+            let v = i.raw.viewport();
+            let etat = format!(
+                "ppp={:.3} natif={:?} contenu={:?} interieur={:?} focus={:?} cache={:?} reduite={:?} {app}",
+                i.pixels_per_point, v.native_pixels_per_point, i.content_rect(), v.inner_rect, v.focused, v.occluded, v.minimized,
+            );
+            let evenements: Vec<String> = i.events.iter()
+                .filter(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_)))
+                .map(|e| format!("{e:?}"))
+                .collect();
+            (evenements, etat)
+        });
+        if etat != self.etat {
+            let _ = writeln!(self.fichier, "{t:8.3} image {} ETAT {etat}", self.images);
+            self.etat = etat;
+        }
+        if !evenements.is_empty() {
+            let _ = writeln!(self.fichier, "{t:8.3} image {} {}", self.images, evenements.join(" | "));
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Clic {
     quand: Instant,
@@ -94,6 +145,7 @@ pub struct App {
     demarre: bool,
     code: Arc<AtomicI32>,
     essai: Option<Essai>,
+    journal: Option<Journal>,
 }
 
 impl App {
@@ -133,6 +185,7 @@ impl App {
             demarre: false,
             code,
             essai: Essai::depuis_env(),
+            journal: Journal::depuis_env(),
         }
     }
 
@@ -833,6 +886,13 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.journal.is_some() {
+            let app = format!(
+                "onglets={} actif={} grille={:?}",
+                self.sessions.len(), self.active, self.session().map(|s| (s.grille.colonnes, s.grille.lignes)),
+            );
+            if let Some(j) = self.journal.as_mut() { j.noter(&ctx, app); }
+        }
         self.mesurer(&ctx);
 
         if !self.demarre {

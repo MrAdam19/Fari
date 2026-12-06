@@ -32,7 +32,13 @@ Options :
       --theme NOM         sombre (par défaut) ou clair
       --police TAILLE     taille du texte en points (14 par défaut)
       --titre TITRE       titre fixe de la fenêtre
+      --wayland           fenêtre Wayland même quand X11 est disponible
+                          (aussi : FARI_TERMINAL_WAYLAND=1)
   -h, --help              cette aide
+
+Sous Linux, la fenêtre passe par X11 quand il est disponible (DISPLAY),
+même dans une session Wayland : sur certains compositeurs (Chromebook),
+une fenêtre Wayland ne reçoit ni le clavier ni les clics.
 
 Raccourcis :
   Ctrl+Maj+C / Ctrl+Maj+V   copier / coller (aussi Maj+Inser, clic du milieu)
@@ -53,6 +59,7 @@ struct Options {
     taille: f32,
     titre: Option<String>,
     arguments_fenetre: Vec<String>,
+    wayland: bool,
 }
 
 fn analyser(args: &[String]) -> Result<Option<Options>, String> {
@@ -62,6 +69,7 @@ fn analyser(args: &[String]) -> Result<Option<Options>, String> {
     let mut taille = app::TAILLE_DEFAUT;
     let mut titre = None;
     let mut arguments_fenetre = Vec::new();
+    let mut wayland = std::env::var("FARI_TERMINAL_WAYLAND").is_ok_and(|v| !v.is_empty() && v != "0");
     let mut i = 0;
     let valeur = |i: usize, nom: &str| args.get(i + 1).cloned().ok_or_else(|| format!("{nom} attend une valeur."));
     while i < args.len() {
@@ -98,6 +106,10 @@ fn analyser(args: &[String]) -> Result<Option<Options>, String> {
                 titre = Some(valeur(i, a)?);
                 i += 1;
             }
+            "--wayland" => {
+                wayland = true;
+                arguments_fenetre.push(a.to_string());
+            }
             _ if a.starts_with('-') => return Err(format!("option inconnue : {a} (voir fari --terminal --help).")),
             _ => {
                 // `fari --terminal htop` : comme -e.
@@ -115,7 +127,15 @@ fn analyser(args: &[String]) -> Result<Option<Options>, String> {
     } else if !dans_path(&commande.programme) {
         return Err(format!("{} : commande introuvable.", commande.programme));
     }
-    Ok(Some(Options { commande, theme, taille, titre, arguments_fenetre }))
+    Ok(Some(Options { commande, theme, taille, titre, arguments_fenetre, wayland }))
+}
+
+/// X11 plutôt que Wayland ? Oui dès qu'un serveur X est annoncé (`DISPLAY`),
+/// sauf demande contraire : sous ChromeOS (sommelier), une fenêtre Wayland
+/// d'egui ne reçoit jamais le focus (ni clavier ni clics) et se redessine
+/// mal au survol, alors que la même fenêtre passée par X11 marche.
+fn x11_force(wayland_demande: bool, display: Option<std::ffi::OsString>) -> bool {
+    !wayland_demande && display.is_some_and(|d| !d.is_empty())
 }
 
 fn dans_path(nom: &str) -> bool {
@@ -149,6 +169,12 @@ pub fn lancer(args: &[String]) -> i32 {
             .with_app_id("fari-terminal")
             .with_inner_size(taille_fenetre)
             .with_min_inner_size([240.0, 140.0]),
+        event_loop_builder: x11_force(options.wayland, std::env::var_os("DISPLAY")).then(|| -> eframe::EventLoopBuilderHook {
+            Box::new(|b| {
+                use winit::platform::x11::EventLoopBuilderExtX11;
+                b.with_x11();
+            })
+        }),
         ..Default::default()
     };
     let code = Arc::new(AtomicI32::new(0));
@@ -192,5 +218,16 @@ mod tests {
         assert!(analyser(&a(&["--bidule"])).unwrap_err().contains("option inconnue"));
         assert!(analyser(&a(&["-e", "programme_qui_n_existe_pas_xyz"])).unwrap_err().contains("introuvable"));
         assert!(analyser(&a(&["-e"])).is_err());
+        let o = analyser(&a(&["--wayland"])).unwrap().unwrap();
+        assert!(o.wayland);
+        assert_eq!(o.arguments_fenetre, a(&["--wayland"]));
+    }
+
+    #[test]
+    fn choix_x11() {
+        assert!(x11_force(false, Some(":0".into())));
+        assert!(!x11_force(true, Some(":0".into())));
+        assert!(!x11_force(false, None));
+        assert!(!x11_force(false, Some("".into())));
     }
 }

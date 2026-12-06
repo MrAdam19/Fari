@@ -4,6 +4,29 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.27.1 (2026-12-05) — Terminal graphique sur Chromebook
+
+### Corrigé
+
+- `fari --terminal` sur Chromebook : en Wayland (le mode par défaut de
+  winit quand `WAYLAND_DISPLAY` existe), la fenêtre ne recevait jamais le
+  focus — ni clavier, ni clics, donc ni saisie ni bouton « + » — et se
+  redessinait mal au passage de la souris. La fenêtre passe désormais par
+  X11 dès qu'un serveur X est annoncé (`DISPLAY`), où tout marche ;
+  `--wayland` (ou `FARI_TERMINAL_WAYLAND=1`) garde Wayland. Dépendance
+  directe `winit` 0.30 (même version qu'eframe) pour ce choix.
+- `exemples/ecran.fari` : la ligne choisie restait en surbrillance sur la
+  première tâche. `dessiner()` lisait `choix` tel qu'il était à la
+  définition de la fonction (une fonction garde une copie des variables
+  simples) ; elle déclare maintenant `partout choix`. Ce comportement du
+  langage est documenté dans Fari.md.
+
+### Ajouté
+
+- `FARI_TERMINAL_JOURNAL=fichier` : journal de diagnostic du terminal
+  graphique (événements reçus, focus, échelle, taille, images par
+  seconde), qui a servi à trouver le problème Wayland.
+
 ## 2.27.0 (2026-12-05) — Shell, écran plein et terminal graphique
 
 Fari devient un terminal Linux, en trois parties.
