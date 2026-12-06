@@ -13,7 +13,8 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   `output_config.effort` de l'API Messages. Valeurs : `bas`, `moyen`,
   `haut`, `tres_haut`, `max` (casse, accents et espaces tolérés : « Très
   haut ») ou leurs noms d'API `low`, `medium`, `high`, `xhigh`, `max`.
-  Sans l'option, le modèle garde son défaut (`high` sur Claude Opus 5).
+  Sans l'option, Claude Opus 5 (modèle par défaut) reçoit explicitement
+  `high` ; les autres modèles gardent leur propre défaut.
   Une valeur inconnue est refusée avant tout appel, avec la liste des
   valeurs permises.
 

@@ -34,6 +34,8 @@ use crate::value::{FariFunc, Value};
 const API_URL: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MODELE_DEFAUT: &str = "claude-opus-5";
+/// Effort envoyé à Claude Opus 5 quand le script n'en choisit pas.
+const EFFORT_OPUS_5: &str = "high";
 const MAX_JETONS_DEFAUT: i64 = 4096;
 const MAX_ITERATIONS_DEFAUT: i64 = 10;
 /// Les réponses LLM peuvent prendre du temps — bien plus que le timeout de
@@ -90,8 +92,12 @@ fn lire_options(args: &[Value], idx: usize, line: usize) -> FariResult<Options> 
         _ => None,
     };
     let get = |cle: &str| dict.as_ref().and_then(|d| d.get(cle).cloned());
+    let modele = get("modele").map(|v| v.to_display()).unwrap_or_else(|| MODELE_DEFAUT.to_string());
     let effort = match get("effort") {
-        None | Some(Value::Null) => None,
+        // Claude Opus 5 (modèle par défaut) : `high` explicitement ; les
+        // autres modèles gardent leur propre défaut (certains, comme
+        // Claude Haiku 4.5, refusent le paramètre).
+        None | Some(Value::Null) => (modele == "claude-opus-5").then_some(EFFORT_OPUS_5),
         Some(v) => {
             let texte = v.to_display();
             Some(effort_api(&texte).ok_or_else(|| FariError::at(format!(
@@ -102,7 +108,7 @@ fn lire_options(args: &[Value], idx: usize, line: usize) -> FariResult<Options> 
     };
     Ok(Options {
         systeme: get("systeme").map(|v| v.to_display()),
-        modele: get("modele").map(|v| v.to_display()).unwrap_or_else(|| MODELE_DEFAUT.to_string()),
+        modele,
         max_jetons: match get("max_jetons") { Some(Value::Int(n)) => n, _ => MAX_JETONS_DEFAUT },
         reflexion: matches!(get("reflexion"), Some(v) if v.is_truthy()),
         effort,
@@ -536,12 +542,19 @@ mod tests {
     fn lire_options_effort() {
         let opts = lire_options(&[dict_field(&[("effort", Value::Str("haut".into()))])], 0, 1).unwrap();
         assert_eq!(opts.effort, Some("high"));
+        // Claude Opus 5 (défaut) sans effort choisi : `high`.
         let opts = lire_options(&[dict_field(&[("modele", Value::Str("claude-opus-5".into()))])], 0, 1).unwrap();
-        assert_eq!(opts.effort, None);
+        assert_eq!(opts.effort, Some("high"));
         let opts = lire_options(&[dict_field(&[("effort", Value::Null)])], 0, 1).unwrap();
-        assert_eq!(opts.effort, None);
+        assert_eq!(opts.effort, Some("high"));
         let opts = lire_options(&[], 0, 1).unwrap();
+        assert_eq!(opts.effort, Some("high"));
+        // Un autre modèle sans effort choisi : rien n'est envoyé.
+        let opts = lire_options(&[dict_field(&[("modele", Value::Str("claude-haiku-4-5".into()))])], 0, 1).unwrap();
         assert_eq!(opts.effort, None);
+        // Un effort choisi l'emporte sur le défaut d'Opus 5.
+        let opts = lire_options(&[dict_field(&[("effort", Value::Str("bas".into()))])], 0, 1).unwrap();
+        assert_eq!(opts.effort, Some("low"));
         let Err(e) = lire_options(&[dict_field(&[("effort", Value::Str("enorme".into()))])], 0, 7) else {
             panic!("un effort inconnu doit être refusé");
         };
@@ -553,7 +566,9 @@ mod tests {
         let avec = lire_options(&[dict_field(&[("effort", Value::Str("max".into()))])], 0, 1).unwrap();
         let corps = corps_base(&avec, json!([]), None);
         assert_eq!(corps["output_config"], json!({"effort": "max"}));
-        let sans = lire_options(&[], 0, 1).unwrap();
+        let defaut = lire_options(&[], 0, 1).unwrap();
+        assert_eq!(corps_base(&defaut, json!([]), None)["output_config"], json!({"effort": "high"}));
+        let sans = lire_options(&[dict_field(&[("modele", Value::Str("claude-haiku-4-5".into()))])], 0, 1).unwrap();
         assert!(corps_base(&sans, json!([]), None).get("output_config").is_none());
     }
 
