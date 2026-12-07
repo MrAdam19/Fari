@@ -4,6 +4,40 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.28.1 (2026-12-07) — Son tout en Rust
+
+### Changé
+
+- Le son des jeux ne passe plus par des bibliothèques C chargées au
+  lancement (`libpulse-simple`, `libasound`) :
+  - **PulseAudio / PipeWire** : Fari parle lui-même le protocole natif de
+    PulseAudio (crate `pulseaudio`, en Rust), que PipeWire comprend aussi.
+    Même flux qu'avant : f32 stéréo 48 kHz, ~40 ms d'avance, le serveur
+    donne la cadence. Le flux s'annonce « Fari : jeu » avec le rôle
+    `game`. `PULSE_SERVER` (`unix:`, `tcp:`), `PULSE_RUNTIME_PATH`,
+    `XDG_RUNTIME_DIR` et le cookie (`PULSE_COOKIE`,
+    `~/.config/pulse/cookie`) sont lus comme le fait libpulse.
+  - **ALSA** : en secours, Fari écrit directement dans la carte son par
+    les ioctl du noyau (`/dev/snd/pcmC*D*p`), première carte libre. Le
+    format (f32, s32, s24, s16), le nombre de canaux et la fréquence
+    s'adaptent à la carte, avec conversion et rééchantillonnage au vol ;
+    ~50 ms de tampon en périodes de 10 ms ; reprise après
+    sous-alimentation ou mise en veille.
+  - `son_sortie()` détaille la carte ALSA utilisée (« ALSA hw:0,0
+    (VirtIO PCM 0, 48000 Hz, 2 canaux, s32) »).
+- Dépendance `libloading` retirée ; `pulseaudio` 0.3 ajoutée.
+
+### Tests
+
+- Sortie PulseAudio contre un faux serveur (authentification, création du
+  flux, demandes d'octets, messages ignorés), lecture des adresses du
+  serveur, tailles des structures et numéros d'ioctl ALSA du noyau,
+  conversions d'échantillons.
+- Vérifié sur Chromebook (PipeWire 1.4) : la note jouée par Fari,
+  enregistrée sur la sortie de PipeWire, est identique à celle envoyée
+  (durée, fréquence, niveau) ; en ALSA directe, la carte VirtIO tourne en
+  s32 48 kHz stéréo pendant toute la note.
+
 ## 2.28.0 (2026-12-06) — Jeux vidéo
 
 Fari écrit des jeux : 2D, 3D, son, clavier, souris et manettes, sans

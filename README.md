@@ -39,8 +39,9 @@ ci fine
   d'écrire un jeu (boucle, rappels, objets et scènes, déclaratif, ECS) —
   voir [`JEUX.md`](JEUX.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
-  OpenGL), aucun code C : HTTPS (rustls + RustCrypto), bases SQL
-  compatibles SQLite (Turso), archives zip, téléchargement de Chromium
+  pilotes graphiques), aucun code C : HTTPS (rustls + RustCrypto), bases
+  SQL compatibles SQLite (Turso), archives zip, téléchargement de
+  Chromium, son des jeux (PulseAudio/PipeWire et ALSA parlés en Rust)
 
 ## Installation
 

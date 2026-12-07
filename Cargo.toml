@@ -1,6 +1,6 @@
 [package]
 name = "fari"
-version = "2.28.0"
+version = "2.28.1"
 edition = "2021"
 description = "Fari — Langage de script (syntaxe IXe siècle, Serments de Strasbourg 842)"
 license = "GPL-3.0-or-later"
@@ -62,10 +62,11 @@ unicode-width = "0.2"
 unicode-segmentation = "1"
 # Images des jeux : formats lus en Rust (zune-jpeg, image-webp, gif…).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "qoi", "tga"] }
-# Jeux : sons décodés en Rust (wav, mp3, ogg/vorbis, flac) ; sortie par
-# libpulse-simple ou ALSA chargées à l'exécution (rien à installer pour compiler).
+# Jeux : sons décodés en Rust (wav, mp3, ogg/vorbis, flac) ; sortie par le
+# protocole natif de PulseAudio/PipeWire en Rust (sans libpulse), sinon ALSA
+# directement par les ioctl du noyau (sans libasound) : voir src/jeu/son_*.rs.
 symphonia = { version = "0.6", default-features = false, features = ["wav", "pcm", "adpcm", "mp3", "ogg", "vorbis", "flac"] }
-libloading = "0.8"
+pulseaudio = "0.3"
 alacritty_terminal = "0.26"
 
 # Décodage du son optimisé même en debug : sinon une musique de 3 min met

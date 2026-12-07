@@ -33,6 +33,8 @@ pub mod manettes;
 pub mod monde;
 mod sans_fenetre;
 pub mod son;
+mod son_alsa;
+mod son_pulse;
 pub mod trois_d;
 pub mod ui;
 
