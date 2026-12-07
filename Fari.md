@@ -70,8 +70,10 @@ régression pour chaque fonctionnalité/correction (dans
   `dessin.rs` (commandes → formes egui), `couleur.rs`, `entrees.rs`,
   `images.rs` (images, animations, polices), `geometrie.rs` (collisions,
   vecteurs, bruit), `monde.rs` (objets, physique, scènes), `ecs.rs`,
-  `son.rs` (décodage symphonia, mélangeur, synthèse, sortie
-  PulseAudio/ALSA par dlopen), `manettes.rs` (evdev `/dev/input`),
+  `son.rs` (décodage symphonia, mélangeur, synthèse), `son_pulse.rs`
+  (protocole natif PulseAudio/PipeWire en Rust, crate `pulseaudio`),
+  `son_alsa.rs` (ALSA directe par les ioctl du noyau, sans libasound),
+  `manettes.rs` (evdev `/dev/input`),
   `ui.rs` (boutons, cases, curseurs), `trois_d/` (`math.rs`,
   `maillage.rs`, `gpu.rs` WGSL, `logiciel.rs` rastériseur identique)
 - `ia.rs` — Agents IA (appel Claude, boucle d'outils, multi-agents)
@@ -151,10 +153,12 @@ régression pour chaque fonctionnalité/correction (dans
   écran : `FARI_JEU_SANS_FENETRE=1`, `FARI_SON=silencieux`
 
 ### Tout en Rust
-Hors système (libc, X11/Wayland, OpenGL), Fari ne compile plus de C :
-HTTPS (`web.rs`), SQL (`bd.rs`, Turso), archives zip (deflate, bzip2, xz,
-lzma, deflate64, ppmd en Rust ; zstd, seul format encore en C, n'est pas
-activé), téléchargement de Chromium (`navigator.rs`). Vérifier après un
+Hors système (libc, X11/Wayland, pilotes graphiques), Fari ne compile
+plus de C : HTTPS (`web.rs`), SQL (`bd.rs`, Turso), archives zip (deflate,
+bzip2, xz, lzma, deflate64, ppmd en Rust ; zstd, seul format encore en C,
+n'est pas activé), téléchargement de Chromium (`navigator.rs`), son des
+jeux (`jeu/son_pulse.rs`, `jeu/son_alsa.rs` : ni libpulse ni libasound,
+même à l'exécution). Vérifier après un
 changement de dépendances :
 `cargo tree -e normal -i <crate>` pour `ring`, `aws-lc-sys`, `openssl-sys`,
 `libsqlite3-sys`, `zstd-sys`, `bzip2-sys`, `lzma-sys` → aucun ne doit
@@ -164,14 +168,14 @@ WAL (lisible par SQLite), un `-wal` vide peut rester à côté, et
 `AUTOINCREMENT` ajoute une table interne `__turso_internal_seq_*` visible
 dans `sqlite_master`.
 
-### État langage : Fari 2.28.0
+### État langage : Fari 2.28.1
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
 persistants), Fari-Navigator complet, shell Fari (`fari --shell`,
 `$ commande`, `$(…)`), écran plein `tui_*`, terminal graphique
 (`fari --terminal`), dépendances tout en Rust (hors système), jeux vidéo
-(2D, 3D, son, manettes, cinq styles d'écriture). Historique complet et daté :
+(2D, 3D, son, manettes, cinq styles d'écriture), son tout en Rust. Historique complet et daté :
 [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Reste à faire (idées, ordre libre)

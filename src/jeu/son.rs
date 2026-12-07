@@ -1,10 +1,11 @@
 //! Son des jeux : effets, musique, synthé, notes.
 //!
 //! Tout est mélangé en Rust dans un fil à part, en stéréo 48 kHz flottant,
-//! puis envoyé à **PulseAudio / PipeWire** (`libpulse-simple.so.0`) ou, à
-//! défaut, à **ALSA** (`libasound.so.2`). Les deux sont chargées à
-//! l'exécution : Fari se compile et tourne sans elles, en silence (les sons
-//! « jouent » quand même, avec leur durée, pour que le jeu se comporte pareil).
+//! puis envoyé à **PulseAudio / PipeWire** (protocole natif parlé en Rust,
+//! `son_pulse.rs`) ou, à défaut, directement à la carte son par **ALSA**
+//! (ioctl du noyau, `son_alsa.rs`). Aucune bibliothèque C : sans serveur de
+//! son ni carte libre, le jeu tourne en silence (les sons « jouent » quand
+//! même, avec leur durée, pour que le jeu se comporte pareil).
 //!
 //! - `FARI_SON=silencieux` force le silence (tests, CI) ; `FARI_SON=alsa` saute PulseAudio ;
 //! - `FARI_SON_ENREGISTRER=chemin.wav` enregistre aussi tout ce qui sort.
@@ -13,7 +14,6 @@
 //! `musique_jouer(chemin)` les lit en flux (pas tout en mémoire).
 
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -240,145 +240,12 @@ impl Melangeur {
     }
 }
 
-// ─── Sorties (chargées à l'exécution) ─────────────────────────────────────
+// ─── Sorties ──────────────────────────────────────────────────────────────
 
-trait Sortie: Send {
+/// Une sortie audio : reçoit des blocs stéréo 48 kHz et prend le temps de
+/// les jouer (c'est elle qui donne la cadence au mélangeur).
+pub(super) trait Sortie: Send {
     fn ecrire(&mut self, bloc: &[f32]) -> Result<(), String>;
-}
-
-#[repr(C)]
-struct PaSpec {
-    format: c_int,
-    rate: u32,
-    channels: u8,
-}
-
-#[repr(C)]
-struct PaAttr {
-    maxlength: u32,
-    tlength: u32,
-    prebuf: u32,
-    minreq: u32,
-    fragsize: u32,
-}
-
-type PaNew = unsafe extern "C" fn(*const c_char, *const c_char, c_int, *const c_char, *const c_char, *const PaSpec, *const c_void, *const PaAttr, *mut c_int) -> *mut c_void;
-type PaWrite = unsafe extern "C" fn(*mut c_void, *const c_void, usize, *mut c_int) -> c_int;
-type PaFree = unsafe extern "C" fn(*mut c_void);
-
-struct Pulse {
-    s: *mut c_void,
-    write: PaWrite,
-    free: PaFree,
-    _lib: libloading::Library,
-}
-
-// Le flux n'est utilisé que par le fil du mélangeur.
-unsafe impl Send for Pulse {}
-
-impl Pulse {
-    fn ouvrir() -> Result<Pulse, String> {
-        unsafe {
-            let lib = libloading::Library::new("libpulse-simple.so.0").map_err(|e| e.to_string())?;
-            let new: PaNew = *lib.get::<PaNew>(b"pa_simple_new\0").map_err(|e| e.to_string())?;
-            let write: PaWrite = *lib.get::<PaWrite>(b"pa_simple_write\0").map_err(|e| e.to_string())?;
-            let free: PaFree = *lib.get::<PaFree>(b"pa_simple_free\0").map_err(|e| e.to_string())?;
-            // PA_SAMPLE_FLOAT32LE = 5 ; PA_STREAM_PLAYBACK = 1.
-            let spec = PaSpec { format: 5, rate: TAUX, channels: 2 };
-            // ~40 ms d'avance dans le serveur : assez court pour un jeu.
-            let octets = (TAUX as f32 * 0.04) as u32 * 8;
-            let attr = PaAttr { maxlength: u32::MAX, tlength: octets, prebuf: u32::MAX, minreq: u32::MAX, fragsize: u32::MAX };
-            let nom = CString::new("Fari").unwrap();
-            let flux = CString::new("jeu").unwrap();
-            let mut err: c_int = 0;
-            let s = new(std::ptr::null(), nom.as_ptr(), 1, std::ptr::null(), flux.as_ptr(), &spec, std::ptr::null(), &attr, &mut err);
-            if s.is_null() {
-                return Err(format!("pa_simple_new a échoué (code {err})"));
-            }
-            Ok(Pulse { s, write, free, _lib: lib })
-        }
-    }
-}
-
-impl Sortie for Pulse {
-    fn ecrire(&mut self, bloc: &[f32]) -> Result<(), String> {
-        let mut err: c_int = 0;
-        let r = unsafe { (self.write)(self.s, bloc.as_ptr().cast(), std::mem::size_of_val(bloc), &mut err) };
-        if r < 0 { Err(format!("PulseAudio : écriture refusée (code {err})")) } else { Ok(()) }
-    }
-}
-
-impl Drop for Pulse {
-    fn drop(&mut self) {
-        unsafe { (self.free)(self.s) }
-    }
-}
-
-type AlsaOpen = unsafe extern "C" fn(*mut *mut c_void, *const c_char, c_int, c_int) -> c_int;
-type AlsaSetParams = unsafe extern "C" fn(*mut c_void, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int;
-type AlsaWritei = unsafe extern "C" fn(*mut c_void, *const c_void, c_ulong) -> c_long;
-type AlsaRecover = unsafe extern "C" fn(*mut c_void, c_int, c_int) -> c_int;
-type AlsaClose = unsafe extern "C" fn(*mut c_void) -> c_int;
-
-struct Alsa {
-    pcm: *mut c_void,
-    writei: AlsaWritei,
-    recover: AlsaRecover,
-    close: AlsaClose,
-    _lib: libloading::Library,
-}
-
-unsafe impl Send for Alsa {}
-
-impl Alsa {
-    fn ouvrir() -> Result<Alsa, String> {
-        unsafe {
-            let lib = libloading::Library::new("libasound.so.2").map_err(|e| e.to_string())?;
-            let open: AlsaOpen = *lib.get::<AlsaOpen>(b"snd_pcm_open\0").map_err(|e| e.to_string())?;
-            let set: AlsaSetParams = *lib.get::<AlsaSetParams>(b"snd_pcm_set_params\0").map_err(|e| e.to_string())?;
-            let writei: AlsaWritei = *lib.get::<AlsaWritei>(b"snd_pcm_writei\0").map_err(|e| e.to_string())?;
-            let recover: AlsaRecover = *lib.get::<AlsaRecover>(b"snd_pcm_recover\0").map_err(|e| e.to_string())?;
-            let close: AlsaClose = *lib.get::<AlsaClose>(b"snd_pcm_close\0").map_err(|e| e.to_string())?;
-            let mut pcm = std::ptr::null_mut();
-            let nom = CString::new("default").unwrap();
-            // SND_PCM_STREAM_PLAYBACK = 0.
-            let r = open(&mut pcm, nom.as_ptr(), 0, 0);
-            if r < 0 || pcm.is_null() {
-                return Err(format!("snd_pcm_open a échoué ({r})"));
-            }
-            // SND_PCM_FORMAT_FLOAT_LE = 14, SND_PCM_ACCESS_RW_INTERLEAVED = 3, 50 ms de latence.
-            let r = set(pcm, 14, 3, 2, TAUX, 1, 50_000);
-            if r < 0 {
-                close(pcm);
-                return Err(format!("snd_pcm_set_params a échoué ({r})"));
-            }
-            Ok(Alsa { pcm, writei, recover, close, _lib: lib })
-        }
-    }
-}
-
-impl Sortie for Alsa {
-    fn ecrire(&mut self, bloc: &[f32]) -> Result<(), String> {
-        let mut reste = bloc;
-        while !reste.is_empty() {
-            let r = unsafe { (self.writei)(self.pcm, reste.as_ptr().cast(), (reste.len() / 2) as c_ulong) };
-            if r < 0 {
-                // Sous-alimentation (le jeu a gelé) : on repart.
-                if unsafe { (self.recover)(self.pcm, r as c_int, 1) } < 0 {
-                    return Err(format!("ALSA : écriture refusée ({r})"));
-                }
-                continue;
-            }
-            reste = &reste[(r as usize * 2).min(reste.len())..];
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Alsa {
-    fn drop(&mut self) {
-        unsafe { (self.close)(self.pcm) };
-    }
 }
 
 /// Pas de carte son : on attend le temps du bloc pour garder la cadence.
@@ -406,13 +273,16 @@ fn ouvrir_sortie() -> (Box<dyn Sortie>, String) {
     }
     let mut erreurs = Vec::new();
     if choix != "alsa" {
-        match Pulse::ouvrir() {
+        match super::son_pulse::Pulse::ouvrir() {
             Ok(p) => return (Box::new(p), "PulseAudio".into()),
             Err(e) => erreurs.push(format!("PulseAudio : {e}")),
         }
     }
-    match Alsa::ouvrir() {
-        Ok(a) => return (Box::new(a), "ALSA".into()),
+    match super::son_alsa::Alsa::ouvrir() {
+        Ok(a) => {
+            let nom = a.nom.clone();
+            return (Box::new(a), nom);
+        }
         Err(e) => erreurs.push(format!("ALSA : {e}")),
     }
     let raison = erreurs.join(" ; ");
@@ -469,7 +339,7 @@ fn demarrer_fil(m: &mut Melangeur) {
 // ─── Décodage et rééchantillonnage ───────────────────────────────────────
 
 /// Rééchantillonneur linéaire stéréo à état (fonctionne par blocs).
-struct Reech {
+pub(super) struct Reech {
     pas: f64,
     pos: f64,
     prec: [f32; 2],
@@ -478,10 +348,15 @@ struct Reech {
 
 impl Reech {
     fn new(taux_source: u32) -> Self {
-        Reech { pas: taux_source as f64 / TAUX as f64, pos: 1.0, prec: [0.0; 2], pret: false }
+        Reech::entre(taux_source, TAUX)
     }
 
-    fn traiter(&mut self, entree: &[f32], sortie: &mut Vec<f32>) {
+    /// De la fréquence `de` vers la fréquence `vers`.
+    pub(super) fn entre(de: u32, vers: u32) -> Self {
+        Reech { pas: de as f64 / vers as f64, pos: 1.0, prec: [0.0; 2], pret: false }
+    }
+
+    pub(super) fn traiter(&mut self, entree: &[f32], sortie: &mut Vec<f32>) {
         let n = entree.len() / 2;
         if n == 0 {
             return;

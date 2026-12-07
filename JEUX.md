@@ -309,8 +309,12 @@ temps, `-` = silence). `son_depuis_echantillons(liste, taux)`,
 `son_echantillons(son)` et `son_sauver(son, "x.wav")` ouvrent l'accès aux
 échantillons.
 
-Le son sort par PulseAudio/PipeWire, sinon ALSA, chargés au lancement :
-sans eux, le jeu tourne en silence.
+Le son sort par PulseAudio ou PipeWire, sinon directement par la carte
+son (ALSA, première carte libre) ; sans eux, le jeu tourne en silence.
+Tout est en Rust : Fari parle lui-même au serveur de son ou au pilote de
+la carte, sans libpulse ni libasound. `son_sortie()` dit quelle sortie
+joue (« PulseAudio », « ALSA hw:0,0 (…, 48000 Hz, 2 canaux, s32) » ou
+« silencieuse (raison) »).
 
 ## 3D
 
@@ -364,7 +368,7 @@ vérification d'images :
 | `FARI_JEU_SANS_FENETRE=1` | aucun écran : rendu logiciel identique, temps fixe (1/60 s par image, ou 1/`ips`), entrées simulées seulement |
 | `FARI_JEU_IMAGES_MAX=n` | le jeu s'arrête après n images |
 | `FARI_JEU_CAPTURE=x.png` | capture de l'image n° `FARI_JEU_CAPTURE_IMAGE` (par défaut la dernière avec `FARI_JEU_IMAGES_MAX`) |
-| `FARI_SON=silencieux` | aucun son (ou `FARI_SON=alsa` pour forcer ALSA) ; `FARI_SON_ENREGISTRER=x.wav` enregistre le mélange |
+| `FARI_SON=silencieux` | aucun son (ou `FARI_SON=alsa` pour passer directement par la carte son) ; `FARI_SON_ENREGISTRER=x.wav` enregistre le mélange ; `PULSE_SERVER` choisit le serveur de son (`unix:chemin`, `tcp:machine:port`) |
 | `FARI_JEU_JOURNAL=1` | temps passé par image (script, rendu) sur la sortie d'erreur |
 
 Dans le script, `jeu_simuler_touche(nom, appuye)` et
