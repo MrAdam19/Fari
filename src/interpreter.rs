@@ -1318,6 +1318,35 @@ impl Interpreter {
         }
     }
 
+    /// L'archet `class_name` (ou un parent) a-t-il la méthode `method` ? Sans
+    /// recopier son corps, contrairement à [`Self::find_method`] : sert aux jeux,
+    /// qui le demandent pour chaque objet à chaque image.
+    pub fn a_methode(&self, class_name: &str, method: &str) -> bool {
+        let mut current = class_name;
+        loop {
+            let Some(def) = self.env.classes.get(current) else { return false };
+            if def.methods.iter().any(|m| m.name == method) {
+                return true;
+            }
+            match &def.parent {
+                Some(p) => current = p,
+                None => return false,
+            }
+        }
+    }
+
+    /// Nombre de paramètres de la méthode (sans `soi`), si elle existe.
+    pub fn arite_methode(&self, class_name: &str, method: &str) -> Option<usize> {
+        let mut current = class_name;
+        loop {
+            let def = self.env.classes.get(current)?;
+            if let Some(m) = def.methods.iter().find(|m| m.name == method) {
+                return Some(m.params.iter().filter(|p| p.name != "soi").count());
+            }
+            current = def.parent.as_deref()?;
+        }
+    }
+
     pub fn find_method(&self, class_name: &str, method: &str) -> Option<FariFunc> {
         let mut current = class_name.to_string();
         loop {

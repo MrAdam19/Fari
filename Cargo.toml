@@ -1,6 +1,6 @@
 [package]
 name = "fari"
-version = "2.27.3"
+version = "2.28.0"
 edition = "2021"
 description = "Fari — Langage de script (syntaxe IXe siècle, Serments de Strasbourg 842)"
 license = "GPL-3.0-or-later"
@@ -60,8 +60,32 @@ egui = "0.35.0"
 libc = "0.2"
 unicode-width = "0.2"
 unicode-segmentation = "1"
-image = { version = "0.25", default-features = false, features = ["png"] }
+# Images des jeux : formats lus en Rust (zune-jpeg, image-webp, gif…).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "qoi", "tga"] }
+# Jeux : sons décodés en Rust (wav, mp3, ogg/vorbis, flac) ; sortie par
+# libpulse-simple ou ALSA chargées à l'exécution (rien à installer pour compiler).
+symphonia = { version = "0.6", default-features = false, features = ["wav", "pcm", "adpcm", "mp3", "ogg", "vorbis", "flac"] }
+libloading = "0.8"
 alacritty_terminal = "0.26"
+
+# Décodage du son optimisé même en debug : sinon une musique de 3 min met
+# des secondes à se charger pendant le développement.
+[profile.dev.package.symphonia-core]
+opt-level = 3
+[profile.dev.package.symphonia-bundle-mp3]
+opt-level = 3
+[profile.dev.package.symphonia-codec-vorbis]
+opt-level = 3
+[profile.dev.package.symphonia-bundle-flac]
+opt-level = 3
+[profile.dev.package.symphonia-format-ogg]
+opt-level = 3
+[profile.dev.package.symphonia-format-riff]
+opt-level = 3
+[profile.dev.package.symphonia-codec-pcm]
+opt-level = 3
+[profile.dev.package.symphonia-codec-adpcm]
+opt-level = 3
 
 [profile.release]
 opt-level     = 3

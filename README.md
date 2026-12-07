@@ -35,6 +35,9 @@ ci fine
   barres de progression, clavier et souris
 - **Terminal graphique** (`fari --terminal`) — fenêtre à onglets, couleurs
   vraies, souris, sélection, copier-coller, zoom
+- **Jeux vidéo** — 2D, 3D, son, clavier, souris et manettes ; cinq façons
+  d'écrire un jeu (boucle, rappels, objets et scènes, déclaratif, ECS) —
+  voir [`JEUX.md`](JEUX.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
   OpenGL), aucun code C : HTTPS (rustls + RustCrypto), bases SQL
   compatibles SQLite (Turso), archives zip, téléchargement de Chromium
@@ -80,7 +83,21 @@ salut Adam | tr a-z A-Z
 
 Le dossier [`exemples/`](exemples/) contient des programmes de
 démonstration (tri, héritage/polymorphisme, blockchain, etc.) — voir
-[`exemples/README.md`](exemples/README.md).
+[`exemples/README.md`](exemples/README.md) — et
+[`exemples/jeux/`](exemples/jeux/) huit petits jeux.
+
+Un jeu en quelques lignes :
+
+```
+jeu_ouvrir("Mon jeu", 640, 360)
+quet x <- 320
+in quant jeu_image():
+    si touche_enfoncee("gauche"): x <- x - 200 * jeu_dt()
+    si touche_enfoncee("droite"): x <- x + 200 * jeu_dt()
+    effacer("nuit")
+    cercle(x, 180, 20, "or")
+ci fine
+```
 
 ## Tests
 
@@ -92,6 +109,7 @@ cargo test --release
 
 - [`Fari.md`](Fari.md) — référence détaillée du langage et journal de
   développement
+- [`JEUX.md`](JEUX.md) — jeux vidéo : dessin, son, entrées, 3D, styles
 - [`NAVIGATOR.md`](NAVIGATOR.md) — documentation de Fari-Navigator
   (pilotage de navigateur)
 

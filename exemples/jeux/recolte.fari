@@ -1,0 +1,139 @@
+# Récolte — style « boucle » : tout le jeu tient dans in quant jeu_image().
+# Ramasse les fruits, évite les guêpes. Flèches ou ZQSD (ou stick gauche
+# d'une manette) pour bouger, Entrée pour rejouer, Échap pour quitter.
+#
+#     fari exemples/jeux/recolte.fari
+
+quet L <- 640
+quet H <- 400
+jeu_ouvrir("Récolte", L, H)
+
+quet sons <- {
+    "fruit": son_synthe("piece"),
+    "aie": son_synthe("degat"),
+    "fin": son_synthe("echec"),
+    "niveau": son_synthe("bonus"),
+}
+musique_jouer(son_melodie("do4 mi4 sol4 mi4 fa4 la4 do5 la4 sol4 mi4 do4 mi4 re4:2 -:2", 150, {"onde": "triangle", "volume": 0.15}))
+
+# L'état du jeu est un dict : les fonctions le partagent sans « partout ».
+quet jeu <- {}
+quet record <- 0
+
+savir place_libre():
+    rendre [aleatoire_entier(30, L - 30), aleatoire_entier(70, H - 30)]
+ci fine
+
+savir nouvelle_guepe():
+    quet p <- place_libre()
+    rendre {"pos": [p[1], 70], "vit": vec_depuis_angle(aleatoire_entier(20, 160), 70 + jeu["niveau"] * 15)}
+ci fine
+
+savir recommencer():
+    jeu["joueur"] <- [L / 2, H / 2]
+    jeu["fruits"] <- [place_libre() por cadhuna i in intervalle(5)]
+    jeu["niveau"] <- 1
+    jeu["guepes"] <- [nouvelle_guepe()]
+    jeu["score"] <- 0
+    jeu["vies"] <- 3
+    jeu["invincible"] <- 0
+    jeu["fin"] <- faux
+ci fine
+recommencer()
+
+savir deplacer_joueur(dt):
+    quet d <- [0, 0]
+    si touche_enfoncee("gauche") ou touche_enfoncee("q"): d[1] <- d[1] - 1
+    si touche_enfoncee("droite") ou touche_enfoncee("d"): d[1] <- d[1] + 1
+    si touche_enfoncee("haut") ou touche_enfoncee("z"): d[2] <- d[2] - 1
+    si touche_enfoncee("bas") ou touche_enfoncee("s"): d[2] <- d[2] + 1
+    d <- vec_limiter(vec_ajouter(d, manette_stick("gauche")), 1)
+    quet p <- vec_ajouter(jeu["joueur"], vec_multiplier(d, 240 * dt))
+    jeu["joueur"] <- [min(max(p[1], 16), L - 16), min(max(p[2], 60), H - 16)]
+ci fine
+
+savir mettre_a_jour(dt):
+    partout record
+    deplacer_joueur(dt)
+    jeu["invincible"] <- max(0, jeu["invincible"] - dt)
+    # Fruits ramassés : un nouveau apparaît ailleurs.
+    de i <- 1 jusques a longueur(jeu["fruits"]):
+        si vec_distance(jeu["joueur"], jeu["fruits"][i]) < 24:
+            jeu["fruits"][i] <- place_libre()
+            jeu["score"] <- jeu["score"] + 1
+            son_jouer(sons["fruit"], {"vitesse": 1 + (jeu["score"] % 5) * 0.06})
+            si jeu["score"] % 10 == 0:
+                jeu["niveau"] <- jeu["niveau"] + 1
+                jeu["guepes"].ajouter(nouvelle_guepe())
+                son_jouer(sons["niveau"])
+            ci fine
+        ci fine
+    ci fine
+    # Les guêpes rebondissent sur les bords et piquent.
+    por cadhuna g in jeu["guepes"]:
+        g["pos"] <- vec_ajouter(g["pos"], vec_multiplier(g["vit"], dt))
+        quet v <- g["vit"]
+        si g["pos"][1] < 10: v <- [abs(v[1]), v[2]]
+        si g["pos"][1] > L - 10: v <- [-abs(v[1]), v[2]]
+        si g["pos"][2] < 60: v <- [v[1], abs(v[2])]
+        si g["pos"][2] > H - 10: v <- [v[1], -abs(v[2])]
+        g["vit"] <- v
+        si jeu["invincible"] == 0 et vec_distance(jeu["joueur"], g["pos"]) < 22:
+            jeu["vies"] <- jeu["vies"] - 1
+            jeu["invincible"] <- 1.5
+            son_jouer(sons["aie"])
+            manette_vibrer(0.6, 0.3)
+            si jeu["vies"] == 0:
+                jeu["fin"] <- vrai
+                record <- max(record, jeu["score"])
+                son_jouer(sons["fin"])
+            ci fine
+        ci fine
+    ci fine
+ci fine
+
+savir dessiner():
+    effacer("herbe")
+    rectangle(0, 0, L, 50, [20, 60, 30])
+    por cadhuna f in jeu["fruits"]:
+        cercle(f[1], f[2], 10, "rouge")
+        ligne(f[1], f[2] - 9, f[1] + 4, f[2] - 15, "marron", 2)
+    ci fine
+    por cadhuna g in jeu["guepes"]:
+        quet x <- g["pos"][1]
+        quet y <- g["pos"][2]
+        quet aile <- 4 + 3 * sin(jeu_temps() * 40)
+        ellipse(x - 5, y - 8, 7, aile, [255, 255, 255, 180])
+        ellipse(x + 5, y - 8, 7, aile, [255, 255, 255, 180])
+        ellipse(x, y, 12, 8, "jaune")
+        ligne(x - 3, y - 7, x - 3, y + 7, "noir", 3)
+        ligne(x + 4, y - 6, x + 4, y + 6, "noir", 3)
+    ci fine
+    # Le joueur clignote quand il vient d'être piqué.
+    si jeu["invincible"] == 0 ou entier(jeu_temps() * 10) % 2 == 0:
+        quet p <- jeu["joueur"]
+        cercle(p[1], p[2], 16, "orange")
+        cercle(p[1] - 5, p[2] - 4, 3, "noir")
+        cercle(p[1] + 5, p[2] - 4, 3, "noir")
+        arc(p[1], p[2] + 2, 7, 20, 160, "noir", 2)
+    ci fine
+    dessiner_texte("Fruits : " + texte(jeu["score"]), 16, 14, 22, "blanc")
+    dessiner_texte("Niveau " + texte(jeu["niveau"]), L / 2, 14, 22, "or", {"ancre": "haut"})
+    dessiner_texte("♥" * jeu["vies"], L - 16, 12, 24, "rouge", {"ancre": "haut_droite"})
+    si jeu["fin"]:
+        rectangle(0, 0, L, H, [0, 0, 0, 160])
+        dessiner_texte("Piqué !", L / 2, H / 2 - 40, 48, "blanc", {"ancre": "centre"})
+        dessiner_texte("Score " + texte(jeu["score"]) + "   record " + texte(record), L / 2, H / 2 + 10, 22, "or", {"ancre": "centre"})
+        dessiner_texte("Entrée pour rejouer", L / 2, H / 2 + 50, 18, "blanc", {"ancre": "centre"})
+    ci fine
+ci fine
+
+in quant jeu_image():
+    si touche_appuyee("echap"): jeu_quitter()
+    si jeu["fin"]:
+        si touche_appuyee("entree") ou manette_appuye("start") ou manette_appuye("a"): recommencer()
+    altresi:
+        mettre_a_jour(jeu_dt())
+    ci fine
+    dessiner()
+ci fine

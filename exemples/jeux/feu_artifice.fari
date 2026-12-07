@@ -1,0 +1,127 @@
+# Feu d'artifice — style « ECS » (entités, composants, systèmes) : une
+# entité n'est qu'un sac de composants ("pos", "vit", "vie"…) et chaque
+# système traite toutes les entités qui ont les composants qu'il demande.
+# Clique pour tirer une fusée là où tu vises ; il en part aussi toutes seules.
+#
+#     fari exemples/jeux/feu_artifice.fari
+
+quet L <- 800
+quet H <- 500
+jeu_ouvrir("Feu d'artifice", L, H)
+
+quet son_depart <- son_synthe("tir", {"frequence": 300, "frequence_fin": 900, "duree": 0.35, "volume": 0.3})
+quet sons_boum <- [son_synthe("explosion", {"graine": i, "duree": 0.9}) por cadhuna i in intervalle(3)]
+quet minuteur <- {"t": 0}
+
+# ─── Fabriques d'entités ─────────────────────────────────────────────────
+savir tirer(x_cible, y_cible):
+    quet x <- aleatoire_entier(L / 2 - 120, L / 2 + 120)
+    # Vitesse initiale juste suffisante pour atteindre la hauteur visée.
+    quet hauteur <- H - 40 - y_cible
+    quet vy <- -racine(2 * 300 * max(hauteur, 50))
+    quet duree <- -vy / 300
+    entite({"pos": [x, H - 40], "vit": [(x_cible - x) / duree, vy], "pesanteur": 300,
+            "fusee": {"teinte": aleatoire_entier(0, 359), "forme": aleatoire_entier(1, 3)},
+            "trainee": []})
+    son_jouer(son_depart, {"pan": x / L * 2 - 1, "volume": 0.6})
+ci fine
+
+savir eclater(f):
+    quet p <- f["pos"]
+    quet teinte <- f["fusee"]["teinte"]
+    quet forme <- f["fusee"]["forme"]
+    de i <- 1 jusques a 70:
+        quet angle <- i * 360 / 70
+        quet force <- aleatoire_entier(60, 200)
+        si forme == 2: force <- 150 + 50 * sin(radians(angle * 5))   # fleur
+        si forme == 3: force <- 160 si i % 2 == 0 autrement 80       # anneau double
+        quet couleur <- couleur_tsl((teinte + aleatoire_entier(-25, 25)) % 360, 1, 0.65)
+        quet vie <- 1.2 + aleatoire() * 0.8
+        entite({"pos": p, "vit": vec_depuis_angle(angle, force), "pesanteur": 90, "freinage": 1.6,
+                "vie": vie, "vie_max": vie, "couleur": couleur, "etincelle": vrai})
+    ci fine
+    son_jouer(choisir(sons_boum), {"pan": p[1] / L * 2 - 1, "vitesse": 0.8 + aleatoire() * 0.4})
+ci fine
+
+# ─── Systèmes de mise à jour ─────────────────────────────────────────────
+savir bouger(e, dt):
+    quet v <- e["vit"]
+    si a_composant(e, "pesanteur"): v <- [v[1], v[2] + e["pesanteur"] * dt]
+    si a_composant(e, "freinage"): v <- vec_multiplier(v, max(0, 1 - e["freinage"] * dt))
+    e["vit"] <- v
+    e["pos"] <- vec_ajouter(e["pos"], vec_multiplier(v, dt))
+ci fine
+
+savir trainer(e, dt):
+    e["trainee"].ajouter(e["pos"])
+    si longueur(e["trainee"]) > 10: e["trainee"] <- e["trainee"][2..]
+ci fine
+
+savir exploser_au_sommet(e, dt):
+    si e["vit"][2] >= -20:
+        eclater(e)
+        entite_detruire(e)
+    ci fine
+ci fine
+
+savir vieillir(e, dt):
+    e["vie"] <- e["vie"] - dt
+    si e["vie"] <= 0: entite_detruire(e)
+ci fine
+
+# ─── Systèmes de dessin ──────────────────────────────────────────────────
+savir dessiner_fusee(e):
+    si longueur(e["trainee"]) > 1: polyligne(e["trainee"], [255, 220, 150, 160], 2)
+    cercle(e["pos"][1], e["pos"][2], 3, "blanc")
+ci fine
+
+# « par_lot » : le système reçoit d'un coup la liste des entités.
+savir dessiner_etincelles(lot):
+    por cadhuna e in lot:
+        quet t <- e["vie"] / e["vie_max"]
+        quet c <- couleur_transparence(e["couleur"], min(1.0, t * 1.5))
+        cercle(e["pos"][1], e["pos"][2], 1 + t * 2.5, c)
+    ci fine
+ci fine
+
+systeme(["pos", "vit"], bouger)
+systeme(["fusee", "trainee"], trainer)
+systeme("fusee", exploser_au_sommet)
+systeme("vie", vieillir)
+systeme("fusee", dessiner_fusee, "dessin")
+systeme("etincelle", dessiner_etincelles, "dessin", {"par_lot": vrai})
+
+# ─── Décor et boucle ─────────────────────────────────────────────────────
+quet immeubles <- []
+quet x_bat <- 0
+in quant x_bat < L:
+    quet l <- aleatoire_entier(40, 90)
+    immeubles.ajouter([x_bat, aleatoire_entier(40, 130), l])
+    x_bat <- x_bat + l + aleatoire_entier(0, 10)
+ci fine
+
+savir decor():
+    degrade(0, 0, L, H, [5, 5, 25], [40, 20, 60])
+    por cadhuna b in immeubles:
+        rectangle(b[1], H - 30 - b[2], b[3], b[2] + 30, [12, 12, 22])
+    ci fine
+    rectangle(0, H - 30, L, 30, [8, 8, 14])
+ci fine
+
+in quant jeu_image():
+    si touche_appuyee("echap"): jeu_quitter()
+    minuteur["t"] <- minuteur["t"] - jeu_dt()
+    si minuteur["t"] <= 0:
+        tirer(aleatoire_entier(100, L - 100), aleatoire_entier(60, 220))
+        minuteur["t"] <- 0.6 + aleatoire() * 1.2
+    ci fine
+    si souris_appuyee("gauche"): tirer(souris_x(), souris_y())
+    si touche_appuyee("espace"):
+        de i <- 1 jusques a 5:
+            tirer(aleatoire_entier(100, L - 100), aleatoire_entier(60, 220))
+        ci fine
+    ci fine
+    decor()
+    systemes_jouer()
+    dessiner_texte(texte(longueur(entites())) + " entités — clic : tirer, espace : salve", 12, 10, 16, [200, 200, 230])
+ci fine

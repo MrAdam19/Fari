@@ -518,6 +518,33 @@ si damno e:
 ci fine
 chk("ia: effort inconnu refusé avant l'appel", ia_msg.contient("option effort"), vrai)
 
+# ── Jeux vidéo : fonctions utilisables sans fenêtre (2.28) ──
+chk("jeu: couleur par nom", couleur("rouge"), [230, 41, 55, 255])
+chk("jeu: couleur r, v, b", couleur(10, 20, 30), [10, 20, 30, 255])
+chk("jeu: opacité en fraction", couleur("#ffffff", 0.5)[4], 128)
+chk("jeu: opacité 0-255", couleur_transparence("blanc", 64)[4], 64)
+chk("jeu: tsl en fractions", couleur_tsl(120, 1, 0.5), [0, 255, 0, 255])
+chk("jeu: mélange", couleur_melanger("noir", "blanc", 0.5), [128, 128, 128, 255])
+chk("jeu: rectangles qui se touchent", collision([0, 0, 10, 10], [5, 5, 2, 2]), vrai)
+chk("jeu: cercles éloignés", collision({"x": 0, "y": 0, "r": 1}, {"x": 5, "y": 0, "r": 1}), faux)
+chk("jeu: séparation minimale", separation([0, 0, 10, 10], [8, 0, 10, 10]), [-2.0, 0.0])
+chk("jeu: point dans un cercle", point_dans([1, 1], {"x": 0, "y": 0, "r": 2}), vrai)
+chk("jeu: vecteurs", [vec_ajouter([1, 2], [3, 4]), vec_normaliser([3, 4])], [[4.0, 6.0], [0.6, 0.8]])
+chk("jeu: approcher sans dépasser", approcher(5, 0, 2), 3.0)
+chk("jeu: interpoler des points", interpoler([0, 0], [10, 20], 0.5), [5.0, 10.0])
+chk("jeu: courbe d'adoucissement", adoucir("sortie_quad", 0.5), 0.75)
+chk("jeu: son synthétisé", arrondir(son_duree(son_synthe("piece")), 3), 0.32)
+chk("jeu: note", son_duree(son_note("do4", 0.5)), 0.5)
+chk("jeu: mélodie à 240 bpm", son_duree(son_melodie("do re mi", 240)), 0.75)
+chk("jeu: échantillons aller-retour", son_echantillons(son_depuis_echantillons([0, 0.5, -0.5, 1], 48000)), [0.0, 0.5, -0.5, 1.0])
+quet jeu_m <- maillage_creer([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[1, 2, 3]])
+chk("jeu: maillage créé", [jeu_m["triangles"], jeu_m["sommets"], jeu_m["max"]], [1, 3, [1.0, 1.0, 0.0]])
+manette_simuler("start", vrai)
+chk("jeu: manette simulée", [manette_connectee(), manette_bouton("start")], [vrai, vrai])
+attend_erreur("jeu: dessiner sans jeu ouvert", savir(): rectangle(0, 0, 1, 1, "rouge"))
+attend_erreur("jeu: effet inconnu", savir(): son_synthe("truc"))
+attend_erreur("jeu: couleur inconnue", savir(): couleur("violet_fluo_zz"))
+
 # ════════════════════════════════════════════════════════════════════════
 si fails = 0:
     dist("")

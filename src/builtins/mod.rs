@@ -594,6 +594,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             println!("║ Capture      : quet t <- $(date +%H:%M)          ║");
             println!("║ Écran plein  : tui_ouvrir() tui_ecrire(x, y, t)  ║");
             println!("║ Shell/fenêtre: fari --shell  |  fari --terminal  ║");
+            println!("║ Jeu          : jeu_ouvrir(t, l, h) jeu_image()   ║");
             println!("╚══════════════════════════════════════════════════╝");
             Ok(Value::Null)
         }
@@ -657,7 +658,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
 
         // ── IMPOSSIBLE (Python-only) ───────────────────────────────────
         n if n.starts_with("numpy_") || n.starts_with("tf_") || n.starts_with("ml_") ||
-             n.starts_with("cv_") || n.starts_with("jeu_") || n.starts_with("gpio_") ||
+             n.starts_with("cv_") || n.starts_with("gpio_") ||
              n.starts_with("nltk_") || n.starts_with("sym_") || n.starts_with("aws_") ||
              n.starts_with("docker_") || n.starts_with("k8s_") || n.starts_with("graphique_") ||
              n.starts_with("rabbit_") || n.starts_with("mqtt_") || n.starts_with("ldap_") ||
@@ -673,8 +674,8 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             Err(FariError::at("PDF: bibliothèque non disponible.", line)),
         "creer_image" | "ouvrir_image" | "sauvegarder_image" | "convertir_image" | "redimensionner_image" |
         "rogner_image" | "rotation_image" | "niveaux_gris" | "pixel_image" | "pixels_image" |
-        "taille_image" | "dessiner_ligne" | "dessiner_rectangle" | "dessiner_cercle" | "dessiner_texte" =>
-            Err(FariError::at("Images: bibliothèque non disponible.", line)),
+        "taille_image" =>
+            Err(FariError::at("Images: bibliothèque non disponible (pour les jeux : image_charger, image_creer, image_sauver).", line)),
         "qr_creer" | "creer_qr" | "code_barres_creer" | "creer_code_barre" =>
             Err(FariError::at("QR/codes-barres: bibliothèque non disponible.", line)),
         "ouvrir_navigateur" | "ouvrir_url" | "ouvrir_onglet" =>
@@ -795,6 +796,9 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         // ── ÉCRAN PLEIN (TUI) ─────────────────────────────────────────
         n if n.starts_with("tui_") && crate::tui::NOMS.contains(&n) => crate::tui::appeler(n, args, line),
 
+        // ── JEUX VIDÉO (fenêtre, dessin, entrées, son, manettes, 3D…) ──
+        n if crate::jeu::est_fonction(n) => crate::jeu::appeler(interp, n, args, line),
+
         // ── INCONNU ───────────────────────────────────────────────────
         _ => Err(FariError::at(format!("Fonction '{}' inconnue.", name), line)),
     }
@@ -838,6 +842,7 @@ pub fn noms() -> &'static [&'static str] {
             }
         }
         noms.extend_from_slice(crate::tui::NOMS);
+        noms.extend_from_slice(crate::jeu::noms());
         noms.sort_unstable();
         noms.dedup();
         noms
