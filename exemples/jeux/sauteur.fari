@@ -1,0 +1,190 @@
+# Sauteur — style « déclaratif » : on décrit des objets (gravité, solide,
+# groupe…) et Fari s'occupe de la physique, des collisions et du dessin.
+# Le niveau est dessiné en texte, une lettre par case.
+# Flèches ou A/D pour courir, Espace / haut / bouton A pour sauter.
+#
+#     fari exemples/jeux/sauteur.fari
+
+quet CASE <- 32
+quet carte <- [
+    "                                                ",
+    "                                                ",
+    "                                                ",
+    "                                     o o        ",
+    "                                    =====       ",
+    "                                                ",
+    "       o o                                      ",
+    "      =====                    ====             ",
+    "             o          o                       ",
+    " J o              # L  #                 ^^   D ",
+    "############   ############   ##################",
+    "############   ############   ##################",
+]
+quet L <- 640
+quet H <- longueur(carte) * CASE
+quet LARGEUR <- longueur(carte[1]) * CASE
+jeu_ouvrir("Sauteur", L, H, {"redimensionnable": vrai})
+
+quet sons <- {"saut": son_synthe("saut"), "piece": son_synthe("piece"), "aie": son_synthe("degat"), "ecrase": son_synthe("rebond"), "gagne": son_synthe("victoire")}
+
+# ─── Apparence (fonctions rangées dans les dicts des objets) ─────────────
+savir dessiner_sol(o):
+    rectangle(o["x"], o["y"], o["l"], o["h"], "marron")
+    si o["herbe"]: rectangle(o["x"], o["y"], o["l"], 6, "herbe")
+ci fine
+savir dessiner_planche(o):
+    rectangle(o["x"], o["y"], o["l"], o["h"] / 2, [160, 110, 60])
+    de i <- 0 jusques a o["l"] / CASE - 1:
+        ligne(o["x"] + i * CASE, o["y"], o["x"] + i * CASE, o["y"] + o["h"] / 2, [110, 70, 40], 2)
+    ci fine
+ci fine
+savir dessiner_pics(o):
+    de i <- 0 jusques a o["l"] / 16 - 1:
+        quet x <- o["x"] + i * 16
+        triangle(x, o["y"] + o["h"], x + 8, o["y"], x + 16, o["y"] + o["h"], "gris_clair")
+    ci fine
+ci fine
+savir dessiner_piece(o):
+    # Une pièce qui tourne : sa largeur suit un cosinus.
+    quet l <- abs(cos(jeu_temps() * 4 + o["x"])) * 8 + 1
+    ellipse(o["x"], o["y"], l, 9, "or")
+ci fine
+savir dessiner_limace(o):
+    ellipse(o["x"] + 14, o["y"] + 12, 14, 9 + sin(jeu_temps() * 8) * 2, "violet")
+    cercle(o["x"] + (20 si o["vx"] > 0 autrement 8), o["y"] + 8, 3, "blanc")
+ci fine
+savir dessiner_joueur(o):
+    quet x <- o["x"]
+    quet y <- o["y"]
+    rectangle(x, y, o["l"], o["h"], "orange", 6)
+    quet regard <- 14 si o["vers_droite"] autrement 4
+    rectangle(x + regard, y + 8, 4, 6, "noir")
+ci fine
+savir dessiner_drapeau(o):
+    rectangle(o["x"] + 4, o["y"] - 32, 4, 64, "blanc")
+    triangle(o["x"] + 8, o["y"] - 32, o["x"] + 32, o["y"] - 22, o["x"] + 8, o["y"] - 12, "rouge")
+ci fine
+
+# ─── Construction du niveau ──────────────────────────────────────────────
+quet depart <- [0, 0]
+quet joueur <- nul
+de ligne_n <- 1 jusques a longueur(carte):
+    quet rang <- carte[ligne_n]
+    quet y <- (ligne_n - 1) * CASE
+    quet col <- 1
+    in quant col <= longueur(rang):
+        quet c <- rang[col]
+        quet x <- (col - 1) * CASE
+        si c == "#" ou c == "=":
+            # Les cases identiques côte à côte deviennent un seul solide.
+            quet fin <- col
+            in quant fin < longueur(rang) et rang[fin + 1] == c: fin <- fin + 1
+            quet l <- (fin - col + 1) * CASE
+            si c == "#":
+                # De l'herbe seulement là où rien n'est posé dessus.
+                quet herbe <- ligne_n == 1 ou carte[ligne_n - 1][col] != "#"
+                objet({"x": x, "y": y, "l": l, "h": CASE, "solide": vrai, "herbe": herbe, "dessiner": dessiner_sol})
+            altresi:
+                objet({"x": x, "y": y, "l": l, "h": CASE / 2, "solide": vrai, "dessiner": dessiner_planche})
+            ci fine
+            col <- fin
+        altresi si c == "o":
+            objet({"x": x + 16, "y": y + 16, "r": 9, "groupe": "piece", "dessiner": dessiner_piece})
+        altresi si c == "^":
+            objet({"x": x, "y": y + 16, "l": CASE, "h": 16, "groupe": "pic", "dessiner": dessiner_pics})
+        altresi si c == "L":
+            objet({"x": x, "y": y + 8, "l": 28, "h": 24, "vx": 60, "rebond": 1, "groupe": "limace", "dessiner": dessiner_limace})
+        altresi si c == "D":
+            objet({"x": x, "y": y, "l": 32, "h": 32, "groupe": "arrivee", "dessiner": dessiner_drapeau})
+        altresi si c == "J":
+            depart <- [x + 5, y + 2]
+        ci fine
+        col <- col + 1
+    ci fine
+ci fine
+
+joueur <- objet({"x": depart[1], "y": depart[2], "l": 22, "h": 30, "vx": 0, "vy": 0, "gravite": 1500, "vmax": 900,
+                 "groupe": "joueur", "z": 5, "vers_droite": vrai, "dessiner": dessiner_joueur})
+quet etat <- {"pieces": 0, "total": longueur(objets("piece")), "morts": 0, "gagne": faux, "coyote": 0, "envie_de_sauter": 0}
+quet affichage <- objet({"hud": vrai, "x": 12, "y": 10, "texte": "", "taille_texte": 20, "couleur": "blanc", "z": 10})
+
+# ─── Règles ──────────────────────────────────────────────────────────────
+savir recommencer_au_depart():
+    joueur["x"] <- depart[1]
+    joueur["y"] <- depart[2]
+    joueur["vx"] <- 0
+    joueur["vy"] <- 0
+    etat["morts"] <- etat["morts"] + 1
+    son_jouer(sons["aie"])
+ci fine
+
+savir ramasser(j, p):
+    objet_retirer(p)
+    etat["pieces"] <- etat["pieces"] + 1
+    son_jouer(sons["piece"], {"vitesse": 1 + etat["pieces"] * 0.05})
+ci fine
+
+savir toucher_limace(j, limace):
+    # Tomber dessus l'écrase ; la toucher autrement fait recommencer.
+    si j["vy"] > 0 et j["y"] + j["h"] < limace["y"] + 14:
+        objet_retirer(limace)
+        j["vy"] <- -420
+        son_jouer(sons["ecrase"])
+    altresi:
+        recommencer_au_depart()
+    ci fine
+ci fine
+
+savir arriver(j, drapeau):
+    si non etat["gagne"]:
+        etat["gagne"] <- vrai
+        son_jouer(sons["gagne"])
+    ci fine
+ci fine
+
+quand_collision("joueur", "piece", ramasser)
+quand_collision("joueur", "limace", toucher_limace)
+quand_collision("joueur", "pic", savir(j, p): recommencer_au_depart())
+quand_collision("joueur", "arrivee", arriver)
+
+# ─── Boucle ──────────────────────────────────────────────────────────────
+in quant jeu_image():
+    quet dt <- jeu_dt()
+    si touche_appuyee("echap"): jeu_quitter()
+    si non etat["gagne"]:
+        quet dir <- manette_stick("gauche")[1]
+        si touche_enfoncee("gauche") ou touche_enfoncee("a") ou manette_bouton("gauche"): dir <- -1
+        si touche_enfoncee("droite") ou touche_enfoncee("d") ou manette_bouton("droite"): dir <- 1
+        joueur["vx"] <- approcher(joueur["vx"], dir * 220, 1800 * dt)
+        si dir != 0: joueur["vers_droite"] <- dir > 0
+        # Un peu d'indulgence : on peut sauter juste après avoir quitté le
+        # bord (coyote) ou en appuyant juste avant d'atterrir.
+        etat["coyote"] <- 0.1 si joueur["sur_sol"] autrement max(0, etat["coyote"] - dt)
+        si touche_appuyee("espace") ou touche_appuyee("haut") ou manette_appuye("a"): etat["envie_de_sauter"] <- 0.12
+        etat["envie_de_sauter"] <- max(0, etat["envie_de_sauter"] - dt)
+        si etat["envie_de_sauter"] > 0 et etat["coyote"] > 0:
+            joueur["vy"] <- -560
+            etat["coyote"] <- 0
+            etat["envie_de_sauter"] <- 0
+            son_jouer(sons["saut"])
+        ci fine
+        # Relâcher tôt donne un saut plus court.
+        quet tenu <- touche_enfoncee("espace") ou touche_enfoncee("haut") ou manette_bouton("a")
+        si non tenu et joueur["vy"] < -200: joueur["vy"] <- -200
+        si joueur["y"] > H + 100: recommencer_au_depart()
+    altresi:
+        joueur["vx"] <- 0
+    ci fine
+
+    effacer([120, 190, 240])
+    # La caméra suit le joueur sans sortir du niveau.
+    camera(min(max(joueur["x"], L / 2), LARGEUR - L / 2), H / 2)
+    monde_jouer()
+    affichage["texte"] <- "Pièces " + texte(etat["pieces"]) + "/" + texte(etat["total"]) + "    chutes " + texte(etat["morts"])
+    si etat["gagne"]:
+        camera_aucune()
+        rectangle(L / 2 - 170, H / 2 - 50, 340, 100, [0, 0, 0, 170], 12)
+        dessiner_texte("Arrivé !", L / 2, H / 2 - 16, 36, "or", {"ancre": "centre"})
+        dessiner_texte("Pièces : " + texte(etat["pieces"]) + "/" + texte(etat["total"]) + " — Échap pour quitter", L / 2, H / 2 + 24, 16, "blanc", {"ancre": "centre"})
+    ci fine
+ci fine

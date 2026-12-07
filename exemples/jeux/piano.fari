@@ -1,0 +1,127 @@
+# Petit synthétiseur — le son de Fari : notes synthétisées, quatre formes
+# d'onde, mélodie de démonstration et enregistrement de ce que tu joues.
+# Touches du milieu du clavier (Q S D F G H J K en AZERTY, A S D F G H J K
+# en QWERTY : c'est la position qui compte) et la rangée du dessus pour les
+# dièses. On peut aussi cliquer sur les touches.
+#
+#     fari exemples/jeux/piano.fari
+
+quet L <- 720
+quet H <- 360
+jeu_ouvrir("Piano", L, H)
+
+# Position physique (disposition QWERTY) de chaque touche du piano.
+quet blanches <- [["do3", "a"], ["re3", "s"], ["mi3", "d"], ["fa3", "f"], ["sol3", "g"], ["la3", "h"], ["si3", "j"], ["do4", "k"]]
+# Un dièse se place après la blanche n° « apres ».
+quet noires <- [["do#3", "w", 1], ["re#3", "e", 2], ["fa#3", "t", 4], ["sol#3", "y", 5], ["la#3", "u", 6]]
+quet ondes <- ["triangle", "sinus", "carre", "scie"]
+
+# Toutes les notes de chaque onde sont synthétisées une fois au départ.
+quet sons <- {}
+por cadhuna o in ondes:
+    sons[o] <- {}
+    por cadhuna n in blanches + noires:
+        sons[o][n[1]] <- son_note(n[1], 0.9, {"onde": o, "attaque": 0.005, "declin": 0.7, "volume": 0.45})
+    ci fine
+ci fine
+
+quet etat <- {"onde": "triangle", "volume": 0.8, "enregistre": faux, "debut": 0, "partition": [], "lumiere": {}}
+quet X0 <- 60
+quet Y0 <- 120
+quet LB <- 75
+quet HB <- 200
+
+savir jouer(note):
+    son_jouer(sons[etat["onde"]][note], {"volume": etat["volume"]})
+    etat["lumiere"][note] <- 0.25
+    si etat["enregistre"]: etat["partition"].ajouter([jeu_temps() - etat["debut"], note])
+ci fine
+
+savir rejouer():
+    # Chaque note repart après le même délai qu'à l'enregistrement.
+    etat["lecture"] <- {"t0": jeu_temps(), "i": 1}
+ci fine
+
+savir note_sous_souris():
+    quet x <- souris_x()
+    quet y <- souris_y()
+    por cadhuna n in noires:
+        quet nx <- X0 + n[3] * LB - 22
+        si point_dans([x, y], [nx, Y0, 44, HB * 0.6]): rendre n[1]
+    ci fine
+    de i <- 1 jusques a longueur(blanches):
+        si point_dans([x, y], [X0 + (i - 1) * LB, Y0, LB, HB]): rendre blanches[i][1]
+    ci fine
+    rendre nul
+ci fine
+
+savir dessiner_clavier():
+    de i <- 1 jusques a longueur(blanches):
+        quet n <- blanches[i]
+        quet x <- X0 + (i - 1) * LB
+        quet allume <- etat["lumiere"].obtenir(n[1], 0) > 0
+        rectangle(x + 2, Y0, LB - 4, HB, "or" si allume autrement "blanc", 6)
+        dessiner_texte(n[1], x + LB / 2, Y0 + HB - 40, 14, "gris", {"ancre": "centre"})
+        dessiner_texte(majuscule(n[2]), x + LB / 2, Y0 + HB - 18, 16, "gris_fonce", {"ancre": "centre"})
+    ci fine
+    por cadhuna n in noires:
+        quet x <- X0 + n[3] * LB - 22
+        quet allume <- etat["lumiere"].obtenir(n[1], 0) > 0
+        rectangle(x, Y0, 44, HB * 0.6, "orange" si allume autrement [30, 30, 40], 5)
+        dessiner_texte(majuscule(n[2]), x + 22, Y0 + HB * 0.6 - 18, 14, "blanc", {"ancre": "centre"})
+    ci fine
+ci fine
+
+in quant jeu_image():
+    quet dt <- jeu_dt()
+    si touche_appuyee("echap"): jeu_quitter()
+    # Clavier (position physique) et souris.
+    por cadhuna n in blanches + noires:
+        si touche_physique(n[2], "appuyee"): jouer(n[1])
+    ci fine
+    si souris_appuyee("gauche"):
+        quet n <- note_sous_souris()
+        si n != nul: jouer(n)
+    ci fine
+    por cadhuna k in etat["lumiere"].cles():
+        etat["lumiere"][k] <- etat["lumiere"][k] - dt
+    ci fine
+    # Lecture de l'enregistrement en cours.
+    si etat.obtenir("lecture", nul) != nul:
+        quet l <- etat["lecture"]
+        in quant l["i"] <= longueur(etat["partition"]) et etat["partition"][l["i"]][1] <= jeu_temps() - l["t0"]:
+            quet ancien <- etat["enregistre"]
+            etat["enregistre"] <- faux
+            jouer(etat["partition"][l["i"]][2])
+            etat["enregistre"] <- ancien
+            l["i"] <- l["i"] + 1
+        ci fine
+        si l["i"] > longueur(etat["partition"]): etat["lecture"] <- nul
+    ci fine
+
+    effacer([35, 30, 50])
+    dessiner_texte("Onde", 20, 22, 16, "gris_clair")
+    de i <- 1 jusques a longueur(ondes):
+        quet o <- ondes[i]
+        quet x <- 70 + (i - 1) * 95
+        si ui_bouton(o, x, 14, 88, 32): etat["onde"] <- o
+        si etat["onde"] == o: rectangle(x + 10, 48, 68, 3, "or")
+    ci fine
+    etat["volume"] <- ui_curseur(etat["volume"], 0, 1, 452, 22, 120, {"texte": "volume", "pas": 0.05})
+    quet libelle <- "Arrêter" si etat["enregistre"] autrement "Enregistrer"
+    si ui_bouton(libelle, 20, 62, 150, 34):
+        etat["enregistre"] <- non etat["enregistre"]
+        si etat["enregistre"]:
+            etat["partition"] <- []
+            etat["debut"] <- jeu_temps()
+        ci fine
+    ci fine
+    si longueur(etat["partition"]) > 0 et non etat["enregistre"] et ui_bouton("Réécouter", 180, 62, 150, 34): rejouer()
+    # « Au clair de la lune ».
+    si ui_bouton("♪ Démo", 340, 62, 110, 34):
+        son_jouer(son_melodie("do3 do3 do3 re3 mi3:2 re3:2 do3 mi3 re3 re3 do3:4", 140, {"onde": etat["onde"], "volume": 0.4 * etat["volume"]}))
+    ci fine
+    si etat["enregistre"]: dessiner_texte("enregistrement… " + texte(longueur(etat["partition"])) + " notes", 470, 70, 16, "rouge")
+    dessiner_clavier()
+    dessiner_texte("en AZERTY : Q S D F G H J K, dièses Z E T Y U — Échap pour quitter", L / 2, H - 22, 14, "gris_clair", {"ancre": "centre"})
+ci fine

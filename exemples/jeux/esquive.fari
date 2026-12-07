@@ -1,0 +1,197 @@
+# Esquive — style « objets et scènes » : chaque élément est un archet avec
+# ses méthodes (mettre_a_jour, dessiner, en_collision…) et le jeu passe de
+# scène en scène : menu, partie, pause (par-dessus la partie), fin.
+# Flèches ou stick pour piloter, P ou Échap pour la pause.
+#
+#     fari exemples/jeux/esquive.fari
+
+quet L <- 480
+quet H <- 640
+jeu_ouvrir("Esquive", L, H)
+ui_style({"fond": [40, 50, 90], "survol": [70, 90, 150], "accent": "or", "taille": 22, "arrondi": 10})
+
+quet sons <- {"choc": son_synthe("explosion"), "bonus": son_synthe("bonus"), "menu": son_synthe("selection")}
+quet scores <- {"record": 0}
+
+# ─── Décor : un champ d'étoiles qui défile ────────────────────────────────
+quet etoiles <- [[aleatoire_entier(0, L), aleatoire_entier(0, H), aleatoire_entier(1, 3)] por cadhuna i in intervalle(80)]
+savir ciel_etoile(dt):
+    effacer("nuit")
+    por cadhuna e in etoiles:
+        e[2] <- e[2] + e[3] * 40 * dt
+        si e[2] > H: e[2] <- 0
+        cercle(e[1], e[2], e[3] * 0.7, [255, 255, 255, 80 + e[3] * 50])
+    ci fine
+ci fine
+
+# ─── Objets ──────────────────────────────────────────────────────────────
+archet Vaisseau:
+    savir __init__(soi):
+        soi.x <- L / 2
+        soi.y <- H - 80
+        soi.r <- 14
+        soi.groupe <- "joueur"
+        soi.vies <- 3
+        soi.protege <- 0
+    ci fine
+    savir mettre_a_jour(soi, dt):
+        quet dx <- manette_stick("gauche")[1]
+        si touche_enfoncee("gauche"): dx <- -1
+        si touche_enfoncee("droite"): dx <- 1
+        soi.x <- min(max(soi.x + dx * 300 * dt, 20), L - 20)
+        soi.protege <- max(0, soi.protege - dt)
+    ci fine
+    savir dessiner(soi):
+        si soi.protege > 0 et entier(soi.protege * 12) % 2 == 0: rendre nul
+        triangle(soi.x, soi.y - 18, soi.x - 14, soi.y + 14, soi.x + 14, soi.y + 14, "cyan")
+        cercle(soi.x, soi.y, 5, "blanc")
+        triangle(soi.x - 6, soi.y + 14, soi.x + 6, soi.y + 14, soi.x, soi.y + 22 + aleatoire() * 8, "orange")
+    ci fine
+    savir en_collision(soi, autre):
+        si autre.groupe == "rocher" et soi.protege == 0:
+            soi.vies <- soi.vies - 1
+            soi.protege <- 2
+            autre.mort <- vrai
+            son_jouer(sons["choc"])
+            manette_vibrer(0.8, 0.25)
+        altresi si autre.groupe == "etoile":
+            soi.vies <- min(soi.vies + 1, 5)
+            autre.mort <- vrai
+            son_jouer(sons["bonus"])
+        ci fine
+    ci fine
+ci fine
+
+archet Rocher:
+    savir __init__(soi, vitesse):
+        soi.r <- aleatoire_entier(10, 26)
+        soi.x <- aleatoire_entier(soi.r, L - soi.r)
+        soi.y <- -soi.r
+        soi.vy <- vitesse * aleatoire_entier(80, 120) / 100
+        soi.vx <- aleatoire_entier(-30, 30)
+        soi.groupe <- "rocher"
+        soi.angle <- 0
+        # Contour bosselé, tiré une fois pour toutes.
+        soi.forme <- []
+        de i <- 0 jusques a 8:
+            soi.forme.ajouter(vec_depuis_angle(i * 40, soi.r * aleatoire_entier(75, 110) / 100))
+        ci fine
+    ci fine
+    savir mettre_a_jour(soi, dt):
+        soi.angle <- soi.angle + soi.vx * dt * 3
+        si soi.y > H + soi.r: soi.mort <- vrai
+    ci fine
+    savir dessiner(soi):
+        transformer_pousser()
+        translater(soi.x, soi.y)
+        tourner(soi.angle)
+        polygone(soi.forme, "gris")
+        polygone_contour(soi.forme, "gris_fonce", 2)
+        transformer_tirer()
+    ci fine
+ci fine
+
+archet Etoile:
+    savir __init__(soi):
+        soi.x <- aleatoire_entier(20, L - 20)
+        soi.y <- -10
+        soi.vy <- 120
+        soi.r <- 10
+        soi.groupe <- "etoile"
+    ci fine
+    savir dessiner(soi):
+        quet pts <- [vec_ajouter([soi.x, soi.y], vec_depuis_angle(i * 36 - 90 + jeu_temps() * 90, 12 si i % 2 == 0 autrement 5)) por cadhuna i in intervalle(10)]
+        polygone(pts, "or")
+    ci fine
+    savir mettre_a_jour(soi, dt):
+        si soi.y > H + 20: soi.mort <- vrai
+    ci fine
+ci fine
+
+# ─── Scènes ──────────────────────────────────────────────────────────────
+archet Menu:
+    savir dessiner(soi):
+        ciel_etoile(jeu_dt())
+        dessiner_texte("ESQUIVE", L / 2, 160, 64, "or", {"ancre": "centre"})
+        dessiner_texte("record : " + texte(scores["record"]) + " s", L / 2, 220, 20, "blanc", {"ancre": "centre"})
+        si ui_bouton("Jouer", L / 2 - 100, 300, 200, 50):
+            son_jouer(sons["menu"])
+            scene_changer(nouveau Partie())
+        ci fine
+        si ui_bouton("Quitter", L / 2 - 100, 370, 200, 50): jeu_quitter()
+        dessiner_texte("Tab / flèches / manette pour choisir", L / 2, H - 40, 14, "gris_clair", {"ancre": "centre"})
+    ci fine
+ci fine
+
+archet Partie:
+    savir entrer(soi):
+        soi.vaisseau <- objet_ajouter(nouveau Vaisseau())
+        soi.temps <- 0
+        soi.prochain <- 0
+        soi.prochaine_etoile <- 8
+    ci fine
+    savir mettre_a_jour(soi, dt):
+        soi.temps <- soi.temps + dt
+        soi.prochain <- soi.prochain - dt
+        si soi.prochain <= 0:
+            # Les rochers arrivent de plus en plus vite et de plus en plus souvent.
+            objet_ajouter(nouveau Rocher(160 + soi.temps * 6))
+            soi.prochain <- max(0.15, 0.8 - soi.temps / 60)
+        ci fine
+        si soi.temps > soi.prochaine_etoile:
+            objet_ajouter(nouveau Etoile())
+            soi.prochaine_etoile <- soi.temps + 10
+        ci fine
+        si soi.vaisseau.vies <= 0: scene_changer(nouveau Fin(entier(soi.temps)))
+    ci fine
+    savir dessiner(soi):
+        ciel_etoile(jeu_dt())
+    ci fine
+    savir dessiner_dessus(soi):
+        dessiner_texte(texte(entier(soi.temps)) + " s", 16, 12, 24, "blanc")
+        dessiner_texte("♥" * soi.vaisseau.vies, L - 16, 12, 24, "rouge", {"ancre": "haut_droite"})
+    ci fine
+    savir touche_appuyee(soi, t):
+        si t == "p" ou t == "echap": scene_empiler(nouveau Pause())
+    ci fine
+ci fine
+
+archet Pause:
+    savir __init__(soi):
+        # Transparente : la partie reste dessinée dessous, mais figée.
+        soi.transparente <- vrai
+    ci fine
+    savir mettre_a_jour(soi, dt):
+        si manette_appuye("start"): scene_depiler()
+    ci fine
+    savir dessiner(soi):
+        rectangle(0, 0, L, H, [0, 0, 20, 150])
+        dessiner_texte("PAUSE", L / 2, H / 2 - 60, 48, "blanc", {"ancre": "centre"})
+        si ui_bouton("Reprendre", L / 2 - 100, H / 2, 200, 46): scene_depiler()
+        si ui_bouton("Menu", L / 2 - 100, H / 2 + 60, 200, 46): scene_changer(nouveau Menu())
+    ci fine
+    savir touche_appuyee(soi, t):
+        si t == "p" ou t == "echap": scene_depiler()
+    ci fine
+ci fine
+
+archet Fin:
+    savir __init__(soi, secondes):
+        soi.secondes <- secondes
+        soi.nouveau_record <- secondes > scores["record"]
+        scores["record"] <- max(scores["record"], secondes)
+    ci fine
+    savir dessiner(soi):
+        ciel_etoile(jeu_dt())
+        dessiner_texte("Touché !", L / 2, 180, 56, "rouge", {"ancre": "centre"})
+        dessiner_texte("Tenu " + texte(soi.secondes) + " s", L / 2, 250, 28, "blanc", {"ancre": "centre"})
+        si soi.nouveau_record: dessiner_texte("Nouveau record !", L / 2, 290, 22, "or", {"ancre": "centre"})
+        si ui_bouton("Rejouer", L / 2 - 100, 360, 200, 50): scene_changer(nouveau Partie())
+        si ui_bouton("Menu", L / 2 - 100, 430, 200, 50): scene_changer(nouveau Menu())
+    ci fine
+ci fine
+
+scene_changer(nouveau Menu())
+in quant jeu_image():
+    scene_jouer()
+ci fine

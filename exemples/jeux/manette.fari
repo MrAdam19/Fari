@@ -1,0 +1,95 @@
+# Testeur de manette — sticks, gâchettes, croix et boutons de chaque manette
+# branchée (jusqu'à 4), avec vibration sur le bouton A (sud).
+# Sans manette, la touche V crée une manette simulée pilotée au clavier
+# (flèches = stick gauche, Espace = A, Entrée = start, Q/E = gâchettes).
+#
+#     fari exemples/jeux/manette.fari
+
+quet L <- 900
+quet H <- 520
+jeu_ouvrir("Manettes", L, H)
+quet simulee <- {"active": faux}
+
+savir piloter_simulee():
+    quet x <- 0
+    quet y <- 0
+    si touche_enfoncee("gauche"): x <- -1
+    si touche_enfoncee("droite"): x <- 1
+    si touche_enfoncee("haut"): y <- -1
+    si touche_enfoncee("bas"): y <- 1
+    manette_simuler("gauche_x", x)
+    manette_simuler("gauche_y", y)
+    manette_simuler("a", touche_enfoncee("espace"))
+    manette_simuler("start", touche_enfoncee("entree"))
+    manette_simuler("gachette_gauche", 1 si touche_physique("q") autrement 0)
+    manette_simuler("gachette_droite", 1 si touche_physique("e") autrement 0)
+ci fine
+
+savir rond(x, y, r, nom, n, etiquette):
+    quet appui <- manette_bouton(nom, n)
+    cercle(x, y, r, "or" si appui autrement [70, 70, 90])
+    dessiner_texte(etiquette, x, y, r, "noir" si appui autrement "blanc", {"ancre": "centre"})
+ci fine
+
+savir stick(x, y, cote, n, clic):
+    quet s <- manette_stick(cote, n)
+    cercle_contour(x, y, 42, [120, 120, 150], 3)
+    cercle(x + s[1] * 34, y + s[2] * 34, 16, "or" si manette_bouton(clic, n) autrement "cyan")
+    dessiner_texte(texte(arrondir(s[1], 2)) + " ; " + texte(arrondir(s[2], 2)), x, y + 56, 13, "gris_clair", {"ancre": "centre"})
+ci fine
+
+savir gachette(x, y, axe, nom, n):
+    quet v <- manette_axe(axe, n)
+    rectangle_contour(x, y, 24, 80, [120, 120, 150], 2)
+    rectangle(x, y + 80 * (1 - v), 24, 80 * v, "orange")
+    dessiner_texte(nom, x + 12, y - 16, 13, "blanc", {"ancre": "centre"})
+ci fine
+
+savir dessiner_manette(n, ox, oy):
+    rectangle(ox, oy, 420, 230, [40, 40, 60], 30)
+    dessiner_texte(texte(n) + ". " + manette_nom(n), ox + 210, oy - 22, 16, "blanc", {"ancre": "centre"})
+    gachette(ox + 12, oy + 30, "gachette_gauche", "LT", n)
+    gachette(ox + 384, oy + 30, "gachette_droite", "RT", n)
+    rond(ox + 80, oy + 24, 16, "lb", n, "LB")
+    rond(ox + 340, oy + 24, 16, "rb", n, "RB")
+    stick(ox + 110, oy + 90, "gauche", n, "l3")
+    stick(ox + 270, oy + 165, "droite", n, "r3")
+    # Croix directionnelle.
+    por cadhuna d in [["haut", 0, -1], ["bas", 0, 1], ["gauche", -1, 0], ["droite", 1, 0]]:
+        quet appui <- manette_bouton(d[1], n)
+        rectangle(ox + 110 + d[2] * 22 - 10, oy + 192 + d[3] * 22 - 10, 20, 20, "or" si appui autrement [70, 70, 90], 4)
+    ci fine
+    # Boutons d'action, nommés par leur position (sud, est, ouest, nord).
+    rond(ox + 320, oy + 125, 15, "a", n, "A")
+    rond(ox + 350, oy + 95, 15, "b", n, "B")
+    rond(ox + 290, oy + 95, 15, "x", n, "X")
+    rond(ox + 320, oy + 65, 15, "y", n, "Y")
+    rond(ox + 180, oy + 60, 10, "select", n, "")
+    rond(ox + 240, oy + 60, 10, "start", n, "")
+    rond(ox + 210, oy + 100, 12, "guide", n, "")
+ci fine
+
+in quant jeu_image():
+    si touche_appuyee("echap"): jeu_quitter()
+    si touche_appuyee("v") et non simulee["active"]:
+        simulee["active"] <- vrai
+        manette_simuler("a", faux)
+    ci fine
+    si simulee["active"]: piloter_simulee()
+    effacer([20, 20, 32])
+    quet branchees <- manettes()
+    si longueur(branchees) == 0:
+        dessiner_texte("Aucune manette", L / 2, H / 2 - 40, 32, "blanc", {"ancre": "centre"})
+        dessiner_texte(manette_diagnostic(), L / 2, H / 2, 16, "gris_clair", {"ancre": "centre"})
+        dessiner_texte("V : manette simulée au clavier", L / 2, H / 2 + 40, 18, "or", {"ancre": "centre"})
+    ci fine
+    de i <- 1 jusques a min(longueur(branchees), 4):
+        quet n <- branchees[i]
+        quet ox <- 20 + ((i - 1) % 2) * 450
+        quet oy <- 40 + entier((i - 1) / 2) * 260
+        dessiner_manette(n, ox, oy)
+        si manette_appuye("a", n): manette_vibrer(0.7, 0.3, n)
+        quet tenus <- manette_boutons(n)
+        dessiner_texte(texte(tenus), ox + 210, oy + 240, 13, "gris_clair", {"ancre": "centre"})
+    ci fine
+ci fine

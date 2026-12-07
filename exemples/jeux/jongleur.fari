@@ -1,0 +1,112 @@
+# Jongleur — style « rappels » : jeu_lancer appelle nos fonctions au bon
+# moment (charger, mettre_a_jour, dessiner, clic, touche, fin).
+# Clique sous un ballon pour le relancer ; aucun ne doit toucher le sol.
+# Une nouvelle balle arrive tous les 8 rebonds. Échap pour quitter.
+#
+#     fari exemples/jeux/jongleur.fari
+
+quet L <- 480
+quet H <- 640
+quet jeu <- {}
+quet son_rebond <- son_synthe("rebond")
+quet son_perdu <- son_synthe("explosion")
+
+savir nouvelle_balle():
+    quet teinte <- aleatoire_entier(0, 359)
+    rendre {"x": aleatoire_entier(80, L - 80), "y": 220, "vx": aleatoire_entier(-60, 60), "vy": -380, "r": 34, "couleur": couleur_tsl(teinte, 0.75, 0.6), "angle": 0}
+ci fine
+
+savir charger():
+    jeu["balles"] <- [nouvelle_balle()]
+    jeu["etincelles"] <- []
+    jeu["rebonds"] <- 0
+    jeu["perdu"] <- faux
+ci fine
+
+savir mettre_a_jour(dt):
+    si jeu["perdu"]: rendre nul
+    por cadhuna b in jeu["balles"]:
+        b["vy"] <- b["vy"] + 900 * dt
+        b["x"] <- b["x"] + b["vx"] * dt
+        b["y"] <- b["y"] + b["vy"] * dt
+        b["angle"] <- b["angle"] + b["vx"] * dt * 2
+        # Les murs renvoient la balle (le signe est imposé : pas de tremblement).
+        si b["x"] < b["r"]: b["vx"] <- abs(b["vx"])
+        si b["x"] > L - b["r"]: b["vx"] <- -abs(b["vx"])
+        si b["y"] > H - b["r"]:
+            jeu["perdu"] <- vrai
+            son_jouer(son_perdu)
+        ci fine
+    ci fine
+    por cadhuna e in jeu["etincelles"]:
+        e["x"] <- e["x"] + e["vx"] * dt
+        e["y"] <- e["y"] + e["vy"] * dt
+        e["vie"] <- e["vie"] - dt
+    ci fine
+    jeu["etincelles"] <- [e por cadhuna e in jeu["etincelles"] si e["vie"] > 0]
+ci fine
+
+savir clic(bouton, x, y):
+    si jeu["perdu"]:
+        charger()
+        rendre nul
+    ci fine
+    por cadhuna b in jeu["balles"]:
+        si distance(x, y, b["x"], b["y"]) < b["r"] + 10:
+            # Plus on frappe sur le côté, plus la balle part en biais.
+            b["vx"] <- (b["x"] - x) * 9
+            b["vy"] <- -620
+            jeu["rebonds"] <- jeu["rebonds"] + 1
+            son_jouer(son_rebond, {"vitesse": 0.8 + aleatoire() * 0.4, "pan": (x / L) * 2 - 1})
+            de i <- 1 jusques a 10:
+                quet v <- vec_depuis_angle(aleatoire_entier(200, 340), aleatoire_entier(80, 220))
+                jeu["etincelles"].ajouter({"x": x, "y": y, "vx": v[1], "vy": v[2], "vie": 0.4, "couleur": b["couleur"]})
+            ci fine
+            si jeu["rebonds"] % 8 == 0: jeu["balles"].ajouter(nouvelle_balle())
+            rendre nul
+        ci fine
+    ci fine
+ci fine
+
+savir touche(nom):
+    si nom == "echap": jeu_quitter()
+ci fine
+
+savir dessiner():
+    degrade(0, 0, L, H, "nuit", "violet")
+    rectangle(0, H - 12, L, 12, "marron")
+    por cadhuna e in jeu["etincelles"]:
+        cercle(e["x"], e["y"], 2 + e["vie"] * 8, couleur_transparence(e["couleur"], e["vie"] / 0.4))
+    ci fine
+    por cadhuna b in jeu["balles"]:
+        # Ombre au sol, plus petite quand la balle est haute.
+        quet ombre <- 10 + (b["y"] / H) * 24
+        ellipse(b["x"], H - 14, ombre, ombre / 4, [0, 0, 0, 90])
+        cercle(b["x"], b["y"], b["r"], b["couleur"])
+        transformer_pousser()
+        translater(b["x"], b["y"])
+        tourner(b["angle"])
+        arc(0, 0, b["r"] - 8, 200, 340, [255, 255, 255, 160], 4)
+        transformer_tirer()
+    ci fine
+    dessiner_texte(texte(jeu["rebonds"]), L / 2, 30, 48, "blanc", {"ancre": "haut"})
+    si jeu["perdu"]:
+        dessiner_texte("Tombé !", L / 2, H / 2, 56, "or", {"ancre": "centre"})
+        dessiner_texte("Clique pour recommencer", L / 2, H / 2 + 50, 20, "blanc", {"ancre": "centre"})
+    altresi si jeu["rebonds"] == 0:
+        dessiner_texte("Clique sous le ballon !", L / 2, H / 2, 22, "blanc", {"ancre": "centre"})
+    ci fine
+ci fine
+
+savir fin():
+    dist("Rebonds : " + texte(jeu["rebonds"]))
+ci fine
+
+jeu_lancer("Jongleur", L, H, {
+    "charger": charger,
+    "mettre_a_jour": mettre_a_jour,
+    "dessiner": dessiner,
+    "clic": clic,
+    "touche": touche,
+    "fin": fin,
+})

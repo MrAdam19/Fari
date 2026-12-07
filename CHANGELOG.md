@@ -4,6 +4,110 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.28.0 (2026-12-06) — Jeux vidéo
+
+Fari écrit des jeux : 2D, 3D, son, clavier, souris et manettes, sans
+dépendance à installer. Référence complète : [`JEUX.md`](JEUX.md) ; huit
+exemples dans [`exemples/jeux/`](exemples/jeux/).
+
+### Cinq façons d'écrire un jeu, un seul moteur
+
+- **Boucle** : `jeu_ouvrir(titre, l, h)` puis `in quant jeu_image(): …`.
+  `jeu_image()` affiche l'image, attend la suivante (60 i/s par défaut),
+  lit les entrées et rend `faux` à la fermeture ou après `jeu_quitter()`.
+- **Rappels** : `jeu_lancer(titre, l, h, {"charger", "mettre_a_jour",
+  "dessiner", "touche", "touche_relachee", "clic", "fin"})` ; un rappel
+  mal nommé est refusé.
+- **Objets et scènes** : archets (ou dicts) avec `mettre_a_jour(dt)`,
+  `dessiner()`, `en_collision(autre)`, `touche_appuyee(nom)`, `clic(b)` ;
+  scènes avec `entrer`, `sortir`, `dessiner_dessus`, pile de scènes
+  (`scene_changer`, `scene_empiler`, `scene_depiler`), scène `transparente`
+  pour une pause par-dessus le jeu figé.
+- **Déclaratif** : champs `vx`, `vy`, `gravite`, `amorti`, `vmax`,
+  `rebond`, `solide`, `traversable`, `duree`, `hud`, `groupe`… ; Fari fait
+  la physique (sous-pas, jamais de traversée), écrit `sur_sol`,
+  `contre_mur`, `contre_plafond`, et appelle `quand_collision(a, b, f)` ;
+  `camera_suivre(objet)`.
+- **ECS** : `entite`, `composant_ajouter`, `requete(avec, sans)`,
+  `systeme(composants, f, "maj" | "dessin", {sans, par_lot})`,
+  `systemes_jouer()`.
+
+### Dessin 2D
+
+- Formes pleines et contours, arcs, secteurs, dégradés, polygones
+  quelconques, texte (ancre, retour à la ligne, rotation, polices TTF/OTF
+  chargées), en coordonnées logiques : `echelle` `"ajuster"` (bandes),
+  `"pixel"` (agrandissement entier), `"etirer"` ou `"aucune"`.
+- Couleurs par nom, `#rrggbb(aa)`, listes, `couleur_tsl`,
+  `couleur_melanger`, `couleur_transparence` ; une opacité s'écrit en
+  fraction (`0.5`) ou de 0 à 255.
+- Images (PNG, JPEG, GIF, BMP, WebP, QOI, TGA), planches de sprites,
+  animations, cartes de tuiles (seules les cases visibles sont dessinées),
+  pixels lus et écrits, images faites par le programme.
+- Transformations empilables et caméra 2D (position, zoom, rotation,
+  conversions écran ↔ monde).
+
+### Entrées
+
+- Clavier (tenue, appui, relâchement, répétition, position physique pour
+  les claviers AZERTY/QWERTY, texte tapé), souris (boutons, molette,
+  déplacement, capture).
+- Manettes lues dans `/dev/input` sans bibliothèque : boutons nommés par
+  position (`"a"`/`"sud"`/`"croix"`…), sticks avec zone morte ronde,
+  gâchettes, croix, vibration, branchement à chaud,
+  `manette_diagnostic()`, manettes virtuelles (`manette_simuler`).
+- `jeu_simuler_touche` et `jeu_simuler_souris` : entrées simulées, prises
+  en compte à l'image suivante comme de vraies (les rappels les voient).
+
+### Son
+
+- Décodage en Rust (WAV, MP3, OGG Vorbis, FLAC), mélangeur 48 kHz en
+  stéréo (volume, vitesse, panoramique, boucles, fondus, limiteur doux),
+  musique lue en continu avec fondu croisé ; sortie par PulseAudio/PipeWire
+  ou ALSA chargés au lancement (rien à installer pour compiler ; en
+  silence s'ils manquent).
+- Synthèse de bruitages (`son_synthe("saut" | "piece" | "explosion"…)`,
+  formes d'onde, vibrato, arpèges, filtre), notes et mélodies en notation
+  française ou anglaise, accès aux échantillons, enregistrement en WAV.
+
+### 3D
+
+- Cubes, pavés, sphères, cylindres, cônes, tores, plans, panneaux,
+  lignes, grilles, modèles OBJ (avec matériaux) ou maillages faits par le
+  programme ; textures, transparence, rotation et échelle.
+- Caméra en perspective ou orthographique, lumières ambiante,
+  directionnelles et ponctuelles (8 au plus), éclairage par pixel,
+  brouillard, ciel ; conversions monde ↔ écran et visée du sol à la souris.
+- Rendu par la carte graphique (wgpu, anticrénelage 4×) ; rendu logiciel
+  identique sans fenêtre.
+
+### Interface et outils
+
+- `ui_bouton`, `ui_case`, `ui_curseur`, `ui_style` : widgets de menus
+  pilotables à la souris, au clavier et à la manette.
+- Géométrie : collisions entre rectangles, cercles et polygones,
+  séparation minimale, lancer de rayon, vecteurs, interpolation, courbes
+  d'animation, bruit de Perlin.
+- Tests sans écran : `FARI_JEU_SANS_FENETRE`, `FARI_JEU_IMAGES_MAX`,
+  `FARI_JEU_CAPTURE`, `FARI_SON=silencieux`, `FARI_SON_ENREGISTRER`.
+
+### Changé
+
+- Les fenêtres `gui_*`, les dialogues et le jeu partagent une seule boucle
+  d'événements (`src/fenetres.rs`) : on peut ouvrir un dialogue entre deux
+  parties, puis rouvrir un jeu. X11 est préféré à Wayland quand `DISPLAY`
+  existe (`FARI_WAYLAND=1` pour l'inverse).
+- Dépendances (tout en Rust) : `symphonia` (son), `libloading`, formats
+  d'image supplémentaires de `image`.
+
+### Tests
+
+- `tests/jeu.rs` : 18 tests de bout en bout (dessin relu dans les
+  captures, styles, son, manettes virtuelles, 3D, interface, exemples
+  lancés sans écran) ; tests unitaires du moteur (collisions, physique,
+  mélangeur, maillages, matrices) ; section « jeux » de
+  `tests/fari/regression.fari`.
+
 ## 2.27.3 (2026-12-05) — Effort des agents IA
 
 ### Ajouté

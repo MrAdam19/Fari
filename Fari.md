@@ -61,6 +61,19 @@ régression pour chaque fonctionnalité/correction (dans
   `theme.rs` (couleurs)
 - `interruption.rs` — Ctrl-C (SIGINT) vérifié à chaque instruction
 - `gui.rs` — boîtes de dialogue et fenêtre interactive (egui/eframe)
+- `fenetres.rs` — boucle d'événements winit unique, pompée, partagée par
+  `gui_*` et les jeux (winit n'en permet qu'une par processus ;
+  `run_app_on_demand` n'est jamais utilisé)
+- `jeu/` — jeux vidéo (voir [`JEUX.md`](JEUX.md)) : `mod.rs` (état,
+  `jeu_image`, dessin 2D, entrées, `jeu_lancer`), `fenetre.rs` (fenêtre
+  eframe/wgpu), `sans_fenetre.rs` (rendu logiciel pour les tests),
+  `dessin.rs` (commandes → formes egui), `couleur.rs`, `entrees.rs`,
+  `images.rs` (images, animations, polices), `geometrie.rs` (collisions,
+  vecteurs, bruit), `monde.rs` (objets, physique, scènes), `ecs.rs`,
+  `son.rs` (décodage symphonia, mélangeur, synthèse, sortie
+  PulseAudio/ALSA par dlopen), `manettes.rs` (evdev `/dev/input`),
+  `ui.rs` (boutons, cases, curseurs), `trois_d/` (`math.rs`,
+  `maillage.rs`, `gpu.rs` WGSL, `logiciel.rs` rastériseur identique)
 - `ia.rs` — Agents IA (appel Claude, boucle d'outils, multi-agents)
 - `activitypub/` — serveur fédéré (acteur, crypto, livraison, stockage)
 - `web.rs` — client HTTP(S) commun (`ureq` 3 + `rustls`, cryptographie
@@ -129,6 +142,13 @@ régression pour chaque fonctionnalité/correction (dans
 - Écran plein : `tui_ouvrir()`, `tui_ecrire(x, y, texte, style)`,
   `tui_cadre`, `tui_barre`, `tui_menu`, `tui_saisie`, `tui_touche`,
   `tui_rafraichir()`, `tui_fermer()` (coordonnées base 1)
+- Jeux : `jeu_ouvrir(titre, l, h)` puis `in quant jeu_image(): …` (ou
+  `jeu_lancer`, objets/scènes, monde déclaratif, ECS) ; dessin
+  `effacer`, `rectangle`, `cercle`, `dessiner_texte`, `dessiner_image`… ;
+  entrées `touche_enfoncee`, `souris_appuyee`, `manette_stick`… ; son
+  `son_synthe`, `son_jouer`, `musique_jouer` ; 3D `camera3d`, `cube`,
+  `sphere`, `lumiere_point`… Référence : [`JEUX.md`](JEUX.md). Tests sans
+  écran : `FARI_JEU_SANS_FENETRE=1`, `FARI_SON=silencieux`
 
 ### Tout en Rust
 Hors système (libc, X11/Wayland, OpenGL), Fari ne compile plus de C :
@@ -144,13 +164,14 @@ WAL (lisible par SQLite), un `-wal` vide peut rester à côté, et
 `AUTOINCREMENT` ajoute une table interne `__turso_internal_seq_*` visible
 dans `sqlite_master`.
 
-### État langage : Fari 2.27.3
+### État langage : Fari 2.28.0
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
 persistants), Fari-Navigator complet, shell Fari (`fari --shell`,
 `$ commande`, `$(…)`), écran plein `tui_*`, terminal graphique
-(`fari --terminal`), dépendances tout en Rust (hors système). Historique complet et daté :
+(`fari --terminal`), dépendances tout en Rust (hors système), jeux vidéo
+(2D, 3D, son, manettes, cinq styles d'écriture). Historique complet et daté :
 [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Reste à faire (idées, ordre libre)

@@ -1,0 +1,114 @@
+# Manège 3D — formes, lumières, brouillard et caméra en orbite.
+# Flèches ou clic droit glissé : tourner autour ; molette ou +/- : zoom.
+# Clic gauche sur l'herbe : une caisse tombe à cet endroit.
+#
+#     fari exemples/jeux/manege3d.fari
+
+quet L <- 800
+quet H <- 500
+jeu_ouvrir("Manège 3D", L, H)
+
+quet BLEU_CIEL <- [150, 200, 240]
+ciel(BLEU_CIEL)
+brouillard(BLEU_CIEL, 18, 45)
+lumiere_ambiante("blanc", 0.35)
+lumiere_directionnelle([-0.4, -1, -0.3], [255, 245, 225], 0.9)
+# Trois lampes colorées tournent avec le manège.
+quet lampes <- [lumiere_point([0, 2, 0], c, 2.5, 6) por cadhuna c in ["rouge", "vert", "bleu"]]
+
+quet vue <- {"angle": 30, "hauteur": 5, "distance": 14}
+quet caisses <- []
+quet son_pose <- son_synthe("pas", {"frequence": 120})
+
+# Des arbres semés une fois pour toutes, loin du manège.
+aleatoire_graine(12)
+quet arbres <- []
+in quant longueur(arbres) < 25:
+    quet p <- [aleatoire_entier(-30, 30), 0, aleatoire_entier(-30, 30)]
+    si vec_longueur([p[1], p[3]]) > 17: arbres.ajouter([p, 0.8 + aleatoire() * 0.8])
+ci fine
+
+savir piloter(dt):
+    si touche_enfoncee("gauche"): vue["angle"] <- vue["angle"] - 70 * dt
+    si touche_enfoncee("droite"): vue["angle"] <- vue["angle"] + 70 * dt
+    si touche_enfoncee("haut"): vue["hauteur"] <- min(vue["hauteur"] + 6 * dt, 14)
+    si touche_enfoncee("bas"): vue["hauteur"] <- max(vue["hauteur"] - 6 * dt, 0.8)
+    si souris_enfoncee("droite"):
+        quet d <- souris_deplacement()
+        vue["angle"] <- vue["angle"] + d[1] * 0.4
+        vue["hauteur"] <- min(max(vue["hauteur"] + d[2] * 0.05, 0.8), 14)
+    ci fine
+    quet zoom <- souris_molette()
+    si touche_enfoncee("+") ou touche_enfoncee("="): zoom <- zoom + 5 * dt
+    si touche_enfoncee("-"): zoom <- zoom - 5 * dt
+    vue["distance"] <- min(max(vue["distance"] - zoom, 5), 30)
+    quet a <- radians(vue["angle"])
+    camera3d([sin(a) * vue["distance"], vue["hauteur"], cos(a) * vue["distance"]], [0, 1.5, 0], {"champ": 55})
+ci fine
+
+savir faire_tomber(dt):
+    por cadhuna c in caisses:
+        si c["y"] > 0.5:
+            c["vy"] <- c["vy"] - 20 * dt
+            c["y"] <- max(0.5, c["y"] + c["vy"] * dt)
+            si c["y"] == 0.5: son_jouer(son_pose, {"volume": 0.8})
+        ci fine
+    ci fine
+ci fine
+
+savir dessiner_manege(t):
+    quet tour <- t * 40
+    # Socle, mât et toit.
+    cylindre([0, 0.15, 0], 4.2, 0.3, "gris_clair")
+    cylindre([0, 2, 0], 0.25, 4, "or", {"brillance": 64})
+    cone([0, 4.6, 0], 4.6, 1.4, "rouge", {"rotation": [0, tour, 0]})
+    tore([0, 3.9, 0], 4.5, 0.2, "blanc")
+    # Six montures qui tournent et montent / descendent en cadence.
+    de i <- 0 jusques a 5:
+        quet a <- radians(tour + i * 60)
+        quet x <- sin(a) * 3.2
+        quet z <- cos(a) * 3.2
+        quet y <- 1.6 + sin(t * 3 + i) * 0.4
+        ligne3d([x, 0.3, z], [x, 4, z], "gris")
+        quet teinte <- couleur_tsl(i * 60, 0.7, 0.55)
+        si i % 2 == 0:
+            sphere([x, y, z], 0.55, teinte, {"brillance": 80})
+        altresi:
+            cube([x, y, z], 0.9, teinte, {"rotation": [0, tour * 2, 20]})
+        ci fine
+    ci fine
+    # Les lampes suivent le manège.
+    de i <- 1 jusques a 3:
+        quet a <- radians(-tour * 1.5 + i * 120)
+        lumiere_modifier(lampes[i], {"position": [sin(a) * 2.5, 3.2, cos(a) * 2.5]})
+    ci fine
+ci fine
+
+in quant jeu_image():
+    quet dt <- jeu_dt()
+    si touche_appuyee("echap"): jeu_quitter()
+    piloter(dt)
+    si souris_appuyee("gauche"):
+        quet p <- ecran_vers_sol(souris_x(), souris_y())
+        si p != nul et vec_longueur([p[1], p[3]]) > 4.6:
+            caisses.ajouter({"x": p[1], "y": 6, "z": p[3], "vy": 0, "angle": aleatoire_entier(0, 90)})
+        ci fine
+    ci fine
+    faire_tomber(dt)
+
+    plan([0, 0, 0], 80, "herbe")
+    dessiner_manege(jeu_temps())
+    por cadhuna a in arbres:
+        quet p <- a[1]
+        quet k <- a[2]
+        cylindre([p[1], 0.6 * k, p[3]], 0.15 * k, 1.2 * k, "marron")
+        cone([p[1], 1.9 * k, p[3]], 0.9 * k, 2 * k, [40, 120, 50])
+    ci fine
+    por cadhuna c in caisses:
+        cube([c["x"], c["y"], c["z"]], 1, [190, 140, 80], {"rotation": [0, c["angle"], 0]})
+    ci fine
+
+    # La 2D dessinée après la 3D vient par-dessus.
+    dessiner_texte("flèches / clic droit : tourner   molette : zoom   clic : caisse", 12, H - 26, 15, "blanc")
+    dessiner_texte(texte(arrondir(jeu_ips())) + " i/s", L - 12, 10, 15, "blanc", {"ancre": "haut_droite"})
+ci fine

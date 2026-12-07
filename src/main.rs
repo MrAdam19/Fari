@@ -91,6 +91,7 @@ fn repl() {
     // ferme la session Fari-Navigator par du code normal avant que le REPL
     // ne retourne, pour éviter le crash au tear-down des thread-locals.
     let _ = builtins::navigator::fermer(vec![], 0);
+    fari::jeu::fin();
     println!("Au revoir.");
 }
 
@@ -186,6 +187,7 @@ fn script(path: &str, arguments: &[String]) -> i32 {
     // détruite et fait paniquer/SIGABRT tout le processus (code de
     // sortie 134 au lieu de 0/1, même quand le script a réussi).
     let _ = builtins::navigator::fermer(vec![], 0);
+    fari::jeu::fin();
     match resultat {
         Ok(()) => 0,
         // `fari script.fari | head` : sortie fermée, on s'arrête sans bruit.

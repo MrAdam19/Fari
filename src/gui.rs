@@ -230,9 +230,9 @@ fn run_dialog(titre: &str, kind: DialogKind) -> Result<Outcome, String> {
         viewport: egui::ViewportBuilder::default().with_inner_size([420.0, 220.0]),
         ..Default::default()
     };
-    let titre = titre.to_string();
-    eframe::run_native(&titre, native_options, Box::new(move |_cc| Ok(Box::new(app))))
-        .map_err(|e| format!("fenêtre GUI : {} (serveur d'affichage absent ou inaccessible ?)", e))?;
+    crate::fenetres::Fenetre::ouvrir(titre, native_options, move |_cc| Ok(app))
+        .and_then(crate::fenetres::Fenetre::executer)
+        .map_err(|e| format!("fenêtre GUI : {e}"))?;
     let result = outcome.lock().unwrap().take().unwrap_or(Outcome::Annule);
     Ok(result)
 }
@@ -660,9 +660,9 @@ fn run_fenetre(titre: &str, app: FenetreApp<'_>) -> Result<(), String> {
         viewport: egui::ViewportBuilder::default().with_inner_size([640.0, 420.0]),
         ..Default::default()
     };
-    let titre = titre.to_string();
-    eframe::run_native(&titre, native_options, Box::new(move |_cc| Ok(Box::new(app))))
-        .map_err(|e| format!("fenêtre GUI : {} (serveur d'affichage absent ou inaccessible ?)", e))
+    crate::fenetres::Fenetre::ouvrir(titre, native_options, move |_cc| Ok(app))
+        .and_then(crate::fenetres::Fenetre::executer)
+        .map_err(|e| format!("fenêtre GUI : {e}"))
 }
 
 pub fn gui_fenetre(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
