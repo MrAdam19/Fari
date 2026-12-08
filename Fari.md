@@ -63,10 +63,14 @@ régression pour chaque fonctionnalité/correction (dans
 - `gui.rs` — boîtes de dialogue et fenêtre interactive (egui/eframe)
 - `fenetres.rs` — boucle d'événements winit unique, pompée, partagée par
   `gui_*` et les jeux (winit n'en permet qu'une par processus ;
-  `run_app_on_demand` n'est jamais utilisé)
+  `run_app_on_demand` n'est jamais utilisé ; `pomper_avec` pour une
+  fenêtre sans eframe)
 - `jeu/` — jeux vidéo (voir [`JEUX.md`](JEUX.md)) : `mod.rs` (état,
-  `jeu_image`, dessin 2D, entrées, `jeu_lancer`), `fenetre.rs` (fenêtre
-  eframe/wgpu), `sans_fenetre.rs` (rendu logiciel pour les tests),
+  `jeu_image`, dessin 2D, entrées, `jeu_lancer`), `fenetre.rs` (fenêtre :
+  choix du rendu, eframe/wgpu pour la carte graphique),
+  `fenetre_logicielle.rs` (rendu logiciel : winit + egui-winit +
+  softbuffer), `raster.rs` (rastériseur des formes egui, fidèle à
+  egui-wgpu, en bandes parallèles), `sans_fenetre.rs` (tests, captures),
   `dessin.rs` (commandes → formes egui), `couleur.rs`, `entrees.rs`,
   `images.rs` (images, animations, polices), `geometrie.rs` (collisions,
   vecteurs, bruit), `monde.rs` (objets, physique, scènes), `ecs.rs`,
@@ -150,7 +154,9 @@ régression pour chaque fonctionnalité/correction (dans
   entrées `touche_enfoncee`, `souris_appuyee`, `manette_stick`… ; son
   `son_synthe`, `son_jouer`, `musique_jouer` ; 3D `camera3d`, `cube`,
   `sphere`, `lumiere_point`… Référence : [`JEUX.md`](JEUX.md). Tests sans
-  écran : `FARI_JEU_SANS_FENETRE=1`, `FARI_SON=silencieux`
+  écran : `FARI_JEU_SANS_FENETRE=1`, `FARI_SON=silencieux`. Rendu :
+  carte graphique ou logiciel (automatique sans vraie carte graphique ;
+  option `rendu`, `FARI_JEU_RENDU`, `jeu_rendu()`)
 
 ### Tout en Rust
 Hors système (libc, X11/Wayland, pilotes graphiques), Fari ne compile
@@ -168,14 +174,15 @@ WAL (lisible par SQLite), un `-wal` vide peut rester à côté, et
 `AUTOINCREMENT` ajoute une table interne `__turso_internal_seq_*` visible
 dans `sqlite_master`.
 
-### État langage : Fari 2.28.1
+### État langage : Fari 2.28.2
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
 persistants), Fari-Navigator complet, shell Fari (`fari --shell`,
 `$ commande`, `$(…)`), écran plein `tui_*`, terminal graphique
 (`fari --terminal`), dépendances tout en Rust (hors système), jeux vidéo
-(2D, 3D, son, manettes, cinq styles d'écriture), son tout en Rust. Historique complet et daté :
+(2D, 3D, son, manettes, cinq styles d'écriture), son tout en Rust, jeux
+fluides sans carte graphique (rendu logiciel). Historique complet et daté :
 [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Reste à faire (idées, ordre libre)

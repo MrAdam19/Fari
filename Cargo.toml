@@ -1,6 +1,6 @@
 [package]
 name = "fari"
-version = "2.28.1"
+version = "2.28.2"
 edition = "2021"
 description = "Fari — Langage de script (syntaxe IXe siècle, Serments de Strasbourg 842)"
 license = "GPL-3.0-or-later"
@@ -57,6 +57,12 @@ eframe = { version = "0.35.0", features = ["x11"] }
 # Choix X11 ou Wayland pour la fenêtre du terminal (même version que celle d'eframe).
 winit = { version = "0.30", default-features = false, features = ["x11", "wayland"] }
 egui = "0.35.0"
+# Rendu logiciel des fenêtres de jeu (sans vraie carte graphique) : entrées
+# comme dans eframe (egui-winit), pixels donnés à la fenêtre par softbuffer
+# (mémoire partagée X11 / wl_shm, bibliothèques du système chargées au besoin
+# comme le fait déjà winit).
+egui-winit = { version = "0.35.0", default-features = false }
+softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 libc = "0.2"
 unicode-width = "0.2"
 unicode-segmentation = "1"

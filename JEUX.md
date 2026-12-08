@@ -95,13 +95,40 @@ scènes](#monde-dobjets-et-scènes) (objets et déclaratif) et
 | `jeu_titre(t)` · `jeu_plein_ecran(vrai)` · `jeu_fenetre_taille(l, h)` | fenêtre |
 | `jeu_focus()` | la fenêtre a-t-elle le clavier ? |
 | `jeu_capture(chemin)` | enregistre l'image en cours en PNG |
+| `jeu_rendu()` | façon de peindre : `"carte_graphique"`, `"logiciel"` ou `"sans_fenetre"` (`nul` sans jeu ouvert) |
 
 Options de `jeu_ouvrir` : `echelle` (`"ajuster"` par défaut : tout le jeu
 visible, bandes sur les côtés ; `"pixel"` : agrandissement entier, net pour le
 pixel art ; `"etirer"` ; `"aucune"` : la zone logique suit la fenêtre),
 `bandes` (couleur des bandes), `ips`, `vsync`, `zoom_fenetre` (taille de
 fenêtre = taille logique × zoom), `redimensionnable`, `plein_ecran`,
-`sans_fenetre` (voir [Tester sans écran](#tester-sans-écran)).
+`rendu` (voir ci-dessous), `sans_fenetre` (voir
+[Tester sans écran](#tester-sans-écran)).
+
+### Rendu : carte graphique ou logiciel
+
+Une fenêtre de jeu se peint de deux façons, qui donnent la même image :
+
+- **`"carte_graphique"`** : la carte graphique dessine (wgpu : Vulkan,
+  Metal, DirectX ou OpenGL) ;
+- **`"logiciel"`** : Fari calcule lui-même les pixels sur le processeur et
+  les donne directement à la fenêtre.
+
+Par défaut (`"auto"`), Fari cherche la carte graphique à la première
+ouverture d'un jeu : s'il n'y a qu'un rendu logiciel du système (llvmpipe,
+lavapipe, SwiftShader — le cas d'un Chromebook ou d'une machine virtuelle)
+ou rien du tout, il choisit `"logiciel"`, bien plus léger que de passer
+par ces pilotes ; sinon `"carte_graphique"`. Si la carte graphique refuse
+d'ouvrir la fenêtre, le rendu logiciel prend le relais.
+
+On peut forcer le choix : `jeu_ouvrir("Jeu", 640, 360, {"rendu":
+"logiciel"})`, ou pour le joueur, sans toucher au script,
+`FARI_JEU_RENDU=logiciel` (ou `carte_graphique`, `auto`), qui l'emporte
+sur le script. `jeu_rendu()` dit lequel est utilisé.
+
+En rendu logiciel, l'option `vsync` n'a pas d'effet : la cadence vient de
+`ips` (60 images par seconde par défaut). Une grande image est peinte sur
+plusieurs cœurs du processeur.
 
 ## Dessin 2D
 
@@ -340,8 +367,9 @@ y), `echelle`, `couleur`, `texture` (une image), `lisse`, `repetition`,
 `opacite`, `sans_lumiere`, `brillance`.
 
 L'éclairage est calculé par pixel (Blinn-Phong) par la carte graphique,
-avec anticrénelage (sauf quand le rendu passe par le processeur) ; sans
-fenêtre, un rendu logiciel donne la même image.
+avec anticrénelage ; en rendu logiciel et sans fenêtre, le rendu logiciel
+de la 3D donne la même image (anticrénelage par suréchantillonnage 2×
+jusqu'à 640 × 480 pixels).
 
 ## Interface : boutons, cases, curseurs
 
@@ -369,7 +397,8 @@ vérification d'images :
 | `FARI_JEU_IMAGES_MAX=n` | le jeu s'arrête après n images |
 | `FARI_JEU_CAPTURE=x.png` | capture de l'image n° `FARI_JEU_CAPTURE_IMAGE` (par défaut la dernière avec `FARI_JEU_IMAGES_MAX`) |
 | `FARI_SON=silencieux` | aucun son (ou `FARI_SON=alsa` pour passer directement par la carte son) ; `FARI_SON_ENREGISTRER=x.wav` enregistre le mélange ; `PULSE_SERVER` choisit le serveur de son (`unix:chemin`, `tcp:machine:port`) |
-| `FARI_JEU_JOURNAL=1` | temps passé par image (script, rendu) sur la sortie d'erreur |
+| `FARI_JEU_JOURNAL=1` | rendu choisi et temps passé par image (script, rendu, et en rendu logiciel : egui, pixels, présentation) sur la sortie d'erreur |
+| `FARI_JEU_RENDU=logiciel` | force le rendu (`logiciel`, `carte_graphique` ou `auto`), même si le script en demande un autre |
 
 Dans le script, `jeu_simuler_touche(nom, appuye)` et
 `jeu_simuler_souris(x, y, appuye)` (ou `(x, y, "droite", appuye)`)
@@ -386,8 +415,10 @@ FARI_JEU_SANS_FENETRE=1 FARI_JEU_IMAGES_MAX=120 FARI_JEU_CAPTURE=ecran.png fari 
   qu'ils étaient à sa définition. Pour l'état d'un jeu, un dict (partagé)
   ou `partout score` dans la fonction.
 - **Chromebook (Linux de ChromeOS)** : la carte graphique n'y est pas
-  accessible, la 3D est calculée par le processeur (llvmpipe) — une scène
-  simple en 480 × 320 tourne vers 35 images par seconde. Les manettes n'y
+  accessible ; Fari y peint donc les jeux lui-même sur le processeur
+  (rendu logiciel, choisi tout seul) : `sauteur.fari` tient ses 60 images
+  par seconde avec environ 4 ms par image, et le manège 3D (800 × 500)
+  tourne vers 14 images par seconde. Les manettes n'y
   sont pas vues par Linux (`/dev/input` absent) : `manette_diagnostic()`
   l'explique et `exemples/jeux/manette.fari` propose une manette simulée.
 - Les fenêtres de jeu, de `gui_*` et les dialogues partagent une seule

@@ -27,10 +27,12 @@ pub mod dessin;
 pub mod ecs;
 pub mod entrees;
 mod fenetre;
+mod fenetre_logicielle;
 pub mod geometrie;
 pub mod images;
 pub mod manettes;
 pub mod monde;
+mod raster;
 mod sans_fenetre;
 pub mod son;
 mod son_alsa;
@@ -297,7 +299,7 @@ pub const NOMS_BASE: &[&str] = &[
     "jeu_ouvrir", "jeu_image", "jeu_fermer", "jeu_quitter", "jeu_ouvert", "jeu_lancer",
     "jeu_dt", "jeu_temps", "jeu_ips", "jeu_ips_cible", "jeu_image_numero",
     "jeu_taille", "jeu_largeur", "jeu_hauteur", "jeu_titre", "jeu_plein_ecran", "jeu_fenetre_taille",
-    "jeu_capture", "jeu_focus", "jeu_simuler_touche", "jeu_simuler_souris",
+    "jeu_capture", "jeu_focus", "jeu_rendu", "jeu_simuler_touche", "jeu_simuler_souris",
     "effacer", "rectangle", "rectangle_contour", "cercle", "cercle_contour", "ellipse", "ellipse_contour",
     "ligne", "triangle", "triangle_contour", "polygone", "polygone_contour", "polyligne", "arc", "secteur",
     "point", "degrade", "dessiner_rectangle", "dessiner_cercle", "dessiner_ligne", "dessiner_texte", "texte_mesurer", "dessiner_image", "dessiner_carte",
@@ -403,6 +405,16 @@ fn jeu_ouvrir(args: &[Value], line: usize) -> FariResult<Value> {
     let sans = env_sans || opt_bool(&o, &["sans_fenetre", "invisible"], false);
     let ips = opt_nombre(&o, &["ips", "images_par_seconde"], 60.0).clamp(0.0, 1000.0);
     let echelle_fenetre = opt_nombre(&o, &["zoom_fenetre", "taille_fenetre"], 1.0).clamp(0.1, 16.0) as f32;
+    let rendus = "\"auto\", \"logiciel\" ou \"carte_graphique\"";
+    let mut rendu = match opt(&o, &["rendu"]) {
+        Some(Value::Str(s)) => fenetre::Rendu::depuis_nom(s).ok_or_else(|| FariError::at(format!("{nom} : rendu « {s} » inconnu — {rendus}."), line))?,
+        None | Some(Value::Null) => fenetre::Rendu::Auto,
+        Some(v) => return Err(FariError::at(format!("{nom} : l'option rendu attend un texte ({rendus}), pas {}.", v.to_display()), line)),
+    };
+    // Le joueur connaît sa machine : la variable d'environnement l'emporte sur le script.
+    if let Some(s) = std::env::var("FARI_JEU_RENDU").ok().filter(|s| !s.trim().is_empty()) {
+        rendu = fenetre::Rendu::depuis_nom(&s).ok_or_else(|| FariError::at(format!("{nom} : FARI_JEU_RENDU=« {s} » inconnu — {rendus}."), line))?;
+    }
 
     fermer_tout();
     monde::reinitialiser();
@@ -418,6 +430,7 @@ fn jeu_ouvrir(args: &[Value], line: usize) -> FariResult<Value> {
             redimensionnable: opt_bool(&o, &["redimensionnable", "redim"], true),
             plein_ecran: opt_bool(&o, &["plein_ecran"], false),
             vsync: opt_bool(&o, &["vsync", "synchro"], true),
+            rendu,
         };
         Sortie::Fenetre(fenetre::FenetreJeu::ouvrir(&of, Vec2::new(l, h), mode, bandes).map_err(|e| FariError::at(format!("{nom} : {e}"), line))?)
     };
@@ -796,6 +809,11 @@ fn base(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
             })
         }
         "jeu_focus" => Ok(Value::Bool(avec(|e| e.entrees.focus))),
+        "jeu_rendu" => Ok(avec(|e| match &e.sortie {
+            Some(Sortie::Fenetre(f)) => Value::Str(f.rendu().nom().into()),
+            Some(Sortie::SansFenetre(_)) => Value::Str("sans_fenetre".into()),
+            None => Value::Null,
+        })),
         "jeu_simuler_touche" => {
             let t = touche_arg(args, nom, line)?;
             let appuye = args.get(1).is_none_or(Value::is_truthy);

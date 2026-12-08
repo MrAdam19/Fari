@@ -1,5 +1,6 @@
 //! Boucle d'événements partagée par toutes les fenêtres d'un script Fari
-//! (boîtes de dialogue `gui_*`, fenêtre `gui_fenetre`, fenêtre de jeu `jeu_*`).
+//! (boîtes de dialogue `gui_*`, fenêtre `gui_fenetre`, fenêtre de jeu `jeu_*`,
+//! y compris celle du rendu logiciel, qui se passe d'eframe : [`pomper_avec`]).
 //!
 //! winit n'autorise qu'**une** boucle d'événements par processus. eframe en
 //! garde une à lui (privée, par thread) pour `run_native` ; or le jeu a besoin
@@ -78,6 +79,14 @@ pub fn avec_boucle<R>(f: impl FnOnce(&mut EventLoop<UserEvent>) -> R) -> Result<
         }
         Ok(f(garde.as_mut().expect("boucle créée juste au-dessus")))
     })
+}
+
+/// Pompe la boucle partagée pour un gestionnaire winit à soi (fenêtre de jeu
+/// en rendu logiciel, sans eframe) : attend au plus `delai` qu'un événement
+/// arrive. Faux si la boucle s'est arrêtée.
+pub fn pomper_avec<A: ApplicationHandler<UserEvent>>(delai: Option<Duration>, appli: &mut A) -> Result<bool, String> {
+    let statut = avec_boucle(|boucle| boucle.pump_app_events(delai, appli))?;
+    Ok(matches!(statut, PumpStatus::Continue))
 }
 
 /// Fenêtre eframe pompée à la main dans la boucle partagée.
