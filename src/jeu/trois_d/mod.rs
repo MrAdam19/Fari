@@ -769,11 +769,15 @@ pub fn eclairer(scene: &Scene, o: &Objet3d, monde: V3, normale: V3, base: [f32; 
             } else {
                 ([l.position[0], l.position[1], l.position[2]], 1.0)
             };
+            // Hors de portée : la lumière n'ajoute rien (exactement zéro).
+            if att <= 0.0 {
+                continue;
+            }
             let nl = math::scalaire(n, dir).max(0.0);
             for k in 0..3 {
                 diffuse[k] += l.couleur[k] * nl * att;
             }
-            if nl > 0.0 {
+            if nl > 0.0 && o.brillance > 0.0 {
                 let h = math::normaliser(math::plus(dir, v));
                 let s = math::scalaire(n, h).max(0.0).powf(8.0 + 120.0 * o.brillance) * o.brillance * att;
                 for k in 0..3 {

@@ -4,6 +4,79 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.28.2 (2026-12-08) — Jeux fluides sans carte graphique
+
+Sur une machine sans vraie carte graphique (Chromebook, machine
+virtuelle…), les jeux passaient par llvmpipe, le rendu logiciel du
+système : une quinzaine de millisecondes par image même vide sur un petit
+processeur, bien plus quand il chauffe et ralentit. Fari peint désormais
+lui-même ces images.
+
+### Ajouté
+
+- **Rendu logiciel des fenêtres de jeu** : egui prépare les formes de
+  l'image (même code que le rendu par carte graphique), Fari les peint sur
+  le processeur et donne les pixels au serveur d'affichage (`softbuffer` :
+  mémoire partagée sous X11, `wl_shm` sous Wayland). Clavier et souris
+  passent par `egui-winit`, comme dans eframe : mêmes événements. La
+  fenêtre est pompée dans la boucle partagée (`fenetres::pomper_avec`).
+- **Rastériseur des formes egui** (`jeu/raster.rs`), fidèle à egui-wgpu :
+  centre des pixels et règle « haut-gauche » (ni pixel peint deux fois, ni
+  trou entre deux triangles), couleurs sRGB prémultipliées, textures
+  filtrées comme `Rgba8Unorm` (au plus proche ou bilinéaire ; bords
+  étirés, répétés ou en miroir ; filtre de réduction), découpe arrondie
+  comme le « scissor ». Une grande image est peinte en bandes parallèles,
+  au résultat identique quel que soit le nombre de fils.
+- **Choix du rendu** : option `rendu` de `jeu_ouvrir` (`"auto"` par
+  défaut, `"logiciel"`, `"carte_graphique"`), variable `FARI_JEU_RENDU`
+  qui l'emporte sur le script, fonction `jeu_rendu()`. En automatique,
+  Fari cherche une fois la carte graphique (comme eframe, `WGPU_BACKEND`
+  respecté) : s'il ne trouve qu'un rendu logiciel (llvmpipe, lavapipe,
+  SwiftShader) ou rien, il prend le rendu logiciel ; si la carte graphique
+  refuse d'ouvrir la fenêtre, le rendu logiciel prend le relais.
+- `FARI_JEU_JOURNAL=1` dit quel rendu est choisi et pourquoi, et détaille
+  le temps de chaque image en rendu logiciel (egui, pixels, présentation).
+
+### Changé
+
+- **3D logicielle bien plus rapide** (`trois_d/logiciel.rs`), même image :
+  les objets opaques passent d'abord sans éclairage (chaque pixel retient
+  le triangle visible : même test de profondeur, même ordre, donc même
+  gagnant), puis l'éclairage est calculé une seule fois par pixel ;
+  triangles parcourus ligne par ligne ; bandes parallèles ; retour en
+  sRGB par une table (`math::srgb_rapide`, identique à `math::srgb`).
+  L'éclairage saute les lampes hors de portée et le reflet des objets sans
+  brillance (contributions nulles, résultat inchangé).
+- Le jeu sans fenêtre (tests, captures) passe par le même rastériseur
+  que la fenêtre en rendu logiciel ; son fond est noir opaque, comme la
+  fenêtre.
+- Dépendances ajoutées : `egui-winit` 0.35 (déjà utilisée par eframe),
+  `softbuffer` 0.4 (bibliothèques X11/Wayland du système chargées au
+  besoin, comme le fait déjà winit : `ldd` ne montre toujours que la
+  bibliothèque C du système — libc, libm, libgcc_s).
+
+### Mesures (Chromebook, Celeron N4500 2 cœurs, llvmpipe)
+
+| | carte graphique (llvmpipe) | rendu logiciel |
+|---|---|---|
+| Image presque vide 640 × 384 | 12 à 18 ms | ~1 ms |
+| `sauteur.fari` (640 × 384) | 12,7 ms par image, 35 à 56 i/s, ~1,3 cœur | 4,3 ms par image, 60 i/s, ~0,4 cœur |
+| `manege3d.fari` (800 × 500) | 69 ms par image, 12 i/s | 67 ms par image, 14 i/s, moins de processeur |
+
+La 3D logicielle seule est passée de 160 à 53 ms par image sur le manège.
+
+### Tests
+
+- Rastériseur : couverture exacte d'un rectangle, côté partagé sans double
+  ni trou (transparence), mélange prémultiplié, découpe arrondie, points
+  par pixel, dégradé des sommets, textures au plus proche, répétées,
+  bilinéaires, un texel par pixel, mise à jour partielle, libération
+  différée, triangles dégénérés, bandes parallèles identiques.
+- 3D : bandes parallèles identiques (1 à 4 fils), `srgb_rapide`
+  identique à `srgb` sur un million de valeurs.
+- `rendu` et `jeu_rendu()` : valeurs, erreurs claires (option et
+  `FARI_JEU_RENDU`).
+
 ## 2.28.1 (2026-12-07) — Son tout en Rust
 
 ### Changé

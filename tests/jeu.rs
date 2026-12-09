@@ -17,6 +17,11 @@ fn dossier() -> std::path::PathBuf {
 
 /// Exécute `src` dans un dossier temporaire ; renvoie (sortie, erreurs, code).
 fn run(src: &str) -> (String, String, i32) {
+    run_env(src, &[])
+}
+
+/// Comme [`run`], avec des variables d'environnement en plus.
+fn run_env(src: &str, env: &[(&str, &str)]) -> (String, String, i32) {
     let d = dossier();
     let f = d.join("test.fari");
     std::fs::write(&f, src).unwrap();
@@ -27,6 +32,8 @@ fn run(src: &str) -> (String, String, i32) {
         .env("FARI_SON", "silencieux")
         .env_remove("FARI_JEU_CAPTURE")
         .env_remove("FARI_JEU_IMAGES_MAX")
+        .env_remove("FARI_JEU_RENDU")
+        .envs(env.iter().copied())
         .output()
         .expect("lancement de fari");
     let _ = std::fs::remove_dir_all(&d);
@@ -398,6 +405,30 @@ fn erreurs_claires() {
     assert!(code != 0 && err.contains("point [x, y] attendu"), "{err}");
     let (_, err, _) = run("manette_bouton(\"zz\")\n");
     assert!(err.contains("bouton « zz » inconnu"), "{err}");
+}
+
+#[test]
+fn rendu_choisi_et_option_rendu() {
+    // Sans fenêtre, le rendu est toujours « sans_fenetre », quelle que soit l'option.
+    let out = ok(r#"
+dist(jeu_rendu())
+jeu_ouvrir("t", 20, 20, {"rendu": "logiciel"})
+dist(jeu_rendu())
+jeu_fermer()
+jeu_ouvrir("t", 20, 20, {"rendu": "Carte graphique"})
+dist(jeu_rendu())
+jeu_fermer()
+dist(jeu_rendu())
+"#);
+    assert_eq!(out, "nul\nsans_fenetre\nsans_fenetre\nnul\n");
+    let (_, err, code) = run("jeu_ouvrir(\"t\", 10, 10, {\"rendu\": \"magique\"})\n");
+    assert!(code != 0 && err.contains("rendu « magique » inconnu"), "{err}");
+    let (_, err, code) = run("jeu_ouvrir(\"t\", 10, 10, {\"rendu\": 3})\n");
+    assert!(code != 0 && err.contains("l'option rendu attend un texte"), "{err}");
+    let (_, err, code) = run_env("jeu_ouvrir(\"t\", 10, 10)\n", &[("FARI_JEU_RENDU", "turbo")]);
+    assert!(code != 0 && err.contains("FARI_JEU_RENDU=« turbo » inconnu"), "{err}");
+    let (out, err, code) = run_env("jeu_ouvrir(\"t\", 10, 10)\ndist(jeu_rendu())\n", &[("FARI_JEU_RENDU", "processeur")]);
+    assert!(code == 0 && err.is_empty() && out == "sans_fenetre\n", "{out}{err}");
 }
 
 /// Chaque exemple de `exemples/jeux/` démarre et tourne quelques images sans erreur.

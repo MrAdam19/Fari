@@ -202,6 +202,45 @@ pub fn srgb(x: f32) -> u8 {
     (y * 255.0 + 0.5) as u8
 }
 
+/// Comme [`srgb`], sans puissance : la valeur se lit dans la table des
+/// seuils où elle change (trouvés une fois pour toutes, par dichotomie sur
+/// [`srgb`] lui-même : même résultat, bien plus vite).
+pub fn srgb_rapide(x: f32) -> u8 {
+    struct Tables {
+        /// `seuils[v]` : plus petit x tel que `srgb(x) >= v`.
+        seuils: [f32; 256],
+        /// Valeur de départ pour x ∈ [i/1024, (i+1)/1024).
+        depart: [u8; 1025],
+    }
+    static TABLES: std::sync::OnceLock<Tables> = std::sync::OnceLock::new();
+    let t = TABLES.get_or_init(|| {
+        let mut seuils = [0.0f32; 256];
+        for (v, seuil) in seuils.iter_mut().enumerate().skip(1) {
+            // Dichotomie sur les flottants positifs (leur ordre est celui de leurs bits).
+            let (mut bas, mut haut) = (0u32, 1.0f32.to_bits());
+            while bas < haut {
+                let milieu = bas + (haut - bas) / 2;
+                if srgb(f32::from_bits(milieu)) as usize >= v { haut = milieu } else { bas = milieu + 1 }
+            }
+            *seuil = f32::from_bits(bas);
+        }
+        let depart = std::array::from_fn(|i| srgb(i as f32 / 1024.0));
+        Tables { seuils, depart }
+    });
+    let x = x.clamp(0.0, 1.0);
+    if x.is_nan() {
+        return srgb(x);
+    }
+    let mut v = t.depart[(x * 1024.0) as usize] as usize;
+    while v < 255 && x >= t.seuils[v + 1] {
+        v += 1;
+    }
+    while v > 0 && x < t.seuils[v] {
+        v -= 1;
+    }
+    v as u8
+}
+
 pub fn couleur_lineaire(c: egui::Color32) -> [f32; 4] {
     let [r, g, b, a] = c.to_srgba_unmultiplied();
     [lineaire(r), lineaire(g), lineaire(b), a as f32 / 255.0]
@@ -237,6 +276,17 @@ mod tests {
         // À 45° de demi-champ, un point à x = distance tombe au bord droit.
         let c = pv.point([5.0, 0.0, 0.0]);
         assert!((c[0] - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn srgb_rapide_identique() {
+        for i in 0..=(1 << 20) {
+            let x = i as f32 / (1 << 20) as f32;
+            assert_eq!(srgb_rapide(x), srgb(x), "x = {x}");
+        }
+        for x in [-1.0, 0.0031308, 2.0, f32::MIN_POSITIVE, 1.0 - f32::EPSILON] {
+            assert_eq!(srgb_rapide(x), srgb(x), "x = {x}");
+        }
     }
 
     #[test]

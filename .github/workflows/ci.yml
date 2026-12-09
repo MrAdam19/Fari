@@ -8,12 +8,23 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Le runner n'a qu'une quinzaine de Go libres : avec les infos de débogage
+  # complètes de wgpu, egui, winit, softbuffer… la compilation les dépassait
+  # (« No space left on device », 2.28.2). Les numéros de ligne suffisent
+  # pour lire une panique ; le profil test hérite de ce réglage.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Libérer de l'espace disque (outils préinstallés inutiles ici)
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
 
       - name: Installer les dépendances système (eframe/egui, X11)
         run: |
@@ -38,3 +49,7 @@ jobs:
 
       - name: Tests
         run: cargo test --verbose
+
+      - name: Espace disque restant
+        if: always()
+        run: df -h /
