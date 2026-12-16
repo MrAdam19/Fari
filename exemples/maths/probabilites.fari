@@ -1,0 +1,34 @@
+# Probabilités et statistiques : lois, tirages, estimation.
+# Lancer : fari exemples/maths/probabilites.fari
+
+dire "── Lois discrètes (exactes) ──"
+dire "P(X = 3), X ~ B(10, ½) : {binomiale_proba(3, 10, ½)}"
+dire "P(X ≤ 3), X ~ B(10, ½) : {binomiale_repartition(3, 10, ½)}"
+dire "P(X = 2), X ~ Poisson(3) : {arrondir(poisson_proba(2, 3), 6)}"
+dire "Tirer 5 cartes : {binomial(52, 5)} mains possibles"
+
+dire ""
+dire "── Lois continues ──"
+dire "P(Z ≤ 1,96) = {arrondir(normale_repartition(1.96), 4)}"
+dire "Quantile 97,5 % de N(0, 1) : {arrondir(normale_quantile(0.975), 4)}"
+dire "Student à 10 degrés, quantile 97,5 % : {arrondir(student_quantile(0.975, 10), 4)}"
+dire "P(χ²₃ ≤ 7,81) = {arrondir(khi2_repartition(7.81, 3), 4)}"
+
+dire ""
+dire "── Tirages ──"
+quet tirage <- alea_normale(100, 15, 2000)
+dire "2000 QI simulés : moyenne {arrondir(moyenne(tirage), 1)}, écart-type {arrondir(ecart_type(tirage), 1)}"
+quet ic <- 1.96 · ecart_type(tirage) / √2000
+dire "Intervalle de confiance à 95 % : [{arrondir(moyenne(tirage) - ic, 2)} ; {arrondir(moyenne(tirage) + ic, 2)}]"
+
+dire ""
+dire "── π par Monte-Carlo ──"
+quet dedans <- 0
+quet n <- 100000
+de i <- 1 jusques a n:
+    quet a, b <- [alea(), alea()]
+    si a² + b² ≤ 1:
+        dedans <- dedans + 1
+    ci fine
+ci fine
+dire "π ≈ {4 · dedans / n} (vraie valeur {approx(π, 10)})"

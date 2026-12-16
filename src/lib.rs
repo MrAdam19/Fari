@@ -13,6 +13,7 @@ pub mod fenetres;
 pub mod gui;
 pub mod ia;
 pub mod jeu;
+pub mod maths;
 pub mod interruption;
 pub mod shell;
 pub mod terminal;

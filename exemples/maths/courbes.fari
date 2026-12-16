@@ -1,0 +1,54 @@
+# Courbes : fonctions, paramétrées, polaires, implicites, nuages, histogrammes.
+# Lancer : fari exemples/maths/courbes.fari
+# La fenêtre se zoome à la molette, se déplace en glissant ; Échap la ferme.
+# Sans écran (ou avec l'argument « png »), les figures sont enregistrées.
+
+quet fichiers <- "png" in arguments()
+
+savir montrer(nom):
+    si fichiers:
+        dire "→ " + enregistrer_figure(nom + ".png")
+        returnar
+    ci fine
+    assaier:
+        afficher_figure()
+    si damno e:
+        # Pas d'écran : on enregistre l'image à la place.
+        dire "→ " + enregistrer_figure(nom + ".png")
+    ci fine
+ci fine
+
+symboles x, y, t
+
+# Plusieurs fonctions, graduations en π.
+figure({"titre": "Fonctions trigonométriques"})
+courbe([sin(x), cos(x)], -2π, 2π)
+courbe(sin(x)/x, -2π, 2π, {"nom": "sin(x)/x", "pointilles": vrai})
+montrer("trigo")
+
+# Pôles : la courbe est coupée aux asymptotes.
+figure({"titre": "Une fraction rationnelle", "ymin": -10, "ymax": 10})
+courbe((x² - 1)/(x² - 4), -6, 6)
+montrer("fraction")
+
+# Courbe paramétrée, polaire et implicite.
+figure({"titre": "Cœur, rosace et cercle", "orthonorme": vrai})
+courbe_parametrique(16sin(t)³, 13cos(t) - 5cos(2t) - 2cos(3t) - cos(4t), 0, 2π, {"nom": "cœur"})
+courbe_polaire(10cos(4t), {"nom": "rosace"})
+courbe_implicite(x² + y² - 225, -20, 20, -20, 20)
+montrer("formes")
+
+# Données : nuage et droite de régression.
+quet xs <- [1, 2, 3, 4, 5, 6, 7, 8]
+quet ys <- [2.1, 3.9, 6.2, 7.8, 10.1, 12.2, 13.8, 16.1]
+quet droite <- regression(xs, ys, 1)
+figure({"titre": "Régression : y = " + texte(droite)})
+nuage(xs, ys, {"nom": "mesures"})
+courbe(droite, 0, 9, {"nom": "régression"})
+montrer("regression")
+
+# Histogramme d'un tirage normal et sa densité.
+figure({"titre": "1000 tirages N(0, 1)"})
+histogramme(alea_normale(0, 1, 1000), 25, {"densite": vrai})
+courbe(e^(-x²/2)/√(2π), -4, 4, {"nom": "densité"})
+montrer("histogramme")

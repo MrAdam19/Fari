@@ -1,0 +1,60 @@
+# Calcul formel : développer, factoriser, dériver, intégrer, limites,
+# développements limités, équations.
+# Lancer : fari exemples/maths/calcul.fari
+
+symboles x, y, k, n
+
+dire "── Algèbre ──"
+dire "(x + 1)³ = {developper((x + 1)³)}"
+dire "x⁴ - 1 = {factoriser(x⁴ - 1)}"
+dire "x²/(x² - 1) = {elements_simples(x²/(x² - 1), x)}"
+dire "sin(x)² + cos(x)² = {simplifier(sin(x)² + cos(x)²)}"
+
+dire ""
+dire "── Fonctions ──"
+quet f <- x³ - 3x + 1
+dire "f(x) = {f}, f(2) = {f(2)}"
+dire "f'(x) = {deriver(f, x)}, f''(x) = {deriver(f, x, 2)}"
+dire "Points critiques : {resoudre(deriver(f, x) == 0, x)}"
+dire "Tangente en 0 : y = {tangente_courbe(f, x, 0)}"
+
+dire ""
+dire "── Dérivées et primitives ──"
+dire "(x·e^x)' = {deriver(x·e^x, x)}"
+dire "(ln(x)/x)' = {deriver(ln(x)/x, x)}"
+dire "∫ x·e^x dx = {integrer(x·e^x, x)}"
+dire "∫ 1/(x² + 1) dx = {integrer(1/(x² + 1), x)}"
+dire "∫ sin(x)² dx = {integrer(sin(x)², x)}"
+dire "∫₀¹ x² dx = {integrale(x², x, 0, 1)}"
+dire "∫₀^∞ e^(-x²) dx = {integrale(e^(-x²), x, 0, ∞)}"
+
+dire ""
+dire "── Limites et développements ──"
+dire "lim sin(x)/x en 0 = {limite(sin(x)/x, x, 0)}"
+dire "lim (1 + 1/n)ⁿ en ∞ = {limite((1 + 1/n)ⁿ, n, ∞)}"
+dire "lim 1/x en 0⁺ = {limite(1/x, x, 0, '+')}"
+dire "DL de e^x à l'ordre 4 : {taylor(e^x, x, 0, 4)}"
+dire "DL de cos(x) à l'ordre 6 : {taylor(cos(x), x, 0, 6)}"
+
+dire ""
+dire "── Sommes ──"
+dire "Σ k² (k = 1..n) = {factoriser(somme(k², k, 1, n))}"
+dire "Σ 1/k² (k ≥ 1) = {somme(1/k², k, 1, ∞)}"
+dire "Σ 1/2ᵏ (k ≥ 0) = {somme(1/2^k, k, 0, ∞)}"
+
+dire ""
+dire "── Équations ──"
+dire "x² - 5x + 6 = 0 : {resoudre(x² - 5x + 6 == 0, x)}"
+dire "x³ = 8 : {resoudre(x³ == 8, x)}"
+dire "e^x = 3 : {resoudre(e^x == 3, x)}"
+dire "Système : {resoudre([x + y == 3, x - y == 1], [x, y])}"
+dire "x³ = 2 : {resoudre(x³ == 2, x)}"
+
+dire ""
+dire "── Inéquations ──"
+dire "x² - 5x + 6 ≥ 0 : {resoudre(x² - 5x + 6 ≥ 0, x)}"
+dire "(x - 1)/(x + 2) ≤ 0 : {resoudre((x - 1)/(x + 2) ≤ 0, x)}"
+dire "ln(x) < 1 : {resoudre(ln(x) < 1, x)}"
+dire "|x - 1| < 2 : {resoudre(|x - 1| < 2, x)}"
+quet I <- resoudre(x² ≤ 4, x)
+dire "x² ≤ 4 : {I} ; 1,5 ∈ I : {1.5 ∈ I}"

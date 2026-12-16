@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 use indexmap::IndexMap;
 
-use crate::ast::{Expr, Stmt};
+use crate::ast::{BinOp, Expr, Stmt};
 use crate::error::FariError;
 
 /// Verrouille sans paniquer si un autre thread a paniqué en tenant le verrou.
@@ -101,6 +101,17 @@ pub enum Value {
     Cellule(Arc<Mutex<Value>>),
     /// Poignée de thread (`fil(...)`), attendue par `attendre(...)`.
     Fil(FariFil),
+    /// Entier hors de `i64` (type « entier », comme `Int`).
+    Grand(Arc<num_bigint::BigInt>),
+    /// Rationnel exact non entier (`fraction(1, 3)`).
+    Fraction(Arc<num_rational::BigRational>),
+    Complexe(num_complex::Complex64),
+    /// Expression symbolique (`x² + 1`, `π/4`, équation…).
+    Sym(Arc<crate::maths::sym::Sym>),
+    /// Matrice ou vecteur, partagé par référence comme une liste.
+    Matrice(crate::maths::matrice::FariMatrice),
+    /// Partie de ℝ : union d'intervalles (solutions d'une inéquation).
+    Intervalle(Arc<crate::maths::intervalle::Ensemble>),
 }
 
 impl Value {
@@ -117,6 +128,14 @@ impl Value {
             Value::Queue(q) => !q.0.verrou().is_empty(),
             Value::Stack(s) => !s.0.verrou().is_empty(),
             Value::Bytes(b) => !b.is_empty(),
+            Value::Complexe(c) => c.re != 0.0 || c.im != 0.0,
+            // Une équation est vraie si ses deux membres sont égaux.
+            Value::Sym(e) => match &**e {
+                crate::maths::sym::Sym::Egal(g, d) => crate::maths::sym::egales(g, d),
+                autre => !autre.est_zero(),
+            },
+            Value::Matrice(m) => !m.0.verrou().d.is_empty(),
+            Value::Intervalle(e) => !e.0.is_empty(),
             _ => true,
         }
     }
@@ -138,6 +157,16 @@ impl Value {
             Value::Bytes(_) => "octets",
             Value::Cellule(_) => "cellule",
             Value::Fil(_) => "fil",
+            Value::Grand(_) => "entier",
+            Value::Fraction(_) => "fraction",
+            Value::Complexe(_) => "complexe",
+            Value::Sym(e) => match **e {
+                crate::maths::sym::Sym::Egal(..) => "equation",
+                crate::maths::sym::Sym::Ineg(..) => "inequation",
+                _ => "expression",
+            },
+            Value::Matrice(m) => if m.0.verrou().vecteur { "vecteur" } else { "matrice" },
+            Value::Intervalle(_) => "intervalle",
         }
     }
 
@@ -148,13 +177,17 @@ impl Value {
             Value::Bool(false) => "faux".to_string(),
             Value::Int(n) => n.to_string(),
             Value::Float(f) => {
+                // ∞ s'écrit et se relit tel quel en Fari.
+                if f.is_infinite() { return if *f > 0.0 { "∞".to_string() } else { "-∞".to_string() }; }
                 if !f.is_finite() { return format!("{}", f); }
                 if f.fract() == 0.0 { return format!("{:.1}", f); }
                 // Limit to 10 significant digits and trim trailing zeros
                 let s = format!("{:.10}", f);
                 let s = s.trim_end_matches('0');
                 let s = s.trim_end_matches('.');
-                if s.is_empty() || s == "-" { "0.0".to_string() } else { s.to_string() }
+                // Un réel garde sa marque : 2.99999999999 s'affiche 3.0.
+                if s.is_empty() || s == "-" || s == "-0" { "0.0".to_string() }
+                else if s.contains('.') { s.to_string() } else { format!("{s}.0") }
             }
             Value::Str(s) => s.clone(),
             Value::List(l) => {
@@ -196,12 +229,26 @@ impl Value {
                 None => "Cellule(<en modification>)".to_string(),
             },
             Value::Fil(_) => "<fil>".to_string(),
+            Value::Grand(n) => n.to_string(),
+            Value::Fraction(q) => crate::maths::nombre::fmt_fraction(q),
+            Value::Complexe(c) => crate::maths::nombre::fmt_complexe(c),
+            Value::Sym(e) => crate::maths::sym::affichage::afficher(e),
+            Value::Matrice(m) => {
+                let m = m.0.verrou().clone();
+                crate::maths::matrice::afficher(&m)
+            }
+            Value::Intervalle(e) => e.to_string(),
         }
     }
 
     pub fn to_repr(&self) -> String {
         match self {
             Value::Str(s) => format!("\"{}\"", s.replace('"', "\\\"")),
+            // Dans une liste : sur une ligne.
+            Value::Matrice(m) => {
+                let m = m.0.verrou().clone();
+                crate::maths::matrice::repr(&m)
+            }
             _ => self.to_display(),
         }
     }
@@ -212,6 +259,9 @@ impl Value {
             Value::Float(f) => Some(*f),
             Value::Str(s) => s.trim().parse::<f64>().ok(),
             Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+            Value::Grand(_) | Value::Fraction(_) => crate::maths::nombre::reel(self),
+            Value::Complexe(c) => (c.im == 0.0).then_some(c.re),
+            Value::Sym(e) => e.constante().filter(|c| c.im == 0.0).map(|c| c.re),
             _ => None,
         }
     }
@@ -223,13 +273,17 @@ impl Value {
             Value::Str(s) => s.trim().parse::<i64>().ok()
                 .or_else(|| s.trim().parse::<f64>().ok().map(|f| f as i64)),
             Value::Bool(b) => Some(if *b { 1 } else { 0 }),
+            Value::Grand(n) => num_traits::ToPrimitive::to_i64(&**n),
+            Value::Fraction(q) => num_traits::ToPrimitive::to_i64(&q.trunc().to_integer()),
+            Value::Complexe(c) if c.im == 0.0 => Some(c.re as i64),
+            Value::Sym(_) => self.to_number().map(|f| f as i64),
             _ => None,
         }
     }
 
     pub fn add(&self, other: &Value) -> Result<Value, FariError> {
         match (self, other) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a + b)),
+            (Value::Int(a), Value::Int(b)) if a.checked_add(*b).is_some() => Ok(Value::Int(a + b)),
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
             (Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 + b)),
             (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a + *b as f64)),
@@ -241,23 +295,23 @@ impl Value {
                 result.extend(b.0.verrou().clone());
                 Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
             }
-            _ => Err(FariError::new(format!("Opération '+' invalide entre {} et {}", self.type_name(), other.type_name()))),
+            _ => crate::maths::operer(&BinOp::Add, self, other).unwrap_or_else(|| Err(FariError::new(format!("Opération '+' invalide entre {} et {}", self.type_name(), other.type_name())))),
         }
     }
 
     pub fn sub(&self, other: &Value) -> Result<Value, FariError> {
         match (self, other) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a - b)),
+            (Value::Int(a), Value::Int(b)) if a.checked_sub(*b).is_some() => Ok(Value::Int(a - b)),
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
             (Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 - b)),
             (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a - *b as f64)),
-            _ => Err(FariError::new(format!("Opération '-' invalide entre {} et {}", self.type_name(), other.type_name()))),
+            _ => crate::maths::operer(&BinOp::Sub, self, other).unwrap_or_else(|| Err(FariError::new(format!("Opération '-' invalide entre {} et {}", self.type_name(), other.type_name())))),
         }
     }
 
     pub fn mul(&self, other: &Value) -> Result<Value, FariError> {
         match (self, other) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a * b)),
+            (Value::Int(a), Value::Int(b)) if a.checked_mul(*b).is_some() => Ok(Value::Int(a * b)),
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
             (Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 * b)),
             (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a * *b as f64)),
@@ -273,11 +327,12 @@ impl Value {
                 for _ in 0..*n { result.extend(orig.clone()); }
                 Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
             }
-            _ => Err(FariError::new(format!("Opération '*' invalide entre {} et {}", self.type_name(), other.type_name()))),
+            _ => crate::maths::operer(&BinOp::Mul, self, other).unwrap_or_else(|| Err(FariError::new(format!("Opération '*' invalide entre {} et {}", self.type_name(), other.type_name())))),
         }
     }
 
     pub fn div(&self, other: &Value) -> Result<Value, FariError> {
+        if let Some(r) = crate::maths::operer(&BinOp::Div, self, other) { return r; }
         let b = other.to_number().ok_or_else(|| FariError::new("Division: nombre requis"))?;
         if b == 0.0 { return Err(FariError::new("Division par zéro.")); }
         let a = self.to_number().ok_or_else(|| FariError::new("Division: nombre requis"))?;
@@ -285,7 +340,11 @@ impl Value {
     }
 
     pub fn floor_div(&self, other: &Value) -> Result<Value, FariError> {
+        if crate::maths::nouveau_type(self) || crate::maths::nouveau_type(other) {
+            if let Some(r) = crate::maths::operer(&BinOp::FloorDiv, self, other) { return r; }
+        }
         match (self, other) {
+            (Value::Int(i64::MIN), Value::Int(-1)) => crate::maths::arith(&BinOp::FloorDiv, self, other),
             (Value::Int(a), Value::Int(b)) => {
                 let (a, b) = (*a, *b);
                 if b == 0 { return Err(FariError::new("Division entière par zéro.")); }
@@ -307,7 +366,11 @@ impl Value {
     }
 
     pub fn modulo(&self, other: &Value) -> Result<Value, FariError> {
+        if crate::maths::nouveau_type(self) || crate::maths::nouveau_type(other) {
+            if let Some(r) = crate::maths::operer(&BinOp::Mod, self, other) { return r; }
+        }
         match (self, other) {
+            (Value::Int(_), Value::Int(-1)) => Ok(Value::Int(0)),
             (Value::Int(a), Value::Int(b)) => {
                 let (a, b) = (*a, *b);
                 if b == 0 { return Err(FariError::new("Modulo par zéro.")); }
@@ -329,25 +392,28 @@ impl Value {
     }
 
     pub fn pow(&self, other: &Value) -> Result<Value, FariError> {
-        match (self, other) {
-            (Value::Int(a), Value::Int(b)) if *b >= 0 => Ok(Value::Int(a.pow(*b as u32))),
-            _ => {
-                let a = self.to_number().ok_or_else(|| FariError::new("**: nombre requis"))?;
-                let b = other.to_number().ok_or_else(|| FariError::new("**: nombre requis"))?;
-                Ok(Value::Float(a.powf(b)))
-            }
-        }
+        if let Some(r) = crate::maths::operer(&BinOp::Pow, self, other) { return r; }
+        let a = self.to_number().ok_or_else(|| FariError::new("**: nombre requis"))?;
+        let b = other.to_number().ok_or_else(|| FariError::new("**: nombre requis"))?;
+        Ok(Value::Float(a.powf(b)))
     }
 
     pub fn neg(&self) -> Result<Value, FariError> {
         match self {
-            Value::Int(n) => Ok(Value::Int(-n)),
+            Value::Int(n) if *n != i64::MIN => Ok(Value::Int(-n)),
             Value::Float(f) => Ok(Value::Float(-f)),
+            Value::Int(_) | Value::Grand(_) | Value::Fraction(_) | Value::Complexe(_) => {
+                crate::maths::nombre::oppose(self).ok_or_else(|| FariError::new("Négation impossible."))
+            }
+            Value::Sym(_) | Value::Matrice(_) => crate::maths::arith(&BinOp::Mul, &Value::Int(-1), self),
             _ => Err(FariError::new(format!("Négation impossible sur {}", self.type_name()))),
         }
     }
 
     pub fn compare_eq(&self, other: &Value) -> bool {
+        if crate::maths::nouveau_type(self) || crate::maths::nouveau_type(other) {
+            if let Some(r) = crate::maths::egal(self, other) { return r; }
+        }
         match (self, other) {
             (Value::Null, Value::Null) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
@@ -359,6 +425,7 @@ impl Value {
             (Value::Bool(a), Value::Int(b)) => (*a as i64) == *b,
             (Value::Int(a), Value::Bool(b)) => *a == (*b as i64),
             (Value::Bytes(a), Value::Bytes(b)) => a == b,
+            (Value::Intervalle(a), Value::Intervalle(b)) => a == b,
             // Égalité structurelle des séquences (liste / file / pile, comparables entre elles).
             // `Arc::ptr_eq` : même objet → égal, ET évite un double-verrou (Mutex non ré-entrant).
             (Value::List(a), Value::List(b)) => Arc::ptr_eq(&a.0, &b.0) || seq_eq(&a.0.verrou(), &b.0.verrou()),
@@ -390,6 +457,9 @@ impl Value {
     }
 
     pub fn compare_lt(&self, other: &Value) -> Result<bool, FariError> {
+        if crate::maths::nouveau_type(self) || crate::maths::nouveau_type(other) {
+            if let Some(r) = crate::maths::inferieur(self, other) { return r; }
+        }
         match (self, other) {
             (Value::Int(a), Value::Int(b)) => Ok(a < b),
             (Value::Float(a), Value::Float(b)) => Ok(a < b),
@@ -427,6 +497,13 @@ impl Value {
                 d.0.verrou().get(&key).cloned()
                     .ok_or_else(|| FariError::new(format!("Clé '{}' introuvable.", key)))
             }
+            Value::Matrice(m) => crate::maths::matrice::index_get(m, idx),
+            // Comme l'ancien dict `fraction()` : f["num"], f["den"].
+            Value::Fraction(q) => match idx {
+                Value::Str(k) if matches!(k.as_str(), "num" | "numerateur") => Ok(crate::maths::nombre::entier(q.numer().clone())),
+                Value::Str(k) if matches!(k.as_str(), "den" | "denominateur") => Ok(crate::maths::nombre::entier(q.denom().clone())),
+                _ => Err(FariError::new("Une fraction n'a que f[\"num\"] et f[\"den\"] (ou numerateur(f), denominateur(f)).")),
+            },
             _ => Err(FariError::new(format!("'{}' n'est pas indexable.", self.type_name()))),
         }
     }
@@ -446,6 +523,7 @@ impl Value {
                 d.0.verrou().insert(idx.to_display(), val);
                 Ok(())
             }
+            Value::Matrice(m) => crate::maths::matrice::index_set(m, idx, val),
             _ => Err(FariError::new(format!("'{}' n'est pas indexable.", self.type_name()))),
         }
     }
@@ -467,6 +545,10 @@ impl Value {
                     inst.attrs.verrou().iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect()
                 )),
             }),
+            Value::Matrice(m) => {
+                let copie = m.0.verrou().clone();
+                copie.en_valeur()
+            }
             other => other.clone(),
         }
     }

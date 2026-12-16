@@ -258,8 +258,27 @@ impl<'t> Parser<'t> {
             "archet" if self.keyword_then(word) => self.class(),
             "selon" if self.keyword_then(word) => self.switch(),
             "assaier" if self.header_alone(1) => self.try_stmt(),
+            "symboles" | "symbole" | "inconnues" | "inconnue"
+                if self.keyword_then(word) && matches!(self.at(1).kind, Tok::Ident(_))
+                    && matches!(self.at(2).kind, Tok::Comma | Tok::Newline | Tok::Eof) => self.symbols(),
             _ => self.assignment_or_expr(),
         }
+    }
+
+    /// `symboles x, y` : `quet x, y <- symboles("x y")`.
+    fn symbols(&mut self) -> FariResult<Stmt> {
+        const SYNTAX: &str = "Syntaxe : symboles <nom>[, <nom>...]";
+        let line = self.line;
+        self.pos += 1;
+        let mut names = vec![self.name(SYNTAX)?];
+        while self.eat(&Tok::Comma) { names.push(self.name(SYNTAX)?); }
+        if !self.at_line_end() { return Err(self.err(SYNTAX)); }
+        let value = Expr::Call { name: "symboles".to_string(), args: vec![Expr::Str(names.join(" "))], line };
+        Ok(if names.len() > 1 {
+            Stmt::Unpack { names, value, line }
+        } else {
+            Stmt::VarDecl { name: names.swap_remove(0), value: Some(value), line }
+        })
     }
 
     fn print(&mut self) -> FariResult<Stmt> {

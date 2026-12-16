@@ -416,60 +416,67 @@ fn get_complex(args: &[Value], line: usize) -> FariResult<(f64, f64)> {
 
 // ─── Fractions ────────────────────────────────────────────────────────────────
 
-fn gcd(a: i64, b: i64) -> i64 { let (mut a, mut b) = (a.abs(), b.abs()); while b != 0 { let t = b; b = a % b; a = t; } a }
+// Les fractions sont des nombres exacts (`fraction(1, 3)`, `⅓`) ; ces
+// fonctions, plus anciennes, les acceptent comme l'ancien dict
+// `{"num": n, "den": d}`, et rendent des fractions.
 
-fn make_frac(num: i64, den: i64) -> Value {
-    if den == 0 { return Value::Null; }
-    let g = gcd(num.abs(), den.abs());
-    let (n, d) = (num / g * den.signum(), (den / g).abs());
-    let mut m = IndexMap::new();
-    m.insert("num".to_string(), Value::Int(n));
-    m.insert("den".to_string(), Value::Int(d));
-    Value::Dict(FariDict(Arc::new(Mutex::new(m))))
-}
-fn get_frac(v: &Value) -> (i64, i64) {
+type Q = num_rational::BigRational;
+
+fn get_frac(v: &Value, f: &str, line: usize) -> FariResult<Q> {
     if let Value::Dict(d) = v {
         let b = d.0.verrou();
-        let n = b.get("num").and_then(|x| x.to_int()).unwrap_or(0);
-        let dn = b.get("den").and_then(|x| x.to_int()).unwrap_or(1);
-        (n, dn)
-    } else { (v.to_int().unwrap_or(0), 1) }
+        if let (Some(n), Some(dn)) = (b.get("num"), b.get("den")) {
+            let (n, dn) = (get_frac(n, f, line)?, get_frac(dn, f, line)?);
+            if num_traits::Zero::is_zero(&dn) { return Err(FariError::at(format!("{f}(): dénominateur nul (division par zéro)."), line)); }
+            return Ok(n / dn);
+        }
+    }
+    crate::maths::nombre::exact(v)
+        .ok_or_else(|| FariError::at(format!("{f}(): fraction ou nombre attendu, reçu '{}'.", v.type_name()), line))
 }
+fn deux_fractions(args: &[Value], f: &str, line: usize) -> FariResult<(Q, Q)> {
+    let a = get_frac(args.first().unwrap_or(&Value::Null), f, line)?;
+    let b = get_frac(args.get(1).unwrap_or(&Value::Null), f, line)?;
+    Ok((a, b))
+}
+fn frac(q: Q) -> Value { crate::maths::nombre::rationnel(q) }
+
 pub fn fraction_creer(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = int_arg(&args, 0, "fraction", line)?;
-    let d = args.get(1).and_then(|v| v.to_int()).unwrap_or(1);
-    if d == 0 { return Err(FariError::at("fraction(): dénominateur zéro.", line)); }
-    Ok(make_frac(n, d))
+    let n = get_frac(args.first().unwrap_or(&Value::Null), "fraction", line)?;
+    let d = match args.get(1) { Some(v) => get_frac(v, "fraction", line)?, None => num_traits::One::one() };
+    if num_traits::Zero::is_zero(&d) { return Err(FariError::at("fraction(): dénominateur nul (division par zéro).", line)); }
+    Ok(frac(n / d))
 }
-pub fn fraction_num(args: Vec<Value>, _line: usize) -> FariResult<Value> { Ok(Value::Int(get_frac(args.first().unwrap_or(&Value::Null)).0)) }
-pub fn fraction_den(args: Vec<Value>, _line: usize) -> FariResult<Value> { Ok(Value::Int(get_frac(args.first().unwrap_or(&Value::Null)).1)) }
-pub fn fraction_ajouter(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let (an, ad) = get_frac(args.first().unwrap_or(&Value::Null));
-    let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
-    Ok(make_frac(an * bd + bn * ad, ad * bd))
+pub fn fraction_num(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    Ok(crate::maths::nombre::entier(get_frac(args.first().unwrap_or(&Value::Null), "fraction_num", line)?.numer().clone()))
 }
-pub fn fraction_soustraire(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let (an, ad) = get_frac(args.first().unwrap_or(&Value::Null));
-    let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
-    Ok(make_frac(an * bd - bn * ad, ad * bd))
+pub fn fraction_den(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    Ok(crate::maths::nombre::entier(get_frac(args.first().unwrap_or(&Value::Null), "fraction_den", line)?.denom().clone()))
 }
-pub fn fraction_multiplier(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let (an, ad) = get_frac(args.first().unwrap_or(&Value::Null));
-    let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
-    Ok(make_frac(an * bn, ad * bd))
+pub fn fraction_ajouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let (a, b) = deux_fractions(&args, "fraction_ajouter", line)?;
+    Ok(frac(a + b))
 }
-pub fn fraction_diviser(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let (an, ad) = get_frac(args.first().unwrap_or(&Value::Null));
-    let (bn, bd) = get_frac(args.get(1).unwrap_or(&Value::Null));
-    Ok(make_frac(an * bd, ad * bn))
+pub fn fraction_soustraire(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let (a, b) = deux_fractions(&args, "fraction_soustraire", line)?;
+    Ok(frac(a - b))
 }
-pub fn fraction_decimal(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let (n, d) = get_frac(args.first().unwrap_or(&Value::Null));
-    Ok(Value::Float(n as f64 / d as f64))
+pub fn fraction_multiplier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let (a, b) = deux_fractions(&args, "fraction_multiplier_frac", line)?;
+    Ok(frac(a * b))
 }
-pub fn fraction_chaine(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let (n, d) = get_frac(args.first().unwrap_or(&Value::Null));
-    Ok(Value::Str(format!("{}/{}", n, d)))
+pub fn fraction_diviser(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let (a, b) = deux_fractions(&args, "fraction_diviser", line)?;
+    if num_traits::Zero::is_zero(&b) { return Err(FariError::at("fraction_diviser(): division par zéro.", line)); }
+    Ok(frac(a / b))
+}
+pub fn fraction_decimal(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let q = get_frac(args.first().unwrap_or(&Value::Null), "fraction_nombre", line)?;
+    Ok(Value::Float(crate::maths::nombre::rationnel_vers_f64(&q)))
+}
+pub fn fraction_chaine(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let q = get_frac(args.first().unwrap_or(&Value::Null), "fraction_texte", line)?;
+    Ok(Value::Str(format!("{}/{}", q.numer(), q.denom())))
 }
 
 // ─── Précision décimale ───────────────────────────────────────────────────────
@@ -844,6 +851,7 @@ pub fn longueur(args: Vec<Value>, line: usize) -> FariResult<Value> {
         Value::Queue(q) => q.0.verrou().len(),
         Value::Stack(s) => s.0.verrou().len(),
         Value::Bytes(b) => b.len(),
+        Value::Matrice(m) => crate::maths::matrice::longueur(m),
         _ => return Err(FariError::at(format!("longueur(): '{}' n'a pas de longueur.", v.type_name()), line)),
     };
     Ok(Value::Int(n as i64))

@@ -264,7 +264,7 @@ impl Interpreter {
             Stmt::If { branches, else_body, .. } => {
                 for (cond, body) in branches {
                     let c = self.eval_expr(cond)?;
-                    if c.is_truthy() {
+                    if Self::verite(&c)? {
                         self.env.push();
                         let sig = self.exec_block(body)?;
                         self.env.pop();
@@ -284,7 +284,7 @@ impl Interpreter {
                 self.env.push(); // une seule portée réutilisée pour toutes les itérations
                 let outcome = loop {
                     let c = match self.eval_expr(cond) { Ok(v) => v, Err(e) => break Err(e) };
-                    if !c.is_truthy() { break Ok(None); }
+                    match Self::verite(&c) { Ok(true) => {} Ok(false) => break Ok(None), Err(e) => break Err(e) }
                     self.env.clear_top();
                     match self.exec_block(body) {
                         Ok(Some(Signal::Break)) => break Ok(None),
@@ -683,11 +683,17 @@ impl Interpreter {
             Expr::Bool(b) => Ok(Value::Bool(*b)),
             Expr::Int(n) => Ok(Value::Int(*n)),
             Expr::Float(f) => Ok(Value::Float(*f)),
+            Expr::Exact(s) => crate::maths::nombre::litteral(s),
             Expr::Str(s) => Ok(Value::Str(s.clone())),
 
             Expr::Capture { cmd, line } => crate::shell::capturer(self, cmd, *line).map(Value::Str),
 
             Expr::Ident(name) => {
+                if let Some(v) = self.env.get(name) { return Ok(v); }
+                // π, e, i, ∞… et les fonctions usuelles (sin, ln…) comme valeurs.
+                if let Some(v) = crate::maths::constante(name).or_else(|| crate::maths::fonction_valeur(name)) {
+                    return Ok(v);
+                }
                 self.env.get(name).ok_or_else(|| {
                     let vars = self.env.all_vars();
                     let hint = crate::error::suggest(name, vars.keys().map(|s| s.as_str()));
@@ -719,7 +725,7 @@ impl Interpreter {
                 let val = self.eval_expr(expr)?;
                 match op {
                     UnOp::Neg => val.neg(),
-                    UnOp::Not => Ok(Value::Bool(!val.is_truthy())),
+                    UnOp::Not => Ok(Value::Bool(!Self::verite(&val)?)),
                 }
             }
 
@@ -769,7 +775,7 @@ impl Interpreter {
 
             Expr::Ternary { cond, then_val, else_val } => {
                 let c = self.eval_expr(cond)?;
-                if c.is_truthy() { self.eval_expr(then_val) } else { self.eval_expr(else_val) }
+                if Self::verite(&c)? { self.eval_expr(then_val) } else { self.eval_expr(else_val) }
             }
 
             Expr::Slice { obj, start, end, step } => {
@@ -828,7 +834,7 @@ impl Interpreter {
                     self.env.push();
                     self.env.set_local(var, item);
                     let keep = match cond {
-                        Some(c) => self.eval_expr(c).map(|v| v.is_truthy()),
+                        Some(c) => self.eval_expr(c).and_then(|v| Self::verite(&v)),
                         None => Ok(true),
                     };
                     let r = match keep {
@@ -850,7 +856,7 @@ impl Interpreter {
                     self.env.push();
                     self.env.set_local(var, item);
                     let keep = match cond {
-                        Some(c) => self.eval_expr(c).map(|v| v.is_truthy()),
+                        Some(c) => self.eval_expr(c).and_then(|v| Self::verite(&v)),
                         None => Ok(true),
                     };
                     let r = match keep {
@@ -895,15 +901,15 @@ impl Interpreter {
         // Short-circuit for logical ops
         if *op == BinOp::And {
             let l = self.eval_expr(left)?;
-            if !l.is_truthy() { return Ok(Value::Bool(false)); }
+            if !Self::verite(&l)? { return Ok(Value::Bool(false)); }
             let r = self.eval_expr(right)?;
-            return Ok(Value::Bool(r.is_truthy()));
+            return Ok(Value::Bool(Self::verite(&r)?));
         }
         if *op == BinOp::Or {
             let l = self.eval_expr(left)?;
-            if l.is_truthy() { return Ok(Value::Bool(true)); }
+            if Self::verite(&l)? { return Ok(Value::Bool(true)); }
             let r = self.eval_expr(right)?;
-            return Ok(Value::Bool(r.is_truthy()));
+            return Ok(Value::Bool(Self::verite(&r)?));
         }
 
         let l = self.eval_expr(left)?;
@@ -926,6 +932,7 @@ impl Interpreter {
                 BinOp::Gt       => Some("__gt__"),
                 BinOp::Le       => Some("__le__"),
                 BinOp::Ge       => Some("__ge__"),
+                BinOp::Croix    => Some("__multiplier__"),
                 _ => None,
             };
             if let Some(m) = method_opt {
@@ -948,8 +955,14 @@ impl Interpreter {
             BinOp::FloorDiv => l.floor_div(&r),
             BinOp::Mod => l.modulo(&r),
             BinOp::Pow => l.pow(&r),
+            BinOp::Croix => crate::maths::matrice::croix(&l, &r),
+            // Avec une expression à inconnues : une équation (`x² - 1 == 0`),
+            // vraie ou fausse dans un test selon que ses membres sont égaux.
+            BinOp::Eq if crate::maths::equation_possible(&l, &r) => crate::maths::arith(&BinOp::Eq, &l, &r),
             BinOp::Eq => Ok(Value::Bool(l.compare_eq(&r))),
             BinOp::Ne => Ok(Value::Bool(!l.compare_eq(&r))),
+            // Avec une expression à inconnues : une inéquation (`x² < 4`).
+            BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge if crate::maths::equation_possible(&l, &r) => crate::maths::arith(op, &l, &r),
             BinOp::Lt => Ok(Value::Bool(l.compare_lt(&r)?)),
             BinOp::Gt => Ok(Value::Bool(r.compare_lt(&l)?)),
             BinOp::Le => Ok(Value::Bool(!r.compare_lt(&l)?)),
@@ -960,6 +973,7 @@ impl Interpreter {
                     Value::Dict(d)   => Ok(Value::Bool(d.0.verrou().contains_key(&l.to_display()))),
                     Value::Str(s)    => Ok(Value::Bool(s.contains(l.to_display().as_str()))),
                     Value::Set(set)  => Ok(Value::Bool(set.0.verrou().contains_key(&l.to_display()))),
+                    Value::Intervalle(e) => Ok(Value::Bool(e.contient(&l)?)),
                     _ => Err(FariError::new(format!("'in': '{}' n'est pas une collection.", r.type_name()))),
                 }
             }
@@ -969,6 +983,7 @@ impl Interpreter {
                     Value::Dict(d)   => Ok(Value::Bool(!d.0.verrou().contains_key(&l.to_display()))),
                     Value::Str(s)    => Ok(Value::Bool(!s.contains(l.to_display().as_str()))),
                     Value::Set(set)  => Ok(Value::Bool(!set.0.verrou().contains_key(&l.to_display()))),
+                    Value::Intervalle(e) => Ok(Value::Bool(!e.contient(&l)?)),
                     _ => Err(FariError::new(format!("'non in': '{}' n'est pas une collection.", r.type_name()))),
                 }
             }
@@ -1004,6 +1019,8 @@ impl Interpreter {
                         return self.call_instance_method(val, "__appel__", args, line);
                     }
                 }
+                // f = x² + 1 ; f(2) → 5
+                Value::Sym(e) => return crate::maths::appeler_expression(e, args).map_err(|e| e.with_line(line)),
                 _ => {}
             }
         }
@@ -1017,6 +1034,7 @@ impl Interpreter {
             Value::Instance(inst) if self.find_method(&inst.class_name, "__appel__").is_some() => {
                 self.call_instance_method(Value::Instance(inst), "__appel__", args, line)
             }
+            Value::Sym(e) => crate::maths::appeler_expression(&e, args).map_err(|e| e.with_line(line)),
             other => Err(FariError::at(format!("'{}' n'est pas appelable.", other.type_name()), line)),
         }
     }
@@ -1033,7 +1051,10 @@ impl Interpreter {
     fn type_matches(&self, expected: &str, val: &Value) -> bool {
         match expected {
             "quelconque" | "any" => true,
-            "nombre" => matches!(val, Value::Int(_) | Value::Float(_)),
+            "nombre" => matches!(val, Value::Int(_) | Value::Float(_) | Value::Grand(_) | Value::Fraction(_) | Value::Complexe(_))
+                || matches!(val, Value::Sym(e) if e.variables().is_empty()),
+            "expression" => matches!(val, Value::Sym(_)),
+            "matrice" => matches!(val, Value::Matrice(_)),
             _ => {
                 if val.type_name() == expected { return true; }
                 if let Value::Instance(inst) = val {
@@ -1236,6 +1257,9 @@ impl Interpreter {
             Value::Queue(_) => builtins::queue_method(obj, method, args),
             Value::Stack(_) => builtins::stack_method(obj, method, args),
             Value::Cellule(c) => { let c = c.clone(); self.cellule_method(c, method, args) }
+            Value::Matrice(_) | Value::Sym(_) | Value::Grand(_) | Value::Fraction(_) | Value::Complexe(_) => {
+                crate::maths::methode(self, obj, method, args, line)
+            }
             _ => Err(Self::err_at(format!(
                 "Méthode '.{}()' indisponible sur '{}'.", method, obj.type_name()
             ), line)),
@@ -1413,6 +1437,19 @@ impl Interpreter {
         Ok(val)
     }
 
+    /// Valeur de vérité d'une condition. Une inéquation à inconnues
+    /// (`x < 3`, x symbole) n'est ni vraie ni faux : erreur explicite.
+    fn verite(v: &Value) -> FariResult<bool> {
+        if let Value::Sym(s) = v {
+            if let crate::maths::sym::Sym::Ineg(..) = **s {
+                return Err(FariError::new(format!(
+                    "« {} » n'est ni vrai ni faux tant que ses inconnues n'ont pas de valeur : resoudre(…) en donne les solutions.",
+                    v.to_display())));
+            }
+        }
+        Ok(v.is_truthy())
+    }
+
     // ─── Iteration helper ─────────────────────────────────────────────────────
 
     fn to_iter(&mut self, val: Value, line: usize) -> FariResult<Vec<Value>> {
@@ -1423,6 +1460,7 @@ impl Interpreter {
             Value::Set(s) => Ok(s.0.verrou().values().cloned().collect()),
             Value::Queue(q) => Ok(q.0.verrou().iter().cloned().collect()),
             Value::Stack(s) => Ok(s.0.verrou().iter().cloned().collect()),
+            Value::Matrice(ref m) => Ok(crate::maths::matrice::parcours(m)),
             Value::Instance(ref inst) => {
                 let class_name = inst.class_name.clone();
                 if self.find_method(&class_name, "__iter__").is_some() {

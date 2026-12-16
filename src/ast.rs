@@ -101,6 +101,8 @@ pub enum Expr {
     Bool(bool),
     Int(i64),
     Float(f64),
+    /// Nombre exact hors de `i64` ou fraction écrite `½` : « n » ou « n/d ».
+    Exact(String),
     Str(String),
     Ident(String),
     List(Vec<Expr>),
@@ -129,6 +131,8 @@ pub enum BinOp {
     Eq, Ne, Lt, Gt, Le, Ge,
     And, Or,
     In, NotIn,
+    /// `×` : produit vectoriel de deux vecteurs de dimension 3, produit sinon.
+    Croix,
 }
 
 #[derive(Debug, Clone)]

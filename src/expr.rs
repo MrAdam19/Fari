@@ -13,10 +13,13 @@
 //! | comparaisons | `=` `==` `!=` `<` `<=` `>` `>=` `in` `non in` | aucune     |
 //! | `+`          |                                            | gauche        |
 //! | `-`          |                                            | gauche        |
-//! | `* / // %`   |                                            | gauche        |
+//! | `* / // % ×` |                                            | gauche        |
 //! | `-x`         |                                            | préfixe       |
-//! | `**`         |                                            | droite        |
-//! | postfixes    | `f(x)` `t[i]` `t[a..b pas c]` `o.m(x)` `o.a` | gauche      |
+//! | produit implicite | `2x`, `3(x + 1)`, `(a + b)(a - b)`    | gauche        |
+//! | `**` `^` `²` `√` |                                        | droite        |
+//! | postfixes    | `f(x)` `t[i]` `t[a..b pas c]` `o.m(x)` `o.a` `n!` `Aᵀ` `30°` | gauche |
+//!
+//! Le produit implicite (sans espace) lie plus fort que `/` : `1/2x` = 1/(2x).
 //!
 //! `-` est volontairement plus fort que `+` : `"reste : " + n - 1` vaut
 //! `"reste : " + (n - 1)`, ce sur quoi des programmes Fari reposent.
@@ -209,6 +212,9 @@ impl<'t> Parser<'t> {
             Tok::Slash => (MUL, BinOp::Div, 1),
             Tok::SlashSlash => (MUL, BinOp::FloorDiv, 1),
             Tok::Percent => (MUL, BinOp::Mod, 1),
+            Tok::Croix => (MUL, BinOp::Croix, 1),
+            Tok::Dans => (CMP, BinOp::In, 1),
+            Tok::PasDans => (CMP, BinOp::NotIn, 1),
             _ => return None,
         })
     }
@@ -245,8 +251,9 @@ impl<'t> Parser<'t> {
         let next = self.at(1);
         self.is_word("non") && match next.kind {
             Tok::Ident(_) | Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_) | Tok::BadNumber(_)
-            | Tok::Str(_) | Tok::Capture { .. } | Tok::LParen => true,
-            Tok::LBracket | Tok::LBrace | Tok::Minus | Tok::Plus => next.space_before,
+            | Tok::Str(_) | Tok::Capture { .. } | Tok::LParen | Tok::Exact(_) | Tok::Racine(_)
+            | Tok::PlancherG | Tok::PlafondG => true,
+            Tok::LBracket | Tok::LBrace | Tok::Minus | Tok::Plus | Tok::Barre => next.space_before,
             _ => false,
         }
     }
@@ -264,39 +271,108 @@ impl<'t> Parser<'t> {
             }
             // `+5` : seulement collé à un nombre.
             Tok::Plus if !self.at(1).space_before
-                && matches!(self.at(1).kind, Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_)) => {
+                && matches!(self.at(1).kind, Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_) | Tok::Exact(_)) => {
                 self.pos += 1;
-                self.power()
+                self.implicit()
             }
-            _ => self.power(),
+            _ => self.implicit(),
         }
     }
 
-    /// Nombre nu juste après un `-` (`-5`, mais ni `-5 ** 2` ni `-5.texte()`).
+    /// Nombre nu juste après un `-` (`-5`, mais ni `-5 ** 2` ni `-5.texte()`,
+    /// ni `-2x` ou `-3!`, qui sont des opérations).
     fn negated_literal(&self) -> Option<Expr> {
-        if matches!(self.at(1).kind, Tok::StarStar | Tok::Dot | Tok::LBracket | Tok::LParen) { return None; }
+        let next = self.at(1);
+        if matches!(next.kind, Tok::StarStar | Tok::Dot | Tok::LBracket | Tok::LParen
+            | Tok::Exposant(_) | Tok::Bang | Tok::Degre | Tok::Transposee) { return None; }
+        if !next.space_before && matches!(next.kind, Tok::Ident(_) | Tok::Racine(_) | Tok::PlancherG | Tok::PlafondG) { return None; }
         match self.peek() {
-            Tok::Int(n) => Some(Expr::Int(-n)),
+            Tok::Int(n) => Some(n.checked_neg().map_or_else(|| Expr::Exact(format!("-{n}")), Expr::Int)),
             Tok::IntOverflow(s) => Some(match format!("-{s}").parse() {
                 Ok(n) => Expr::Int(n),
-                Err(_) => Expr::Float(-s.parse::<f64>().ok()?),
+                Err(_) => Expr::Exact(format!("-{s}")),
             }),
+            Tok::Exact(s) => Some(Expr::Exact(format!("-{s}"))),
             Tok::Float(f) => Some(Expr::Float(-f)),
             Tok::Ident(w) => float_word(w).map(|f| Expr::Float(-f)),
             _ => None,
         }
     }
 
+    /// Produit implicite : facteurs collés (`2x`, `3(x + 1)`, `2√2`, `x²y`).
+    fn implicit(&mut self) -> FariResult<Node> {
+        let mut left = self.power()?;
+        while self.at_implicit_factor() {
+            let right = self.power()?;
+            left = self.binop(BinOp::Mul, left, right)?;
+        }
+        Ok(left)
+    }
+
+    /// Le jeton courant, collé au précédent, commence-t-il un facteur ?
+    fn at_implicit_factor(&self) -> bool {
+        let cur = self.at(0);
+        if cur.space_before || self.pos == 0 { return false; }
+        let prev = &self.toks[self.pos - 1].kind;
+        let after_value = matches!(prev,
+            Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_) | Tok::Exact(_) | Tok::RParen
+            | Tok::Exposant(_) | Tok::Transposee | Tok::Bang | Tok::PlancherD | Tok::PlafondD);
+        match &cur.kind {
+            Tok::Ident(w) => (after_value || matches!(prev, Tok::Ident(_))) && !is_keyword(w),
+            Tok::LParen | Tok::PlancherG | Tok::PlafondG => after_value,
+            Tok::Racine(_) => after_value || matches!(prev, Tok::Ident(_)),
+            _ => false,
+        }
+    }
+
+    // Les fonctions de la descente récursive gardent de petits cadres de
+    // pile : les cas rares (notation mathématique) sont dans des fonctions à part.
     fn power(&mut self) -> FariResult<Node> {
-        let base = self.postfix()?;
+        if matches!(self.peek(), Tok::Racine(_)) { return self.root(); }
+        let mut base = self.postfix()?;
+        if matches!(self.peek(), Tok::Exposant(_)) { base = self.superscripts(base)?; }
         if !self.eat(&Tok::StarStar) { return Ok(base); }
         let exp = self.nested(Self::unary)?;
         self.binop(BinOp::Pow, base, exp)
     }
 
+    /// `√x`, `∛x`, `∜x` : la racine porte sur une puissance (`√x²` = √(x²)).
+    #[inline(never)]
+    fn root(&mut self) -> FariResult<Node> {
+        let name = match self.peek() { Tok::Racine(3) => "∛", Tok::Racine(4) => "∜", _ => "√" };
+        self.pos += 1;
+        let (arg, h) = if *self.peek() == Tok::Minus { self.nested(Self::unary)? } else { self.nested(Self::power)? };
+        self.node(Expr::Call { name: name.to_string(), args: vec![arg], line: self.line }, h)
+    }
+
+    /// Exposants surélevés : `x²`, `x⁻¹`, `xⁿ⁺¹`.
+    #[inline(never)]
+    fn superscripts(&mut self, mut base: Node) -> FariResult<Node> {
+        while let Tok::Exposant(e) = self.peek() {
+            if self.at(0).space_before { break; }
+            let exp = self.superscript(e)?;
+            self.pos += 1;
+            base = self.binop(BinOp::Pow, base, exp)?;
+        }
+        Ok(base)
+    }
+
+    /// Expression d'un exposant surélevé (`⁻¹` → -1, `ⁿ⁺¹` → n + 1).
+    fn superscript(&self, text: &str) -> FariResult<Node> {
+        if let Ok(n) = text.parse::<i64>() { return Ok((Expr::Int(n), 1)); }
+        let e = parse(text, self.line, self.depth + 1)
+            .map_err(|_| self.err(format!("Exposant invalide : « {text} »")))?;
+        Ok((e, 2))
+    }
+
     // ─── Postfixes ─────────────────────────────────────────────────────────
 
     fn postfix(&mut self) -> FariResult<Node> {
+        // `sin²(x)` = sin(x)², `sin⁻¹(x)` = arcsin(x).
+        if matches!(self.at(1).kind, Tok::Exposant(_)) && self.at_function_power() {
+            return self.function_power();
+        }
+        let group = matches!(self.peek(), Tok::LParen);
         // Un nom nu suivi de `(` est un appel par nom (builtin ou fonction).
         let mut left = if let (Tok::Ident(name), Tok::LParen) = (self.peek(), &self.at(1).kind) {
             if self.at_lambda() { return self.lambda(); }
@@ -306,8 +382,17 @@ impl<'t> Parser<'t> {
         } else {
             self.primary()?
         };
+        // `2(x + 1)`, `(a + b)(a - b)` : produits, pas des appels.
+        let mut first = true;
         loop {
+            let stop_call = first && *self.peek() == Tok::LParen
+                && (is_number(&left.0) || (group && is_arithmetic(&left.0)));
+            first = false;
+            if stop_call { return Ok(left); }
             left = match self.peek() {
+                Tok::Bang | Tok::Degre | Tok::Transposee if !self.at(0).space_before || *self.peek() == Tok::Degre => {
+                    self.math_postfix(left)?
+                }
                 Tok::Dot => {
                     self.pos += 1;
                     let Tok::Ident(attr) = self.peek() else { return Err(self.unexpected()) };
@@ -334,10 +419,58 @@ impl<'t> Parser<'t> {
         }
     }
 
-    /// `[` déjà consommé : `i]`, `a..b]`, `..b]`, `a..]`, `a..b pas c]`.
+    /// `n!`, `30°`, `Aᵀ`
+    #[inline(never)]
+    fn math_postfix(&mut self, left: Node) -> FariResult<Node> {
+        let name = match self.peek() { Tok::Bang => "!", Tok::Degre => "°", _ => "transposee" };
+        self.pos += 1;
+        self.node(Expr::Call { name: name.to_string(), args: vec![left.0], line: self.line }, left.1)
+    }
+
+    fn at_function_power(&self) -> bool {
+        matches!((self.peek(), &self.at(1).kind, &self.at(2).kind), (Tok::Ident(_), Tok::Exposant(_), Tok::LParen))
+            && !self.at(1).space_before && !self.at(2).space_before
+    }
+
+    /// `f²(x)` : puissance d'un appel ; `sin⁻¹(x)` : fonction réciproque.
+    #[inline(never)]
+    fn function_power(&mut self) -> FariResult<Node> {
+        let (Tok::Ident(name), Tok::Exposant(e)) = (self.peek(), &self.at(1).kind) else { return Err(self.unexpected()) };
+        let (name, e) = (name.as_str(), e.as_str());
+        self.pos += 3;
+        let (args, h) = self.items(&Tok::RParen)?;
+        if e == "-1" {
+            let inverse = match name {
+                "sin" => "asin", "cos" => "acos", "tan" => "atan",
+                "sinh" => "asinh", "cosh" => "acosh", "tanh" => "atanh",
+                "exp" => "ln",
+                _ => return Err(self.err(format!(
+                    "« {name}⁻¹(…) » : réciproque inconnue ; pour l'inverse, écrire 1/{name}(…) ou ({name}(…))⁻¹"))),
+            };
+            return self.node(Expr::Call { name: inverse.to_string(), args, line: self.line }, h);
+        }
+        let call = self.node(Expr::Call { name: name.to_string(), args, line: self.line }, h)?;
+        let exp = self.superscript(e)?;
+        self.binop(BinOp::Pow, call, exp)
+    }
+
+    /// `[` déjà consommé : `i]`, `i, j]`, `a..b]`, `..b]`, `a..]`, `a..b pas c]`.
     fn subscript(&mut self, (obj, oh): Node) -> FariResult<Node> {
         let obj = Box::new(obj);
         let start = if *self.peek() == Tok::DotDot { None } else { Some(self.item()?) };
+        // `m[i, j]` : plusieurs indices (matrices).
+        if let (Some(first), Tok::Comma) = (&start, self.peek()) {
+            let mut all = vec![first.0.clone()];
+            let mut h = first.1;
+            while self.eat(&Tok::Comma) {
+                if *self.peek() == Tok::RBracket { break; }
+                let (e, eh) = self.expr()?;
+                all.push(e);
+                h = h.max(eh);
+            }
+            self.expect(&Tok::RBracket)?;
+            return self.node(Expr::Index { obj, index: Box::new(Expr::List(all)) }, oh.max(h + 1));
+        }
         if !self.eat(&Tok::DotDot) {
             self.expect(&Tok::RBracket)?;
             let (index, h) = start.unwrap_or((Expr::Null, 1));
@@ -372,8 +505,10 @@ impl<'t> Parser<'t> {
     fn primary(&mut self) -> FariResult<Node> {
         let leaf = match self.peek() {
             Tok::Int(n) => Expr::Int(*n),
-            Tok::IntOverflow(s) => Expr::Float(s.parse().map_err(|_| self.unexpected())?),
+            // Entier hors de i64 : exact (entier sans limite).
+            Tok::IntOverflow(s) | Tok::Exact(s) => Expr::Exact(s.clone()),
             Tok::Float(f) => Expr::Float(*f),
+            Tok::Barre | Tok::PlancherG | Tok::PlafondG => return self.delimited(),
             Tok::Str(s) if s.terminated => {
                 let n = self.string(s)?;
                 self.pos += 1;
@@ -408,6 +543,20 @@ impl<'t> Parser<'t> {
         };
         self.pos += 1;
         Ok((leaf, 1))
+    }
+
+    /// `|x|`, `⌊x⌋`, `⌈x⌉`
+    #[inline(never)]
+    fn delimited(&mut self) -> FariResult<Node> {
+        let (name, close) = match self.peek() {
+            Tok::Barre => ("abs", Tok::Barre),
+            Tok::PlancherG => ("plancher", Tok::PlancherD),
+            _ => ("plafond", Tok::PlafondD),
+        };
+        self.pos += 1;
+        let (e, h) = self.expr()?;
+        self.expect(&close)?;
+        self.node(Expr::Call { name: name.to_string(), args: vec![e], line: self.line }, h)
     }
 
     /// `nouveau Classe(args)`
@@ -649,6 +798,25 @@ fn float_word(w: &str) -> Option<f64> {
     w.parse().ok()
 }
 
+/// Mots que le produit implicite ne prend pas pour un facteur (`2et`…).
+fn is_keyword(w: &str) -> bool {
+    matches!(w, "et" | "ou" | "non" | "in" | "si" | "autrement" | "sinon" | "pas" | "por" | "cadhuna" | "altresi" | "cas")
+}
+
+fn is_number(e: &Expr) -> bool {
+    matches!(e, Expr::Int(_) | Expr::Float(_) | Expr::Exact(_))
+}
+
+/// Calcul entre parenthèses (`(a + b)`) : suivi de `(`, c'est un produit.
+fn is_arithmetic(e: &Expr) -> bool {
+    match e {
+        Expr::BinOp { op, .. } => matches!(op,
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow | BinOp::Croix),
+        Expr::UnaryOp { op: UnOp::Neg, .. } => true,
+        other => is_number(other),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -664,6 +832,7 @@ mod tests {
             Expr::Bool(b) => b.to_string(),
             Expr::Int(n) => n.to_string(),
             Expr::Float(f) => format!("{f:?}"),
+            Expr::Exact(s) => format!("#{s}"),
             Expr::Str(s) => format!("{s:?}"),
             Expr::Ident(s) => s.clone(),
             Expr::List(v) => format!("[{}]", list(v)),
@@ -791,13 +960,13 @@ mod tests {
     #[test]
     fn nombres() {
         ok("-9223372036854775808", "-9223372036854775808");
-        ok("9223372036854775808", "9.223372036854776e18");
+        ok("9223372036854775808", "#9223372036854775808");
         ok("+5", "5");
         ok("-inf", "-inf");
         ok("inf()", "inf()");
         ok("5.texte()", "5.texte()");
         ok("-5.abs()", "(Neg 5.abs())");
-        err("2x", "Nombre invalide");
+        err("1_", "Nombre invalide");
     }
 
     #[test]
@@ -929,5 +1098,49 @@ mod tests {
         let worst = "a ou a et a = a + a - a * (".repeat(n) + "1" + &")".repeat(n);
         let _ = p(&worst);
         assert!(p(&("(".repeat(n) + "1" + &")".repeat(n))).is_ok());
+    }
+
+    #[test]
+    fn notation_mathematique() {
+        ok("2x", "(Mul 2 x)");
+        ok("2x²", "(Mul 2 (Pow x 2))");
+        ok("1/2x", "(Div 1 (Mul 2 x))");
+        ok("3x + 1", "(Add (Mul 3 x) 1)");
+        ok("-2x", "(Neg (Mul 2 x))");
+        ok("2(x + 1)", "(Mul 2 (Add x 1))");
+        ok("(x + 1)(x - 1)", "(Mul (Add x 1) (Sub x 1))");
+        ok("f(x)(y)", "<f(x)>(y)");
+        ok("sin(x)cos(x)", "(Mul sin(x) cos(x))");
+        ok("x²y", "(Mul (Pow x 2) y)");
+        ok("x⁻¹", "(Pow x -1)");
+        ok("xⁿ⁺¹", "(Pow x (Add n 1))");
+        ok("2^3^2", "(Pow 2 (Pow 3 2))");
+        ok("√2", "√(2)");
+        ok("2√2", "(Mul 2 √(2))");
+        ok("√x²", "√((Pow x 2))");
+        ok("∛8", "∛(8)");
+        ok("|x - 1|", "abs((Sub x 1))");
+        ok("|a - |b||", "abs((Sub a abs(b)))");
+        ok("⌊x⌋ + ⌈y⌉", "(Add plancher(x) plafond(y))");
+        ok("n!", "!(n)");
+        ok("-3!", "(Neg !(3))");
+        ok("30°", "°(30)");
+        ok("Aᵀ", "transposee(A)");
+        ok("a × b", "(Croix a b)");
+        ok("a · b ÷ c", "(Div (Mul a b) c)");
+        ok("x ≤ 2", "(Le x 2)");
+        ok("x ≠ 2", "(Ne x 2)");
+        ok("x ∈ A", "(In x A)");
+        ok("x ∉ A", "(NotIn x A)");
+        ok("½", "#1/2");
+        ok("-¾", "#-3/4");
+        ok("123456789012345678901234567890", "#123456789012345678901234567890");
+        ok("sin²(x)", "(Pow sin(x) 2)");
+        ok("sin⁻¹(x)", "asin(x)");
+        ok("m[1, 2]", "m[[1 2]]");
+        ok("2πr", "(Mul (Mul 2 π) r)");
+        ok("πr²", "(Mul π (Pow r 2))");
+        ok("e^x", "(Pow e x)");
+        assert!(p("2 x").is_err());
     }
 }

@@ -286,6 +286,54 @@ pub fn fermer_tout() {
     }
 }
 
+/// Peint `cmds` (coordonnées en pixels) dans une image PNG, sans fenêtre.
+pub fn rendre_png(taille: Vec2, fond: Color32, cmds: &[Cmd], chemin: &str) -> Result<(), String> {
+    let mut s = sans_fenetre::SansFenetre::new(taille);
+    // Deux passes : la première charge les polices et les textures.
+    s.image(cmds, taille, ModeEchelle::Aucune, fond, 1.0 / 60.0);
+    s.image(cmds, taille, ModeEchelle::Aucune, fond, 1.0 / 60.0);
+    images::sauver_png(&s.capture(), chemin)
+}
+
+/// Image d'une fenêtre de visualisation selon sa taille et ses événements.
+pub type Dessinateur<'a> = dyn FnMut(Vec2, &[egui::Event]) -> Option<Vec<Cmd>> + 'a;
+
+/// Fenêtre de visualisation (courbes…) : `dessiner(taille, événements)`
+/// donne l'image en pixels, ou `None` pour fermer ; rend la main quand la
+/// fenêtre est fermée.
+pub fn visualiser(titre: &str, taille: Vec2, fond: Color32, dessiner: &mut Dessinateur) -> Result<(), String> {
+    fermer_tout();
+    let o = fenetre::OptionsFenetre {
+        titre: titre.to_string(),
+        taille,
+        redimensionnable: true,
+        plein_ecran: false,
+        vsync: true,
+        rendu: fenetre::Rendu::Auto,
+    };
+    let mut f = fenetre::FenetreJeu::ouvrir(&o, taille, ModeEchelle::Aucune, fond)?;
+    let mut evenements: Vec<egui::Event> = Vec::new();
+    let mut taille_f = taille;
+    let mut premiere = true;
+    loop {
+        if crate::interruption::demandee() { break; }
+        let Some(cmds) = dessiner(taille_f, &evenements) else { break };
+        let ouverte = f.image(cmds)?;
+        if !ouverte { return Ok(()); }
+        let (ev, t) = {
+            let mut p = f.partage.borrow_mut();
+            (std::mem::take(&mut p.evenements), p.taille_fenetre)
+        };
+        if t.x >= 1.0 && t.y >= 1.0 { taille_f = t; }
+        // Rien de neuf : on ménage le processeur.
+        if ev.is_empty() && !premiere { std::thread::sleep(std::time::Duration::from_millis(15)); }
+        premiere = false;
+        evenements = ev;
+    }
+    f.fermer();
+    Ok(())
+}
+
 fn exiger_ouvert(e: &Etat, fonction: &str, line: usize) -> FariResult<()> {
     if e.ouvert() {
         Ok(())

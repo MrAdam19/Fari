@@ -79,7 +79,9 @@ fn erreurs_expliquees() {
     erreur("dist(\"{\")\n", "non fermée");
     erreur("dist('{\"cle\": 1}')\n", "écrire « {{ »");
     erreur("quet x <- \"abc\n", "Chaîne non fermée");
-    erreur("dist(2x)\n", "Nombre invalide");
+    erreur("dist(1_)\n", "Nombre invalide");
+    // 2x est un produit : x doit exister.
+    erreur("dist(2x)\n", "'x' inconnue");
 }
 
 #[test]
