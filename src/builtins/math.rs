@@ -1,3 +1,4 @@
+use crate::value::Verrou as _;
 use std::sync::Arc;
 use std::sync::Mutex;
 use indexmap::IndexMap;
@@ -21,7 +22,7 @@ pub fn int_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult
 fn list_of_floats(args: &[Value], fname: &str, line: usize) -> FariResult<Vec<f64>> {
     let v = args.first().ok_or_else(|| FariError::at(format!("{}(): argument requis.", fname), line))?;
     match v {
-        Value::List(l) => l.0.lock().unwrap().iter()
+        Value::List(l) => l.0.verrou().iter()
             .map(|x| x.to_number().ok_or_else(|| FariError::at(format!("{}(): liste de nombres requise.", fname), line)))
             .collect(),
         _ => Err(FariError::at(format!("{}(): liste requise.", fname), line)),
@@ -404,7 +405,7 @@ pub fn complexe_polaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
 fn get_complex(args: &[Value], line: usize) -> FariResult<(f64, f64)> {
     match args.first() {
         Some(Value::Dict(d)) => {
-            let b = d.0.lock().unwrap();
+            let b = d.0.verrou();
             let re = b.get("re").and_then(|v| v.to_number()).unwrap_or(0.0);
             let im = b.get("im").and_then(|v| v.to_number()).unwrap_or(0.0);
             Ok((re, im))
@@ -428,7 +429,7 @@ fn make_frac(num: i64, den: i64) -> Value {
 }
 fn get_frac(v: &Value) -> (i64, i64) {
     if let Value::Dict(d) = v {
-        let b = d.0.lock().unwrap();
+        let b = d.0.verrou();
         let n = b.get("num").and_then(|x| x.to_int()).unwrap_or(0);
         let dn = b.get("den").and_then(|x| x.to_int()).unwrap_or(1);
         (n, dn)
@@ -491,7 +492,7 @@ pub fn poly_creer(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 pub fn poly_evaluer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let coeffs = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("poly_evaluer(): polynôme (liste) requis.", line)),
     };
     let x = num_arg(&args, 1, "poly_evaluer", line)?;
@@ -500,7 +501,7 @@ pub fn poly_evaluer(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 pub fn poly_deriver(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let coeffs = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("poly_deriver(): polynôme (liste) requis.", line)),
     };
     if coeffs.is_empty() { return Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))); }
@@ -509,11 +510,11 @@ pub fn poly_deriver(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 pub fn poly_ajouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let a = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("poly_ajouter(): liste requise.", line)),
     };
     let b = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("poly_ajouter(): liste requise.", line)),
     };
     let len = a.len().max(b.len());
@@ -522,11 +523,11 @@ pub fn poly_ajouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 pub fn poly_multiplier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let a = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("poly_multiplier(): liste requise.", line)),
     };
     let b = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("poly_multiplier(): liste requise.", line)),
     };
     let mut result = vec![0.0f64; a.len() + b.len() - 1];
@@ -538,7 +539,7 @@ pub fn poly_multiplier(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn poly_racines(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Only for degree 1 and 2
     let coeffs = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("poly_racines(): liste requise.", line)),
     };
     match coeffs.len() {
@@ -559,7 +560,7 @@ pub fn poly_racines(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 pub fn poly_vers_texte(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let coeffs = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Ok(Value::Str("[]".to_string())),
     };
     let terms: Vec<String> = coeffs.iter().enumerate()
@@ -604,7 +605,7 @@ pub fn ecart_type(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn correlation(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let xs = list_of_floats(&args, "correlation", line)?;
     let ys = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("correlation(): deux listes requises.", line)),
     };
     let n = xs.len().min(ys.len()) as f64;
@@ -619,7 +620,7 @@ pub fn correlation(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn covariance(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let xs = list_of_floats(&args, "covariance", line)?;
     let ys = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("covariance(): deux listes requises.", line)),
     };
     let n = xs.len().min(ys.len()) as f64;
@@ -669,7 +670,7 @@ pub fn stat_modes(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn somme(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let items = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+        Some(Value::List(l)) => l.0.verrou().clone(),
         _ => args,
     };
     let mut acc = Value::Int(0);
@@ -679,16 +680,16 @@ pub fn somme(args: Vec<Value>, _line: usize) -> FariResult<Value> {
 
 pub fn minimum(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let _items = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+        Some(Value::List(l)) => l.0.verrou().clone(),
         _ => args.clone(),
     };
-    let items = if args.len() == 1 { match args.first() { Some(Value::List(l)) => l.0.lock().unwrap().clone(), _ => args } } else { args };
+    let items = if args.len() == 1 { match args.first() { Some(Value::List(l)) => l.0.verrou().clone(), _ => args } } else { args };
     items.into_iter().reduce(|a, b| if matches!(a.compare_lt(&b), Ok(true)) { a } else { b })
         .ok_or_else(|| FariError::at("min(): séquence vide.", line))
 }
 
 pub fn maximum(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let items = if args.len() == 1 { match args.first() { Some(Value::List(l)) => l.0.lock().unwrap().clone(), _ => args } } else { args };
+    let items = if args.len() == 1 { match args.first() { Some(Value::List(l)) => l.0.verrou().clone(), _ => args } } else { args };
     items.into_iter().reduce(|a, b| if matches!(b.compare_lt(&a), Ok(true)) { a } else { b })
         .ok_or_else(|| FariError::at("max(): séquence vide.", line))
 }
@@ -696,7 +697,7 @@ pub fn maximum(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn regression_lineaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let xs = list_of_floats(&args, "regression_lineaire", line)?;
     let ys = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("regression_lineaire(): deux listes requises.", line)),
     };
     let n = xs.len().min(ys.len()) as f64;
@@ -763,7 +764,7 @@ pub fn normaliser(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn similitude_cosinus(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let xs = list_of_floats(&args, "similitude_cosinus", line)?;
     let ys = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("similitude_cosinus(): deux listes requises.", line)),
     };
     let dot: f64 = xs.iter().zip(ys.iter()).map(|(x, y)| x * y).sum();
@@ -775,7 +776,7 @@ pub fn similitude_cosinus(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn produit_scalaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let xs = list_of_floats(&args, "produit_scalaire", line)?;
     let ys = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("produit_scalaire(): deux listes requises.", line)),
     };
     Ok(Value::Float(xs.iter().zip(ys.iter()).map(|(x, y)| x * y).sum()))
@@ -822,11 +823,11 @@ pub fn conv_liste(args: Vec<Value>, line: usize) -> FariResult<Value> {
             Ok(Value::List(FariList(Arc::new(Mutex::new(chars)))))
         }
         Value::Dict(d) => {
-            let keys: Vec<Value> = d.0.lock().unwrap().keys().cloned().map(Value::Str).collect();
+            let keys: Vec<Value> = d.0.verrou().keys().cloned().map(Value::Str).collect();
             Ok(Value::List(FariList(Arc::new(Mutex::new(keys)))))
         }
         Value::Set(s) => {
-            let vals: Vec<Value> = s.0.lock().unwrap().values().cloned().collect();
+            let vals: Vec<Value> = s.0.verrou().values().cloned().collect();
             Ok(Value::List(FariList(Arc::new(Mutex::new(vals)))))
         }
         _ => Err(FariError::at("liste(): itérable requis.", line)),
@@ -837,11 +838,11 @@ pub fn longueur(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let v = args.into_iter().next().ok_or_else(|| FariError::at("longueur(): argument requis.", line))?;
     let n = match &v {
         Value::Str(s) => s.chars().count(),
-        Value::List(l) => l.0.lock().unwrap().len(),
-        Value::Dict(d) => d.0.lock().unwrap().len(),
-        Value::Set(s) => s.0.lock().unwrap().len(),
-        Value::Queue(q) => q.0.lock().unwrap().len(),
-        Value::Stack(s) => s.0.lock().unwrap().len(),
+        Value::List(l) => l.0.verrou().len(),
+        Value::Dict(d) => d.0.verrou().len(),
+        Value::Set(s) => s.0.verrou().len(),
+        Value::Queue(q) => q.0.verrou().len(),
+        Value::Stack(s) => s.0.verrou().len(),
         Value::Bytes(b) => b.len(),
         _ => return Err(FariError::at(format!("longueur(): '{}' n'a pas de longueur.", v.type_name()), line)),
     };
@@ -917,14 +918,14 @@ mod tests {
     fn fibonacci_liste_n_negatif_ne_panique_pas() {
         let r = fibonacci_liste(vec![Value::Int(-3)], 0).expect("ne doit pas paniquer");
         let Value::List(l) = r else { panic!("attendu une liste") };
-        assert!(l.0.lock().unwrap().is_empty());
+        assert!(l.0.verrou().is_empty());
     }
 
     #[test]
     fn fibonacci_liste_n_normal_ok() {
         let r = fibonacci_liste(vec![Value::Int(5)], 0).expect("valide");
         let Value::List(l) = r else { panic!("attendu une liste") };
-        let vals: Vec<i64> = l.0.lock().unwrap().iter().filter_map(|v| v.to_int()).collect();
+        let vals: Vec<i64> = l.0.verrou().iter().filter_map(|v| v.to_int()).collect();
         assert_eq!(vals, vec![0, 1, 1, 2, 3]);
     }
 

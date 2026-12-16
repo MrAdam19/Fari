@@ -23,6 +23,7 @@
 //! avec en plus `entrer()`, `sortir()`, `dessiner_dessus()` ; chaque scène a son
 //! propre monde d'objets.
 
+use crate::value::Verrou as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -91,8 +92,8 @@ pub fn ident(o: &Value) -> usize {
 
 pub fn lire(o: &Value, k: &str) -> Option<Value> {
     match o {
-        Value::Dict(d) => d.0.lock().unwrap().get(k).cloned(),
-        Value::Instance(i) => i.attrs.lock().unwrap().get(k).cloned(),
+        Value::Dict(d) => d.0.verrou().get(k).cloned(),
+        Value::Instance(i) => i.attrs.verrou().get(k).cloned(),
         _ => None,
     }
 }
@@ -108,10 +109,10 @@ fn vrai(o: &Value, k: &str) -> bool {
 pub fn ecrire(o: &Value, k: &str, v: Value) {
     match o {
         Value::Dict(d) => {
-            d.0.lock().unwrap().insert(k.to_string(), v);
+            d.0.verrou().insert(k.to_string(), v);
         }
         Value::Instance(i) => {
-            i.attrs.lock().unwrap().insert(k.to_string(), v);
+            i.attrs.verrou().insert(k.to_string(), v);
         }
         _ => {}
     }
@@ -127,14 +128,14 @@ fn classe(o: &Value) -> Option<&str> {
 /// Appartient au groupe `g` (champ `groupe`, nom d'archet, ou `"tous"`).
 fn dans_groupe(o: &Value, g: &str) -> bool {
     g == "tous" || g == "*" || classe(o) == Some(g) || matches!(lire(o, "groupe"), Some(Value::Str(s)) if s == g)
-        || matches!(lire(o, "groupe"), Some(Value::List(l)) if l.0.lock().unwrap().iter().any(|x| matches!(x, Value::Str(s) if s == g)))
+        || matches!(lire(o, "groupe"), Some(Value::List(l)) if l.0.verrou().iter().any(|x| matches!(x, Value::Str(s) if s == g)))
 }
 
 /// L'objet a-t-il le crochet `nom` (méthode d'archet ou fonction dans le dict) ?
 fn a_crochet(interp: &Interpreter, o: &Value, nom: &str) -> bool {
     match o {
         Value::Instance(i) => interp.a_methode(&i.class_name, nom),
-        Value::Dict(d) => matches!(d.0.lock().unwrap().get(nom), Some(Value::Func(_))),
+        Value::Dict(d) => matches!(d.0.verrou().get(nom), Some(Value::Func(_))),
         _ => false,
     }
 }
@@ -151,7 +152,7 @@ fn crochet(interp: &mut Interpreter, o: &Value, nom: &str, args: Vec<Value>, lin
             None => Ok(None),
         },
         Value::Dict(d) => {
-            let f = d.0.lock().unwrap().get(nom).cloned();
+            let f = d.0.verrou().get(nom).cloned();
             match f {
                 Some(f @ Value::Func(_)) => {
                     let mut tous = vec![o.clone()];

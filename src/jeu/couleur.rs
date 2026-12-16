@@ -3,6 +3,7 @@
 //! dict `{"r":…, "g":…, "b":…, "a":…}`. Suffixes `_clair` et `_fonce` sur
 //! n'importe quel nom (`"bleu_clair"`, `"vert_fonce"`).
 
+use crate::value::Verrou as _;
 use egui::Color32;
 
 use crate::error::{FariError, FariResult};
@@ -113,7 +114,7 @@ pub fn couleur(v: &Value, fonction: &str, line: usize) -> FariResult<Color32> {
             Ok(Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
         }
         Value::List(l) => {
-            let l = l.0.lock().unwrap();
+            let l = l.0.verrou();
             let c: Option<Vec<u8>> = l.iter().map(composante).collect();
             match c.as_deref() {
                 Some([r, g, b]) => Ok(Color32::from_rgb(*r, *g, *b)),
@@ -122,7 +123,7 @@ pub fn couleur(v: &Value, fonction: &str, line: usize) -> FariResult<Color32> {
             }
         }
         Value::Dict(d) => {
-            let d = d.0.lock().unwrap();
+            let d = d.0.verrou();
             let lire = |k: &str, defaut: u8| d.get(k).and_then(composante).unwrap_or(defaut);
             Ok(Color32::from_rgba_unmultiplied(lire("r", 0), lire("g", 0), lire("b", 0), lire("a", 255)))
         }

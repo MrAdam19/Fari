@@ -9,6 +9,7 @@
 //! - cercle : `[x, y, r]` (centre) ou dict/objet avec `x`, `y`, `r`/`rayon` ;
 //! - polygone : liste de points `[[x, y], …]` ou dict/objet avec `points`.
 
+use crate::value::Verrou as _;
 use std::cell::RefCell;
 
 use egui::{Pos2, Rect, Vec2};
@@ -41,16 +42,16 @@ pub enum Forme {
 pub fn champ_nombre(v: &Value, noms: &[&str]) -> Option<f64> {
     let lire = |m: &indexmap::IndexMap<String, Value>| noms.iter().find_map(|n| m.get(*n).and_then(Value::to_number));
     match v {
-        Value::Dict(d) => lire(&d.0.lock().unwrap()),
-        Value::Instance(i) => lire(&i.attrs.lock().unwrap()),
+        Value::Dict(d) => lire(&d.0.verrou()),
+        Value::Instance(i) => lire(&i.attrs.verrou()),
         _ => None,
     }
 }
 
 fn champ_valeur(v: &Value, nom: &str) -> Option<Value> {
     match v {
-        Value::Dict(d) => d.0.lock().unwrap().get(nom).cloned(),
-        Value::Instance(i) => i.attrs.lock().unwrap().get(nom).cloned(),
+        Value::Dict(d) => d.0.verrou().get(nom).cloned(),
+        Value::Instance(i) => i.attrs.verrou().get(nom).cloned(),
         _ => None,
     }
 }
@@ -60,7 +61,7 @@ pub fn points(v: &Value, fonction: &str, line: usize) -> FariResult<Vec<Pos2>> {
     let Value::List(l) = v else {
         return Err(FariError::at(format!("{fonction} : liste de points attendue."), line));
     };
-    let l = l.0.lock().unwrap().clone();
+    let l = l.0.verrou().clone();
     if l.iter().all(|x| matches!(x, Value::Int(_) | Value::Float(_))) {
         if l.len() % 2 != 0 {
             return Err(FariError::at(format!("{fonction} : liste à plat de coordonnées de longueur impaire."), line));
@@ -76,7 +77,7 @@ pub fn forme(v: &Value, fonction: &str, line: usize) -> FariResult<Forme> {
         "{fonction} : forme attendue — rectangle [x, y, l, h], cercle [x, y, r], polygone [[x, y], …] ou objet avec x, y et l/h ou r."), line);
     match v {
         Value::List(l) => {
-            let elems = l.0.lock().unwrap().clone();
+            let elems = l.0.verrou().clone();
             let nombres: Option<Vec<f32>> = elems.iter().map(|x| match x {
                 Value::Int(_) | Value::Float(_) => Some(reel(x)),
                 _ => None,
@@ -550,7 +551,7 @@ pub fn bruit_fractal(x: f64, y: f64, z: f64, octaves: u32, persistance: f64) -> 
 
 fn vecteur(v: &Value, fonction: &str, line: usize) -> FariResult<Vec<f64>> {
     match v {
-        Value::List(l) => l.0.lock().unwrap().iter().map(|x| x.to_number()
+        Value::List(l) => l.0.verrou().iter().map(|x| x.to_number()
             .ok_or_else(|| FariError::at(format!("{fonction} : vecteur de nombres attendu."), line))).collect(),
         Value::Dict(_) | Value::Instance(_) => {
             let x = champ_nombre(v, &["x"]);

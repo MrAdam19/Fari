@@ -19,6 +19,7 @@
 //! ci fine
 //! ```
 
+use crate::value::Verrou as _;
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -65,14 +66,14 @@ fn noms(v: Option<&Value>, fonction: &str, line: usize) -> FariResult<Vec<String
     match v {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Str(s)) => Ok(vec![s.clone()]),
-        Some(Value::List(l)) => Ok(l.0.lock().unwrap().iter().map(Value::to_display).collect()),
+        Some(Value::List(l)) => Ok(l.0.verrou().iter().map(Value::to_display).collect()),
         Some(v) => Err(FariError::at(format!("{fonction} : liste de noms de composants attendue, reçu {}.", v.type_name()), line)),
     }
 }
 
 fn correspond(e: &Value, avec_: &[String], sans: &[String]) -> bool {
     let Value::Dict(d) = e else { return false };
-    let d = d.0.lock().unwrap();
+    let d = d.0.verrou();
     avec_.iter().all(|c| d.contains_key(c)) && !sans.iter().any(|c| d.contains_key(c))
 }
 
@@ -146,7 +147,7 @@ pub fn appeler(interp: &mut Interpreter, nom: &str, args: &[Value], line: usize)
             let c = args.get(1).map(Value::to_display).ok_or_else(|| FariError::at(format!("{nom}(entite, nom, valeur) : nom attendu."), line))?;
             let v = args.get(2).cloned().unwrap_or(Value::Bool(true));
             if let Value::Dict(d) = &e {
-                d.0.lock().unwrap().insert(c, v);
+                d.0.verrou().insert(c, v);
             }
             Ok(e)
         }
@@ -154,7 +155,7 @@ pub fn appeler(interp: &mut Interpreter, nom: &str, args: &[Value], line: usize)
             let e = entite_arg(args, nom, line)?;
             let c = args.get(1).map(Value::to_display).unwrap_or_default();
             if let Value::Dict(d) = &e {
-                d.0.lock().unwrap().shift_remove(&c);
+                d.0.verrou().shift_remove(&c);
             }
             Ok(e)
         }

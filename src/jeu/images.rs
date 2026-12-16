@@ -7,6 +7,7 @@
 //! (`dessin::CacheTextures`), dans la fenêtre comme dans le rendu sans
 //! fenêtre. Formats lus : PNG, JPEG, GIF, BMP, WebP, QOI, TGA (tout en Rust).
 
+use crate::value::Verrou as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -136,7 +137,7 @@ fn champ(d: &IndexMap<String, Value>, k: &str) -> Option<Value> {
 pub fn vue(v: &Value, fonction: &str, line: usize) -> FariResult<Vue> {
     let erreur = || FariError::at(format!("{fonction} : image attendue (résultat de image_charger, image_decouper, animation…)."), line);
     let Value::Dict(d) = v else { return Err(erreur()) };
-    let d = d.0.lock().unwrap().clone();
+    let d = d.0.verrou().clone();
     if matches!(d.get("type"), Some(Value::Str(t)) if t == "animation") {
         let image = image_animation(&d).ok_or_else(|| FariError::at(format!("{fonction} : animation sans images."), line))?;
         return vue(&image, fonction, line);
@@ -146,7 +147,7 @@ pub fn vue(v: &Value, fonction: &str, line: usize) -> FariResult<Vue> {
         .ok_or_else(|| FariError::at(format!("{fonction} : cette image a été libérée."), line))?;
     let source = match champ(&d, "source") {
         Some(Value::List(l)) => {
-            let s: Vec<f32> = l.0.lock().unwrap().iter().filter_map(Value::to_number).map(|x| x as f32).collect();
+            let s: Vec<f32> = l.0.verrou().iter().filter_map(Value::to_number).map(|x| x as f32).collect();
             match s.as_slice() {
                 [x, y, l, h] => Rect::from_min_size(egui::pos2(*x, *y), Vec2::new(*l, *h)),
                 _ => return Err(erreur()),
@@ -159,7 +160,7 @@ pub fn vue(v: &Value, fonction: &str, line: usize) -> FariResult<Vue> {
 
 fn image_animation(d: &IndexMap<String, Value>) -> Option<Value> {
     let images = match d.get("images") {
-        Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+        Some(Value::List(l)) => l.0.verrou().clone(),
         _ => return None,
     };
     if images.is_empty() {
@@ -232,12 +233,12 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
         "image_depuis_pixels" => {
             let (l, h) = (nombre(args, 0, nom, line)? as usize, nombre(args, 1, nom, line)? as usize);
             let pixels = match arg(2)? {
-                Value::List(p) => p.0.lock().unwrap().clone(),
+                Value::List(p) => p.0.verrou().clone(),
                 _ => return Err(FariError::at(format!("{nom}(l, h, pixels) : liste de couleurs attendue."), line)),
             };
             // Liste à plat (l·h couleurs) ou liste de lignes.
-            let plats: Vec<Value> = if pixels.iter().all(|p| matches!(p, Value::List(r) if r.0.lock().unwrap().len() == l)) && pixels.len() == h {
-                pixels.iter().flat_map(|r| match r { Value::List(r) => r.0.lock().unwrap().clone(), _ => vec![] }).collect()
+            let plats: Vec<Value> = if pixels.iter().all(|p| matches!(p, Value::List(r) if r.0.verrou().len() == l)) && pixels.len() == h {
+                pixels.iter().flat_map(|r| match r { Value::List(r) => r.0.verrou().clone(), _ => vec![] }).collect()
             } else {
                 pixels
             };
@@ -349,7 +350,7 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
         }
         "animation" => {
             let images = match arg(0)? {
-                Value::List(l) if !l.0.lock().unwrap().is_empty() => l.0.lock().unwrap().clone(),
+                Value::List(l) if !l.0.verrou().is_empty() => l.0.verrou().clone(),
                 _ => return Err(FariError::at(format!("{nom}(images, ips, boucle) : liste d'images non vide attendue."), line)),
             };
             for img in &images {
@@ -367,13 +368,13 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
         }
         "animation_image" => {
             let Value::Dict(d) = arg(0)? else { return Err(FariError::at(format!("{nom} : animation attendue."), line)) };
-            let d = d.0.lock().unwrap().clone();
+            let d = d.0.verrou().clone();
             Ok(image_animation(&d).unwrap_or(Value::Null))
         }
         "animation_finie" => {
             let Value::Dict(d) = arg(0)? else { return Err(FariError::at(format!("{nom} : animation attendue."), line)) };
-            let d = d.0.lock().unwrap().clone();
-            let n = match d.get("images") { Some(Value::List(l)) => l.0.lock().unwrap().len(), _ => 0 } as f64;
+            let d = d.0.verrou().clone();
+            let n = match d.get("images") { Some(Value::List(l)) => l.0.verrou().len(), _ => 0 } as f64;
             let ips = d.get("ips").and_then(Value::to_number).unwrap_or(10.0);
             let debut = d.get("debut").and_then(Value::to_number).unwrap_or(0.0);
             let boucle = d.get("boucle").is_none_or(Value::is_truthy);
@@ -381,7 +382,7 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
         }
         "animation_relancer" => {
             let Value::Dict(d) = arg(0)? else { return Err(FariError::at(format!("{nom} : animation attendue."), line)) };
-            d.0.lock().unwrap().insert("debut".into(), Value::Float(super::temps()));
+            d.0.verrou().insert("debut".into(), Value::Float(super::temps()));
             Ok(Value::Null)
         }
         "police_charger" => {

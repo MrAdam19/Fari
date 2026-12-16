@@ -4,6 +4,7 @@
 //! comme au clavier (Tab / flèches pour choisir, Entrée ou Espace pour valider)
 //! et à la manette (croix, bouton A).
 
+use crate::value::Verrou as _;
 use std::cell::RefCell;
 
 use egui::{Color32, Pos2, Rect, Vec2};
@@ -158,7 +159,7 @@ fn mesurer(t: &str, taille: f32, line: usize) -> Vec2 {
         .ok()
         .and_then(|v| match v {
             Value::List(l) => {
-                let l = l.0.lock().unwrap();
+                let l = l.0.verrou();
                 Some(Vec2::new(l.first()?.to_number()? as f32, l.get(1)?.to_number()? as f32))
             }
             _ => None,

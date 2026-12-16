@@ -10,6 +10,7 @@
 //! anticrénelage 4×) ; sans fenêtre, par un rastériseur logiciel qui suit
 //! les mêmes formules (captures d'écran, tests).
 
+use crate::value::Verrou as _;
 pub mod gpu;
 pub mod logiciel;
 pub mod maillage;
@@ -233,7 +234,7 @@ pub fn prendre(logique: Vec2) -> Option<Scene> {
 pub fn v3(v: &Value) -> Option<V3> {
     match v {
         Value::List(l) => {
-            let l = l.0.lock().unwrap();
+            let l = l.0.verrou();
             match l.as_slice() {
                 [x, y, z] | [x, y, z, _] => Some([x.to_number()? as f32, y.to_number()? as f32, z.to_number()? as f32]),
                 [x, y] => Some([x.to_number()? as f32, y.to_number()? as f32, 0.0]),
@@ -262,7 +263,7 @@ fn v3_val(p: V3) -> Value {
 fn couleur_et_options(args: &[Value], i: usize, fonction: &str, line: usize) -> FariResult<(Option<Color32>, IndexMap<String, Value>)> {
     match args.get(i) {
         None | Some(Value::Null) => Ok((None, options(args, i + 1, fonction, line)?)),
-        Some(Value::Dict(d)) if !d.0.lock().unwrap().contains_key("r") => Ok((None, options(args, i, fonction, line)?)),
+        Some(Value::Dict(d)) if !d.0.verrou().contains_key("r") => Ok((None, options(args, i, fonction, line)?)),
         Some(v) => Ok((Some(couleur::couleur(v, fonction, line)?), options(args, i + 1, fonction, line)?)),
     }
 }
@@ -342,7 +343,7 @@ fn ligne(a: V3, b: V3, c: Color32) {
 fn maillage_de(v: &Value, fonction: &str, line: usize) -> FariResult<Arc<Maillage>> {
     let id = match v {
         Value::Dict(d) => {
-            let d = d.0.lock().unwrap();
+            let d = d.0.verrou();
             if matches!(d.get("type"), Some(Value::Str(t)) if t == "maillage") { d.get("id").and_then(Value::to_number) } else { None }
         }
         _ => None,
@@ -370,7 +371,7 @@ fn ranger_maillage(m: Maillage) -> Value {
 fn creer_maillage(args: &[Value], fonction: &str, line: usize) -> FariResult<Maillage> {
     let lst = |v: Option<&Value>, quoi: &str| -> FariResult<Vec<Value>> {
         match v {
-            Some(Value::List(l)) => Ok(l.0.lock().unwrap().clone()),
+            Some(Value::List(l)) => Ok(l.0.verrou().clone()),
             _ => Err(FariError::at(format!("{fonction} : liste de {quoi} attendue."), line)),
         }
     };
@@ -378,11 +379,11 @@ fn creer_maillage(args: &[Value], fonction: &str, line: usize) -> FariResult<Mai
     let faces = lst(args.get(1), "faces [a, b, c]")?;
     let o = options(args, 2, fonction, line)?;
     let couleurs: Option<Vec<Color32>> = match opt(&o, &["couleurs"]) {
-        Some(Value::List(l)) => Some(l.0.lock().unwrap().iter().map(|c| couleur::couleur(c, fonction, line)).collect::<FariResult<_>>()?),
+        Some(Value::List(l)) => Some(l.0.verrou().iter().map(|c| couleur::couleur(c, fonction, line)).collect::<FariResult<_>>()?),
         _ => None,
     };
     let uvs: Option<Vec<Pos2>> = match opt(&o, &["uv", "uvs"]) {
-        Some(Value::List(l)) => Some(l.0.lock().unwrap().iter().map(|p| super::pt(p, fonction, line)).collect::<FariResult<_>>()?),
+        Some(Value::List(l)) => Some(l.0.verrou().iter().map(|p| super::pt(p, fonction, line)).collect::<FariResult<_>>()?),
         _ => None,
     };
     let lisse = opt_bool(&o, &["lisse", "normales_lisses"], false);
@@ -399,7 +400,7 @@ fn creer_maillage(args: &[Value], fonction: &str, line: usize) -> FariResult<Mai
     }
     for f in &faces {
         let ix: Vec<usize> = match f {
-            Value::List(l) => l.0.lock().unwrap().iter().map(|x| x.to_number().map(|n| n as i64 - 1)).collect::<Option<Vec<i64>>>()
+            Value::List(l) => l.0.verrou().iter().map(|x| x.to_number().map(|n| n as i64 - 1)).collect::<Option<Vec<i64>>>()
                 .filter(|v| v.len() >= 3 && v.iter().all(|i| *i >= 0 && (*i as usize) < pos.len()))
                 .map(|v| v.into_iter().map(|i| i as usize).collect())
                 .ok_or_else(|| FariError::at(format!("{fonction} : face {} invalide (au moins 3 numéros de sommets, à partir de 1).", f.to_display()), line))?,

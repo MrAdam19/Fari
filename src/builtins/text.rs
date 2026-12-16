@@ -1,3 +1,4 @@
+use crate::value::Verrou as _;
 use std::sync::Arc;
 use std::sync::Mutex;
 use crate::error::{FariError, FariResult};
@@ -27,7 +28,7 @@ pub fn capitaliser(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn joindre(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let list = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
         _ => return Err(FariError::at("joindre(): liste requise.", line)),
     };
     let sep = args.get(1).map(|v| v.to_display()).unwrap_or_default();
@@ -114,7 +115,7 @@ pub fn chercher(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Sur une liste : index (base-1) du premier élément égal à la cible, sinon -1
     if let Some(Value::List(l)) = args.first() {
         let needle = args.get(1).cloned().unwrap_or(Value::Null);
-        let pos = l.0.lock().unwrap().iter().position(|x| x.compare_eq(&needle));
+        let pos = l.0.verrou().iter().position(|x| x.compare_eq(&needle));
         return Ok(Value::Int(pos.map_or(-1, |i| i as i64 + 1)));
     }
     let s = str_arg(&args, 0, "chercher", line)?;
@@ -128,7 +129,7 @@ pub fn compter(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Sur une liste : nombre d'éléments égaux à la cible
     if let Some(Value::List(l)) = args.first() {
         let needle = args.get(1).cloned().unwrap_or(Value::Null);
-        let c = l.0.lock().unwrap().iter().filter(|x| x.compare_eq(&needle)).count();
+        let c = l.0.verrou().iter().filter(|x| x.compare_eq(&needle)).count();
         return Ok(Value::Int(c as i64));
     }
     let s = str_arg(&args, 0, "compter", line)?;

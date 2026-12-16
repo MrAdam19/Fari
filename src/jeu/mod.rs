@@ -22,6 +22,7 @@
 //! haut à gauche, y vers le bas ; angles en degrés, sens horaire. La fenêtre
 //! peut être agrandie : la zone de jeu suit selon le mode d'échelle.
 
+use crate::value::Verrou as _;
 pub mod couleur;
 pub mod dessin;
 pub mod ecs;
@@ -103,7 +104,7 @@ pub fn pt(v: &Value, fonction: &str, line: usize) -> FariResult<Pos2> {
     match v {
         Value::List(l) => {
             // Copie avant tout : `erreur` relit la liste (le verrou doit être rendu).
-            let l = l.0.lock().unwrap().clone();
+            let l = l.0.verrou().clone();
             match l.as_slice() {
                 [x, y] | [x, y, _] => Ok(Pos2::new(x.to_number().ok_or_else(erreur)? as f32, y.to_number().ok_or_else(erreur)? as f32)),
                 _ => Err(erreur()),
@@ -126,7 +127,7 @@ fn point_val(p: Pos2) -> Value {
 fn options(args: &[Value], i: usize, fonction: &str, line: usize) -> FariResult<IndexMap<String, Value>> {
     match args.get(i) {
         None | Some(Value::Null) => Ok(IndexMap::new()),
-        Some(Value::Dict(d)) => Ok(d.0.lock().unwrap().iter().map(|(k, v)| (couleur::normaliser_nom(k), v.clone())).collect()),
+        Some(Value::Dict(d)) => Ok(d.0.verrou().iter().map(|(k, v)| (couleur::normaliser_nom(k), v.clone())).collect()),
         Some(v) => Err(FariError::at(format!("{fonction} : dict d'options attendu, reçu {}.", v.type_name()), line)),
     }
 }
@@ -644,7 +645,7 @@ fn jeu_lancer(interp: &mut Interpreter, args: &[Value], line: usize) -> FariResu
     let mut rappels: IndexMap<String, Value> = IndexMap::new();
     let opts = match args.get(3) {
         Some(Value::Dict(d)) => {
-            for (k, v) in d.0.lock().unwrap().iter() {
+            for (k, v) in d.0.verrou().iter() {
                 rappels.insert(couleur::normaliser_nom(k), v.clone());
             }
             args.get(4).cloned().unwrap_or(Value::Null)
@@ -1228,12 +1229,12 @@ fn quad_image(vue: &images::Vue, p: Pos2, o: &IndexMap<String, Value>, fonction:
 fn dessiner_carte(args: &[Value], line: usize) -> FariResult<Value> {
     let nom = "dessiner_carte";
     let tuiles = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|t| images::vue(t, nom, line)).collect::<FariResult<Vec<_>>>()?,
+        Some(Value::List(l)) => l.0.verrou().iter().map(|t| images::vue(t, nom, line)).collect::<FariResult<Vec<_>>>()?,
         _ => return Err(FariError::at(format!("{nom}(tuiles, carte, x, y) : liste d'images (image_decouper) attendue."), line)),
     };
     let lignes: Vec<Vec<i64>> = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|ligne| match ligne {
-            Value::List(c) => c.0.lock().unwrap().iter().map(|v| v.to_int().unwrap_or(0)).collect(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|ligne| match ligne {
+            Value::List(c) => c.0.verrou().iter().map(|v| v.to_int().unwrap_or(0)).collect(),
             Value::Str(s) => s.chars().map(|ch| ch.to_digit(36).map(|d| d as i64).unwrap_or(0)).collect(),
             _ => Vec::new(),
         }).collect(),

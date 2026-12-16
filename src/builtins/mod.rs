@@ -1,3 +1,4 @@
+use crate::value::Verrou as _;
 pub mod math;
 pub mod text;
 pub mod io;
@@ -855,7 +856,7 @@ pub use methods::{list_method, dict_method, str_method, set_method, queue_method
 fn attendre_fil(fil: Value, line: usize) -> FariResult<Value> {
     match fil {
         Value::Fil(h) => {
-            let jh = h.lock().unwrap().take()
+            let jh = h.verrou().take()
                 .ok_or_else(|| FariError::at("attendre: ce fil a déjà été attendu.", line))?;
             match jh.join() {
                 Ok(res) => res, // FariResult<Value> renvoyé par le thread
@@ -869,7 +870,7 @@ fn attendre_fil(fil: Value, line: usize) -> FariResult<Value> {
 /// `attendre_tout([fils])` — joint tous les fils et renvoie la liste de leurs résultats.
 fn attendre_tout(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let fils = match args.into_iter().next() {
-        Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+        Some(Value::List(l)) => l.0.verrou().clone(),
         _ => return Err(FariError::at("attendre_tout([fils]): une liste de fils est attendue.", line)),
     };
     let mut res = Vec::with_capacity(fils.len());

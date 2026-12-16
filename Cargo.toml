@@ -34,7 +34,7 @@ md-5       = "0.10"
 hmac       = "0.12"
 indexmap   = "2"
 # SQL compatible SQLite (mêmes fichiers .db) en Rust : Turso, sans SQLite en C
-# (voir src/bd.rs). Version figée : préversion, Cargo.lock n'est pas suivi.
+# (voir src/bd.rs). Version figée : préversion.
 turso      = { version = "=0.9.0-pre.8", default-features = false, features = ["pure-rust-crypto"] }
 pollster   = "0.4"
 # HTTPS entièrement en Rust : rustls + cryptographie RustCrypto (voir src/web.rs).

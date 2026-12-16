@@ -20,6 +20,7 @@
 //! l'interpréteur, séquentielle sur un seul thread, comme n'importe quel
 //! appel de fonction Fari imbriqué).
 
+use crate::value::Verrou as _;
 use std::env;
 use std::sync::Arc;
 use std::time::Duration;
@@ -88,7 +89,7 @@ fn effort_api(texte: &str) -> Option<&'static str> {
 
 fn lire_options(args: &[Value], idx: usize, line: usize) -> FariResult<Options> {
     let dict = match args.get(idx) {
-        Some(Value::Dict(d)) => Some(d.0.lock().unwrap().clone()),
+        Some(Value::Dict(d)) => Some(d.0.verrou().clone()),
         _ => None,
     };
     let get = |cle: &str| dict.as_ref().and_then(|d| d.get(cle).cloned());
@@ -209,12 +210,12 @@ fn parse_outils(outils: &Value, line: usize) -> FariResult<Vec<ToolSpec>> {
     let Value::List(list) = outils else {
         return Err(FariError::at("ia_agent(): 'outils' doit être une liste de dicts.", line));
     };
-    let items = list.0.lock().unwrap().clone();
+    let items = list.0.verrou().clone();
     items.iter().map(|item| {
         let Value::Dict(d) = item else {
             return Err(FariError::at("ia_agent(): chaque outil doit être un dict {nom, description, schema, fonction}.", line));
         };
-        let d = d.0.lock().unwrap();
+        let d = d.0.verrou();
         let nom = d.get("nom").map(|v| v.to_display())
             .ok_or_else(|| FariError::at("ia_agent(): outil sans 'nom'.", line))?;
         let description = d.get("description").map(|v| v.to_display())
@@ -610,7 +611,7 @@ mod tests {
         interp.ia_agents.get_mut(&id).unwrap().messages.push(json!({"role": "user", "content": "salut"}));
         let historique = ia_historique(&mut interp, vec![Value::Int(id)], 0).expect("historique valide");
         let Value::List(l) = historique else { panic!("attendu une liste") };
-        assert_eq!(l.0.lock().unwrap().len(), 1);
+        assert_eq!(l.0.verrou().len(), 1);
     }
 
     #[test]

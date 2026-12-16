@@ -323,15 +323,26 @@ impl<'t> Parser<'t> {
             _ => String::new(),
         };
         let split = |w: &str| rest.iter().position(|t| t.is_word(w)).filter(|&i| i > 0);
+        // Nom sans guillemets : les morceaux doivent se toucher (`a/b.fari`).
+        let joined = |toks: &[Token]| !toks.is_empty() && toks.windows(2).all(|w| w[0].end == w[1].start);
+        let bad = "Syntaxe : querre \"mod\" [comme M]  ou  querre a, b de \"mod\"";
         if let Some(i) = split("de") {
-            let only = rest[..i].iter()
-                .filter_map(|t| match &t.kind { Tok::Ident(n) => Some(n.clone()), _ => None })
-                .collect();
+            let mut only = Vec::new();
+            for (k, t) in rest[..i].iter().enumerate() {
+                match &t.kind {
+                    Tok::Ident(n) if k % 2 == 0 => only.push(n.clone()),
+                    Tok::Comma if k % 2 == 1 => {}
+                    _ => return Err(self.err(bad)),
+                }
+            }
+            if i % 2 == 0 || !joined(&rest[i + 1..]) { return Err(self.err(bad)); }
             return Ok(Stmt::Import { module: raw(&rest[i + 1..]), alias: None, only: Some(only), line });
         }
         if let Some(i) = split("comme") {
+            if !joined(&rest[..i]) || !joined(&rest[i + 1..]) { return Err(self.err(bad)); }
             return Ok(Stmt::Import { module: raw(&rest[..i]), alias: Some(raw(&rest[i + 1..])), only: None, line });
         }
+        if !joined(rest) { return Err(self.err(bad)); }
         Ok(Stmt::Import { module: raw(rest), alias: None, only: None, line })
     }
 

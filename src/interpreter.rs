@@ -1,3 +1,4 @@
+use crate::value::Verrou as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -14,6 +15,11 @@ use crate::value::{Value, FariList, FariDict, FariInstance, FariFunc};
 use crate::builtins;
 
 // ─── Environment ──────────────────────────────────────────────────────────────
+
+thread_local! {
+    /// Cellules dont ce thread exécute `modifier` (verrou tenu).
+    static EN_MODIFICATION: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
 pub struct Env {
     scopes: Vec<Scope>,
@@ -301,7 +307,7 @@ impl Interpreter {
                 // Multi-variables sur un dict : itère sur les paires (clé, valeur)
                 let items = if vars.len() > 1 {
                     if let Value::Dict(d) = &iterable {
-                        d.0.lock().unwrap().iter()
+                        d.0.verrou().iter()
                             .map(|(k, v)| Value::List(FariList(Arc::new(Mutex::new(
                                 vec![Value::Str(k.clone()), v.clone()]
                             )))))
@@ -534,7 +540,7 @@ impl Interpreter {
             AssignTarget::Attribute { obj, attr } => {
                 let container = self.eval_expr(obj)?;
                 if let Value::Instance(inst) = container {
-                    inst.attrs.lock().unwrap().insert(attr.clone(), val);
+                    inst.attrs.verrou().insert(attr.clone(), val);
                 } else {
                     return Err(FariError::at(
                         format!("Affectation d'attribut '.{}' sur une valeur qui n'est pas une instance.", attr),
@@ -557,7 +563,7 @@ impl Interpreter {
                 }
                 match container {
                     Value::List(l) => {
-                        let mut list = l.0.lock().unwrap();
+                        let mut list = l.0.verrou();
                         let len = list.len() as i64;
                         // Bornes identiques à la lecture (base-1 positif, fin
                         // inclusive ; négatif standard).
@@ -755,7 +761,7 @@ impl Interpreter {
             Expr::Attr { obj, attr } => {
                 let obj_val = self.eval_expr(obj)?;
                 if let Value::Instance(inst) = &obj_val {
-                    let attrs = inst.attrs.lock().unwrap();
+                    let attrs = inst.attrs.verrou();
                     attrs.get(attr).cloned().ok_or_else(|| {
                         let hint = crate::error::suggest(attr, attrs.keys().map(|s| s.as_str()));
                         let e = FariError::new(format!("Attribut '{}' introuvable.", attr));
@@ -780,7 +786,7 @@ impl Interpreter {
                 if st == 0 { return Err(FariError::new("Tranche: le pas ne peut pas être zéro.")); }
                 match o {
                     Value::List(l) => {
-                        let list = l.0.lock().unwrap();
+                        let list = l.0.verrou();
                         let len = list.len() as i64;
                         let si = sv.as_ref().and_then(|v| v.to_int())
                             .map(|n| if n >= 0 { (n-1).max(0) } else { (len+n).max(0) } as usize)
@@ -955,19 +961,19 @@ impl Interpreter {
             BinOp::Ge => Ok(Value::Bool(!l.compare_lt(&r)?)),
             BinOp::In => {
                 match &r {
-                    Value::List(lst) => Ok(Value::Bool(lst.0.lock().unwrap().iter().any(|x| x.compare_eq(&l)))),
-                    Value::Dict(d)   => Ok(Value::Bool(d.0.lock().unwrap().contains_key(&l.to_display()))),
+                    Value::List(lst) => Ok(Value::Bool(lst.0.verrou().iter().any(|x| x.compare_eq(&l)))),
+                    Value::Dict(d)   => Ok(Value::Bool(d.0.verrou().contains_key(&l.to_display()))),
                     Value::Str(s)    => Ok(Value::Bool(s.contains(l.to_display().as_str()))),
-                    Value::Set(set)  => Ok(Value::Bool(set.0.lock().unwrap().contains_key(&l.to_display()))),
+                    Value::Set(set)  => Ok(Value::Bool(set.0.verrou().contains_key(&l.to_display()))),
                     _ => Err(FariError::new(format!("'in': '{}' n'est pas une collection.", r.type_name()))),
                 }
             }
             BinOp::NotIn => {
                 match &r {
-                    Value::List(lst) => Ok(Value::Bool(!lst.0.lock().unwrap().iter().any(|x| x.compare_eq(&l)))),
-                    Value::Dict(d)   => Ok(Value::Bool(!d.0.lock().unwrap().contains_key(&l.to_display()))),
+                    Value::List(lst) => Ok(Value::Bool(!lst.0.verrou().iter().any(|x| x.compare_eq(&l)))),
+                    Value::Dict(d)   => Ok(Value::Bool(!d.0.verrou().contains_key(&l.to_display()))),
                     Value::Str(s)    => Ok(Value::Bool(!s.contains(l.to_display().as_str()))),
-                    Value::Set(set)  => Ok(Value::Bool(!set.0.lock().unwrap().contains_key(&l.to_display()))),
+                    Value::Set(set)  => Ok(Value::Bool(!set.0.verrou().contains_key(&l.to_display()))),
                     _ => Err(FariError::new(format!("'non in': '{}' n'est pas une collection.", r.type_name()))),
                 }
             }
@@ -1124,7 +1130,7 @@ impl Interpreter {
             ), line));
         }
         self.env.push_fn();
-        for (k, v) in ns.lock().unwrap().iter() { self.env.set_local(k, v.clone()); }
+        for (k, v) in ns.verrou().iter() { self.env.set_local(k, v.clone()); }
         for (k, v) in &func.captured { self.env.set_local(k, v.clone()); }
         for (i, param) in func.params.iter().enumerate() {
             let val = if i < args.len() {
@@ -1185,10 +1191,18 @@ impl Interpreter {
 
     /// Méthodes d'une cellule partagée : `lire()`, `ecrire(v)`, `modifier(fonction)`.
     pub fn cellule_method(&mut self, cell: Arc<Mutex<Value>>, method: &str, args: Vec<Value>) -> FariResult<Value> {
+        // Le verrou n'est pas réentrant : toucher la cellule depuis sa propre
+        // `modifier` figerait le programme.
+        let id = Arc::as_ptr(&cell) as usize;
+        if EN_MODIFICATION.with(|m| m.borrow().contains(&id)) {
+            return Err(FariError::new(format!(
+                "cellule.{method}(): cellule en cours de modification ; utilise la valeur reçue en argument."
+            )));
+        }
         match method {
-            "lire" | "valeur" | "get" => Ok(cell.lock().unwrap().clone()),
+            "lire" | "valeur" | "get" => Ok(cell.verrou().clone()),
             "ecrire" | "definir" | "set" => {
-                *cell.lock().unwrap() = args.into_iter().next().unwrap_or(Value::Null);
+                *cell.verrou() = args.into_iter().next().unwrap_or(Value::Null);
                 Ok(Value::Null)
             }
             // Lecture-modification-écriture **atomique** : le verrou est tenu pendant
@@ -1196,9 +1210,12 @@ impl Interpreter {
             "modifier" | "muter" | "update" => {
                 let f = args.into_iter().next()
                     .ok_or_else(|| FariError::new("modifier(fonction): fonction requise."))?;
-                let mut g = cell.lock().unwrap();
+                let mut g = cell.verrou();
                 let cur = g.clone();
-                let new = self.call_value(f, vec![cur], 0)?;
+                EN_MODIFICATION.with(|m| m.borrow_mut().push(id));
+                let res = self.call_value(f, vec![cur], 0);
+                EN_MODIFICATION.with(|m| m.borrow_mut().pop());
+                let new = res?;
                 *g = new.clone();
                 Ok(new)
             }
@@ -1291,7 +1308,7 @@ impl Interpreter {
 
             // Pas de méthode : repli sur un attribut. S'il est appelable, l'invoquer
             // avec les arguments (lambda stockée en attribut : `obj.f(args)`).
-            let attr_val = inst.attrs.lock().unwrap().get(method).cloned();
+            let attr_val = inst.attrs.verrou().get(method).cloned();
             match attr_val {
                 // Fonction d'un module : le namespace du module est rendu visible.
                 Some(Value::Func(func)) if class_name == "module" => {
@@ -1305,7 +1322,7 @@ impl Interpreter {
                 Some(v) => Ok(v),
                 None => {
                     let mut candidates = self.method_names(&class_name);
-                    candidates.extend(inst.attrs.lock().unwrap().keys().cloned());
+                    candidates.extend(inst.attrs.verrou().keys().cloned());
                     let hint = crate::error::suggest(method, candidates.iter().map(|s| s.as_str()));
                     let e = Self::err_at(format!(
                         "Méthode ou attribut '{}' introuvable sur '{}'.", method, class_name
@@ -1399,12 +1416,12 @@ impl Interpreter {
 
     fn to_iter(&mut self, val: Value, line: usize) -> FariResult<Vec<Value>> {
         match val {
-            Value::List(l) => Ok(l.0.lock().unwrap().clone()),
+            Value::List(l) => Ok(l.0.verrou().clone()),
             Value::Str(s) => Ok(s.chars().map(|c| Value::Str(c.to_string())).collect()),
-            Value::Dict(d) => Ok(d.0.lock().unwrap().keys().cloned().map(Value::Str).collect()),
-            Value::Set(s) => Ok(s.0.lock().unwrap().values().cloned().collect()),
-            Value::Queue(q) => Ok(q.0.lock().unwrap().iter().cloned().collect()),
-            Value::Stack(s) => Ok(s.0.lock().unwrap().iter().cloned().collect()),
+            Value::Dict(d) => Ok(d.0.verrou().keys().cloned().map(Value::Str).collect()),
+            Value::Set(s) => Ok(s.0.verrou().values().cloned().collect()),
+            Value::Queue(q) => Ok(q.0.verrou().iter().cloned().collect()),
+            Value::Stack(s) => Ok(s.0.verrou().iter().cloned().collect()),
             Value::Instance(ref inst) => {
                 let class_name = inst.class_name.clone();
                 if self.find_method(&class_name, "__iter__").is_some() {

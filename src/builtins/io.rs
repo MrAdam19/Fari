@@ -1,3 +1,4 @@
+use crate::value::Verrou as _;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::io::{self, Write as IoWrite, Read};
@@ -217,7 +218,7 @@ pub fn builtin_lire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn builtin_ecrire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "ecrire_csv", line)?;
     let data = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+        Some(Value::List(l)) => l.0.verrou().clone(),
         _ => return Err(FariError::at("ecrire_csv(): liste requise.", line)),
     };
     let sep = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| ",".to_string());
@@ -228,7 +229,7 @@ pub fn builtin_ecrire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
     for row in &data {
         match row {
             Value::Dict(d) => {
-                let b = d.0.lock().unwrap();
+                let b = d.0.verrou();
                 if !header_written {
                     wtr.write_record(b.keys()).map_err(|e| FariError::at(e.to_string(), line))?;
                     header_written = true;
@@ -236,7 +237,7 @@ pub fn builtin_ecrire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
                 wtr.write_record(b.values().map(|v| v.to_display())).map_err(|e| FariError::at(e.to_string(), line))?;
             }
             Value::List(l) => {
-                let record: Vec<String> = l.0.lock().unwrap().iter().map(|v| v.to_display()).collect();
+                let record: Vec<String> = l.0.verrou().iter().map(|v| v.to_display()).collect();
                 wtr.write_record(&record).map_err(|e| FariError::at(e.to_string(), line))?;
             }
             _ => {}
@@ -308,10 +309,10 @@ pub fn value_to_json(v: Value) -> serde_json::Value {
         Value::Int(n) => serde_json::json!(n),
         Value::Float(f) => serde_json::json!(f),
         Value::Str(s) => serde_json::Value::String(s),
-        Value::List(l) => serde_json::Value::Array(l.0.lock().unwrap().iter().cloned().map(value_to_json).collect()),
+        Value::List(l) => serde_json::Value::Array(l.0.verrou().iter().cloned().map(value_to_json).collect()),
         Value::Dict(d) => {
             let mut obj = serde_json::Map::new();
-            for (k, v) in d.0.lock().unwrap().iter() { obj.insert(k.clone(), value_to_json(v.clone())); }
+            for (k, v) in d.0.verrou().iter() { obj.insert(k.clone(), value_to_json(v.clone())); }
             serde_json::Value::Object(obj)
         }
         other => serde_json::Value::String(other.to_display()),
@@ -383,7 +384,7 @@ fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
                     let node = Value::Dict(FariDict(Arc::new(Mutex::new(attrs))));
                     if let Some((_, parent_attrs)) = stack.last_mut() {
                         match parent_attrs.get_mut(&name) {
-                            Some(Value::List(l)) => { l.0.lock().unwrap().push(node); }
+                            Some(Value::List(l)) => { l.0.verrou().push(node); }
                             Some(existing) => {
                                 let prev = existing.clone();
                                 *existing = Value::List(FariList(Arc::new(Mutex::new(vec![prev, node]))));
@@ -457,7 +458,7 @@ pub fn builtin_decompresser_gzip(args: Vec<Value>, line: usize) -> FariResult<Va
 pub fn builtin_creer_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "creer_zip", line)?;
     let files = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
         _ => return Err(FariError::at("creer_zip(): liste de fichiers requise.", line)),
     };
     let file = std::fs::File::create(&path).map_err(|e| FariError::at(e.to_string(), line))?;
@@ -594,7 +595,7 @@ pub fn builtin_requete_sql(interp: &mut Interpreter, args: Vec<Value>, line: usi
 pub fn builtin_requete_une_sql(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
     let result = builtin_requete_sql(interp, args, line)?;
     match result {
-        Value::List(l) => Ok(l.0.lock().unwrap().first().cloned().unwrap_or(Value::Null)),
+        Value::List(l) => Ok(l.0.verrou().first().cloned().unwrap_or(Value::Null)),
         v => Ok(v),
     }
 }
@@ -630,7 +631,7 @@ pub fn builtin_config_definir(args: Vec<Value>, line: usize) -> FariResult<Value
     };
     let key = str_arg(&args, 1, "config_definir", line)?;
     let val = args.into_iter().nth(2).unwrap_or(Value::Null);
-    d.0.lock().unwrap().insert(key, val);
+    d.0.verrou().insert(key, val);
     Ok(Value::Null)
 }
 pub fn builtin_config_obtenir(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -640,12 +641,12 @@ pub fn builtin_config_obtenir(args: Vec<Value>, line: usize) -> FariResult<Value
     };
     let key = str_arg(&args, 1, "config_obtenir", line)?;
     let default = args.into_iter().nth(2).unwrap_or(Value::Null);
-    let found = d.0.lock().unwrap().get(&key).cloned();
+    let found = d.0.verrou().get(&key).cloned();
     Ok(found.unwrap_or(default))
 }
 pub fn builtin_config_cles(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Dict(d)) = args.first() {
-        let keys: Vec<Value> = d.0.lock().unwrap().keys().cloned().map(Value::Str).collect();
+        let keys: Vec<Value> = d.0.verrou().keys().cloned().map(Value::Str).collect();
         Ok(Value::List(FariList(Arc::new(Mutex::new(keys)))))
     } else { Err(FariError::at("config_cles(): config (dict) requise.", line)) }
 }

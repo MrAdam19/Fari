@@ -1,3 +1,4 @@
+use crate::value::Verrou as _;
 use std::sync::Arc;
 use std::sync::Mutex;
 use indexmap::IndexMap;
@@ -9,20 +10,20 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
         match method {
             "ajouter" | "append" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                l.0.lock().unwrap().push(v);
+                l.0.verrou().push(v);
                 Ok(Value::Null)
             }
             "inserer" | "insert" => {
                 let i = args.first().and_then(|v| v.to_int()).unwrap_or(1) - 1;
                 let v = args.into_iter().nth(1).unwrap_or(Value::Null);
                 let idx = (i.max(0)) as usize;
-                let mut list = l.0.lock().unwrap();
+                let mut list = l.0.verrou();
                 if idx >= list.len() { list.push(v); } else { list.insert(idx, v); }
                 Ok(Value::Null)
             }
             "retirer" | "remove" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                let mut list = l.0.lock().unwrap();
+                let mut list = l.0.verrou();
                 if let Some(pos) = list.iter().position(|x| x.compare_eq(&v)) {
                     list.remove(pos);
                 }
@@ -30,7 +31,7 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             }
             "pop" | "depiler" => {
                 let i = args.first().and_then(|v| v.to_int());
-                let mut list = l.0.lock().unwrap();
+                let mut list = l.0.verrou();
                 if list.is_empty() { return Err(FariError::new("pop(): liste vide.")); }
                 let idx = match i {
                     Some(n) => {
@@ -47,7 +48,7 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 Ok(list.remove(idx))
             }
             "trier" | "sort" => {
-                let mut list = l.0.lock().unwrap();
+                let mut list = l.0.verrou();
                 list.sort_by(|a, b| match a.compare_lt(b) {
                     Ok(true) => std::cmp::Ordering::Less,
                     _ => match b.compare_lt(a) {
@@ -57,40 +58,40 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 });
                 Ok(Value::Null)
             }
-            "inverser" | "reverse" => { l.0.lock().unwrap().reverse(); Ok(Value::Null) }
-            "longueur" | "len" => Ok(Value::Int(l.0.lock().unwrap().len() as i64)),
+            "inverser" | "reverse" => { l.0.verrou().reverse(); Ok(Value::Null) }
+            "longueur" | "len" => Ok(Value::Int(l.0.verrou().len() as i64)),
             "contient" | "contains" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                Ok(Value::Bool(l.0.lock().unwrap().iter().any(|x| x.compare_eq(&v))))
+                Ok(Value::Bool(l.0.verrou().iter().any(|x| x.compare_eq(&v))))
             }
-            "vider" | "clear" => { l.0.lock().unwrap().clear(); Ok(Value::Null) }
+            "vider" | "clear" => { l.0.verrou().clear(); Ok(Value::Null) }
             "copier" | "copy" => {
-                Ok(Value::List(FariList(Arc::new(Mutex::new(l.0.lock().unwrap().clone())))))
+                Ok(Value::List(FariList(Arc::new(Mutex::new(l.0.verrou().clone())))))
             }
             "index" | "trouver" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                match l.0.lock().unwrap().iter().position(|x| x.compare_eq(&v)) {
+                match l.0.verrou().iter().position(|x| x.compare_eq(&v)) {
                     Some(i) => Ok(Value::Int(i as i64 + 1)),
                     None => Ok(Value::Int(-1)),
                 }
             }
             "compter" | "count" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                Ok(Value::Int(l.0.lock().unwrap().iter().filter(|x| x.compare_eq(&v)).count() as i64))
+                Ok(Value::Int(l.0.verrou().iter().filter(|x| x.compare_eq(&v)).count() as i64))
             }
             "etendre" | "extend" => {
                 if let Some(Value::List(other)) = args.into_iter().next() {
                     // Verrouille `other` puis relâche avant `l` (sûr même si l.etendre(l)).
-                    let add = other.0.lock().unwrap().clone();
-                    l.0.lock().unwrap().extend(add);
+                    let add = other.0.verrou().clone();
+                    l.0.verrou().extend(add);
                 }
                 Ok(Value::Null)
             }
-            "premier" | "head" => l.0.lock().unwrap().first().cloned().ok_or_else(|| FariError::new("premier(): liste vide.")),
-            "dernier" | "last" => l.0.lock().unwrap().last().cloned().ok_or_else(|| FariError::new("dernier(): liste vide.")),
+            "premier" | "head" => l.0.verrou().first().cloned().ok_or_else(|| FariError::new("premier(): liste vide.")),
+            "dernier" | "last" => l.0.verrou().last().cloned().ok_or_else(|| FariError::new("dernier(): liste vide.")),
             "sous_liste" | "slice" => {
                 let a = args.first().and_then(|v| v.to_int()).unwrap_or(1) as usize;
-                let list = l.0.lock().unwrap();
+                let list = l.0.verrou();
                 let b = args.get(1).and_then(|v| v.to_int()).unwrap_or(list.len() as i64) as usize;
                 let start = (a.saturating_sub(1)).min(list.len());
                 // `.max(start)` : sinon `list[start..end]` panique si `end < start`
@@ -100,7 +101,7 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             }
             "joindre" | "join" => {
                 let sep = args.first().map(|v| v.to_display()).unwrap_or_default();
-                let s = l.0.lock().unwrap().iter().map(|v| v.to_display()).collect::<Vec<_>>().join(&sep);
+                let s = l.0.verrou().iter().map(|v| v.to_display()).collect::<Vec<_>>().join(&sep);
                 Ok(Value::Str(s))
             }
             _ => Err(FariError::new(format!("Méthode '{}' inconnue sur liste.", method))),
@@ -116,49 +117,49 @@ pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
     if let Value::Dict(d) = obj {
         match method {
             "cles" | "keys" => {
-                let keys: Vec<Value> = d.0.lock().unwrap().keys().cloned().map(Value::Str).collect();
+                let keys: Vec<Value> = d.0.verrou().keys().cloned().map(Value::Str).collect();
                 Ok(Value::List(FariList(Arc::new(Mutex::new(keys)))))
             }
             "valeurs" | "values" => {
-                let vals: Vec<Value> = d.0.lock().unwrap().values().cloned().collect();
+                let vals: Vec<Value> = d.0.verrou().values().cloned().collect();
                 Ok(Value::List(FariList(Arc::new(Mutex::new(vals)))))
             }
             "items" | "paires" => {
-                let pairs: Vec<Value> = d.0.lock().unwrap().iter().map(|(k, v)| {
+                let pairs: Vec<Value> = d.0.verrou().iter().map(|(k, v)| {
                     Value::List(FariList(Arc::new(Mutex::new(vec![Value::Str(k.clone()), v.clone()]))))
                 }).collect();
                 Ok(Value::List(FariList(Arc::new(Mutex::new(pairs)))))
             }
             "contient" | "contains" | "a_cle" => {
                 let k = args.first().map(|v| v.to_display()).unwrap_or_default();
-                Ok(Value::Bool(d.0.lock().unwrap().contains_key(&k)))
+                Ok(Value::Bool(d.0.verrou().contains_key(&k)))
             }
             "retirer" | "supprimer" => {
                 let k = args.first().map(|v| v.to_display()).unwrap_or_default();
-                Ok(d.0.lock().unwrap().shift_remove(&k).unwrap_or(Value::Null))
+                Ok(d.0.verrou().shift_remove(&k).unwrap_or(Value::Null))
             }
             "obtenir" | "get" => {
                 let k = args.first().map(|v| v.to_display()).unwrap_or_default();
                 let default = args.into_iter().nth(1).unwrap_or(Value::Null);
-                Ok(d.0.lock().unwrap().get(&k).cloned().unwrap_or(default))
+                Ok(d.0.verrou().get(&k).cloned().unwrap_or(default))
             }
             "mettre_a_jour" | "update" => {
                 if let Some(Value::Dict(other)) = args.into_iter().next() {
-                    for (k, v) in other.0.lock().unwrap().iter() {
-                        d.0.lock().unwrap().insert(k.clone(), v.clone());
+                    for (k, v) in other.0.verrou().iter() {
+                        d.0.verrou().insert(k.clone(), v.clone());
                     }
                 }
                 Ok(Value::Null)
             }
-            "vider" | "clear" => { d.0.lock().unwrap().clear(); Ok(Value::Null) }
+            "vider" | "clear" => { d.0.verrou().clear(); Ok(Value::Null) }
             "copier" | "copy" => {
-                Ok(Value::Dict(FariDict(Arc::new(Mutex::new(d.0.lock().unwrap().clone())))))
+                Ok(Value::Dict(FariDict(Arc::new(Mutex::new(d.0.verrou().clone())))))
             }
-            "longueur" | "len" => Ok(Value::Int(d.0.lock().unwrap().len() as i64)),
+            "longueur" | "len" => Ok(Value::Int(d.0.verrou().len() as i64)),
             "definir" | "set" => {
                 let k = args.first().map(|v| v.to_display()).unwrap_or_default();
                 let v = args.into_iter().nth(1).unwrap_or(Value::Null);
-                d.0.lock().unwrap().insert(k, v);
+                d.0.verrou().insert(k, v);
                 Ok(Value::Null)
             }
             _ => Err(FariError::new(format!("Méthode '{}' inconnue sur dict.", method))),
@@ -268,30 +269,30 @@ pub fn set_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
         match method {
             "ajouter" | "add" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                s.0.lock().unwrap().insert(v.to_display(), v);
+                s.0.verrou().insert(v.to_display(), v);
                 Ok(Value::Null)
             }
             "retirer" | "remove" | "supprimer" => {
                 let k = args.first().map(|v| v.to_display()).unwrap_or_default();
-                s.0.lock().unwrap().shift_remove(&k);
+                s.0.verrou().shift_remove(&k);
                 Ok(Value::Null)
             }
             "contient" | "contains" => {
                 let k = args.first().map(|v| v.to_display()).unwrap_or_default();
-                Ok(Value::Bool(s.0.lock().unwrap().contains_key(&k)))
+                Ok(Value::Bool(s.0.verrou().contains_key(&k)))
             }
-            "longueur" | "len" => Ok(Value::Int(s.0.lock().unwrap().len() as i64)),
+            "longueur" | "len" => Ok(Value::Int(s.0.verrou().len() as i64)),
             "union" => {
                 if let Some(Value::Set(other)) = args.into_iter().next() {
-                    let mut map = s.0.lock().unwrap().clone();
-                    for (k, v) in other.0.lock().unwrap().iter() { map.insert(k.clone(), v.clone()); }
+                    let mut map = s.0.verrou().clone();
+                    for (k, v) in other.0.verrou().iter() { map.insert(k.clone(), v.clone()); }
                     Ok(Value::Set(FariSet(Arc::new(Mutex::new(map)))))
                 } else { Err(FariError::new("union(): ensemble requis.")) }
             }
             "intersection" => {
                 if let Some(Value::Set(other)) = args.into_iter().next() {
-                    let ob = other.0.lock().unwrap();
-                    let map: IndexMap<String, Value> = s.0.lock().unwrap().iter()
+                    let ob = other.0.verrou();
+                    let map: IndexMap<String, Value> = s.0.verrou().iter()
                         .filter(|(k, _)| ob.contains_key(k.as_str()))
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect();
@@ -300,8 +301,8 @@ pub fn set_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
             }
             "difference" => {
                 if let Some(Value::Set(other)) = args.into_iter().next() {
-                    let ob = other.0.lock().unwrap();
-                    let map: IndexMap<String, Value> = s.0.lock().unwrap().iter()
+                    let ob = other.0.verrou();
+                    let map: IndexMap<String, Value> = s.0.verrou().iter()
                         .filter(|(k, _)| !ob.contains_key(k.as_str()))
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect();
@@ -309,10 +310,10 @@ pub fn set_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
                 } else { Err(FariError::new("difference(): ensemble requis.")) }
             }
             "liste" | "to_list" => {
-                let vals: Vec<Value> = s.0.lock().unwrap().values().cloned().collect();
+                let vals: Vec<Value> = s.0.verrou().values().cloned().collect();
                 Ok(Value::List(FariList(Arc::new(Mutex::new(vals)))))
             }
-            "vider" => { s.0.lock().unwrap().clear(); Ok(Value::Null) }
+            "vider" => { s.0.verrou().clear(); Ok(Value::Null) }
             _ => Err(FariError::new(format!("Méthode '{}' inconnue sur ensemble.", method))),
         }
     } else { Err(FariError::new("set_method: pas un ensemble.")) }
@@ -324,18 +325,18 @@ pub fn queue_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Va
     if let Value::Queue(q) = obj {
         match method {
             "enfiler" | "enqueue" | "ajouter" => {
-                q.0.lock().unwrap().push_back(args.into_iter().next().unwrap_or(Value::Null));
+                q.0.verrou().push_back(args.into_iter().next().unwrap_or(Value::Null));
                 Ok(Value::Null)
             }
             "defiler" | "dequeue" | "retirer" => {
-                q.0.lock().unwrap().pop_front().ok_or_else(|| FariError::new("defiler(): file vide."))
+                q.0.verrou().pop_front().ok_or_else(|| FariError::new("defiler(): file vide."))
             }
             "peek" | "premier" => {
-                q.0.lock().unwrap().front().cloned().ok_or_else(|| FariError::new("peek(): file vide."))
+                q.0.verrou().front().cloned().ok_or_else(|| FariError::new("peek(): file vide."))
             }
-            "vide" | "est_vide" => Ok(Value::Bool(q.0.lock().unwrap().is_empty())),
-            "longueur" | "len" => Ok(Value::Int(q.0.lock().unwrap().len() as i64)),
-            "vider" => { q.0.lock().unwrap().clear(); Ok(Value::Null) }
+            "vide" | "est_vide" => Ok(Value::Bool(q.0.verrou().is_empty())),
+            "longueur" | "len" => Ok(Value::Int(q.0.verrou().len() as i64)),
+            "vider" => { q.0.verrou().clear(); Ok(Value::Null) }
             _ => Err(FariError::new(format!("Méthode '{}' inconnue sur file.", method))),
         }
     } else { Err(FariError::new("queue_method: pas une file.")) }
@@ -347,18 +348,18 @@ pub fn stack_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Va
     if let Value::Stack(s) = obj {
         match method {
             "empiler" | "push" | "ajouter" => {
-                s.0.lock().unwrap().push(args.into_iter().next().unwrap_or(Value::Null));
+                s.0.verrou().push(args.into_iter().next().unwrap_or(Value::Null));
                 Ok(Value::Null)
             }
             "depiler" | "pop" | "retirer" => {
-                s.0.lock().unwrap().pop().ok_or_else(|| FariError::new("depiler(): pile vide."))
+                s.0.verrou().pop().ok_or_else(|| FariError::new("depiler(): pile vide."))
             }
             "peek" | "sommet" => {
-                s.0.lock().unwrap().last().cloned().ok_or_else(|| FariError::new("peek(): pile vide."))
+                s.0.verrou().last().cloned().ok_or_else(|| FariError::new("peek(): pile vide."))
             }
-            "vide" | "est_vide" => Ok(Value::Bool(s.0.lock().unwrap().is_empty())),
-            "longueur" | "len" => Ok(Value::Int(s.0.lock().unwrap().len() as i64)),
-            "vider" => { s.0.lock().unwrap().clear(); Ok(Value::Null) }
+            "vide" | "est_vide" => Ok(Value::Bool(s.0.verrou().is_empty())),
+            "longueur" | "len" => Ok(Value::Int(s.0.verrou().len() as i64)),
+            "vider" => { s.0.verrou().clear(); Ok(Value::Null) }
             _ => Err(FariError::new(format!("Méthode '{}' inconnue sur pile.", method))),
         }
     } else { Err(FariError::new("stack_method: pas une pile.")) }
@@ -392,7 +393,7 @@ mod tests {
         let r = list_method(l, "sous_liste", vec![Value::Int(8), Value::Int(3)])
             .expect("ne doit pas paniquer");
         let Value::List(res) = r else { panic!("attendu une liste") };
-        assert!(res.0.lock().unwrap().is_empty(), "bornes inversées → liste vide, pas de panic");
+        assert!(res.0.verrou().is_empty(), "bornes inversées → liste vide, pas de panic");
     }
 
     #[test]

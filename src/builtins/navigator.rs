@@ -13,6 +13,7 @@
 //!   FARI_NAVIGATOR_CHROME    chemin du binaire Chromium (défaut /usr/bin/chromium)
 //!   FARI_NAVIGATOR_HEADLESS  "0" → fenêtre visible (défaut : sans fenêtre)
 
+use crate::value::Verrou as _;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -243,7 +244,7 @@ fn launch(line: usize) -> FariResult<(Browser, Arc<Tab>)> {
     // deux onglets d'une même fenêtre. Avec un seul onglet, la question ne
     // se pose plus.
     let existing = Wait::with_timeout(Duration::from_millis(500))
-        .until(|| browser.get_tabs().lock().unwrap().first().cloned());
+        .until(|| browser.get_tabs().verrou().first().cloned());
     let tab = match existing {
         Ok(tab) => tab,
         Err(_) => browser.new_tab().map_err(|e| FariError::at(
@@ -255,7 +256,7 @@ fn launch(line: usize) -> FariResult<(Browser, Arc<Tab>)> {
 /// Exécute `f` avec la session (lancement paresseux de Chromium au 1er appel).
 fn with_session<T>(line: usize, f: impl FnOnce(&mut Session) -> FariResult<T>) -> FariResult<T> {
     SESSION.with(|cell| {
-        let mut guard = cell.lock().unwrap();
+        let mut guard = cell.verrou();
         if guard.is_none() {
             let (browser, tab) = launch(line)?;
             *guard = Some(Session {
@@ -1287,7 +1288,7 @@ fn options_pdf(arg: Option<&Value>, line: usize) -> FariResult<PrintToPdfOptions
         None => {}
         Some(Value::Bool(b)) => o.landscape = Some(*b),
         Some(Value::Dict(d)) => {
-            let m = d.0.lock().unwrap();
+            let m = d.0.verrou();
             if let Some(v) = m.get("paysage") { o.landscape = Some(v.is_truthy()); }
             if let Some(v) = m.get("arriere_plan") { o.print_background = Some(v.is_truthy()); }
             if let Some(v) = m.get("echelle").and_then(|v| v.to_number()) { o.scale = Some(v); }
@@ -1918,12 +1919,12 @@ fn png_encode(w: u32, h: u32, channels: u8, pixels: &[u8]) -> Vec<u8> {
 fn parse_zone(v: &Value) -> Option<(i64, i64, i64, i64)> {
     match v {
         Value::List(l) => {
-            let l = l.0.lock().unwrap();
+            let l = l.0.verrou();
             if l.len() < 4 { return None; }
             Some((l[0].to_int()?, l[1].to_int()?, l[2].to_int()?, l[3].to_int()?))
         }
         Value::Dict(d) => {
-            let m = d.0.lock().unwrap();
+            let m = d.0.verrou();
             let g = |ks: &[&str]| ks.iter().find_map(|k| m.get(*k)).and_then(|v| v.to_int());
             Some((g(&["x"])?, g(&["y"])?, g(&["largeur", "l", "w"])?, g(&["hauteur", "h"])?))
         }
@@ -1934,7 +1935,7 @@ fn parse_zone(v: &Value) -> Option<(i64, i64, i64, i64)> {
 /// Liste de zones à ignorer depuis une valeur Fari (liste de rectangles).
 fn parse_zones(v: &Value) -> Vec<(i64, i64, i64, i64)> {
     match v {
-        Value::List(l) => l.0.lock().unwrap().iter().filter_map(parse_zone).collect(),
+        Value::List(l) => l.0.verrou().iter().filter_map(parse_zone).collect(),
         _ => Vec::new(),
     }
 }
@@ -1993,7 +1994,7 @@ pub fn diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // 3e argument : chemin de sortie (chaîne) ou dict d'options.
     let (sortie, tolerance, zones) = match args.get(2) {
         Some(Value::Dict(d)) => {
-            let m = d.0.lock().unwrap();
+            let m = d.0.verrou();
             let sortie = m.get("sortie").map(|v| v.to_display()).filter(|s| !s.is_empty());
             let tol = m.get("tolerance").and_then(|v| v.to_int()).unwrap_or(0).clamp(0, 255) as i32;
             let zones = m.get("ignorer").map(parse_zones).unwrap_or_default();
@@ -2038,7 +2039,7 @@ pub fn rapport(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let sortie = arg_str(&args, 0, "rapport(sortie, avant, apres)", line)?;
     let avant = arg_str(&args, 1, "rapport(sortie, avant, apres)", line)?;
     let apres = arg_str(&args, 2, "rapport(sortie, avant, apres)", line)?;
-    let opts = match args.get(3) { Some(Value::Dict(d)) => Some(d.0.lock().unwrap().clone()), _ => None };
+    let opts = match args.get(3) { Some(Value::Dict(d)) => Some(d.0.verrou().clone()), _ => None };
     let getv = |k: &str| opts.as_ref().and_then(|m| m.get(k).cloned());
     let tolerance = getv("tolerance").and_then(|v| v.to_int()).unwrap_or(0).clamp(0, 255) as i32;
     let zones = getv("ignorer").map(|v| parse_zones(&v)).unwrap_or_default();
@@ -2060,8 +2061,8 @@ pub fn rapport(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Section DOM optionnelle (à partir de deux empreintes dom_structure).
     let dom_section = match (getv("dom_avant"), getv("dom_apres")) {
         (Some(Value::List(a)), Some(Value::List(b))) => {
-            let la: Vec<String> = a.0.lock().unwrap().iter().map(|v| v.to_display()).collect();
-            let lb: Vec<String> = b.0.lock().unwrap().iter().map(|v| v.to_display()).collect();
+            let la: Vec<String> = a.0.verrou().iter().map(|v| v.to_display()).collect();
+            let lb: Vec<String> = b.0.verrou().iter().map(|v| v.to_display()).collect();
             let mut net: IndexMap<String, i64> = IndexMap::new();
             for s in &la { *net.entry(s.clone()).or_insert(0) -= 1; }
             for s in &lb { *net.entry(s.clone()).or_insert(0) += 1; }
@@ -2294,7 +2295,7 @@ pub fn video(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn montage(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let sortie = arg_str(&args, 0, "montage(sortie, sources)", line)?;
     let sources = match args.get(1) {
-        Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+        Some(Value::List(l)) => l.0.verrou().clone(),
         _ => return Err(FariError::at("montage(sortie, sources): sources doit être une liste.", line)),
     };
     let ips = args.get(2).and_then(|v| v.to_int()).filter(|n| *n > 0).unwrap_or(12) as u32;
@@ -2304,7 +2305,7 @@ pub fn montage(args: Vec<Value>, line: usize) -> FariResult<Value> {
         let (dossier, debut, fin, repeter) = match src {
             Value::Str(s) => (s.clone(), 1i64, i64::MAX, 1i64),
             Value::List(l) => {
-                let l = l.0.lock().unwrap();
+                let l = l.0.verrou();
                 let d = l.first().map(|v| v.to_display()).ok_or_else(|| FariError::at(
                     "montage: chaque source liste doit commencer par un dossier.", line))?;
                 let debut = l.get(1).and_then(|v| v.to_int()).unwrap_or(1);
@@ -2431,7 +2432,7 @@ pub fn curseur_cacher(_args: Vec<Value>, line: usize) -> FariResult<Value> {
 /// d'un élément (sélecteur CSS).
 fn resoudre_point(tab: &Arc<Tab>, v: &Value, line: usize) -> FariResult<(f64, f64)> {
     if let Value::List(l) = v {
-        let l = l.0.lock().unwrap();
+        let l = l.0.verrou();
         if let (Some(x), Some(y)) = (l.first().and_then(|v| v.to_number()),
                                      l.get(1).and_then(|v| v.to_number())) {
             return Ok((x, y));
@@ -2460,7 +2461,7 @@ struct Etape { point: (f64, f64), pause: usize, clic: bool }
 /// Analyse une étape : `[x, y]`/sélecteur, ou dict `{point|selecteur, pause, clic}`.
 fn parse_etape(tab: &Arc<Tab>, v: &Value, line: usize) -> FariResult<Etape> {
     if let Value::Dict(d) = v {
-        let m = d.0.lock().unwrap();
+        let m = d.0.verrou();
         let pv = m.get("point").or_else(|| m.get("selecteur")).or_else(|| m.get("element"))
             .ok_or_else(|| FariError::at("curseur_trajet: étape sans « point » ni « selecteur ».", line))?;
         let point = resoudre_point(tab, pv, line)?;
@@ -2479,7 +2480,7 @@ fn parse_etape(tab: &Arc<Tab>, v: &Value, line: usize) -> FariResult<Etape> {
 /// vitesse constante sur `images_segment` images/segment (défaut 8). Renvoie le total.
 pub fn curseur_trajet(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let etapes_v = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+        Some(Value::List(l)) => l.0.verrou().clone(),
         _ => return Err(FariError::at("curseur_trajet(etapes, dossier): etapes doit être une liste.", line)),
     };
     let dossier = arg_str(&args, 1, "curseur_trajet(etapes, dossier)", line)?;
@@ -2585,7 +2586,7 @@ pub fn dom_structure(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn dom_diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let liste = |i: usize| -> FariResult<Vec<String>> {
         match args.get(i) {
-            Some(Value::List(l)) => Ok(l.0.lock().unwrap().iter().map(|v| v.to_display()).collect()),
+            Some(Value::List(l)) => Ok(l.0.verrou().iter().map(|v| v.to_display()).collect()),
             _ => Err(FariError::at("dom_diff(a, b): deux listes (dom_structure) attendues.", line)),
         }
     };
@@ -2616,7 +2617,7 @@ pub fn dom_diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
 /// visualiser un changement avant une capture. Renvoie le nombre d'éléments surlignés.
 pub fn dom_surligner(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let avant: Vec<String> = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_display()).collect(),
+        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display()).collect(),
         _ => return Err(FariError::at("dom_surligner(empreinte_avant): liste attendue.", line)),
     };
     let couleur = args.get(1).map(|v| v.to_display()).filter(|s| !s.is_empty())
@@ -2687,7 +2688,7 @@ pub fn dom_instantane(args: Vec<Value>, line: usize) -> FariResult<Value> {
 /// **retirés**. Renvoie le nombre de fantômes. (`dom_effacer_marques()` les retire.)
 pub fn dom_fantomes(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let avant = match args.first() {
-        Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+        Some(Value::List(l)) => l.0.verrou().clone(),
         _ => return Err(FariError::at("dom_fantomes(instantane_avant): liste attendue.", line)),
     };
     let couleur = args.get(1).map(|v| v.to_display()).filter(|s| !s.is_empty())
@@ -2696,7 +2697,7 @@ pub fn dom_fantomes(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let mut instants: Vec<(String, i64, i64, i64, i64)> = Vec::new();
     for v in &avant {
         if let Value::Dict(d) = v {
-            let m = d.0.lock().unwrap();
+            let m = d.0.verrou();
             let gi = |k: &str| m.get(k).and_then(|v| v.to_int()).unwrap_or(0);
             instants.push((m.get("cle").map(|v| v.to_display()).unwrap_or_default(),
                            gi("x"), gi("y"), gi("l"), gi("h")));
@@ -2908,6 +2909,6 @@ pub fn onglet_fermer(_args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 /// `navigateur_fermer()` — ferme tous les onglets et le navigateur (relâche la session).
 pub fn fermer(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    SESSION.with(|cell| { cell.lock().unwrap().take(); }); // drop → ferme Chromium
+    SESSION.with(|cell| { cell.verrou().take(); }); // drop → ferme Chromium
     Ok(Value::Null)
 }

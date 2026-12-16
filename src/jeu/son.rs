@@ -13,6 +13,7 @@
 //! Les fichiers (wav, mp3, ogg/vorbis, flac) sont décodés par symphonia ;
 //! `musique_jouer(chemin)` les lit en flux (pas tout en mémoire).
 
+use crate::value::Verrou as _;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
@@ -753,7 +754,7 @@ fn ranger(echantillons: Vec<f32>) -> Value {
 fn id_son(v: &Value) -> Option<u64> {
     match v {
         Value::Dict(d) => {
-            let d = d.0.lock().unwrap();
+            let d = d.0.verrou();
             if matches!(d.get("type"), Some(Value::Str(t)) if t == "son") {
                 d.get("id").and_then(Value::to_number).map(|x| x as u64)
             } else {
@@ -908,7 +909,7 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
         "son_melodie" => {
             // son_melodie(["do3", "mi3", "sol3:2", "-"], tempo=120, onde="carre" | options)
             let notes = match args.first() {
-                Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+                Some(Value::List(l)) => l.0.verrou().clone(),
                 Some(Value::Str(s)) => s.split_whitespace().map(|x| Value::Str(x.into())).collect(),
                 _ => return Err(err("liste de notes attendue, ex. [\"do3\", \"mi3\", \"sol3:2\", \"-\"] ou \"do3 mi3 sol3:2 -\".".into())),
             };
@@ -936,7 +937,7 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
                         None => (n.clone(), 1.0),
                     },
                     Value::List(l) => {
-                        let l = l.0.lock().unwrap();
+                        let l = l.0.verrou();
                         (l.first().cloned().unwrap_or(Value::Null), l.get(1).and_then(Value::to_number).unwrap_or(1.0))
                     }
                     v => (v.clone(), 1.0),
@@ -960,7 +961,7 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
         "son_depuis_echantillons" => {
             // son_depuis_echantillons(liste de -1..1, taux=48000) ; [g, d] pour la stéréo.
             let l = match args.first() {
-                Some(Value::List(l)) => l.0.lock().unwrap().clone(),
+                Some(Value::List(l)) => l.0.verrou().clone(),
                 _ => return Err(err("liste d'échantillons (nombres entre -1 et 1) attendue.".into())),
             };
             let taux = nombre_ou(args, 1, TAUX as f64).clamp(1000.0, 384_000.0) as u32;
@@ -968,7 +969,7 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
             for x in &l {
                 match x {
                     Value::List(p) => {
-                        let p = p.0.lock().unwrap();
+                        let p = p.0.verrou();
                         stereo.push(p.first().and_then(Value::to_number).unwrap_or(0.0) as f32);
                         stereo.push(p.get(1).and_then(Value::to_number).unwrap_or(0.0) as f32);
                     }

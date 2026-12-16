@@ -21,6 +21,7 @@
 //! Nécessite un serveur d'affichage (X11/Wayland) : erreur claire si absent,
 //! pas de panique.
 
+use crate::value::Verrou as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -57,12 +58,12 @@ fn parse_field_specs(champs: &Value, line: usize) -> FariResult<Vec<FieldSpec>> 
     let Value::List(list) = champs else {
         return Err(FariError::at("gui_formulaire(): 'champs' doit être une liste de dicts.", line));
     };
-    let items = list.0.lock().unwrap().clone();
+    let items = list.0.verrou().clone();
     items.iter().map(|item| {
         let Value::Dict(d) = item else {
             return Err(FariError::at("gui_formulaire(): chaque champ doit être un dict {nom, label, type, defaut}.", line));
         };
-        let d = d.0.lock().unwrap();
+        let d = d.0.verrou();
         let nom = d.get("nom").map(|v| v.to_display())
             .ok_or_else(|| FariError::at("gui_formulaire(): champ sans 'nom'.", line))?;
         let label = d.get("label").map(|v| v.to_display()).unwrap_or_else(|| nom.clone());
@@ -75,7 +76,7 @@ fn parse_field_specs(champs: &Value, line: usize) -> FariResult<Vec<FieldSpec>> 
             "case" => FieldKind::Case,
             "liste" => {
                 let options: Vec<String> = match d.get("options") {
-                    Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_display()).collect(),
+                    Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display()).collect(),
                     _ => return Err(FariError::at(format!("gui_formulaire(): champ '{}' de type 'liste' requiert 'options'.", nom), line)),
                 };
                 FieldKind::Liste(options)
@@ -127,7 +128,7 @@ impl DialogApp {
     }
 
     fn finish(&mut self, ctx: &egui::Context, outcome: Outcome) {
-        *self.outcome.lock().unwrap() = Some(outcome);
+        *self.outcome.verrou() = Some(outcome);
         self.done = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
@@ -137,7 +138,7 @@ impl eframe::App for DialogApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.viewport().close_requested()) && !self.done {
-            *self.outcome.lock().unwrap() = Some(Outcome::Annule);
+            *self.outcome.verrou() = Some(Outcome::Annule);
             self.done = true;
         }
 
@@ -233,7 +234,7 @@ fn run_dialog(titre: &str, kind: DialogKind) -> Result<Outcome, String> {
     crate::fenetres::Fenetre::ouvrir(titre, native_options, move |_cc| Ok(app))
         .and_then(crate::fenetres::Fenetre::executer)
         .map_err(|e| format!("fenêtre GUI : {e}"))?;
-    let result = outcome.lock().unwrap().take().unwrap_or(Outcome::Annule);
+    let result = outcome.verrou().take().unwrap_or(Outcome::Annule);
     Ok(result)
 }
 
@@ -341,12 +342,12 @@ fn parse_widget_specs(widgets: &Value, line: usize) -> FariResult<Vec<WidgetKind
     let Value::List(list) = widgets else {
         return Err(FariError::at("gui_fenetre(): 'widgets' doit être une liste de dicts.", line));
     };
-    let items = list.0.lock().unwrap().clone();
+    let items = list.0.verrou().clone();
     items.iter().map(|item| {
         let Value::Dict(d) = item else {
             return Err(FariError::at("gui_fenetre(): chaque widget doit être un dict {type, ...}.", line));
         };
-        let d = d.0.lock().unwrap();
+        let d = d.0.verrou();
         let type_str = d.get("type").map(|v| v.to_display()).unwrap_or_default();
         let cle = d.get("cle").map(|v| v.to_display());
         let label = d.get("label").map(|v| v.to_display()).unwrap_or_else(|| cle.clone().unwrap_or_default());
@@ -380,7 +381,7 @@ fn parse_widget_specs(widgets: &Value, line: usize) -> FariResult<Vec<WidgetKind
             "liste" => {
                 let cle = cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'liste' requiert 'cle'.", line))?;
                 let options: Vec<String> = match d.get("options") {
-                    Some(Value::List(l)) => l.0.lock().unwrap().iter().map(|v| v.to_display()).collect(),
+                    Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display()).collect(),
                     _ => return Err(FariError::at("gui_fenetre(): widget 'liste' requiert 'options'.", line)),
                 };
                 Ok(WidgetKind::Liste { cle, label, options, on_change })
@@ -427,7 +428,7 @@ fn default_for(w: &WidgetKind) -> Option<(String, Value)> {
 /// préremplir avant d'ouvrir la fenêtre). Traverse récursivement les
 /// conteneurs (`ligne`/`colonne`/`groupe`).
 fn seed_defaults(etat: &FariDict, widgets: &[WidgetKind]) {
-    let mut map = etat.0.lock().unwrap();
+    let mut map = etat.0.verrou();
     seed_defaults_recursif(&mut map, widgets);
 }
 
@@ -451,7 +452,7 @@ fn collecter_champs_texte(widgets: &[WidgetKind], etat: &FariDict, buffers: &mut
     for w in widgets {
         match w {
             WidgetKind::ChampTexte { cle, .. } => {
-                let val = etat.0.lock().unwrap().get(cle).map(|v| v.to_display()).unwrap_or_default();
+                let val = etat.0.verrou().get(cle).map(|v| v.to_display()).unwrap_or_default();
                 buffers.insert(cle.clone(), val);
             }
             WidgetKind::Ligne(enfants) | WidgetKind::Colonne(enfants) => collecter_champs_texte(enfants, etat, buffers),
@@ -488,7 +489,7 @@ impl FenetreApp<'_> {
         match self.interp.call_user_func(f, args, self.line) {
             Ok(v) => Some(v),
             Err(e) => {
-                *self.error.lock().unwrap() = Some(e);
+                *self.error.verrou() = Some(e);
                 self.close_requested = true;
                 None
             }
@@ -507,7 +508,7 @@ impl FenetreApp<'_> {
         match w {
             WidgetKind::Etiquette { texte, cle, gros } => {
                 let affiche = match cle {
-                    Some(cle) => self.etat.0.lock().unwrap().get(cle).map(|v| v.to_display()).unwrap_or_default(),
+                    Some(cle) => self.etat.0.verrou().get(cle).map(|v| v.to_display()).unwrap_or_default(),
                     None => texte.clone().unwrap_or_default(),
                 };
                 if *gros { ui.heading(affiche); } else { ui.label(affiche); }
@@ -529,10 +530,10 @@ impl FenetreApp<'_> {
                 }
             }
             WidgetKind::Case { cle, label, on_change } => {
-                let mut val = matches!(self.etat.0.lock().unwrap().get(cle), Some(v) if v.is_truthy());
+                let mut val = matches!(self.etat.0.verrou().get(cle), Some(v) if v.is_truthy());
                 let response = ui.checkbox(&mut val, label.as_str());
                 if response.changed() {
-                    self.etat.0.lock().unwrap().insert(cle.clone(), Value::Bool(val));
+                    self.etat.0.verrou().insert(cle.clone(), Value::Bool(val));
                     if let Some(f) = on_change {
                         self.appeler(f, vec![Value::Bool(val)]);
                     }
@@ -548,14 +549,14 @@ impl FenetreApp<'_> {
                 let response = ui.add(egui::TextEdit::singleline(buf).desired_width(150.0));
                 if response.changed() {
                     let nouveau = buf.clone();
-                    self.etat.0.lock().unwrap().insert(cle.clone(), Value::Str(nouveau.clone()));
+                    self.etat.0.verrou().insert(cle.clone(), Value::Str(nouveau.clone()));
                     if let Some(f) = on_change {
                         self.appeler(f, vec![Value::Str(nouveau)]);
                     }
                 }
             }
             WidgetKind::Curseur { cle, label, min, max, entier, on_change } => {
-                let courant = match self.etat.0.lock().unwrap().get(cle) {
+                let courant = match self.etat.0.verrou().get(cle) {
                     Some(Value::Int(n)) => *n as f64,
                     Some(Value::Float(f)) => *f,
                     _ => *min,
@@ -564,14 +565,14 @@ impl FenetreApp<'_> {
                 let response = ui.add(egui::Slider::new(&mut val, *min..=*max).text(label.as_str()));
                 if response.changed() {
                     let nouveau = if *entier { Value::Int(val.round() as i64) } else { Value::Float(val) };
-                    self.etat.0.lock().unwrap().insert(cle.clone(), nouveau.clone());
+                    self.etat.0.verrou().insert(cle.clone(), nouveau.clone());
                     if let Some(f) = on_change {
                         self.appeler(f, vec![nouveau]);
                     }
                 }
             }
             WidgetKind::Liste { cle, label, options, on_change } => {
-                let courant = self.etat.0.lock().unwrap().get(cle).map(|v| v.to_display())
+                let courant = self.etat.0.verrou().get(cle).map(|v| v.to_display())
                     .unwrap_or_else(|| options.first().cloned().unwrap_or_default());
                 let mut selection = courant.clone();
                 ui.horizontal(|ui| {
@@ -585,7 +586,7 @@ impl FenetreApp<'_> {
                         });
                 });
                 if selection != courant {
-                    self.etat.0.lock().unwrap().insert(cle.clone(), Value::Str(selection.clone()));
+                    self.etat.0.verrou().insert(cle.clone(), Value::Str(selection.clone()));
                     if let Some(f) = on_change {
                         self.appeler(f, vec![Value::Str(selection)]);
                     }
@@ -693,7 +694,7 @@ pub fn gui_fenetre(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> F
 
     run_fenetre(&titre, app).map_err(|e| FariError::at(e, line))?;
 
-    if let Some(e) = error.lock().unwrap().take() {
+    if let Some(e) = error.verrou().take() {
         return Err(e);
     }
     Ok(Value::Dict(etat))
@@ -775,7 +776,7 @@ mod tests {
 
         let result = build_result_dict(&field_kinds, &raw);
         let Value::Dict(d) = result else { panic!("attendu un dict") };
-        let map = d.0.lock().unwrap();
+        let map = d.0.verrou();
         assert!(matches!(map.get("age"), Some(Value::Int(42))));
         assert!(matches!(map.get("taille"), Some(Value::Float(f)) if (*f - 1.75).abs() < 1e-9));
         assert!(matches!(map.get("actif"), Some(Value::Bool(true))));
@@ -790,7 +791,7 @@ mod tests {
         raw.insert("age".to_string(), "pas_un_nombre".to_string());
         let result = build_result_dict(&field_kinds, &raw);
         let Value::Dict(d) = result else { panic!("attendu un dict") };
-        let map = d.0.lock().unwrap();
+        let map = d.0.verrou();
         assert!(matches!(map.get("age"), Some(Value::Null)));
     }
 
@@ -894,13 +895,13 @@ mod tests {
     #[test]
     fn seed_defaults_ne_ecrase_pas_valeur_existante() {
         let etat = FariDict(Arc::new(Mutex::new(IndexMap::new())));
-        etat.0.lock().unwrap().insert("actif".to_string(), Value::Bool(true));
+        etat.0.verrou().insert("actif".to_string(), Value::Bool(true));
         let widgets = vec![
             WidgetKind::Case { cle: "actif".to_string(), label: "Actif".to_string(), on_change: None },
             WidgetKind::ChampTexte { cle: "nom".to_string(), label: "Nom".to_string(), on_change: None },
         ];
         seed_defaults(&etat, &widgets);
-        let map = etat.0.lock().unwrap();
+        let map = etat.0.verrou();
         assert!(matches!(map.get("actif"), Some(Value::Bool(true))), "valeur préexistante non écrasée");
         assert!(matches!(map.get("nom"), Some(Value::Str(s)) if s.is_empty()), "défaut inséré pour la clé absente");
     }
@@ -971,7 +972,7 @@ mod tests {
             },
         ];
         seed_defaults(&etat, &widgets);
-        let map = etat.0.lock().unwrap();
+        let map = etat.0.verrou();
         assert!(matches!(map.get("actif"), Some(Value::Bool(false))), "défaut inséré malgré l'imbrication ligne/groupe");
         assert!(matches!(map.get("nom"), Some(Value::Str(s)) if s.is_empty()));
     }
@@ -979,7 +980,7 @@ mod tests {
     #[test]
     fn collecter_champs_texte_traverse_les_conteneurs() {
         let etat = FariDict(Arc::new(Mutex::new(IndexMap::new())));
-        etat.0.lock().unwrap().insert("nom".to_string(), Value::Str("Alice".to_string()));
+        etat.0.verrou().insert("nom".to_string(), Value::Str("Alice".to_string()));
         let widgets = vec![
             WidgetKind::Colonne(vec![
                 WidgetKind::ChampTexte { cle: "nom".to_string(), label: "Nom".to_string(), on_change: None },
