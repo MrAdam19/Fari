@@ -1,0 +1,50 @@
+# Nombres exacts : entiers sans limite, fractions, réels, complexes.
+# Lancer : fari exemples/maths/nombres.fari
+
+dire "── Entiers sans limite ──"
+dire "2¹⁰⁰ = {2¹⁰⁰}"
+dire "30! = {30!}"
+dire "Fibonacci(200) = {fibonacci(200)}"
+
+dire ""
+dire "── Fractions exactes ──"
+quet h <- 0
+de k <- 1 jusques a 10:
+    h <- h + fraction(1, k)
+ci fine
+dire "1 + 1/2 + … + 1/10 = {h} ≈ {approx(h)}"
+dire "½ + ⅓ + ¼ = {½ + ⅓ + ¼}"
+dire "2¾ × 4 = {2¾ × 4}"
+dire "(décimal, comme avant) 1 / 3 = {1 / 3}"
+
+dire ""
+dire "── Racines, π, e ──"
+dire "√8 = {√8}, √12 + √27 = {√12 + √27}, ∛54 = {∛54}"
+dire "sin(π/6) = {sin(π/6)}, cos(π/4) = {cos(π/4)}, ln(e³) = {ln(e³)}"
+dire "π avec 30 chiffres : {approx(π, 30)}"
+
+dire ""
+dire "── Complexes ──"
+quet z <- (1 + 2i)(3 - i)
+dire "(1 + 2i)(3 - i) = {z}, |z| = {module(z)}, arg(z) = {arg(z)}"
+dire "√-4 = {√-4}, e^(iπ) = {e^(i·π)}"
+symboles x
+quet racines <- resoudre(x² + x + 1 == 0, x, {"complexes": vrai})
+dire "Racines de x² + x + 1 : {racines}"
+
+dire ""
+dire "── Arithmétique ──"
+quet m <- 2⁶¹ - 1
+dire "{m} est premier : {est_premier(m)}"
+dire "360 = {factoriser(360)}, diviseurs : {diviseurs(360)}"
+dire "pgcd(84, 120) = {pgcd(84, 120)}, ppcm = {ppcm(84, 120)}"
+dire "φ(100) = {phi(100)}, 10 premiers : {premiers(30)}"
+
+# Petit RSA : chiffrer puis déchiffrer.
+quet p, q <- [premier_suivant(10¹²), premier_suivant(2·10¹²)]
+quet n <- p·q
+quet clef <- 65537
+quet d <- inverse_modulaire(clef, (p - 1)(q - 1))
+quet message <- 42424242
+quet chiffre <- puissance_modulaire(message, clef, n)
+dire "RSA : {message} → {chiffre} → {puissance_modulaire(chiffre, d, n)}"

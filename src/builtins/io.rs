@@ -315,6 +315,11 @@ pub fn value_to_json(v: Value) -> serde_json::Value {
             for (k, v) in d.0.verrou().iter() { obj.insert(k.clone(), value_to_json(v.clone())); }
             serde_json::Value::Object(obj)
         }
+        Value::Matrice(m) => {
+            let m = m.0.verrou().clone();
+            value_to_json(crate::maths::matrice::vers_liste(&m))
+        }
+        Value::Grand(n) => serde_json::from_str(&n.to_string()).unwrap_or_else(|_| serde_json::Value::String(n.to_string())),
         other => serde_json::Value::String(other.to_display()),
     }
 }

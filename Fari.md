@@ -45,7 +45,8 @@ régression pour chaque fonctionnalité/correction (dans
 - `ast.rs` — types AST : Stmt, Expr, AssignTarget, BinOp, UnOp
 - `interpreter.rs` — évaluation de l'AST, environnements
 - `value.rs` — enum Value (Null, Bool, Int, Float, Str, List, Dict, Set,
-  Queue, Stack, Instance, Func, Bytes, Cellule, Fil)
+  Queue, Stack, Instance, Func, Bytes, Cellule, Fil, et pour les maths
+  Grand, Fraction, Complexe, Sym, Matrice, Intervalle)
 - `error.rs` — FariError, Signal (Return/Break/Continue)
 - `main.rs` — REPL, chargement de fichier, `--shell`, `--terminal`
 - `shell/` — shell Fari : `syntaxe.rs` (analyse des commandes),
@@ -80,6 +81,16 @@ régression pour chaque fonctionnalité/correction (dans
   `manettes.rs` (evdev `/dev/input`),
   `ui.rs` (boutons, cases, curseurs), `trois_d/` (`math.rs`,
   `maillage.rs`, `gpu.rs` WGSL, `logiciel.rs` rastériseur identique)
+- `maths/` — mathématiques (voir [`MATHS.md`](MATHS.md)) : `mod.rs`
+  (aiguillage des opérations et des fonctions, `intercepter` avant les
+  fonctions natives), `nombre.rs` (entiers sans limite, fractions,
+  complexes), `sym/` (calcul formel : `mod.rs` expressions simplifiées,
+  `affichage.rs`, `poly.rs`, `calcul.rs` dérivées/limites/Taylor/sommes,
+  `integrer.rs`, `resoudre.rs`), `matrice.rs` (coefficients exacts),
+  `intervalle.rs` (inéquations, unions d'intervalles), `precision.rs`
+  (chiffres exacts de π, e, √2…), `entiers.rs` (arithmétique),
+  `fonctions.rs`, `analyse.rs`, `proba.rs`, `courbes.rs` (figures, PNG,
+  SVG, fenêtre zoomable), `api*.rs` (fonctions Fari)
 - `ia.rs` — Agents IA (appel Claude, boucle d'outils, multi-agents)
 - `activitypub/` — serveur fédéré (acteur, crypto, livraison, stockage)
 - `web.rs` — client HTTP(S) commun (`ureq` 3 + `rustls`, cryptographie
@@ -157,6 +168,11 @@ régression pour chaque fonctionnalité/correction (dans
   écran : `FARI_JEU_SANS_FENETRE=1`, `FARI_SON=silencieux`. Rendu :
   carte graphique ou logiciel (automatique sans vraie carte graphique ;
   option `rendu`, `FARI_JEU_RENDU`, `jeu_rendu()`)
+- Maths : `symboles x, y` ; `2x² - 3x + 1`, `√2`, `½`, `n!`, `|x|`,
+  `x ≤ 3`, `∈` ; `==` et `<` avec une inconnue font une équation, une
+  inéquation ; `resoudre`, `deriver`, `integrer`, `limite`, `matrice`,
+  `tracer`… `/` reste décimal (`fraction(1, 3)` ou `⅓` pour l'exact).
+  Référence : [`MATHS.md`](MATHS.md)
 
 ### Tout en Rust
 Hors système (libc, X11/Wayland, pilotes graphiques), Fari ne compile
@@ -174,7 +190,7 @@ WAL (lisible par SQLite), un `-wal` vide peut rester à côté, et
 `AUTOINCREMENT` ajoute une table interne `__turso_internal_seq_*` visible
 dans `sqlite_master`.
 
-### État langage : Fari 2.28.4
+### État langage : Fari 2.29.0
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
@@ -182,7 +198,9 @@ persistants), Fari-Navigator complet, shell Fari (`fari --shell`,
 `$ commande`, `$(…)`), écran plein `tui_*`, terminal graphique
 (`fari --terminal`), dépendances tout en Rust (hors système), jeux vidéo
 (2D, 3D, son, manettes, cinq styles d'écriture), son tout en Rust, jeux
-fluides sans carte graphique (rendu logiciel). Historique complet et daté :
+fluides sans carte graphique (rendu logiciel), mathématiques (nombres
+exacts, notation, calcul formel, équations et inéquations, matrices,
+probabilités, courbes). Historique complet et daté :
 [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Reste à faire (idées, ordre libre)

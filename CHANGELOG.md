@@ -4,6 +4,127 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.29.0 (2026-12-16) — Mathématiques
+
+Fari calcule juste et s'écrit comme au tableau. Référence complète :
+[`MATHS.md`](MATHS.md) ; cinq exemples dans
+[`exemples/maths/`](exemples/maths/).
+
+### Nombres exacts
+
+- **Entiers sans limite** : un calcul qui dépasse 64 bits continue en
+  grand entier (`2 ** 100`, `30!`, `fibonacci(200)`), toujours de type
+  `entier`. Écritures `0xFF`, `0b1010`, `0o17`, `1_000_000`.
+- **Fractions** : `fraction(1, 3)`, `½ ⅓ ¼ ¾…`, `2¾` ; exactes entre
+  nombres exacts, décimales dès qu'un réel s'en mêle. `/` reste décimal
+  (`7 / 2` vaut `3.5`). `exact(0.75)`, `approx(x)`, `numerateur`,
+  `denominateur`.
+- **Racines et constantes exactes** : `√8` → `2√2`, `∛54` → `3∛2`,
+  `sin(π/6)` → `1/2`, `ln(e³)` → `3`. `approx(π, 1000)` donne les
+  chiffres exacts (jusqu'à 20 000).
+- **Complexes** : `i`, `(1 + 2i)(3 - i)`, `√-4`, `e^(i·π)`, `module`,
+  `arg`, `conj`, `polaire`, `forme_polaire`.
+
+### Notation
+
+- Produit implicite (`2x`, `3(x + 1)`, `(a + b)(a - b)`, `2πr`), exposants
+  (`x²`, `x⁻¹`, `x^2`), `√ ∛ ∜`, `n!`, `|x|`, `⌊x⌋`, `⌈x⌉`, `30°`,
+  `× · ÷ −`, `≤ ≥ ≠`, `∈ ∉`, `∧ ∨ ¬`, `∞`, `Aᵀ`, `A⁻¹`, `sin²(x)`,
+  `sin⁻¹(x)`, `∑ ∏ ∫`.
+- Une ligne qui finit (ou commence) par `×`, `·`, `÷`, `≤`, `∈`… continue
+  sur la suivante, comme avec `+`.
+
+### Calcul formel
+
+- `symboles x, y` (instruction ou fonction) : des inconnues. Les calculs
+  qui les contiennent donnent des expressions simplifiées, que l'on
+  appelle comme des fonctions (`f(3)`, `f(x + 1)`).
+- `developper`, `factoriser`, `simplifier`, `reduire_au_meme_denominateur`,
+  `elements_simples`, `substituer`, `evaluer`, `coefficients`, `degre`,
+  `division_euclidienne`, `racines`, `interpolation`, `latex`.
+- `deriver`, `integrer` (primitive), `integrale` (exacte si possible,
+  bornes infinies comprises), `limite` (à gauche, à droite, en ±∞),
+  `taylor`, `somme` et `produit` indexés (forme close, séries),
+  `tangente_courbe`. Une fonction Fari s'y prête quand elle n'utilise que
+  des opérations mathématiques.
+- **Équations** : avec une inconnue, `==` construit une équation ;
+  `resoudre` (polynômes exacts jusqu'au degré 2, `a·xⁿ + b`, factorisables,
+  exponentielles, logarithmes, racines ; numérique sinon ; option
+  `{"complexes": vrai}` ; systèmes linéaires et non linéaires).
+- **Inéquations** : avec une inconnue, `<`, `≤`, `>`, `≥` construisent une
+  inéquation ; `resoudre` rend l'ensemble des solutions
+  (`]-∞ ; 2] ∪ [3 ; +∞[`, `ℝ ∖ {0}`), domaine de définition compris.
+  Nouveau type `intervalle` : `intervalle(a, b, "[[")` (crochets en texte,
+  ou une borne ∞, π, ½…), `intervalle_reel(a, b)`, `∈`, `union`,
+  `intersection`, `complementaire`. `intervalle(n)` et `intervalle(a, b)`
+  restent la plage d'entiers. Une inéquation à inconnues dans un
+  `si` est une erreur explicite.
+
+### Matrices
+
+- Type `matrice` / `vecteur` à coefficients exacts (ou symboliques) :
+  `matrice([[1, 2], [3, 4]])`, `matrice(l, c, f)`, `vecteur`, `identite`,
+  `diagonale`… ; `+ - * · / **`, `A⁻¹`, `Aᵀ`, `u × v` ; `det`, `rang`,
+  `trace`, `inverse`, `noyau`, `image`, `echelonnee`, `valeurs_propres`,
+  `vecteurs_propres`, `diagonaliser`, `polynome_caracteristique`,
+  `resoudre(A, b)`, `lu`, `qr`, `cholesky`, `svd`, `exp_matrice`.
+- Indices à partir de 1 (`M[i, j]`, `M[i]`, `M[-1]`), modification en
+  place, parcours des lignes, `longueur`, affichage sur plusieurs lignes.
+
+### Arithmétique, analyse, probabilités
+
+- Primalité (Miller-Rabin, sûre jusqu'à 3·10²⁴), `facteurs_premiers`, `diviseurs`,
+  `bezout`, `inverse_modulaire`, `puissance_modulaire`, `restes_chinois`,
+  `phi`, `catalan`, `partitions`, `stirling`, `bell`, `bernoulli`…
+- `zero`, `zeros`, `newton`, `dichotomie`, `minimiser`, `maximiser`,
+  `edo` (Dormand-Prince à pas adaptatif), `suite`, `spline`, `regression`.
+- Lois binomiale, Poisson, géométrique, hypergéométrique (exactes avec une
+  probabilité exacte), normale, Student, χ², Fisher, exponentielle,
+  uniforme, gamma, bêta ; tirages `alea_*` ; `esperance`, `variance_loi`,
+  `quantile`.
+
+### Courbes
+
+- `tracer(f, a, b)` ; ou `figure(options)`, `courbe`,
+  `courbe_parametrique`, `courbe_polaire`, `courbe_implicite`, `nuage`,
+  `histogramme`, `segment`, `placer_point`, `texte_figure`, puis
+  `afficher_figure()` ou `enregistrer_figure("f.png" | "f.svg")`.
+- Fenêtre : zoom à la molette autour du curseur, déplacement en glissant,
+  `R` vue de départ, `O` repère orthonormé, `S` enregistre la vue en PNG,
+  `Échap` ferme ; coordonnées sous le curseur.
+- Palette lisible par les daltoniens, légende dès deux séries, graduations
+  en π, asymptotes coupées.
+
+### Changé
+
+- `matrice(…)` crée une vraie matrice (indices à partir de 1, avec un
+  message clair pour `M[0]`). Les anciennes fonctions sur des listes de
+  listes (`determinant`, `inverse_matrice`, `matrice_transposee`,
+  `matrice_identite`, `produit_scalaire`, `norme_matrice`…) rendent les
+  mêmes réels qu'avant ; `det`, `inverse`, `transposee`… sont exactes.
+- `fraction(n, d)` rend une vraie fraction ; `f["num"]`, `f["den"]` et les
+  `fraction_*` marchent toujours (avec les anciens dicts aussi).
+- `sqrt` / `racine` d'un négatif : un complexe (`2i`) au lieu de NaN.
+- Un réel infini s'affiche `∞` / `-∞` ; un réel qui s'arrondit à un entier
+  garde son `.0` (`2.9999999999999996` → `3.0`).
+- `2x` est un produit (avant : « Nombre invalide ») ; `1_` et `0xFG`
+  restent des nombres invalides.
+- `|` sert de valeur absolue ; dans `fari --shell`, `f || g` et
+  `f | tr …` restent des commandes.
+- Inchangé : `7 / 2` vaut `3.5`, `sin(0)` vaut `0.0`, `puissance(2, 10)`
+  vaut `1024.0`, `reduire(liste, f, départ)` plie une liste,
+  `bisection(a, b)` garde son sens.
+
+### Tests
+
+- `tests/maths.rs` : 16 tests de bout en bout (nombres, notation, calcul
+  formel, équations, inéquations, matrices, arithmétique, analyse,
+  probabilités, courbes PNG/SVG, compatibilité des anciennes fonctions,
+  messages d'erreur).
+- Tests unitaires dans `src/maths/` (précision, simplification, affichage,
+  résolution, intervalles, lois).
+- Chaque exemple annoté de `MATHS.md` a été exécuté et comparé.
+
 ## 2.28.4 (2026-12-16) — Fils et cellules sans interblocage
 
 ### Corrigé

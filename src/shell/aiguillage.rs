@@ -76,7 +76,9 @@ pub fn aiguiller(ligne: &str, dans_bloc: bool, ind: &Indices) -> Genre {
                     Some(s) => matches!(s.kind, Tok::Newline | Tok::Eof)
                         || (s.space_before && matches!(s.kind,
                             Tok::Ident(_) | Tok::Str(_) | Tok::Int(_) | Tok::Float(_) | Tok::BadNumber(_)
-                            | Tok::Minus | Tok::Dot | Tok::Slash | Tok::Unknown(_))),
+                            | Tok::Exact(_) | Tok::Minus | Tok::Dot | Tok::Slash | Tok::Unknown(_)
+                            // `f || g`, `f | tr` : tuyaux du shell, pas valeur absolue.
+                            | Tok::Barre | Tok::Bang)),
                 };
                 return if style_commande { Genre::Commande } else { Genre::Fari };
             }

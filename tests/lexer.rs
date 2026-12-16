@@ -180,14 +180,16 @@ fn ends_with_cont_op(line: &str) -> bool {
     if t.ends_with('\\') { return true; }
     let last_word = t.rsplit(|c: char| c.is_whitespace()).next().unwrap_or("");
     if matches!(last_word, "et" | "ou" | "non") { return true; }
+    // `|` n'en est pas : `|x|` (valeur absolue) finit souvent une ligne.
     matches!(t.chars().last().unwrap(),
-        '+' | '-' | '*' | '/' | '%' | '<' | '>' | '=' | ',' | '&' | '|' | '^')
+        '+' | '-' | '*' | '/' | '%' | '<' | '>' | '=' | ',' | '&' | '^'
+        | '×' | '·' | '÷' | '−' | '≤' | '≥' | '≠' | '∈' | '∉')
 }
 
 /// Vrai si la ligne *suivante* débute par un opérateur de continuation à
 /// rattacher à la ligne précédente : mots-clefs logiques `et`/`ou`, point de
 /// chaînage de méthodes, ou opérateur binaire symbolique
-/// (`+ - * / % < > = & | ^`, y compris les formes deux-caractères `<=`, `==`,
+/// (`+ - * / % < > = & ^ × · ÷ ≤ ≥ ≠ ∈ ∉`, y compris les formes deux-caractères `<=`, `==`,
 /// `!=`…). Aucun de ces jetons ne peut commencer une instruction valide : une
 /// ligne qui débute ainsi prolonge donc l'expression précédente
 /// (ex. `total\n  + remise`, `s\n  .trim()`).
@@ -200,7 +202,8 @@ fn starts_with_cont_op(line: &str) -> bool {
     let c0 = cs.next().unwrap();
     // `!` n'est un opérateur que sous la forme `!=`.
     if c0 == '!' { return cs.next() == Some('='); }
-    matches!(c0, '.' | '+' | '-' | '*' | '/' | '%' | '<' | '>' | '=' | '&' | '|' | '^')
+    matches!(c0, '.' | '+' | '-' | '*' | '/' | '%' | '<' | '>' | '=' | '&' | '^'
+        | '×' | '·' | '÷' | '−' | '≤' | '≥' | '≠' | '∈' | '∉')
 }
 
 fn bracket_depth_str(s: &str) -> i32 {

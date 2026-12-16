@@ -79,6 +79,28 @@ pub enum Tok {
     Capture { cmd: String, closed: bool },
     /// Caractère sans signification en Fari.
     Unknown(char),
+
+    // ── Notation mathématique ──
+    /// `×` : produit vectoriel entre deux vecteurs, produit sinon.
+    Croix,
+    /// `∈`, `∉`
+    Dans, PasDans,
+    /// `√`, `∛`, `∜` : indice de la racine.
+    Racine(u8),
+    /// Exposant en caractères surélevés (`²`, `⁻¹`, `ⁿ⁺¹`), en écriture ordinaire.
+    Exposant(String),
+    /// `ᵀ` : transposée.
+    Transposee,
+    /// `!` : factorielle (`!=` reste « différent de »).
+    Bang,
+    /// `°` : degrés.
+    Degre,
+    /// `|` : valeur absolue `|x|`.
+    Barre,
+    /// `⌊` `⌋` `⌈` `⌉`
+    PlancherG, PlancherD, PlafondG, PlafondD,
+    /// Nombre exact écrit `½`, `2¾` : « n/d ».
+    Exact(String),
 }
 
 /// Littéral de chaîne, échappements résolus et interpolations déjà découpées.
@@ -133,7 +155,9 @@ impl Token {
         matches!(self.kind,
             Tok::Ident(_) | Tok::Int(_) | Tok::IntOverflow(_) | Tok::Float(_)
             | Tok::BadNumber(_) | Tok::Str(_) | Tok::Capture { .. }
-            | Tok::RParen | Tok::RBracket | Tok::RBrace)
+            | Tok::RParen | Tok::RBracket | Tok::RBrace
+            | Tok::Exact(_) | Tok::Exposant(_) | Tok::Transposee | Tok::Bang | Tok::Degre
+            | Tok::PlancherD | Tok::PlafondD)
     }
 }
 
@@ -213,6 +237,13 @@ impl<'s> Lexer<'s> {
                 '"' | '\'' => self.string(c),
                 c if c.is_ascii_digit() => self.number(),
                 '.' if self.at_leading_dot_number() => self.number(),
+                c if exposant(c).is_some() => self.exposant(),
+                c if fraction_vulgaire(c).is_some() => {
+                    let (n, d) = fraction_vulgaire(c).unwrap_or((0, 1));
+                    let start = self.pos;
+                    self.pos += c.len_utf8();
+                    self.push(Tok::Exact(format!("{n}/{d}")), start, self.line);
+                }
                 c if is_ident_start(c) => self.ident(),
                 '$' => self.dollar(),
                 _ => self.operator(c),
@@ -253,8 +284,10 @@ impl<'s> Lexer<'s> {
         match &t.kind {
             Tok::Str(_) | Tok::Shell(_) | Tok::Capture { .. } => false,
             Tok::Ident(w) => t.space_before && matches!(w.as_str(), "et" | "ou" | "non"),
+            // `|` n'en est pas : `|x|` finit souvent une ligne.
             _ => t.text(self.src).ends_with(
-                ['+', '-', '*', '/', '%', '<', '>', '=', ',', '&', '|', '^']),
+                ['+', '-', '*', '/', '%', '<', '>', '=', ',', '&', '^',
+                 '×', '·', '÷', '−', '≤', '≥', '≠', '∈', '∉']),
         }
     }
 
@@ -266,7 +299,8 @@ impl<'s> Lexer<'s> {
                 && self.src[t.end..].chars().next().is_none_or(|c| c == '#' || c == '\n' || is_blank(c)),
             Tok::NotEq => true,
             _ => t.text(self.src).starts_with(
-                ['.', '+', '-', '*', '/', '%', '<', '>', '=', '&', '|', '^']),
+                ['.', '+', '-', '*', '/', '%', '<', '>', '=', '&', '^',
+                 '×', '·', '÷', '−', '≤', '≥', '≠', '∈', '∉']),
         }
     }
 
@@ -371,11 +405,41 @@ impl<'s> Lexer<'s> {
     fn ident(&mut self) {
         let start = self.pos;
         let len = self.rest().find(|c| !is_ident_char(c)).unwrap_or(self.rest().len());
+        // `πr²` : π suivi d'un nom, comme en mathématiques (π·r²).
+        let len = if self.rest().starts_with('π') && len > 'π'.len_utf8() { 'π'.len_utf8() } else { len };
         self.pos += len;
         self.push(Tok::Ident(self.src[start..self.pos].to_string()), start, self.line);
     }
 
+    /// Suite de caractères surélevés : `²`, `⁻¹`, `ⁿ⁺¹`.
+    fn exposant(&mut self) {
+        let start = self.pos;
+        let mut texte = String::new();
+        while let Some(c) = self.peek().and_then(exposant) {
+            texte.push(c);
+            self.pos += self.peek().map_or(1, char::len_utf8);
+        }
+        self.push(Tok::Exposant(texte), start, self.line);
+    }
+
     fn operator(&mut self, c: char) {
+        // Symboles mathématiques qui sont des mots de Fari.
+        let mot = match c {
+            '∧' => Some("et"),
+            '∨' => Some("ou"),
+            '¬' => Some("non"),
+            '∞' => Some("∞"),
+            '∑' => Some("somme"),
+            '∏' => Some("produit"),
+            '∫' => Some("integrale"),
+            _ => None,
+        };
+        if let Some(m) = mot {
+            let start = self.pos;
+            self.pos += c.len_utf8();
+            self.push(Tok::Ident(m.to_string()), start, self.line);
+            return;
+        }
         // Du plus long au plus court : `**<-` avant `**`, `<-` avant `<`.
         const TABLE: &[(&str, Tok)] = &[
             ("**<-", Tok::OpArrow(BinOp::Pow)),
@@ -393,6 +457,29 @@ impl<'s> Lexer<'s> {
             ("==", Tok::EqEq),
             ("!=", Tok::NotEq),
             ("..", Tok::DotDot),
+            ("×", Tok::Croix),
+            ("·", Tok::Star),
+            ("⋅", Tok::Star),
+            ("∙", Tok::Star),
+            ("÷", Tok::Slash),
+            ("−", Tok::Minus),
+            ("≤", Tok::Le),
+            ("≥", Tok::Ge),
+            ("≠", Tok::NotEq),
+            ("^", Tok::StarStar),
+            ("∈", Tok::Dans),
+            ("∉", Tok::PasDans),
+            ("√", Tok::Racine(2)),
+            ("∛", Tok::Racine(3)),
+            ("∜", Tok::Racine(4)),
+            ("!", Tok::Bang),
+            ("°", Tok::Degre),
+            ("|", Tok::Barre),
+            ("⌊", Tok::PlancherG),
+            ("⌋", Tok::PlancherD),
+            ("⌈", Tok::PlafondG),
+            ("⌉", Tok::PlafondD),
+            ("ᵀ", Tok::Transposee),
             ("+", Tok::Plus),
             ("-", Tok::Minus),
             ("*", Tok::Star),
@@ -435,8 +522,14 @@ impl<'s> Lexer<'s> {
 
     fn number(&mut self) {
         let start = self.pos;
+        if self.prefixed_number(start) { return; }
         let b = &self.src.as_bytes()[..self.end];
-        let digits = |mut i: usize| { while i < b.len() && b[i].is_ascii_digit() { i += 1; } i };
+        // Chiffres, avec `_` entre deux chiffres (`1_000_000`).
+        let digits = |mut i: usize| {
+            while i < b.len() && (b[i].is_ascii_digit()
+                || (b[i] == b'_' && i > 0 && b[i - 1].is_ascii_digit() && b.get(i + 1).is_some_and(u8::is_ascii_digit))) { i += 1; }
+            i
+        };
 
         let mut i = digits(start);
         let mut float = false;
@@ -460,19 +553,69 @@ impl<'s> Lexer<'s> {
             float = true;
             i = e;
         }
-        // Lettre collée au nombre : `2x`, `0xFF`, `1_000`, `2e`.
-        let tail = self.src[i..self.end].find(|c| !is_ident_char(c)).unwrap_or(self.end - i);
-        // Après un nombre complet, seul `.` peut précéder un mot (`5.texte()`).
+        // Nombre mixte : `2½` vaut 5/2.
+        if !float {
+            if let Some((n, d)) = self.src[i..self.end].chars().next().and_then(fraction_vulgaire) {
+                let entier: String = self.src[start..i].chars().filter(|c| *c != '_').collect();
+                if let Ok(e) = entier.parse::<i64>() {
+                    self.pos = i + self.src[i..].chars().next().map_or(1, char::len_utf8);
+                    let num = e.checked_mul(d).and_then(|x| x.checked_add(n));
+                    let kind = match num {
+                        Some(num) => Tok::Exact(format!("{num}/{d}")),
+                        None => Tok::BadNumber(self.src[start..self.pos].to_string()),
+                    };
+                    self.push(kind, start, self.line);
+                    return;
+                }
+            }
+        }
+        // Lettre collée au nombre : produit implicite (`2x` = 2·x), lu par le
+        // parser ; `_` ou chiffre surélevé mal placé : nombre invalide.
+        let tail = if self.src[i..self.end].starts_with('_') {
+            self.src[i..self.end].find(|c| !is_ident_char(c)).unwrap_or(self.end - i)
+        } else { 0 };
         self.pos = i + tail;
         let text = &self.src[start..self.pos];
+        let clean: String = text.chars().filter(|c| *c != '_').collect();
         let kind = if tail > 0 {
             Tok::BadNumber(text.to_string())
         } else if float {
-            text.parse().map_or_else(|_| Tok::BadNumber(text.to_string()), Tok::Float)
+            clean.parse().map_or_else(|_| Tok::BadNumber(text.to_string()), Tok::Float)
         } else {
-            text.parse().map_or_else(|_| Tok::IntOverflow(text.to_string()), Tok::Int)
+            clean.parse().map_or_else(|_| Tok::IntOverflow(clean.clone()), Tok::Int)
         };
         self.push(kind, start, self.line);
+    }
+
+    /// `0x1F`, `0b1010`, `0o17` (avec `_` admis entre les chiffres). Faux si
+    /// le nombre n'a pas cette forme (`0x` seul est 0·x).
+    fn prefixed_number(&mut self, start: usize) -> bool {
+        let r = &self.src[start..self.end];
+        let base = match r.get(..2) {
+            Some("0x" | "0X") => 16,
+            Some("0b" | "0B") => 2,
+            Some("0o" | "0O") => 8,
+            _ => return false,
+        };
+        if !r[2..].starts_with(|c: char| c.is_digit(base)) { return false; }
+        let corps = r[2..].find(|c: char| !(c.is_digit(base) || c == '_')).map_or(r.len(), |n| n + 2);
+        let tail = r[corps..].find(|c| !is_ident_char(c)).unwrap_or(r.len() - corps);
+        self.pos = start + corps + tail;
+        let text = &self.src[start..self.pos];
+        let chiffres: String = r[2..corps].chars().filter(|c| *c != '_').collect();
+        let kind = if tail > 0 || r[2..corps].ends_with('_') || r[2..corps].contains("__") {
+            Tok::BadNumber(text.to_string())
+        } else {
+            match i64::from_str_radix(&chiffres, base) {
+                Ok(n) => Tok::Int(n),
+                Err(_) => match num_bigint::BigInt::parse_bytes(chiffres.as_bytes(), base) {
+                    Some(n) => Tok::IntOverflow(n.to_string()),
+                    None => Tok::BadNumber(text.to_string()),
+                },
+            }
+        };
+        self.push(kind, start, self.line);
+        true
     }
 
     // ─── Chaînes ───────────────────────────────────────────────────────────
@@ -569,11 +712,42 @@ fn is_blank(c: char) -> bool {
 }
 
 fn is_ident_start(c: char) -> bool {
-    c.is_alphabetic() || c == '_'
+    (c.is_alphabetic() || c == '_') && !is_math_char(c)
 }
 
 fn is_ident_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    (c.is_alphanumeric() || c == '_') && !is_math_char(c)
+}
+
+/// Caractères qui sont des opérateurs bien qu'alphanumériques : exposants
+/// (`x²`), `ᵀ`, fractions (`½`). Les indices (`x₁`) restent dans les noms.
+fn is_math_char(c: char) -> bool {
+    exposant(c).is_some() || c == 'ᵀ' || fraction_vulgaire(c).is_some()
+}
+
+/// Caractère surélevé → caractère ordinaire.
+pub(crate) fn exposant(c: char) -> Option<char> {
+    Some(match c {
+        '⁰' => '0', '¹' => '1', '²' => '2', '³' => '3', '⁴' => '4',
+        '⁵' => '5', '⁶' => '6', '⁷' => '7', '⁸' => '8', '⁹' => '9',
+        '⁺' => '+', '⁻' => '-', '⁽' => '(', '⁾' => ')',
+        'ⁿ' => 'n', 'ⁱ' => 'i', 'ᵃ' => 'a', 'ᵇ' => 'b', 'ᶜ' => 'c', 'ᵈ' => 'd',
+        'ᵉ' => 'e', 'ᶠ' => 'f', 'ᵍ' => 'g', 'ʰ' => 'h', 'ʲ' => 'j', 'ᵏ' => 'k',
+        'ˡ' => 'l', 'ᵐ' => 'm', 'ᵒ' => 'o', 'ᵖ' => 'p', 'ʳ' => 'r', 'ˢ' => 's',
+        'ᵗ' => 't', 'ᵘ' => 'u', 'ᵛ' => 'v', 'ʷ' => 'w', 'ˣ' => 'x', 'ʸ' => 'y', 'ᶻ' => 'z',
+        _ => return None,
+    })
+}
+
+/// `½` → (1, 2)…
+pub(crate) fn fraction_vulgaire(c: char) -> Option<(i64, i64)> {
+    Some(match c {
+        '½' => (1, 2), '⅓' => (1, 3), '⅔' => (2, 3), '¼' => (1, 4), '¾' => (3, 4),
+        '⅕' => (1, 5), '⅖' => (2, 5), '⅗' => (3, 5), '⅘' => (4, 5), '⅙' => (1, 6),
+        '⅚' => (5, 6), '⅐' => (1, 7), '⅛' => (1, 8), '⅜' => (3, 8), '⅝' => (5, 8),
+        '⅞' => (7, 8), '⅑' => (1, 9), '⅒' => (1, 10),
+        _ => return None,
+    })
 }
 
 // ─── Balayages (octets : tous les délimiteurs sont ASCII) ──────────────────
@@ -757,7 +931,8 @@ mod tests {
     #[test]
     fn caractere_inconnu_ne_bloque_pas() {
         assert_eq!(line("a @ b"), [id("a"), Tok::Unknown('@'), id("b")]);
-        assert_eq!(line("!"), [Tok::Unknown('!')]);
+        assert_eq!(line("!"), [Tok::Bang]);
+        assert_eq!(line("a ~ b"), [id("a"), Tok::Unknown('~'), id("b")]);
     }
 
     // ── nombres ──
@@ -793,9 +968,39 @@ mod tests {
 
     #[test]
     fn nombres_invalides() {
-        for s in ["2x", "0xFF", "1_000", "2e", "1.5abc"] {
-            assert_eq!(line(s), [Tok::BadNumber(s.to_string())], "{s}");
+        for s in ["1_", "1__0", "0xFG", "0b102"] {
+            assert_eq!(line(s)[0], Tok::BadNumber(s.to_string()), "{s}");
         }
+    }
+
+    #[test]
+    fn nombres_ecritures() {
+        assert_eq!(line("0xFF"), [Tok::Int(255)]);
+        assert_eq!(line("0b1010"), [Tok::Int(10)]);
+        assert_eq!(line("0o17"), [Tok::Int(15)]);
+        assert_eq!(line("1_000_000"), [Tok::Int(1_000_000)]);
+        assert_eq!(line("0x1_0000_0000_0000_0000"), [Tok::IntOverflow("18446744073709551616".into())]);
+        assert_eq!(line("½"), [Tok::Exact("1/2".into())]);
+        assert_eq!(line("2¾"), [Tok::Exact("11/4".into())]);
+    }
+
+    #[test]
+    fn notation_mathematique() {
+        // Produit implicite : le nombre et le nom restent deux jetons.
+        assert_eq!(line("2x"), [Tok::Int(2), id("x")]);
+        assert_eq!(line("2e"), [Tok::Int(2), id("e")]);
+        assert_eq!(line("1.5abc"), [Tok::Float(1.5), id("abc")]);
+        assert_eq!(line("0x"), [Tok::Int(0), id("x")]);
+        assert_eq!(line("x²"), [id("x"), Tok::Exposant("2".into())]);
+        assert_eq!(line("x⁻¹"), [id("x"), Tok::Exposant("-1".into())]);
+        assert_eq!(line("x₁²"), [id("x₁"), Tok::Exposant("2".into())]);
+        assert_eq!(line("πr²"), [id("π"), id("r"), Tok::Exposant("2".into())]);
+        assert_eq!(line("√2 × 3 ≤ 5"), [Tok::Racine(2), Tok::Int(2), Tok::Croix, Tok::Int(3), Tok::Le, Tok::Int(5)]);
+        assert_eq!(line("n! != 3"), [id("n"), Tok::Bang, Tok::NotEq, Tok::Int(3)]);
+        assert_eq!(line("|x| ∈ A"), [Tok::Barre, id("x"), Tok::Barre, Tok::Dans, id("A")]);
+        assert_eq!(line("a ∧ ¬b"), [id("a"), id("et"), id("non"), id("b")]);
+        assert_eq!(line("Aᵀ"), [id("A"), Tok::Transposee]);
+        assert_eq!(line("2^x"), [Tok::Int(2), Tok::StarStar, id("x")]);
     }
 
     #[test]

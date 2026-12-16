@@ -27,6 +27,18 @@ son et les manettes (référence : [`JEUX.md`](../JEUX.md)).
 | [`jeux/piano.fari`](jeux/piano.fari) | **Son** : petit synthétiseur au clavier (position physique, AZERTY ou QWERTY) et à la souris, quatre formes d'onde, enregistrement et réécoute, widgets `ui_*`. |
 | [`jeux/manette.fari`](jeux/manette.fari) | **Manettes** : sticks, gâchettes, croix et boutons de quatre manettes, vibration ; manette simulée au clavier s'il n'y en a pas. |
 
+## Maths
+
+Dans [`maths/`](maths/) (référence : [`MATHS.md`](../MATHS.md)).
+
+| Fichier | Démontre |
+|---|---|
+| [`maths/nombres.fari`](maths/nombres.fari) | Entiers sans limite, fractions, racines exactes, π à 30 chiffres, complexes, nombres premiers, chiffrement RSA. |
+| [`maths/calcul.fari`](maths/calcul.fari) | Calcul formel : développer, factoriser, dériver, intégrer, limites, développements, sommes, équations, inéquations. |
+| [`maths/matrices.fari`](maths/matrices.fari) | Matrices exactes : déterminant, inverse, valeurs propres, diagonalisation, systèmes, produit vectoriel, matrice symbolique, Fibonacci. |
+| [`maths/probabilites.fari`](maths/probabilites.fari) | Lois exactes et continues, quantiles, tirages, intervalle de confiance, π par Monte-Carlo. |
+| [`maths/courbes.fari`](maths/courbes.fari) | Courbes de fonctions, paramétrées, polaires, implicites, nuage et régression, histogramme ; fenêtre zoomable ou fichiers PNG (argument `png`). |
+
 ## Lancer un exemple
 
 ```bash

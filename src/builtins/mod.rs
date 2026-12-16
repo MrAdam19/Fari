@@ -13,6 +13,9 @@ use crate::interpreter::Interpreter;
 use crate::value::Value;
 
 pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    // Mathématiques (nombres exacts, symbolique, matrices, courbes…) : avant
+    // les fonctions plus anciennes de même nom, quand elles s'appliquent.
+    if let Some(r) = crate::maths::intercepter(interp, name, &args, line) { return r; }
     // ── I/O ───────────────────────────────────────────────────────────
     match name {
         "entree" | "saisir" => io::builtin_entree(args, line),
@@ -596,6 +599,8 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             println!("║ Écran plein  : tui_ouvrir() tui_ecrire(x, y, t)  ║");
             println!("║ Shell/fenêtre: fari --shell  |  fari --terminal  ║");
             println!("║ Jeu          : jeu_ouvrir(t, l, h) jeu_image()   ║");
+            println!("║ Maths        : symboles x  resoudre(x² < 4, x)   ║");
+            println!("║ Exact        : ½ + ⅓   √12   2 ** 100   30!      ║");
             println!("╚══════════════════════════════════════════════════╝");
             Ok(Value::Null)
         }
@@ -844,6 +849,7 @@ pub fn noms() -> &'static [&'static str] {
         }
         noms.extend_from_slice(crate::tui::NOMS);
         noms.extend_from_slice(crate::jeu::noms());
+        noms.extend(crate::maths::noms());
         noms.sort_unstable();
         noms.dedup();
         noms

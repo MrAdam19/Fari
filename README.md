@@ -38,6 +38,11 @@ ci fine
 - **Jeux vidéo** — 2D, 3D, son, clavier, souris et manettes ; cinq façons
   d'écrire un jeu (boucle, rappels, objets et scènes, déclaratif, ECS) —
   voir [`JEUX.md`](JEUX.md)
+- **Mathématiques** — entiers sans limite, fractions et racines exactes,
+  complexes ; notation du tableau (`2x²`, `√2`, `½`, `n!`, `|x|`, `≤`) ;
+  calcul formel (développer, factoriser, dériver, intégrer, limites) ;
+  équations, inéquations, matrices, probabilités ; courbes zoomables et
+  export PNG/SVG — voir [`MATHS.md`](MATHS.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
   pilotes graphiques), aucun code C : HTTPS (rustls + RustCrypto), bases
   SQL compatibles SQLite (Turso), archives zip, téléchargement de
@@ -85,7 +90,8 @@ salut Adam | tr a-z A-Z
 Le dossier [`exemples/`](exemples/) contient des programmes de
 démonstration (tri, héritage/polymorphisme, blockchain, etc.) — voir
 [`exemples/README.md`](exemples/README.md) — et
-[`exemples/jeux/`](exemples/jeux/) huit petits jeux.
+[`exemples/jeux/`](exemples/jeux/) huit petits jeux,
+[`exemples/maths/`](exemples/maths/) des calculs et des courbes.
 
 Un jeu en quelques lignes :
 
@@ -100,6 +106,16 @@ in quant jeu_image():
 ci fine
 ```
 
+Un peu de maths :
+
+```
+symboles x
+dist resoudre(x² - 5x + 6 == 0)   # [2, 3]
+dist deriver(x³·sin(x), x)        # x²(x·cos(x) + 3sin(x))
+dist ½ + ⅓                        # 5/6
+tracer(sin(x)/x, -20, 20)
+```
+
 ## Tests
 
 ```bash
@@ -111,6 +127,8 @@ cargo test --release
 - [`Fari.md`](Fari.md) — référence détaillée du langage et journal de
   développement
 - [`JEUX.md`](JEUX.md) — jeux vidéo : dessin, son, entrées, 3D, styles
+- [`MATHS.md`](MATHS.md) — mathématiques : nombres exacts, notation, calcul
+  formel, équations, matrices, probabilités, courbes
 - [`NAVIGATOR.md`](NAVIGATOR.md) — documentation de Fari-Navigator
   (pilotage de navigateur)
 

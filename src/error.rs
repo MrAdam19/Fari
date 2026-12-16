@@ -15,6 +15,11 @@ impl FariError {
     pub fn at(msg: impl Into<String>, line: usize) -> Self {
         FariError { message: msg.into(), line: Some(line), file: None, hint: None }
     }
+    /// Ajoute la ligne si l'erreur n'en a pas encore (et si `line > 0`).
+    pub fn with_line(mut self, line: usize) -> Self {
+        if self.line.is_none() && line > 0 { self.line = Some(line); }
+        self
+    }
     pub fn with_file(mut self, file: &str) -> Self {
         self.file = Some(file.to_string());
         self

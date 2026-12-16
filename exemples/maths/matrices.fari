@@ -1,0 +1,51 @@
+# Algèbre linéaire exacte : matrices, déterminants, systèmes, valeurs propres.
+# Lancer : fari exemples/maths/matrices.fari
+
+quet A <- matrice([[2, 1, 0],
+                   [1, 3, 1],
+                   [0, 1, 2]])
+dire "A ="
+dire A
+dire "det(A) = {det(A)}, trace = {trace(A)}, rang = {rang(A)}"
+dire "A⁻¹ ="
+dire A⁻¹
+dire "A·A⁻¹ = I : {A·A⁻¹ == identite(3)}"
+dire "Aᵀ = A : {Aᵀ == A}"
+
+dire ""
+dire "Valeurs propres : {valeurs_propres(A)}"
+quet P, D <- diagonaliser(A)
+dire "P ="
+dire P
+dire "D ="
+dire D
+dire "P·D·P⁻¹ = A : {P·D·P⁻¹ == A}"
+
+dire ""
+dire "── Système A·X = B ──"
+quet B <- vecteur(1, 2, 3)
+quet X <- resoudre(A, B)
+dire "X = {X}, vérification A·X = {A·X}"
+
+dire ""
+dire "── Vecteurs ──"
+quet u <- vecteur(1, 0, 0)
+quet v <- vecteur(0, 1, 0)
+dire "u × v = {u × v}, u·v = {u·v}, ‖(3, 4)‖ = {norme(vecteur(3, 4))}"
+
+dire ""
+dire "── Matrice symbolique ──"
+symboles a, b
+quet M <- matrice([[a, b], [b, a]])
+dire "det = {factoriser(det(M))}, valeurs propres : {valeurs_propres(M)}"
+
+dire ""
+dire "── Noyau, échelonnée ──"
+quet N <- matrice([[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+dire "rang = {rang(N)}, noyau : {noyau(N)}"
+dire echelonnee(N)
+
+dire ""
+dire "── Fibonacci par puissance de matrice ──"
+quet F <- matrice([[1, 1], [1, 0]])
+dire "F¹⁰⁰[1, 2] = {(F^100)[1, 2]}"
