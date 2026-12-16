@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod attente;
 pub mod error;
 pub mod expr;
 pub mod lexer;

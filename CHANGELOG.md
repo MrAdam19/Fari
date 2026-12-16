@@ -4,6 +4,31 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.28.4 (2026-12-16) — Fils et cellules sans interblocage
+
+### Corrigé
+
+- **Interblocage entre fils et cellules** : une `modifier()` qui attendait
+  un fil touchant la même cellule figeait le programme, comme deux fils
+  tenant chacun une cellule dans `modifier()` et voulant celle de l'autre.
+  Fari note maintenant qui tient quelle cellule et ce que chaque fil
+  attend (`src/attente.rs`). Avant d'attendre, un fil suit cette chaîne :
+  si elle revient à lui, il reçoit une erreur au lieu d'attendre pour
+  toujours. Selon l'ordre, l'erreur vient de `cellule.lire()` (ou
+  `ecrire`, `modifier`) dans le fil, ou de `attendre_fil` ; elle
+  s'attrape avec `assaier`, et la cellule reste intacte. Afficher la
+  cellule depuis un tel fil donne `Cellule(<en modification>)`. Les
+  attentes ordinaires ne changent pas : un fil attend toujours qu'une
+  `modifier()` d'un autre fil finisse.
+- ActivityPub : le serveur ne se bloque plus sur sa cellule d'arrêt si
+  un `modifier()` la tient ; il la relit au tour suivant (200 ms).
+
+### Tests
+
+- `tests/revue.rs` : fil attendu dans `modifier()` (les deux ordres),
+  deux cellules croisées sur deux fils, affichage depuis un fil attendu.
+  Tous bornés à 10 s, ils échouent au lieu de se figer.
+
 ## 2.28.3 (2026-12-16) — Correctifs de revue
 
 Correctifs issus d'une revue en sept points de la 2.28.2, vérifiée contre

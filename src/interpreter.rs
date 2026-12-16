@@ -1193,10 +1193,15 @@ impl Interpreter {
                 "cellule.{method}(): cellule en cours de modification ; utilise la valeur reçue en argument."
             )));
         }
+        // Un autre fil peut tenir la cellule dans `modifier` en attendant
+        // celui-ci : l'attente ne finirait jamais.
+        let verrouiller = |cell| crate::attente::verrouiller_cellule(cell).ok_or_else(|| FariError::new(format!(
+            "cellule.{method}(): interblocage — un fil tient cette cellule dans modifier() en attendant celui-ci."
+        )));
         match method {
-            "lire" | "valeur" | "get" => Ok(cell.verrou().clone()),
+            "lire" | "valeur" | "get" => Ok(verrouiller(&cell)?.clone()),
             "ecrire" | "definir" | "set" => {
-                *cell.verrou() = args.into_iter().next().unwrap_or(Value::Null);
+                *verrouiller(&cell)? = args.into_iter().next().unwrap_or(Value::Null);
                 Ok(Value::Null)
             }
             // Lecture-modification-écriture **atomique** : le verrou est tenu pendant
@@ -1204,7 +1209,9 @@ impl Interpreter {
             "modifier" | "muter" | "update" => {
                 let f = args.into_iter().next()
                     .ok_or_else(|| FariError::new("modifier(fonction): fonction requise."))?;
-                let mut g = cell.verrou();
+                let mut g = verrouiller(&cell)?;
+                // Déclarée après `g` : lâchée avant le verrou.
+                let _tenue = crate::attente::GardeTenue::new(&cell);
                 let cur = g.clone();
                 let garde = crate::value::GardeModification::new(&cell);
                 let res = self.call_value(f, vec![cur], 0);

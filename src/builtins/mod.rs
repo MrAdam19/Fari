@@ -856,9 +856,8 @@ pub use methods::{list_method, dict_method, str_method, set_method, queue_method
 fn attendre_fil(fil: Value, line: usize) -> FariResult<Value> {
     match fil {
         Value::Fil(h) => {
-            let jh = h.verrou().take()
-                .ok_or_else(|| FariError::at("attendre: ce fil a déjà été attendu.", line))?;
-            match jh.join() {
+            let fin = crate::attente::joindre_fil(&h).map_err(|e| FariError::at(e.message, line))?;
+            match fin {
                 Ok(res) => res, // FariResult<Value> renvoyé par le thread
                 Err(_) => Err(FariError::at("attendre: le fil a paniqué.", line)),
             }

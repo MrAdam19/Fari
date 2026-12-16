@@ -190,7 +190,11 @@ impl Value {
             Value::Bytes(b) => format!("Octets({})", b.len()),
             // Dans sa propre `modifier`, la cellule est verrouillée par ce thread.
             Value::Cellule(c) if en_modification(c) => "Cellule(<en modification>)".to_string(),
-            Value::Cellule(c) => format!("Cellule({})", c.verrou().to_repr()),
+            // Tenue par un fil qui attend celui-ci : même affichage.
+            Value::Cellule(c) => match crate::attente::verrouiller_cellule(c) {
+                Some(v) => format!("Cellule({})", v.to_repr()),
+                None => "Cellule(<en modification>)".to_string(),
+            },
             Value::Fil(_) => "<fil>".to_string(),
         }
     }

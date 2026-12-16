@@ -4,7 +4,6 @@
 //! sortir proprement de la boucle (poll toutes les 200 ms) — sinon la boucle
 //! est infinie (déploiement réel, façon serveur web classique).
 
-use crate::value::Verrou as _;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,7 +25,14 @@ pub fn listen(
     }
     loop {
         if let Some(s) = &stop {
-            if s.verrou().is_truthy() { break; }
+            // Sans attendre : la cellule peut être tenue par un `modifier`
+            // qui attend ce fil ; on la relira au tour suivant.
+            let arret = match s.try_lock() {
+                Ok(v) => v.is_truthy(),
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().is_truthy(),
+                Err(std::sync::TryLockError::WouldBlock) => false,
+            };
+            if arret { break; }
         }
         let request = match server.recv_timeout(Duration::from_millis(200)) {
             Ok(Some(r)) => r,

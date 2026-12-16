@@ -58,3 +58,38 @@ fn querre_mal_forme_signale_la_syntaxe() {
         assert!(sortie.contains("Syntaxe : querre"), "{src}: {sortie}");
     }
 }
+
+#[test]
+fn fil_attendu_dans_modifier_ne_fige_pas() {
+    // Le fil lit la cellule pendant que `modifier` l'attend : selon qui se met
+    // à attendre en premier, l'erreur vient du fil ou de `attendre_fil`.
+    for pause in ["", "    attendre(200)\n"] {
+        let src = format!(
+            "quet c <- partage(1)\nsavir f(x):\n    quet t <- fil(savir(): c.lire())\n{pause}    rendre attendre_fil(t)\nci fine\n\
+             assaier:\n    c.modifier(f)\nsi damno e:\n    dist(\"erreur : \" + texte(e))\nci fine\ndist(c.lire())\n"
+        );
+        let sortie = lancer_borne("fil_attendu", &src);
+        assert!(sortie.contains("interblocage"), "{pause:?}: {sortie}");
+        // La cellule est intacte et de nouveau utilisable.
+        assert!(sortie.trim_end().ends_with('1'), "{pause:?}: {sortie}");
+    }
+}
+
+#[test]
+fn deux_cellules_croisees_sur_deux_fils_ne_figent_pas() {
+    let src = "quet a <- partage(0)\nquet b <- partage(0)\n\
+        savir un():\n    a.modifier(savir(x): attendre(200) ou b.lire())\nci fine\n\
+        savir deux():\n    b.modifier(savir(x): attendre(200) ou a.lire())\nci fine\n\
+        quet fils <- [fil(un), fil(deux)]\n\
+        por cadhuna f in fils:\n    assaier:\n        attendre_fil(f)\n        dist(\"fini\")\n    si damno e:\n        dist(texte(e))\n    ci fine\nci fine\n";
+    let sortie = lancer_borne("croisees", src);
+    assert_eq!(sortie.matches("interblocage").count(), 1, "{sortie}");
+    assert_eq!(sortie.matches("fini").count(), 1, "{sortie}");
+}
+
+#[test]
+fn afficher_depuis_un_fil_attendu_ne_fige_pas() {
+    let src = "quet c <- partage(1)\nc.modifier(savir(x): attendre_fil(fil(savir(): texte(c))))\ndist(c)\n";
+    let sortie = lancer_borne("affiche_fil", src);
+    assert!(sortie.contains("Cellule(<en modification>)"), "{sortie}");
+}
