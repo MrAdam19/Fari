@@ -18,6 +18,34 @@ impl<T> Verrou<T> for Mutex<T> {
     }
 }
 
+thread_local! {
+    /// Cellules dont ce thread exécute `modifier` (verrou tenu).
+    static EN_MODIFICATION: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Vrai si ce thread tient la cellule dans un `modifier` en cours : son verrou
+/// n'est pas réentrant, il ne faut pas le reprendre.
+pub fn en_modification(cell: &Arc<Mutex<Value>>) -> bool {
+    let id = Arc::as_ptr(cell) as usize;
+    EN_MODIFICATION.with(|m| m.borrow().contains(&id))
+}
+
+/// Marque la cellule « en modification » pour ce thread jusqu'à la fin de la garde.
+pub struct GardeModification(());
+
+impl GardeModification {
+    pub fn new(cell: &Arc<Mutex<Value>>) -> Self {
+        EN_MODIFICATION.with(|m| m.borrow_mut().push(Arc::as_ptr(cell) as usize));
+        GardeModification(())
+    }
+}
+
+impl Drop for GardeModification {
+    fn drop(&mut self) {
+        EN_MODIFICATION.with(|m| { m.borrow_mut().pop(); });
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FariList(pub Arc<Mutex<Vec<Value>>>);
 
@@ -160,6 +188,8 @@ impl Value {
             }
             Value::Func(_) => "<savir>".to_string(),
             Value::Bytes(b) => format!("Octets({})", b.len()),
+            // Dans sa propre `modifier`, la cellule est verrouillée par ce thread.
+            Value::Cellule(c) if en_modification(c) => "Cellule(<en modification>)".to_string(),
             Value::Cellule(c) => format!("Cellule({})", c.verrou().to_repr()),
             Value::Fil(_) => "<fil>".to_string(),
         }

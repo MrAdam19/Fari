@@ -16,11 +16,6 @@ use crate::builtins;
 
 // ─── Environment ──────────────────────────────────────────────────────────────
 
-thread_local! {
-    /// Cellules dont ce thread exécute `modifier` (verrou tenu).
-    static EN_MODIFICATION: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
 pub struct Env {
     scopes: Vec<Scope>,
     // Noms déclarés `global` — parallèle à `scopes`, un set par cadre
@@ -1193,8 +1188,7 @@ impl Interpreter {
     pub fn cellule_method(&mut self, cell: Arc<Mutex<Value>>, method: &str, args: Vec<Value>) -> FariResult<Value> {
         // Le verrou n'est pas réentrant : toucher la cellule depuis sa propre
         // `modifier` figerait le programme.
-        let id = Arc::as_ptr(&cell) as usize;
-        if EN_MODIFICATION.with(|m| m.borrow().contains(&id)) {
+        if crate::value::en_modification(&cell) {
             return Err(FariError::new(format!(
                 "cellule.{method}(): cellule en cours de modification ; utilise la valeur reçue en argument."
             )));
@@ -1212,9 +1206,9 @@ impl Interpreter {
                     .ok_or_else(|| FariError::new("modifier(fonction): fonction requise."))?;
                 let mut g = cell.verrou();
                 let cur = g.clone();
-                EN_MODIFICATION.with(|m| m.borrow_mut().push(id));
+                let garde = crate::value::GardeModification::new(&cell);
                 let res = self.call_value(f, vec![cur], 0);
-                EN_MODIFICATION.with(|m| m.borrow_mut().pop());
+                drop(garde);
                 let new = res?;
                 *g = new.clone();
                 Ok(new)

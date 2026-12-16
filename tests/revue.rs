@@ -18,6 +18,39 @@ fn modifier_reentrant_signale_une_erreur() {
     }
 }
 
+/// Comme `lancer`, mais échoue au lieu de se figer si le programme ne finit pas.
+fn lancer_borne(nom: &str, src: &str) -> String {
+    use std::time::{Duration, Instant};
+    let f = std::env::temp_dir().join(format!("fari_revue_{}_{nom}.fari", std::process::id()));
+    std::fs::write(&f, src).unwrap();
+    let mut enfant = Command::new(env!("CARGO_BIN_EXE_fari")).arg(&f)
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+        .spawn().unwrap();
+    let debut = Instant::now();
+    while enfant.try_wait().unwrap().is_none() {
+        if debut.elapsed() > Duration::from_secs(10) {
+            let _ = enfant.kill();
+            let _ = std::fs::remove_file(&f);
+            panic!("programme figé :\n{src}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let o = enfant.wait_with_output().unwrap();
+    let _ = std::fs::remove_file(&f);
+    String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
+}
+
+#[test]
+fn afficher_la_cellule_dans_sa_modifier_ne_fige_pas() {
+    for expr in ["dist(c)", "dist(texte(c))", "dist(texte([c]))"] {
+        let src = format!("quet c <- partage(1)\nc.modifier(savir(x): {expr})\ndist(c)\n");
+        let sortie = lancer_borne("affiche", &src);
+        assert!(sortie.contains("Cellule(<en modification>)"), "{expr}: {sortie}");
+        // Après `modifier`, la cellule s'affiche de nouveau normalement.
+        assert!(sortie.contains("Cellule(nul)"), "{expr}: {sortie}");
+    }
+}
+
 #[test]
 fn querre_mal_forme_signale_la_syntaxe() {
     for src in ["querre a b de \"mod\"", "querre a b", "querre a, de \"mod\""] {
