@@ -4,6 +4,46 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.28.3 (2026-12-16) — Correctifs de revue
+
+Correctifs issus d'une revue en sept points de la 2.28.2, vérifiée contre
+le code. Trois points ont donné un correctif ; les autres étaient déjà
+traités (listes, dicts et fonctions derrière un `Arc`, `turso` figé avec
+`=`, récursion bornée) ou relèvent d'un choix de langage (affectation
+implicite par `set`).
+
+### Corrigé
+
+- **Cellules** : toucher une cellule depuis la fonction de sa propre
+  `modifier()` figeait le programme (le verrou, tenu pendant l'appel,
+  n'est pas réentrant). `lire`, `ecrire` et `modifier` y donnent
+  maintenant une erreur qui s'attrape avec `assaier` et désigne la valeur
+  reçue en argument ; afficher la cellule (`dist(c)`, `texte(c)`, ou
+  dans une liste) y donne `Cellule(<en modification>)`. Reste possible :
+  deux fils qui s'attendent l'un l'autre, chacun dans la `modifier()`
+  d'une cellule que l'autre touche.
+- **`querre`** : une écriture mal formée (`querre a b de "mod"`,
+  `querre a, de "mod"`, `querre a b`) était acceptée de travers ; elle
+  affiche maintenant la syntaxe attendue. Un nom de module sans
+  guillemets doit être d'un seul tenant (`querre lib/m.fari`, pas
+  `querre lib / m.fari`).
+- **Verrous empoisonnés** : un fil qui panique en tenant le verrou d'une
+  liste, d'un dict ou d'une cellule ne fait plus paniquer les autres
+  fils qui y touchent ensuite. `verrou()` remplace partout
+  `lock().unwrap()`.
+
+### Changé
+
+- `Cargo.lock` est suivi par git : les builds (et la CI) utilisent les
+  mêmes versions de dépendances.
+
+### Tests
+
+- `tests/revue.rs` : `lire`, `ecrire` et `modifier` réentrants donnent
+  une erreur ; afficher la cellule dans sa `modifier()` ne fige pas (test
+  borné à 10 s, qui échoue au lieu de se figer) ; formes mal écrites de
+  `querre`.
+
 ## 2.28.2 (2026-12-08) — Jeux fluides sans carte graphique
 
 Sur une machine sans vraie carte graphique (Chromebook, machine
