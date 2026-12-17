@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::analyse;
-use super::api::{nombre_v, opt, options};
+use super::api::{nombre_v, opt, options, verifier_options};
 use super::hauteur::Hauteur;
 use super::synthe::TAUX;
 use super::valeur::*;
@@ -184,6 +184,7 @@ fn tonalite_son(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 fn transcrire(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let x = mono_arg(a, "transcrire")?;
     let o = options(a, 1);
+    verifier_options(&o, "transcrire", &[&[&["tempo"], &["instrument"]]])?;
     let tempo = match a.get(1) {
         Some(v) if v.to_number().is_some() => v.to_number(),
         _ => opt(&o, &["tempo"]).and_then(Value::to_number),

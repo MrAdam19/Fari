@@ -2,6 +2,7 @@
 //! saturation, compresseur, filtre, égaliseur, trémolo, panoramique
 //! automatique, bitcrusher, limiteur.
 
+use crate::musique::api::Noms;
 use super::dsp::{db, saturer, Biquad, Retard, Svf, TypeBiquad, TypeFiltre, UnPole, TAUX};
 use std::f32::consts::PI;
 
@@ -49,6 +50,30 @@ pub fn nom_canonique(nom: &str) -> Option<&'static str> {
         "gain" | "volume" => "gain",
         _ => return None,
     })
+}
+
+/// Réglages de chaque effet (nom canonique), tels que `creer` les lit.
+pub fn reglages(nom: &str) -> Noms {
+    const MELANGE: &[&str] = &["melange", "mix", "quantite"];
+    const RETOUR: &[&str] = &["retour", "feedback"];
+    const VITESSE: &[&str] = &["vitesse", "frequence"];
+    const COUPURE: &[&str] = &["coupure", "frequence"];
+    match nom {
+        "reverb" => &[&["taille", "piece"], &["amortissement", "amorti"], &["largeur"], &["predelai", "pre_delai"], MELANGE],
+        "echo" => &[&["temps", "duree", "secondes"], &["noires", "temps_noires", "temps_musical"], &["retour", "feedback", "repetitions"], &["ping_pong", "pingpong"], &["filtre", "coupure"], MELANGE],
+        "chorus" => &[VITESSE, &["profondeur"], MELANGE],
+        "flanger" | "phaser" => &[VITESSE, &["profondeur"], RETOUR, MELANGE],
+        "saturation" => &[&["gain", "attaque", "drive"], &["tonalite", "ton", "coupure"], MELANGE],
+        "compresseur" => &[&["seuil"], &["rapport", "ratio"], &["attaque"], &["relachement"], &["gain", "compensation"]],
+        "filtre" => &[&["type"], &["passe_haut"], COUPURE, &["resonance"], &["vitesse"], &["profondeur"]],
+        "wah" => &[COUPURE, &["resonance"], &["vitesse"], &["profondeur"]],
+        "egaliseur" => &[&["graves", "basses"], &["mediums", "medium"], &["aigus"]],
+        "tremolo" | "auto_pan" => &[VITESSE, &["profondeur"]],
+        "bitcrusher" => &[&["bits"], &["reduction", "sous_echantillonnage"], MELANGE],
+        "limiteur" => &[&["seuil"]],
+        "gain" => &[&["db", "gain", "decibels"]],
+        _ => &[],
+    }
 }
 
 pub trait Effet: Send {

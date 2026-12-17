@@ -16,7 +16,7 @@ use egui::{Color32, Pos2, Vec2};
 use indexmap::IndexMap;
 use num_traits::Zero;
 
-use super::api::{opt, opt_bool, opt_nombre, options, premier_musical_ou_texte};
+use super::api::{opt, opt_bool, opt_nombre, options, premier_musical_ou_texte, verifier_options, Noms};
 use super::ecriture::{self, Alterations, Element, Mesure, TeteBatterie};
 use super::gamme::Gamme;
 use super::hauteur::Hauteur;
@@ -38,7 +38,8 @@ pub(crate) const TABLE: &[(&[&str], Api, Quand)] = &[
 
 #[derive(Clone, Debug)]
 pub enum Choix {
-    Indice(usize),
+    /// Numéro de la piste, à partir de 1 (comme `regler_piste`).
+    Numero(usize),
     Nom(String),
 }
 
@@ -102,6 +103,14 @@ impl Default for Options {
     }
 }
 
+/// Options de gravure, lues par `Options::depuis`.
+pub(crate) const OPTIONS: Noms = &[
+    &["titre"], &["compositeur", "auteur"], &["pistes", "piste"], &["mesures"], &["de", "depuis"], &["jusqua", "fin"],
+    &["largeur", "width"], &["echelle", "zoom"], &["espacement"], &["interligne", "taille"], &["piano", "deux_portees"],
+    &["accords", "grille"], &["paroles"], &["nuances"], &["numeros", "numeros_mesures"], &["noms", "noms_pistes"],
+    &["anglais", "notation_anglaise"], &["couleur"], &["fond"], &["page", "pages"],
+];
+
 impl Options {
     pub fn depuis(o: &IndexMap<String, Value>) -> Options {
         let mut r = Options::default();
@@ -123,7 +132,7 @@ impl Options {
         let choix = |v: &Value| -> Option<Choix> {
             match v {
                 Value::Str(s) => Some(Choix::Nom(s.clone())),
-                autre => autre.to_int().filter(|i| *i >= 0).map(|i| Choix::Indice(i as usize)),
+                autre => autre.to_int().filter(|i| *i >= 0).map(|i| Choix::Numero(i as usize)),
             }
         };
         match opt(o, &["pistes", "piste"]) {
@@ -827,7 +836,7 @@ fn preparer(m: &Morceau, o: &Options) -> (Morceau, Vec<InfoPortee>) {
         let mut v = Vec::new();
         for c in &o.pistes {
             let p = match c {
-                Choix::Indice(i) => m.pistes.get(*i),
+                Choix::Numero(i) => i.checked_sub(1).and_then(|i| m.pistes.get(i)),
                 Choix::Nom(n) => {
                     let n = crate::jeu::couleur::normaliser_nom(n);
                     m.pistes.iter().find(|p| crate::jeu::couleur::normaliser_nom(&p.nom) == n || crate::jeu::couleur::normaliser_nom(&p.instrument.nom) == n)
@@ -2635,8 +2644,10 @@ fn nom_libre(base: &str, ext: &str) -> String {
 
 // ─── Fonctions Fari ──────────────────────────────────────────────────────
 
-fn morceau_et_options(a: &[Value], quoi: &str) -> FariResult<(Morceau, IndexMap<String, Value>)> {
+fn morceau_et_options(a: &[Value], quoi: &str, propres: Noms) -> FariResult<(Morceau, IndexMap<String, Value>)> {
     let o = options(a, 1);
+    let texte: Noms = if matches!(a.first(), Some(Value::Str(_))) { super::api_morceau::TEXTE } else { &[] };
+    verifier_options(&o, quoi, &[OPTIONS, propres, texte])?;
     let m = match a.first() {
         Some(Value::Str(s)) => super::api_morceau::lire_texte(s, &o, None)?,
         _ => super::valeur::morceau_arg(a, 0, quoi)?,
@@ -2645,7 +2656,7 @@ fn morceau_et_options(a: &[Value], quoi: &str) -> FariResult<(Morceau, IndexMap<
 }
 
 fn partition_f(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
-    let (m, o) = morceau_et_options(a, "partition")?;
+    let (m, o) = morceau_et_options(a, "partition", &[&["fichier", "chemin"]])?;
     let opts = Options::depuis(&o);
     // Fichier demandé : enregistrer au lieu d'afficher.
     if let Some(Value::Str(chemin)) = opt(&o, &["fichier", "chemin"]) {
@@ -2658,7 +2669,7 @@ fn partition_f(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 }
 
 fn partition_svg_f(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
-    let (m, o) = morceau_et_options(a, "partition_svg")?;
+    let (m, o) = morceau_et_options(a, "partition_svg", &[])?;
     let opts = Options::depuis(&o);
     let c = composer(&m, &opts).map_err(|e| err(format!("partition_svg : {e}")))?;
     let pages = c.pages(None, marge_pages(&opts));

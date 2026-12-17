@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use egui::{Color32, Pos2, Rect, Vec2};
 
 use super::analyse;
-use super::api::{opt, opt_bool, opt_nombre, options};
+use super::api::{opt, opt_bool, opt_nombre, options, verifier_options, Noms};
 use super::hauteur::Hauteur;
 use super::synthe::TAUX;
 use super::valeur::*;
@@ -314,6 +314,9 @@ fn duree_arg(a: &[Value], defaut: f64, quoi: &str) -> FariResult<f64> {
     }
 }
 
+/// Options d'enregistrement, lues par `arret_depuis`.
+const ARRET: Noms = &[&["attendre", "attendre_son"], &["silence", "arret_silence"], &["seuil", "seuil_db"]];
+
 fn arret_depuis(o: &indexmap::IndexMap<String, Value>, attendre: bool, silence: Option<f64>) -> Arret {
     Arret {
         attendre: opt_bool(o, &["attendre", "attendre_son"], attendre),
@@ -341,6 +344,7 @@ fn micro_info(_: &mut Interpreter, _: &[Value]) -> FariResult<Value> {
 fn micro_enregistrer(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let secondes = duree_arg(a, 5.0, "micro_enregistrer")?;
     let o = options(a, premier_dict(a));
+    verifier_options(&o, "micro_enregistrer", &[ARRET])?;
     let mut m = ouvrir("micro_enregistrer")?;
     let x = enregistrer(&mut m, secondes, arret_depuis(&o, false, None)).map_err(|e| err(format!("micro_enregistrer : {e}")))?;
     let stereo: Vec<f32> = x.iter().flat_map(|v| [*v, *v]).collect();
@@ -350,6 +354,7 @@ fn micro_enregistrer(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 fn prendre(a: &[Value], defaut: f64, quoi: &str) -> FariResult<Vec<f32>> {
     let secondes = duree_arg(a, defaut, quoi)?;
     let o = options(a, premier_dict(a));
+    verifier_options(&o, quoi, &[ARRET])?;
     let mut m = ouvrir(quoi)?;
     enregistrer(&mut m, secondes, arret_depuis(&o, false, None)).map_err(|e| err(format!("{quoi} : {e}")))
 }
@@ -388,6 +393,7 @@ fn micro_tempo(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 fn micro_transcrire(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let secondes = duree_arg(a, 30.0, "micro_transcrire")?;
     let o = options(a, premier_dict(a));
+    verifier_options(&o, "micro_transcrire", &[&[&["tempo"], &["instrument"]], ARRET])?;
     let mut m = ouvrir("micro_transcrire")?;
     let x = enregistrer(&mut m, secondes, arret_depuis(&o, true, Some(2.0))).map_err(|e| err(format!("micro_transcrire : {e}")))?;
     let tempo = opt(&o, &["tempo"]).and_then(Value::to_number);
@@ -475,6 +481,7 @@ fn micro_suivre(interp: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         _ => return Err(err("micro_suivre : fonction attendue, appelée avec les mesures à chaque pas")),
     };
     let o = options(a, 1);
+    verifier_options(&o, "micro_suivre", &[&[&["duree"], &["intervalle", "pas"], &["seuil", "seuil_db"], &["diapason", "la"]]])?;
     let intervalle = opt_nombre(&o, &["intervalle", "pas"], 0.05).clamp(0.01, 5.0);
     let duree = opt(&o, &["duree"]).and_then(Value::to_number).filter(|d| *d > 0.0);
     let la = opt_nombre(&o, &["diapason", "la"], super::reglages::diapason());
@@ -557,6 +564,7 @@ pub struct OptionsAccordeur {
 
 fn accordeur_f(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let o = options(a, premier_dict(a));
+    verifier_options(&o, "accordeur", &[&[&["instrument"], &["cordes", "notes"], &["diapason", "la"]]])?;
     let mut oa = OptionsAccordeur { la: opt_nombre(&o, &["diapason", "la"], super::reglages::diapason()), cordes: Vec::new(), instrument: None, anglais: super::reglages::anglais() };
     if !(300.0..=600.0).contains(&oa.la) {
         return Err(err("accordeur : diapason entre 300 et 600 Hz"));

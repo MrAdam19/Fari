@@ -13,7 +13,7 @@ use super::intervalle::{self, Intervalle};
 use super::reglages;
 use super::valeur::*;
 use super::{Api, Quand};
-use crate::error::FariResult;
+use crate::error::{FariError, FariResult};
 use crate::interpreter::Interpreter;
 use crate::value::{Value, Verrou};
 
@@ -78,6 +78,43 @@ pub(crate) fn options(args: &[Value], i: usize) -> IndexMap<String, Value> {
     match args.get(i) {
         Some(Value::Dict(d)) => d.0.verrou().iter().map(|(k, v)| (crate::jeu::couleur::normaliser_nom(k), v.clone())).collect(),
         _ => IndexMap::new(),
+    }
+}
+
+/// Options qu'une fonction accepte : pour chacune, le nom documenté puis ses
+/// synonymes (noms normalisés, comme les rend `options`).
+pub(crate) type Noms = &'static [&'static [&'static str]];
+
+/// L'option `instrument`, seule à valoir pour un morceau déjà écrit.
+pub(crate) const INSTRUMENT: Noms = &[&["instrument"]];
+
+pub(crate) fn option_connue(nom: &str, admises: &[Noms]) -> bool {
+    admises.iter().any(|l| l.iter().any(|n| n.contains(&nom)))
+}
+
+/// « jouer : l'option « volum » n'existe pas — options : … », avec le nom le
+/// plus proche en suggestion.
+pub(crate) fn option_inconnue(nom: &str, quoi: &str, admises: &[Noms]) -> FariError {
+    let mut noms: Vec<&str> = Vec::new();
+    for n in admises.iter().flat_map(|l| l.iter()) {
+        if !noms.contains(&n[0]) {
+            noms.push(n[0]);
+        }
+    }
+    let liste = if noms.is_empty() { String::new() } else { format!(" — options : {}", noms.join(", ")) };
+    let e = err(format!("{quoi} : l'option « {nom} » n'existe pas{liste}"));
+    match crate::error::suggest(nom, admises.iter().flat_map(|l| l.iter()).flat_map(|n| n.iter().copied())) {
+        Some(proche) => e.with_hint(proche),
+        None => e,
+    }
+}
+
+/// Refuse une option inconnue : ignorée sans rien dire, elle laisserait
+/// croire qu'elle a servi.
+pub(crate) fn verifier_options(o: &IndexMap<String, Value>, quoi: &str, admises: &[Noms]) -> FariResult<()> {
+    match o.keys().find(|k| !option_connue(k, admises)) {
+        Some(k) => Err(option_inconnue(k, quoi, admises)),
+        None => Ok(()),
     }
 }
 

@@ -2,8 +2,11 @@
 
 use indexmap::IndexMap;
 
+use super::api::{opt_bool, opt_nombre, option_connue, verifier_options, Noms};
 use super::morceau::Morceau;
 use super::synthe;
+use super::valeur::err;
+use crate::error::FariResult;
 use crate::value::Value;
 
 pub const FORMATS_ECRITURE: &[&str] = &["mid", "wav", "flac", "ogg", "abc", "ly", "musicxml", "mxl", "svg", "png", "txt"];
@@ -22,22 +25,61 @@ fn ecrire_fichier(chemin: &str, octets: &[u8]) -> Result<(), String> {
     std::fs::write(chemin, octets).map_err(|e| format!("impossible d'écrire « {chemin} » ({e})"))
 }
 
+const AUDIO: Noms = &[&["volume"], &["normaliser"]];
+
+/// Options qui servent à un format d'écriture ; `None` : format inconnu.
+fn options_ecriture(ext: &str) -> Option<&'static [Noms]> {
+    const BITS: Noms = &[&["bits"]];
+    const QUALITE: Noms = &[&["qualite"]];
+    Some(match ext {
+        "wav" | "wave" => &[BITS, AUDIO],
+        "flac" => &[AUDIO],
+        "ogg" | "oga" => &[QUALITE, AUDIO],
+        "svg" | "png" => &[super::partition::OPTIONS],
+        "mid" | "midi" | "smf" | "abc" | "ly" | "lilypond" | "musicxml" | "xml" | "mxl" | "txt" | "notes" | "fari" | "musique" => &[],
+        _ => return None,
+    })
+}
+
+/// Options qui servent à un format de lecture ; `None` : format inconnu.
+fn options_lecture(ext: &str) -> Option<&'static [Noms]> {
+    const TEMPO: Noms = &[&["tempo"]];
+    Some(match ext {
+        "wav" | "flac" | "ogg" | "oga" | "mp3" => &[TEMPO],
+        "mid" | "midi" | "smf" | "rmi" | "kar" | "abc" | "ly" | "lilypond" | "musicxml" | "xml" | "mxl" | "txt" | "notes" | "fari" | "musique" => &[],
+        _ => return None,
+    })
+}
+
+/// Refuse une option qui n'existe pas, ou qui ne sert pas à ce format : le
+/// volume d'un `.mid`, par exemple, serait ignoré.
+fn verifier(chemin: &str, o: &IndexMap<String, Value>, quoi: &str, de: fn(&str) -> Option<&'static [Noms]>, formats: &[&str]) -> FariResult<()> {
+    let ext = extension(chemin);
+    let Some(admises) = de(&ext) else { return Ok(()) };
+    if let Some(k) = o.keys().find(|k| !option_connue(k, admises)) {
+        let ailleurs: Vec<String> = formats.iter().filter(|f| de(f).is_some_and(|a| option_connue(k, a))).map(|f| format!(".{f}")).collect();
+        if !ailleurs.is_empty() {
+            return Err(err(format!("{quoi} : l'option « {k} » ne sert pas pour un fichier .{ext} (seulement {})", ailleurs.join(", "))));
+        }
+    }
+    verifier_options(o, quoi, admises)
+}
+
+pub fn verifier_ecriture(chemin: &str, o: &IndexMap<String, Value>) -> FariResult<()> {
+    verifier(chemin, o, "enregistrer", options_ecriture, FORMATS_ECRITURE)
+}
+
+pub fn verifier_lecture(chemin: &str, o: &IndexMap<String, Value>) -> FariResult<()> {
+    verifier(chemin, o, "charger_morceau", options_lecture, &["wav", "flac", "ogg", "mp3"])
+}
+
 pub fn enregistrer(m: &Morceau, chemin: &str, o: &IndexMap<String, Value>) -> Result<(), String> {
+    let rendu = || synthe::rendre_volume(m, opt_bool(o, &["normaliser"], true), opt_nombre(o, &["volume"], 1.0));
     match extension(chemin).as_str() {
         "mid" | "midi" | "smf" => ecrire_fichier(chemin, &super::midi::ecrire(m)),
-        "wav" | "wave" => {
-            let e = synthe::rendre_tout(m, super::api::opt_bool(o, &["normaliser"], true));
-            super::audio::ecrire_wav(chemin, &e, super::api::opt_nombre(o, &["bits"], 16.0) as u16)
-        }
-        "flac" => {
-            let e = synthe::rendre_tout(m, super::api::opt_bool(o, &["normaliser"], true));
-            ecrire_fichier(chemin, &super::audio::encoder_flac(&e)?)
-        }
-        "ogg" | "oga" => {
-            let e = synthe::rendre_tout(m, super::api::opt_bool(o, &["normaliser"], true));
-            let q = super::api::opt_nombre(o, &["qualite"], 0.6) as f32;
-            ecrire_fichier(chemin, &super::audio::encoder_ogg(&e, q)?)
-        }
+        "wav" | "wave" => super::audio::ecrire_wav(chemin, &rendu(), opt_nombre(o, &["bits"], 16.0) as u16),
+        "flac" => ecrire_fichier(chemin, &super::audio::encoder_flac(&rendu())?),
+        "ogg" | "oga" => ecrire_fichier(chemin, &super::audio::encoder_ogg(&rendu(), opt_nombre(o, &["qualite"], 0.6) as f32)?),
         "abc" => ecrire_fichier(chemin, super::formats::abc::ecrire(m).as_bytes()),
         "ly" | "lilypond" => ecrire_fichier(chemin, super::formats::lilypond::ecrire(m).as_bytes()),
         "musicxml" | "xml" => ecrire_fichier(chemin, super::formats::musicxml::ecrire(m).as_bytes()),

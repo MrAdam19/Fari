@@ -324,7 +324,14 @@ pub fn limiter(x: f32) -> f32 {
 /// Rend tout un morceau en stéréo 48 kHz (fichiers audio, `son_de`), au
 /// niveau d'écoute normal ou, sans `normaliser`, au niveau de mélange.
 pub fn rendre_tout(m: &Morceau, normaliser: bool) -> Vec<f32> {
+    rendre_volume(m, normaliser, 1.0)
+}
+
+/// Comme `rendre_tout`, à un volume donné (1 : inchangé). Il s'applique avant
+/// le plafond : même au-dessus de 1, le son ne sature pas.
+pub fn rendre_volume(m: &Morceau, normaliser: bool, volume: f64) -> Vec<f32> {
     let mut l = if normaliser { Lecteur::normalise(m) } else { Lecteur::new(m) };
+    l.gain *= volume.clamp(0.0, 4.0) as f32;
     let mut sortie = Vec::with_capacity(((l.duree_secondes() + 2.0) * TAUX as f64 * 2.0) as usize);
     let mut bloc = vec![0.0f32; 2 * 1024];
     let max = (l.duree_secondes() + 30.0) * TAUX as f64;

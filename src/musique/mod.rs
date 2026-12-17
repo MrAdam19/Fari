@@ -120,7 +120,7 @@ pub fn methode(interp: &mut Interpreter, obj: Value, nom: &str, args: Vec<Value>
     let proposition = crate::error::suggest(nom, table().keys().copied());
     let mut e = FariError::at(format!("Méthode '.{nom}()' indisponible sur '{type_nom}'."), line);
     if let Some(p) = proposition {
-        e = e.with_hint(format!("Vouliez-vous dire '.{p}()' ?"));
+        e = e.with_hint(format!(".{p}()"));
     }
     Err(e)
 }

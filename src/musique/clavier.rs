@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Color32, Key, Pos2, Rect, Vec2};
 
-use super::api::{opt, opt_nombre, options};
+use super::api::{opt, opt_nombre, options, verifier_options};
 use super::direct::Direct;
 use super::hauteur::Hauteur;
 use super::midi_entree::{self, EntreeMidi};
@@ -120,6 +120,7 @@ pub struct OptionsPiano {
 
 fn piano_f(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let o = options(a, a.iter().position(|v| matches!(v, Value::Dict(_))).unwrap_or(a.len()));
+    verifier_options(&o, "piano", &[&[&["instrument"], &["octave"], &["volume"], &["force"], &["tempo"], &["disposition", "clavier"], &["midi"]]])?;
     let instrument = match a.first() {
         Some(Value::Dict(_)) | None => match opt(&o, &["instrument"]) {
             Some(i) => instrument_arg(i, "piano")?,

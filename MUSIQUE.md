@@ -540,6 +540,8 @@ son_sauver(son, "arpege.wav")
 ```
 
 `jouer` attend la fin du morceau, sauf avec `{"attendre": faux}`.
+Options : `volume` (0 à 4), `depuis` (en secondes), `tempo`, `instrument`,
+`attendre`, `normaliser` (voir « Niveau »).
 `son_de` rend le son calculé (un son de Fari, comme ceux de `son_charger`),
 que l'on peut sauver, analyser ou jouer avec `son_jouer`.
 
@@ -674,7 +676,7 @@ molette ou flèches pour défiler, `+`/`-` (ou Ctrl+molette) pour zoomer,
 Espace pour écouter en suivant un curseur, réglage du volume à la souris
 en bas à droite, `S` pour enregistrer l'image, Échap pour fermer.
 
-Options : `titre`, `compositeur`, `pistes` (noms ou numéros),
+Options : `titre`, `compositeur`, `pistes` (noms, ou numéros à partir de 1),
 `mesures` (`[5, 12]`), `largeur`, `echelle`, `espacement`, `piano`
 (forcer ou refuser deux portées), `accords`, `paroles`, `nuances`,
 `numeros` (de mesure), `noms` (des pistes), `anglais`, `couleur`, `fond`,
@@ -711,9 +713,25 @@ do3 do3 do3 ré3 | mi3:b ré3 | do3:n mi3 ré3 ré3 | do3:r
 | Audio `.wav`, `.flac`, `.ogg` | oui (rendu du morceau) | transcription d'une mélodie |
 | `.mp3` | — | transcription d'une mélodie |
 
-Options d'écriture : `bits` (WAV : 16, 24 ou 32), `qualite` (OGG, 0 à 1),
-`normaliser` (audio, voir « Écouter »),
+Options d'écriture : `volume` (audio, 0 à 4), `bits` (WAV : 16, 24 ou 32),
+`qualite` (OGG, 0 à 1), `normaliser` (audio, voir « Écouter »),
 et celles des partitions pour PNG/SVG.
+
+```
+quet m <- charger_morceau("lune.mid")
+enregistrer(m, "lune_douce.wav", {"volume": 0.5})
+dist niveau_son("lune_douce.wav")["decibels"] < niveau_son("lune.wav")["decibels"] - 5  # → vrai
+```
+
+Le fichier ne sature pas, même avec un volume au-dessus de 1. Une option
+inconnue, ou qui ne sert pas au format demandé, est une erreur — dans
+`enregistrer` comme dans toutes les fonctions de musique :
+
+```text
+enregistrer(m, "lune.wav", {"volum": 0.5})
+✦ Sagrament rompu — Ligne 1 — enregistrer : l'option « volum » n'existe pas — options : bits, volume, normaliser
+  ↳ Vouliez-vous dire « volume » ?
+```
 
 ## Analyser un son
 

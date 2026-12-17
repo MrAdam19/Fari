@@ -12,7 +12,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::api::{opt, opt_nombre, options};
+use super::api::{opt, opt_nombre, options, verifier_options};
 use super::direct::Direct;
 use super::hauteur::Hauteur;
 use super::valeur::*;
@@ -263,8 +263,10 @@ fn ev_v(e: &EvMidi, temps: f64) -> Value {
     }
 }
 
+const APPAREIL: &[&str] = &["appareil", "clavier", "entree"];
+
 fn appareil_opt(o: &indexmap::IndexMap<String, Value>) -> Option<String> {
-    opt(o, &["appareil", "clavier", "entree"]).map(|v| v.to_display())
+    opt(o, APPAREIL).map(|v| v.to_display())
 }
 
 /// `midi_ecouter(fonction, {appareil, duree})` : appelle `fonction(message)`
@@ -276,6 +278,7 @@ fn midi_ecouter(interp: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         _ => return Err(err("midi_ecouter : fonction attendue, appelée à chaque message MIDI")),
     };
     let o = options(a, 1);
+    verifier_options(&o, "midi_ecouter", &[&[APPAREIL, &["duree"]]])?;
     let duree = opt(&o, &["duree"]).and_then(Value::to_number).filter(|d| *d > 0.0);
     let mut entree = EntreeMidi::ouvrir(appareil_opt(&o).as_deref()).map_err(|e| err(format!("midi_ecouter : {e}")))?;
     let depart = Instant::now();
@@ -301,6 +304,7 @@ fn midi_ecouter(interp: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 /// rend ce qui a été joué (morceau) ou `nul`.
 fn clavier_midi(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let o = options(a, a.iter().position(|v| matches!(v, Value::Dict(_))).unwrap_or(a.len()));
+    verifier_options(&o, "clavier_midi", &[&[&["instrument"], APPAREIL, &["duree"], &["canal"], &["volume"], &["tempo"]]])?;
     let instrument = match a.first() {
         Some(Value::Dict(_)) | None => match opt(&o, &["instrument"]) {
             Some(i) => instrument_arg(i, "clavier_midi")?,

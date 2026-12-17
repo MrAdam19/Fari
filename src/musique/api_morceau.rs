@@ -9,7 +9,7 @@ use num_traits::Zero;
 
 use super::accord::Accord;
 use super::analyse;
-use super::api::{nombre_v, octave_saisie, opt, opt_bool, opt_nombre, options, texte_arg};
+use super::api::{nombre_v, octave_saisie, opt, opt_bool, opt_nombre, option_connue, option_inconnue, options, texte_arg, verifier_options, Noms, INSTRUMENT};
 use super::gamme::{self, Gamme};
 use super::hauteur::{self, Hauteur};
 use super::intervalle::Intervalle;
@@ -68,6 +68,15 @@ pub(crate) const TABLE: &[(&[&str], Api, Quand)] = &[
 
 // ─── Lecture des textes ──────────────────────────────────────────────────
 
+/// Options d'un texte en notation, lues par `lire_texte`.
+pub(crate) const TEXTE: Noms = &[&["instrument", "son"], &["octave"], &["mesure"], &["force", "nuance"]];
+/// Options d'une piste, lues par `regler_pistes`.
+const PISTE: Noms = &[&["volume"], &["pan", "panoramique"], &["muette", "muet"], &["cle"], &["effets", "effet"]];
+/// Options du morceau entier, lues par `regler_morceau`.
+const MORCEAU: Noms = &[&["tempo", "bpm"], &["mesure"], &["tonalite", "ton"], &["titre"], &["compositeur", "auteur"], &["effets_general", "effets_maitre", "master"]];
+/// Le texte d'une piste décrite par un dict.
+const TEXTE_PISTE: &[&str] = &["texte", "notes", "musique", "partition"];
+
 /// Morceau d'une piste depuis un texte en notation, avec options
 /// (instrument, octave, tempo…).
 pub(crate) fn lire_texte(texte: &str, o: &IndexMap<String, Value>, nom_piste: Option<&str>) -> FariResult<Morceau> {
@@ -117,11 +126,15 @@ fn morceau_de(x: &Value, o: &IndexMap<String, Value>, nom: Option<&str>) -> Fari
         Value::Dict(d) => {
             // { "texte": "…", "instrument": "violon", "volume": 0.8 }
             let d: IndexMap<String, Value> = d.0.verrou().iter().map(|(k, v)| (crate::jeu::couleur::normaliser_nom(k), v.clone())).collect();
+            if let Some(k) = d.keys().find(|k| option_connue(k, &[MORCEAU]) && !option_connue(k, &[TEXTE, PISTE])) {
+                return Err(err(format!("piste : « {k} » se règle sur le morceau entier (morceau({{…}}, {{\"{k}\": …}}))")));
+            }
+            verifier_options(&d, "piste", &[&[TEXTE_PISTE], TEXTE, PISTE])?;
             let mut o2 = o.clone();
             for (k, v) in &d {
                 o2.insert(k.clone(), v.clone());
             }
-            let texte = opt(&d, &["texte", "notes", "musique", "partition"]).ok_or_else(|| err("piste : clé « texte » attendue ({\"texte\": \"do ré mi\", \"instrument\": \"violon\"})"))?;
+            let texte = opt(&d, TEXTE_PISTE).ok_or_else(|| err("piste : clé « texte » attendue ({\"texte\": \"do ré mi\", \"instrument\": \"violon\"})"))?;
             let mut m = morceau_de(texte, &o2, nom)?;
             regler_pistes(&mut m, &o2)?;
             Ok(m)
@@ -189,6 +202,11 @@ fn regler_morceau(m: &mut Morceau, o: &IndexMap<String, Value>) -> FariResult<()
     Ok(())
 }
 
+/// Piste « accords » d'un morceau : une grille à accompagner.
+fn est_grille(nom: &str, v: &Value) -> bool {
+    matches!(v, Value::Str(_)) && matches!(crate::jeu::couleur::normaliser_nom(nom).as_str(), "accords" | "grille")
+}
+
 fn morceau_f(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let o = match a.get(1) {
         Some(Value::Str(s)) => {
@@ -198,6 +216,12 @@ fn morceau_f(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         }
         _ => options(a, 1),
     };
+    verifier_options(&o, "morceau", match a.first() {
+        None | Some(Value::Null) => &[MORCEAU],
+        Some(Value::Dict(d)) if d.0.verrou().iter().any(|(k, v)| est_grille(k, v)) => &[TEXTE, PISTE, MORCEAU, ACCOMPAGNEMENT],
+        Some(Value::Str(_) | Value::Dict(_)) => &[TEXTE, PISTE, MORCEAU],
+        Some(_) => &[INSTRUMENT, PISTE, MORCEAU],
+    })?;
     let mut m = match a.first() {
         None | Some(Value::Null) => Morceau::default(),
         Some(Value::Dict(d)) => {
@@ -219,12 +243,15 @@ fn morceau_f(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
                         }
                     }
                 }
-                let cle = crate::jeu::couleur::normaliser_nom(nom);
-                let p = if matches!(cle.as_str(), "accords" | "grille") && matches!(v, Value::Str(_)) {
+                let mut p = if est_grille(nom, v) {
                     accompagnement_de(&v.to_display(), &o2)?
                 } else {
                     morceau_de(v, &o2, Some(nom))?
                 };
+                // Une piste décrite par un dict a déjà ces réglages (ou les siens).
+                if !matches!(v, Value::Dict(_)) {
+                    regler_pistes(&mut p, &o)?;
+                }
                 if premier {
                     m = p;
                     premier = false;
@@ -331,6 +358,13 @@ fn batterie(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         }
         _ => options(a, 1),
     };
+    let style_connu = matches!(a.first(), Some(Value::Str(s)) if STYLES_BATTERIE.iter().any(|x| x.0 == crate::jeu::couleur::normaliser_nom(s)));
+    let propres: Noms = match a.first() {
+        Some(Value::Dict(_)) => &[&["grille", "pas"]],
+        Some(Value::Str(_)) if !style_connu => &[&["octave"], &["force", "nuance"]],
+        _ => &[],
+    };
+    verifier_options(&o, "batterie", &[&[&["mesures", "repetitions", "fois"]], propres, PISTE, MORCEAU])?;
     let mesures = opt_nombre(&o, &["mesures", "repetitions", "fois"], 1.0).max(1.0) as usize;
     let mut m = Morceau::default();
     match a.first() {
@@ -531,6 +565,10 @@ pub(crate) fn accompagner(accs: &[(Temps, Accord)], fin: Temps, style: &str, mes
     Ok(v)
 }
 
+/// Options d'accompagnement, lues par `accompagnement_de` (avec l'octave, la
+/// mesure et l'instrument).
+const ACCOMPAGNEMENT: Noms = &[&["style"], &["basse"]];
+
 fn accompagnement_de(grille: &str, o: &IndexMap<String, Value>) -> FariResult<Morceau> {
     let mut opts = Options::default();
     if let Some(oct) = opt(o, &["octave"]).and_then(Value::to_int) {
@@ -589,6 +627,7 @@ fn accords(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         }
         _ => options(a, 1),
     };
+    verifier_options(&o, "accords", &[ACCOMPAGNEMENT, INSTRUMENT, &[&["octave"]], PISTE, MORCEAU])?;
     let grille = match a.first() {
         Some(Value::Str(s)) => s.clone(),
         Some(Value::List(l)) => l.0.verrou().iter().map(|x| match en_accord(x) {
@@ -704,6 +743,8 @@ fn ajouter_piste(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
                     m
                 }
             };
+            let texte = if matches!(x, Value::Str(_) | Value::Dict(_)) { TEXTE } else { INSTRUMENT };
+            verifier_options(&o, "ajouter_piste", &[texte, PISTE])?;
             let mut p = morceau_de(x, &o, Some(nom))?;
             regler_pistes(&mut p, &o)?;
             p
@@ -761,6 +802,7 @@ fn ajouter_note(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         return Err(err(format!("ajouter_note : note, accord ou percussion attendu, reçu {}", montrer(quoi))));
     };
     let o = options(a, 4);
+    verifier_options(&o, "ajouter_note", &[&[&["force", "nuance"], &["piste"]]])?;
     avec_morceau(&r, |m| -> FariResult<()> {
         let debut = match a.get(2) {
             Some(v) => en_temps(v).ok_or_else(|| err("ajouter_note : début en noires attendu"))?,
@@ -791,6 +833,7 @@ fn ajouter_note(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 fn regler_piste(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let r = morceau_modifiable(a, "regler_piste")?;
     let o = options(a, 2);
+    verifier_options(&o, "regler_piste", &[INSTRUMENT, &[&["nom"]], PISTE])?;
     avec_morceau(&r, |m| -> FariResult<()> {
         let ip = trouver_piste(m, a.get(1))?;
         let p = &mut m.pistes[ip];
@@ -829,6 +872,10 @@ pub(crate) fn reglages_effets(v: &Value) -> FariResult<Vec<Reglage>> {
                 if k == "nom" {
                     continue;
                 }
+                let cle = crate::jeu::couleur::normaliser_nom(k);
+                if !option_connue(&cle, &[effets::reglages(canon)]) {
+                    return Err(option_inconnue(&cle, &format!("effet « {nom} »"), &[effets::reglages(canon)]));
+                }
                 let x = match v {
                     Value::Bool(b) => if *b { 1.0 } else { 0.0 },
                     Value::Str(s) if k == "type" => match type_filtre(s) {
@@ -839,7 +886,7 @@ pub(crate) fn reglages_effets(v: &Value) -> FariResult<Vec<Reglage>> {
                     },
                     autre => autre.to_number().ok_or_else(|| err(format!("effet « {nom} » : réglage « {k} » numérique attendu")))?,
                 };
-                r.params.push((crate::jeu::couleur::normaliser_nom(k), x));
+                r.params.push((cle, x));
             }
         }
         Ok(r)
@@ -890,8 +937,18 @@ fn effet(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 
 // ─── Instruments ─────────────────────────────────────────────────────────
 
+/// Réglages d'un synthé, lus par `instrument_dict`.
+const SYNTHE: Noms = &[
+    &["nom"], &["base", "modele"], &["onde", "forme"], &["oscillateurs"], &["unisson"], &["etalement", "desaccord"], &["bruit"],
+    &["attaque"], &["declin", "decroissance"], &["maintien", "soutien", "sustain"], &["relachement", "release"],
+    &["filtre", "coupure"], &["type_filtre"], &["resonance"], &["ouverture", "enveloppe_filtre", "env_filtre"], &["suivi_clavier", "suivi"],
+    &["vibrato"], &["vitesse_vibrato"], &["tremolo"], &["vitesse_tremolo"], &["volume", "gain"], &["octave"], &["programme"], &["effets"],
+];
+const OSCILLATEUR: Noms = &[&["onde"], &["rapport", "octave"], &["desaccord"], &["niveau", "volume"]];
+
 /// Instrument de synthèse décrit par un dict : onde, filtre, enveloppe…
 fn instrument_dict(o: &IndexMap<String, Value>) -> FariResult<Instrument> {
+    verifier_options(o, "instrument", &[SYNTHE])?;
     let mut p = Patch::default();
     let base = opt(o, &["base", "modele"]).map(|v| instrument_arg(v, "instrument")).transpose()?;
     if let Some(b) = &base {
@@ -917,8 +974,9 @@ fn instrument_dict(o: &IndexMap<String, Value>) -> FariResult<Instrument> {
     if let Some(Value::List(l)) = opt(o, &["oscillateurs"]) {
         p.oscs.clear();
         for x in l.0.verrou().iter() {
-            let Value::Dict(d) = x else { return Err(err("instrument : oscillateurs = liste de dicts {\"onde\": \"scie\", \"rapport\": 1, \"desaccord\": 7, \"niveau\": 1}")) };
-            let d: IndexMap<String, Value> = d.0.verrou().clone();
+            let Value::Dict(_) = x else { return Err(err("instrument : oscillateurs = liste de dicts {\"onde\": \"scie\", \"rapport\": 1, \"desaccord\": 7, \"niveau\": 1}")) };
+            let d = options(std::slice::from_ref(x), 0);
+            verifier_options(&d, "oscillateur", &[OSCILLATEUR])?;
             let onde = onde_par_nom(&opt(&d, &["onde"]).map(|v| v.to_display()).unwrap_or_else(|| "scie".into())).ok_or_else(|| err("instrument : onde inconnue"))?;
             p.oscs.push(Osc { onde, rapport: opt_nombre(&d, &["rapport", "octave"], 1.0) as f32, desaccord: opt_nombre(&d, &["desaccord"], 0.0) as f32, niveau: opt_nombre(&d, &["niveau", "volume"], 1.0) as f32 });
         }
@@ -1017,6 +1075,7 @@ fn echantillon_instrument(stereo: &[f32], a: &[Value], nom: &str) -> FariResult<
         }
     };
     let o = options(a, 2);
+    verifier_options(&o, "instrument", &[&[&["boucle"], &["attaque"], &["relachement"]]])?;
     let mono = analyse::mono(stereo);
     let boucle = opt_bool(&o, &["boucle"], false).then(|| (mono.len() / 3, mono.len() * 9 / 10));
     let amp = Adsr::new(opt_nombre(&o, &["attaque"], 0.002) as f32, 0.1, 1.0, opt_nombre(&o, &["relachement"], 0.2) as f32);
@@ -1176,6 +1235,7 @@ fn harmoniser(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         }
         None => IndexMap::new(),
     };
+    verifier_options(&o, "harmoniser", &[&[&["tonalite", "ton"], &["style"], &["instrument"], &["pas", "rythme_harmonique"]]])?;
     let ton = match opt(&o, &["tonalite", "ton"]) {
         Some(v) => en_gamme(v).ok_or_else(|| err(format!("harmoniser : tonalité {} illisible", montrer(v))))?,
         None => m.tonalite.clone().or_else(|| analyse::tonalite(&m)).ok_or_else(|| err("harmoniser : morceau sans notes"))?,
@@ -1238,6 +1298,7 @@ impl Alea {
 
 fn improviser(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let o = options(a, 1);
+    verifier_options(&o, "improviser", &[&[&["mesures"], &["mesure"], &["rythme"], &["octave"], &["instrument"], &["tempo"], &["graine"]]])?;
     // Sur une gamme, ou sur une grille d'accords.
     let (ton, accs): (Gamme, Vec<(Temps, Accord)>) = match a.first() {
         Some(v) if en_gamme(v).is_some() && !matches!(v, Value::Musique(m) if matches!(**m, Valeur::Morceau(_))) => (en_gamme(v).expect("gamme"), Vec::new()),
@@ -1387,6 +1448,7 @@ fn swing(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 fn humaniser(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let mut m = morceau_arg(a, 0, "humaniser")?;
     let o = options(a, 1);
+    verifier_options(&o, "humaniser", &[&[&["temps", "ecart"], &["force"], &["graine"]]])?;
     let ecart_t = opt_nombre(&o, &["temps", "ecart"], 0.02);
     let ecart_f = opt_nombre(&o, &["force"], 0.08) as f32;
     let graine = opt(&o, &["graine"]).and_then(Value::to_int).unwrap_or(7) as u64;

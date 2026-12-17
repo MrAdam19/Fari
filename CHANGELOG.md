@@ -4,6 +4,37 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.30.1 (2026-12-17) — Volume des fichiers, options vérifiées
+
+### Ajouts
+
+- `enregistrer(m, "air.wav", {"volume": 0.5})` : le volume vaut aussi pour
+  les fichiers WAV, FLAC et OGG, et pour `son_de`. Il s'applique avant le
+  plafond : même au-dessus de 1, le fichier ne sature pas. Sans l'option,
+  le son enregistré est exactement celui de la 2.30.0.
+- Dans les fonctions de musique, une option qui n'existe pas est une erreur,
+  avec la liste des options et le nom le plus proche, au lieu d'être ignorée
+  sans rien dire : `jouer(m, {"volum": 0.5})` → « Vouliez-vous dire
+  « volume » ? ». Vaut aussi pour les réglages d'effets et de synthés, et
+  pour une option sans effet sur le format demandé (`volume` sur un `.mid`).
+
+### Corrections
+
+- `morceau({…plusieurs pistes…}, {"volume": 0.5})` : `volume`, `pan`,
+  `muette`, `cle` et `effets` étaient ignorés pour les pistes données par un
+  texte ou un morceau.
+- `metronome(90, {"mesure": "3/4"})` : les options étaient ignorées sans le
+  nombre de mesures.
+- Partitions : `{"pistes": 1}` est bien la première piste ; les numéros
+  partaient de 0, contrairement à `regler_piste` et au reste de Fari.
+- Méthode mal écrite sur une valeur musicale : la suggestion s'affichait en
+  double (« Vouliez-vous dire « Vouliez-vous dire… »).
+
+### À savoir
+
+- Un programme qui passait une option inconnue, jusqu'ici sans effet,
+  s'arrête maintenant sur cette ligne : corriger le nom ou retirer l'option.
+
 ## 2.30.0 (2026-12-17) — Musique
 
 Fari parle musique : théorie, composition, synthèse, partitions, fichiers

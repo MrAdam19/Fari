@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
-use super::api::{nombre_v, opt, opt_bool, opt_nombre, options, texte_arg};
+use super::api::{nombre_v, opt, opt_bool, opt_nombre, options, texte_arg, verifier_options, Noms, INSTRUMENT};
 use super::direct::{self, Direct};
 use super::morceau::Morceau;
 use super::synthe;
@@ -41,8 +41,9 @@ fn premier_musical_ou_notation(a: &[Value]) -> bool {
     matches!(a.first(), Some(Value::Musique(_)))
 }
 
-/// Morceau à jouer depuis n'importe quelle valeur, avec options d'écoute.
-fn a_jouer(a: &[Value], quoi: &str) -> FariResult<(Morceau, IndexMap<String, Value>)> {
+/// Morceau à jouer depuis n'importe quelle valeur, avec options d'écoute
+/// (`propres` : celles de la fonction, en plus de l'instrument).
+fn a_jouer(a: &[Value], quoi: &str, propres: Noms) -> FariResult<(Morceau, IndexMap<String, Value>)> {
     let o = match a.get(1) {
         Some(Value::Str(s)) => {
             let mut o = IndexMap::new();
@@ -61,6 +62,8 @@ fn a_jouer(a: &[Value], quoi: &str) -> FariResult<(Morceau, IndexMap<String, Val
         }
         _ => options(a, 1),
     };
+    let communes = if matches!(a.first(), Some(Value::Str(_))) { super::api_morceau::TEXTE } else { INSTRUMENT };
+    verifier_options(&o, quoi, &[communes, propres])?;
     let mut m = match a.first() {
         Some(Value::Str(s)) => super::api_morceau::lire_texte(s, &o, None)?,
         Some(Value::Dict(d)) if crate::jeu::son::echantillons_son(&a[0]).is_none() => {
@@ -97,7 +100,7 @@ fn jouer(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
             return crate::jeu::son::appeler("son_jouer", a, 0);
         }
     }
-    let (m, o) = a_jouer(a, "jouer")?;
+    let (m, o) = a_jouer(a, "jouer", &[&["tempo"], &["volume"], &["depuis", "debut", "position"], &["attendre"], &["normaliser"]])?;
     let depuis = opt_nombre(&o, &["depuis", "debut", "position"], 0.0);
     let volume = opt_nombre(&o, &["volume"], 1.0).clamp(0.0, 4.0);
     let id = direct::jouer_morceau(&m, depuis, volume, opt_bool(&o, &["normaliser"], true)).map_err(|e| err(format!("jouer : {e}")))?;
@@ -110,12 +113,14 @@ fn jouer(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 }
 
 fn son_de(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
-    let (m, o) = a_jouer(a, "son_de")?;
-    Ok(crate::jeu::son::ranger_son(synthe::rendre_tout(&m, opt_bool(&o, &["normaliser"], true))))
+    let (m, o) = a_jouer(a, "son_de", &[&["tempo"], &["volume"], &["normaliser"]])?;
+    Ok(crate::jeu::son::ranger_son(synthe::rendre_volume(&m, opt_bool(&o, &["normaliser"], true), opt_nombre(&o, &["volume"], 1.0))))
 }
 
 fn metronome(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
-    let o = options(a, 2);
+    // metronome(tempo, mesures, options) ou metronome(tempo, options).
+    let o = options(a, a.iter().position(|v| matches!(v, Value::Dict(_))).unwrap_or(a.len()));
+    verifier_options(&o, "metronome", &[&[&["mesure"], &["volume"], &["attendre"], &["morceau"]]])?;
     let tempo = a.first().and_then(Value::to_number).unwrap_or(120.0).clamp(1.0, 2000.0);
     let mesures = a.get(1).and_then(Value::to_int).unwrap_or(4).clamp(1, 10_000) as usize;
     let mesure = match opt(&o, &["mesure"]) {
@@ -242,7 +247,7 @@ fn direct_fermer(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 fn boucle(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let nom = texte_arg(a, 0, "boucle")?;
     let reste = &a[1..];
-    let (m, o) = a_jouer(reste, "boucle")?;
+    let (m, o) = a_jouer(reste, "boucle", &[&["tempo"], &["volume"]])?;
     direct::boucle(&nom, m, opt_nombre(&o, &["volume"], 1.0).clamp(0.0, 4.0)).map_err(|e| err(format!("boucle : {e}")))?;
     Ok(Value::Null)
 }
@@ -270,6 +275,7 @@ fn enregistrer(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let m = morceau_arg(a, 0, "enregistrer")?;
     let chemin = texte_arg(a, 1, "enregistrer")?;
     let o = options(a, 2);
+    super::fichiers::verifier_ecriture(&chemin, &o)?;
     super::fichiers::enregistrer(&m, &chemin, &o).map_err(|e| err(format!("enregistrer : {e}")))?;
     Ok(Value::Str(chemin))
 }
@@ -277,6 +283,7 @@ fn enregistrer(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 fn charger_morceau(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let chemin = texte_arg(a, 0, "charger_morceau")?;
     let o = options(a, 1);
+    super::fichiers::verifier_lecture(&chemin, &o)?;
     let m = super::fichiers::charger(&chemin, &o).map_err(|e| err(format!("charger_morceau : {e}")))?;
     Ok(morceau_v(m))
 }
