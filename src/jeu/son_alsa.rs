@@ -146,6 +146,7 @@ const SW_PARAMS: u64 = ioc(sens::LIT | sens::ECRIT, 0x13, std::mem::size_of::<Sw
 const PREPARE: u64 = ioc(sens::AUCUN, 0x40, 0);
 const RESUME: u64 = ioc(sens::AUCUN, 0x47, 0);
 const WRITEI_FRAMES: u64 = ioc(sens::ECRIT, 0x50, std::mem::size_of::<Xferi>());
+const READI_FRAMES: u64 = ioc(sens::LIT, 0x51, std::mem::size_of::<Xferi>());
 
 /// ioctl ; en cas d'échec, le code errno.
 fn ioctl<T>(f: &File, requete: u64, arg: *mut T) -> Result<(), i32> {
@@ -295,6 +296,19 @@ impl Format {
     }
 }
 
+impl Format {
+    /// Un échantillon au format de la carte → f32 dans [−1, 1].
+    fn lire(self, o: &[u8]) -> f32 {
+        match self {
+            Format::F32 => f32::from_le_bytes([o[0], o[1], o[2], o[3]]),
+            Format::S32 => (i32::from_le_bytes([o[0], o[1], o[2], o[3]]) as f64 / 2_147_483_648.0) as f32,
+            // 24 bits utiles dans les 3 octets de poids faible.
+            Format::S24 => ((i32::from_le_bytes([o[0], o[1], o[2], 0]) << 8 >> 8) as f32) / 8_388_608.0,
+            Format::S16 => i16::from_le_bytes([o[0], o[1]]) as f32 / 32_768.0,
+        }
+    }
+}
+
 /// Stéréo entrelacé → `canaux` canaux au format de la carte.
 fn convertir(stereo: &[f32], canaux: usize, format: Format, sortie: &mut Vec<u8>) {
     for &[g, d] in stereo.as_chunks::<2>().0 {
@@ -309,6 +323,51 @@ fn convertir(stereo: &[f32], canaux: usize, format: Format, sortie: &mut Vec<u8>
             }
         }
     }
+}
+
+/// Réglage matériel retenu par la carte.
+struct Reglage {
+    canaux: usize,
+    format: Format,
+    frequence: u32,
+    tampon: c_ulong,
+    periode: c_ulong,
+}
+
+/// Règle accès entrelacé, format, canaux (au plus près de `canaux`),
+/// fréquence (48 kHz si possible) et un tampon de 1/`fraction` s en
+/// périodes de ~10 ms (comme snd_pcm_set_params).
+fn regler_materiel(f: &File, canaux: u32, fraction: u32) -> Result<Reglage, String> {
+    let mut p = HwParams::tout();
+    affiner(f, &mut p).map_err(|e| format!("paramètres refusés ({})", texte_errno(e)))?;
+    if !p.permis(ACCES, ACCES_ENTRELACE) {
+        return Err("accès entrelacé non pris en charge".into());
+    }
+    p.seulement(ACCES, ACCES_ENTRELACE);
+    let format = Format::TOUS
+        .into_iter()
+        .find(|fm| p.permis(FORMAT, fm.code()))
+        .ok_or("aucun format d'échantillons connu (f32, s32, s24, s16)")?;
+    p.seulement(FORMAT, format.code());
+    affiner(f, &mut p).map_err(|e| format!("format refusé ({})", texte_errno(e)))?;
+
+    let canaux = fixer_pres(f, &mut p, CANAUX, canaux)?.max(1) as usize;
+    let frequence = fixer_pres(f, &mut p, FREQUENCE, TAUX)?;
+    if frequence == 0 {
+        return Err("fréquence nulle".into());
+    }
+    fixer_pres(f, &mut p, TAMPON, frequence / fraction.max(1))?;
+    let (_, tampon_max) = p.bornes(TAMPON);
+    fixer_pres(f, &mut p, PERIODE, (tampon_max / 4).max(1).min(frequence / 100).max(1))?;
+
+    ioctl(f, HW_PARAMS, &mut p).map_err(|e| format!("réglage refusé ({})", texte_errno(e)))?;
+    Ok(Reglage {
+        canaux,
+        format,
+        frequence,
+        tampon: p.bornes(TAMPON).0 as c_ulong,
+        periode: p.bornes(PERIODE).0.max(1) as c_ulong,
+    })
 }
 
 // ─── Sortie ───────────────────────────────────────────────────────────────
@@ -383,32 +442,8 @@ impl Alsa {
                 _ => e.to_string(),
             })?;
 
-        let mut p = HwParams::tout();
-        affiner(&f, &mut p).map_err(|e| format!("paramètres refusés ({})", texte_errno(e)))?;
-        if !p.permis(ACCES, ACCES_ENTRELACE) {
-            return Err("écriture entrelacée non prise en charge".into());
-        }
-        p.seulement(ACCES, ACCES_ENTRELACE);
-        let format = Format::TOUS
-            .into_iter()
-            .find(|fm| p.permis(FORMAT, fm.code()))
-            .ok_or("aucun format d'échantillons connu (f32, s32, s24, s16)")?;
-        p.seulement(FORMAT, format.code());
-        affiner(&f, &mut p).map_err(|e| format!("format refusé ({})", texte_errno(e)))?;
-
-        let canaux = fixer_pres(&f, &mut p, CANAUX, 2)?.max(1) as usize;
-        let frequence = fixer_pres(&f, &mut p, FREQUENCE, TAUX)?;
-        if frequence == 0 {
-            return Err("fréquence nulle".into());
-        }
-        // ~50 ms de tampon en périodes de ~10 ms (comme snd_pcm_set_params).
-        fixer_pres(&f, &mut p, TAMPON, frequence / 20)?;
-        let (_, tampon_max) = p.bornes(TAMPON);
-        fixer_pres(&f, &mut p, PERIODE, (tampon_max / 4).max(1).min(frequence / 100).max(1))?;
-
-        ioctl(&f, HW_PARAMS, &mut p).map_err(|e| format!("réglage refusé ({})", texte_errno(e)))?;
-        let tampon = p.bornes(TAMPON).0 as c_ulong;
-        let periode = p.bornes(PERIODE).0.max(1) as c_ulong;
+        let r = regler_materiel(&f, 2, 20)?;
+        let (canaux, format, frequence, tampon, periode) = (r.canaux, r.format, r.frequence, r.tampon, r.periode);
 
         let mut sw = SwParams {
             tstamp_mode: 0,
@@ -507,6 +542,156 @@ impl Sortie for Alsa {
     }
 }
 
+// ─── Capture (micro) ──────────────────────────────────────────────────────
+
+/// Entrée ALSA directe : mono, f32, rééchantillonnée à 48 kHz.
+pub(crate) struct AlsaCapture {
+    f: File,
+    canaux: usize,
+    format: Format,
+    reech: Option<Reech>,
+    periode: usize,
+    octets: Vec<u8>,
+    stereo: Vec<f32>,
+    sortie: Vec<f32>,
+    pub(crate) nom: String,
+}
+
+/// Les entrées `/dev/snd/pcmC<carte>D<n>c`, dans l'ordre.
+fn entrees() -> Vec<(u32, u32, PathBuf)> {
+    let mut v = Vec::new();
+    if let Ok(dossier) = std::fs::read_dir("/dev/snd") {
+        for e in dossier.flatten() {
+            let nom = e.file_name().to_string_lossy().into_owned();
+            let Some(reste) = nom.strip_prefix("pcmC").and_then(|r| r.strip_suffix('c')) else { continue };
+            let Some((c, d)) = reste.split_once('D') else { continue };
+            if let (Ok(c), Ok(d)) = (c.parse(), d.parse()) {
+                v.push((c, d, e.path()));
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+impl AlsaCapture {
+    pub(crate) fn ouvrir() -> Result<AlsaCapture, String> {
+        let liste = entrees();
+        if liste.is_empty() {
+            return Err("aucune entrée son (/dev/snd/pcm…c)".into());
+        }
+        let mut erreurs = Vec::new();
+        for (carte, appareil, chemin) in liste {
+            match AlsaCapture::ouvrir_sur(&chemin) {
+                Ok(mut a) => {
+                    let info = std::fs::read_to_string(format!("/proc/asound/card{carte}/pcm{appareil}c/info")).ok();
+                    let n = info.as_deref().and_then(|i| i.lines().find_map(|l| l.strip_prefix("name: "))).map(|s| s.trim().to_string());
+                    a.nom = match n {
+                        Some(n) if !n.is_empty() => format!("ALSA hw:{carte},{appareil} ({n})"),
+                        _ => format!("ALSA hw:{carte},{appareil}"),
+                    };
+                    return Ok(a);
+                }
+                Err(e) => erreurs.push(format!("hw:{carte},{appareil} {e}")),
+            }
+        }
+        Err(erreurs.join(", "))
+    }
+
+    fn ouvrir_sur(chemin: &std::path::Path) -> Result<AlsaCapture, String> {
+        let f = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(chemin)
+            .map_err(|e| match e.raw_os_error() {
+                Some(libc::EBUSY) => "occupée par un autre programme".to_string(),
+                Some(libc::EACCES) | Some(libc::EPERM) => "accès refusé (groupe audio ?)".to_string(),
+                _ => e.to_string(),
+            })?;
+        // Tampon de 200 ms : le script peut prendre son temps entre deux lectures.
+        let r = regler_materiel(&f, 1, 5)?;
+        let mut sw = SwParams {
+            tstamp_mode: 0,
+            period_step: 1,
+            sleep_min: 0,
+            avail_min: r.periode,
+            xfer_align: 1,
+            // Démarre à la première lecture ; débordement = tampon plein.
+            start_threshold: 1,
+            stop_threshold: r.tampon,
+            silence_threshold: 0,
+            silence_size: 0,
+            boundary: 0,
+            proto: 0,
+            tstamp_type: 0,
+            reserve: [0; 56],
+        };
+        ioctl(&f, SW_PARAMS, &mut sw).map_err(|e| format!("réglage logiciel refusé ({})", texte_errno(e)))?;
+        ioctl(&f, PREPARE, std::ptr::null_mut::<c_void>()).map_err(|e| format!("préparation refusée ({})", texte_errno(e)))?;
+        Ok(AlsaCapture {
+            f,
+            canaux: r.canaux,
+            format: r.format,
+            reech: (r.frequence != TAUX).then(|| Reech::entre(r.frequence, TAUX)),
+            periode: r.periode as usize,
+            octets: Vec::new(),
+            stereo: Vec::new(),
+            sortie: Vec::new(),
+            nom: String::from("ALSA"),
+        })
+    }
+
+    /// Attend une période d'échantillons et l'ajoute (mono, 48 kHz) à `sortie`.
+    pub(crate) fn lire(&mut self, sortie: &mut Vec<f32>) -> Result<(), String> {
+        let taille_image = self.canaux * self.format.octets();
+        self.octets.resize(self.periode * taille_image, 0);
+        loop {
+            let mut x = Xferi { result: 0, buf: self.octets.as_mut_ptr().cast_const().cast(), frames: self.periode as c_ulong };
+            match ioctl(&self.f, READI_FRAMES, &mut x) {
+                Ok(()) if x.result > 0 => {
+                    let n = x.result as usize;
+                    self.stereo.clear();
+                    for image in self.octets[..n * taille_image].chunks_exact(taille_image) {
+                        let mut s = 0.0;
+                        for c in image.chunks_exact(self.format.octets()) {
+                            s += self.format.lire(c);
+                        }
+                        let m = s / self.canaux as f32;
+                        self.stereo.extend_from_slice(&[m, m]);
+                    }
+                    match &mut self.reech {
+                        Some(r) => {
+                            self.sortie.clear();
+                            r.traiter(&self.stereo, &mut self.sortie);
+                            sortie.extend(self.sortie.as_chunks::<2>().0.iter().map(|c| c[0]));
+                        }
+                        None => sortie.extend(self.stereo.as_chunks::<2>().0.iter().map(|c| c[0])),
+                    }
+                    return Ok(());
+                }
+                Ok(()) | Err(libc::EAGAIN) => {
+                    let mut pfd = libc::pollfd { fd: self.f.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                    // SAFETY: un seul pollfd valide.
+                    let r = unsafe { libc::poll(&mut pfd, 1, 2000) };
+                    if r == 0 {
+                        return Err("ALSA : le micro ne répond plus".into());
+                    }
+                }
+                Err(libc::EINTR) => {}
+                // Débordement (le script a tardé) : on repart.
+                Err(libc::EPIPE) | Err(libc::EBADFD) => {
+                    ioctl(&self.f, PREPARE, std::ptr::null_mut::<c_void>()).map_err(|e| format!("ALSA : {}", texte_errno(e)))?;
+                }
+                Err(libc::ESTRPIPE) => {
+                    ioctl(&self.f, RESUME, std::ptr::null_mut::<c_void>()).ok();
+                    ioctl(&self.f, PREPARE, std::ptr::null_mut::<c_void>()).ok();
+                }
+                Err(e) => return Err(format!("ALSA : lecture refusée ({})", texte_errno(e))),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,6 +709,7 @@ mod tests {
         assert_eq!(PREPARE, 0x4140);
         assert_eq!(RESUME, 0x4147);
         assert_eq!(WRITEI_FRAMES, 0x4018_4150);
+        assert_eq!(READI_FRAMES, 0x8018_4151);
     }
 
     #[test]
@@ -554,6 +740,12 @@ mod tests {
         o.clear();
         convertir(&[1.0, 0.0], 1, Format::F32, &mut o);
         assert_eq!(o, 0.5f32.to_le_bytes());
+        // Lecture : l'inverse, aux arrondis près.
+        for fm in Format::TOUS {
+            let mut b = Vec::new();
+            fm.ecrire(-0.5, &mut b);
+            assert!((fm.lire(&b) + 0.5).abs() < 1e-4, "{fm:?}");
+        }
         o.clear();
         convertir(&[0.25, -0.25], 4, Format::S16, &mut o);
         assert_eq!(o.len(), 8);

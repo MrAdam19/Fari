@@ -36,8 +36,8 @@ pub mod monde;
 mod raster;
 mod sans_fenetre;
 pub mod son;
-mod son_alsa;
-mod son_pulse;
+pub(crate) mod son_alsa;
+pub(crate) mod son_pulse;
 pub mod trois_d;
 pub mod ui;
 
@@ -302,6 +302,16 @@ pub type Dessinateur<'a> = dyn FnMut(Vec2, &[egui::Event]) -> Option<Vec<Cmd>> +
 /// donne l'image en pixels, ou `None` pour fermer ; rend la main quand la
 /// fenêtre est fermée.
 pub fn visualiser(titre: &str, taille: Vec2, fond: Color32, dessiner: &mut Dessinateur) -> Result<(), String> {
+    // Sans fenêtre (essais, CI) : quelques images dessinées pour rien.
+    if std::env::var("FARI_JEU_SANS_FENETRE").is_ok_and(|v| !v.is_empty() && v != "0") {
+        let n = std::env::var("FARI_JEU_IMAGES_MAX").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(3);
+        for _ in 0..n.max(1) {
+            if dessiner(taille, &[]).is_none() {
+                break;
+            }
+        }
+        return Ok(());
+    }
     fermer_tout();
     let o = fenetre::OptionsFenetre {
         titre: titre.to_string(),

@@ -1,0 +1,27 @@
+# Le micro : écouter les notes en direct, puis enregistrer une mélodie
+# chantée ou jouée et la transcrire en partition.
+# Lancer : fari exemples/musique/micro.fari
+# (sans micro : FARI_MICRO=fichier:enregistrement.wav fari …)
+
+si non micro_info()["disponible"]:
+    dist "Pas de micro : " + micro_info()["erreur"]
+    sortir(0)
+ci fine
+
+# 1. Cinq secondes d'écoute : chaque note entendue et sa justesse.
+dist "Jouez quelques notes (5 s)…"
+savir ecoute(i):
+    si i["nouvelle_note"]:
+        dist texte(i["note"]) + "  (" + texte(i["cents"]) + " cents, " + texte(i["decibels"]) + " dB)"
+    ci fine
+ci fine
+micro_suivre(ecoute, {"duree": 5})
+
+# 2. Une mélodie : l'enregistrement commence au premier son et s'arrête
+#    après deux secondes de silence.
+dist "Chantez ou jouez une mélodie…"
+quet m <- micro_transcrire(30, {"instrument": "piano"})
+dist notation(m)
+enregistrer(m, "melodie_entendue.mid")
+jouer(m)
+partition(m)

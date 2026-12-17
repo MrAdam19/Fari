@@ -39,6 +39,21 @@ Dans [`maths/`](maths/) (référence : [`MATHS.md`](../MATHS.md)).
 | [`maths/probabilites.fari`](maths/probabilites.fari) | Lois exactes et continues, quantiles, tirages, intervalle de confiance, π par Monte-Carlo. |
 | [`maths/courbes.fari`](maths/courbes.fari) | Courbes de fonctions, paramétrées, polaires, implicites, nuage et régression, histogramme ; fenêtre zoomable ou fichiers PNG (argument `png`). |
 
+## Musique
+
+Dans [`musique/`](musique/) (référence : [`MUSIQUE.md`](../MUSIQUE.md)).
+
+| Fichier | Démontre |
+|---|---|
+| [`musique/theorie.fari`](musique/theorie.fari) | Notes et fréquences, intervalles, accords et renversements, gammes et modes, armures, progressions et chiffrage ; une cadence à écouter. |
+| [`musique/composer.fari`](musique/composer.fari) | Une chanson en quatre pistes : mélodie à la flûte, grille d'accords en arpèges à la guitare, basse, batterie pop ; écoute, MIDI, WAV et partition PNG. |
+| [`musique/partition.fari`](musique/partition.fari) | Un menuet à deux voix gravé sur une grande portée de piano, dans une fenêtre (défilement, zoom, écoute avec curseur) et en SVG. |
+| [`musique/formats.fari`](musique/formats.fari) | Un air écrit en MIDI, ABC, LilyPond, MusicXML, texte, WAV, FLAC, OGG, SVG et PNG, puis relu depuis chacun. |
+| [`musique/boucles.fari`](musique/boucles.fari) | *Live coding* : batterie, basse, accords et mélodie en boucles qui restent en mesure, remplacées pendant qu'elles jouent. |
+| [`musique/piano.fari`](musique/piano.fari) | Le clavier de l'ordinateur devient un piano (AZERTY, QWERTY ou QWERTZ, souris, pédale, clavier MIDI) ; ce qui est joué devient une partition et un fichier MIDI. |
+| [`musique/micro.fari`](musique/micro.fari) | Le micro écoute : chaque note entendue avec sa justesse, puis une mélodie chantée ou jouée transcrite en partition. |
+| [`musique/accordeur.fari`](musique/accordeur.fari) | Accordeur chromatique ou pour un instrument (guitare, basse, ukulélé, violon…) : aiguille en cents, trace de la hauteur, diapason réglable. |
+
 ## Lancer un exemple
 
 ```bash

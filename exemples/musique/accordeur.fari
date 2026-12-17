@@ -1,0 +1,16 @@
+# Accordeur : chantez ou jouez une note devant le micro.
+# Lancer : fari exemples/musique/accordeur.fari [instrument]
+# (guitare, basse, ukulele, violon, alto, violoncelle… ; rien : chromatique)
+# Flèches gauche/droite : diapason ±1 Hz ; Échap : fermer.
+
+quet info <- micro_info()
+si non info["disponible"]:
+    dist "Pas de micro : " + info["erreur"]
+altresi:
+    dist "Micro : " + info["source"]
+    si longueur(arguments()) > 1:
+        accordeur(arguments()[2])
+    altresi:
+        accordeur()
+    ci fine
+ci fine

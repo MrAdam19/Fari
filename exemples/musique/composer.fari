@@ -1,0 +1,26 @@
+# Composer : mélodie, accompagnement, basse et batterie ; écouter,
+# enregistrer en MIDI, en WAV et en partition.
+# Lancer : fari exemples/musique/composer.fari
+
+quet melodie <- morceau("tempo:104 tonalite:sol_majeur mf
+    ré3:1/2 sol sol la si:1 sol | la:1/2 si do4 la si:2 |
+    si:1/2 do4 ré ré mi:1 ré | do4:1/2 si la si sol:2 |", "flute")
+melodie.titre <- "Petite chanson"
+
+# Une grille d'accords jouée en arpèges par une guitare.
+quet grille <- accords("Sol Ré Sol Do | Sol Ré Sol:2", {"style": "arpege", "instrument": "guitare", "tempo": 104})
+
+# Une basse sur les fondamentales, une batterie pop.
+quet basse <- morceau("tempo:104 sol1:2 ré | sol do | sol ré | sol:4 |", "basse")
+quet tambours <- batterie("pop", 4, {"tempo": 104})
+
+quet chanson <- superposer(melodie, grille, basse, tambours)
+dist chanson
+dist analyser_morceau(chanson)["tonalite"]
+
+enregistrer(chanson, "petite_chanson.mid")
+enregistrer(chanson, "petite_chanson.wav")
+enregistrer(melodie, "petite_chanson.png")
+dist "→ petite_chanson.mid, petite_chanson.wav, petite_chanson.png"
+
+jouer(chanson)

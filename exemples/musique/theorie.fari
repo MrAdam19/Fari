@@ -1,0 +1,41 @@
+# Théorie : notes, intervalles, accords, gammes, harmonie.
+# Lancer : fari exemples/musique/theorie.fari
+
+# ─── Notes et fréquences ────────────────────────────────────────────────
+quet la <- note("la3")
+dist la                                   # la3 (do3 = do central)
+dist la.frequence                         # 440.0
+dist midi("do3")                          # 60
+dist note_de_frequence(330)               # mi3 avec son écart en cents
+dist enharmonique("do#3", "réb3")         # vrai
+
+# ─── Intervalles ────────────────────────────────────────────────────────
+dist note("sol3") - note("do3")           # quinte juste
+dist note("do3") + intervalle("3m")       # mib3
+dist transposer("fa3", "2M")              # sol3
+dist consonance("do3", "fa#3")            # dissonante
+
+# ─── Accords ────────────────────────────────────────────────────────────
+quet a <- accord("Sol7")
+dist a.notes()                            # [sol, si, ré, fa]
+dist renverser(accord("Do"), 1)           # Do/Mi
+dist identifier_accord(["ré3", "fa3", "la3", "do4"])
+
+# ─── Gammes et modes ────────────────────────────────────────────────────
+quet g <- gamme("mi bémol majeur")
+dist g
+dist armure(g)
+dist relative(g)
+dist gamme("ré dorien")
+dist accords_de(g)                        # les accords de chaque degré
+
+# ─── Harmonie ───────────────────────────────────────────────────────────
+quet p <- progression("ii V I", "do majeur")
+dist p                                    # [Rém, Sol, Do]
+por cadhuna x in p:
+    dist x.nom + " : " + chiffrage(x, gamme("do majeur"))
+ci fine
+dist progressions()
+
+# Écouter une cadence (en silence s'il n'y a pas de carte son).
+jouer(accords("Rém7 Sol7 Do", {"instrument": "piano", "tempo": 80}))

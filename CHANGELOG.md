@@ -4,6 +4,138 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.30.0 (2026-12-17) — Musique
+
+Fari parle musique : théorie, composition, synthèse, partitions, fichiers
+et jeu en direct (clavier, clavier MIDI, micro). Référence complète :
+[`MUSIQUE.md`](MUSIQUE.md) ; huit exemples dans
+[`exemples/musique/`](exemples/musique/). 116 fonctions, sans
+bibliothèque C ni fichier de sons extérieur.
+
+### Théorie
+
+- **Notes** : `note("la3")`, `"do#3"`, `C4`, `note(60)` ; convention
+  française (`do3` = do central, `la3` = 440 Hz). Attributs `nom`,
+  `octave`, `midi`, `frequence`, `classe`, `cents` ;
+  `note_de_frequence(445)` → `la3+19.56c`, `enharmonique`, `enharmonies`.
+- **Intervalles** : `note("sol3") - note("do3")` → quinte juste,
+  `note + intervalle("3m")`, somme, produit, `renverse`, `simple`,
+  `consonance`.
+- **Accords** : `accord("Fa#m7b5")`, 38 types, symboles français et
+  anglais, renversements (`Do/Mi`), `identifier_accord`.
+- **Gammes et modes** : 39 gammes (modes, pentatoniques, blues, bebop,
+  gammes du monde), `armure`, `relative`, `homonyme`, `mode_gamme`,
+  `degre`, cycle des quintes.
+- **Harmonie** : `accords_de(gamme)`, `progression("ii V I", ton)`, 16
+  progressions nommées, `chiffrage` en degrés romains.
+- **Accord du monde** : `diapason(415)`, huit tempéraments (`juste`,
+  `pythagoricien`, `mesotonique`, `werckmeister`…),
+  `notation_anglaise(vrai)`.
+
+### Composer
+
+- **Notation compacte** : `morceau("tempo:96 mesure:3/4 mf sol3:1 la si |
+  do4:2 …")` — durées collantes (`:2`, `:c`, `:n.`), octave au plus près,
+  accords `[do mi sol]` ou `[Sol7]`, nolets `3(…)`, groupes `(…)*4`,
+  liaisons, barres vérifiées (anacrouse admise), reprises et fins
+  alternatives, nuances et soufflets, articulations, voix `//`, réglages
+  en cours de route. `notation(m)` réécrit un morceau dans ce texte.
+- **Fonctions** : pistes nommées par un dictionnaire, `accords` (douze
+  styles d'accompagnement), `batterie` (seize styles, motifs `x..x`,
+  notation), `rythme`, `superposer`, `enchainer`, `+`, `* n`,
+  `ajouter_note`, `ajouter_piste`, `regler_piste`, `paroles`.
+- **Transformations** : `transposer`, `retrograde`, `miroir`, `etirer`,
+  `extraire`, `quantifier`, `humaniser`, `swing`, `arpeger`, `canon`,
+  `nuance`, `decaler`.
+- **Analyser, harmoniser, improviser** : `analyser_morceau` (tonalité
+  probable, ambitus, accords et chiffrage), `harmoniser` une mélodie,
+  `improviser` sur une gamme ou une grille (reproductible avec `graine`).
+
+### Instruments et son
+
+- Les 128 instruments General MIDI et une batterie, **synthétisés par
+  Fari** (cordes pincées et piano par modèles physiques, FM, orgue
+  additif, synthèse soustractive) ; synthés sur mesure
+  (oscillateurs, enveloppe, filtre, unisson, vibrato) ; échantillons WAV
+  et banques SoundFont `.sf2`.
+- Quinze effets (réverbération, écho, chorus, flanger, phaser,
+  saturation, compresseur, filtre, wah, égaliseur, trémolo, panoramique
+  automatique, bitcrusher, limiteur, gain) par piste ou sur tout le
+  morceau.
+- `jouer`, `son_de`, `metronome` ; sans carte son, `jouer` attend le
+  temps du morceau en silence.
+- Niveau automatique : un instrument seul s'entend aussi bien qu'un
+  ensemble, sans toucher aux nuances ni aux volumes choisis
+  (`{"normaliser": faux}` pour l'éviter) ; plafond sans distorsion.
+- Curseur de volume dans les fenêtres du piano et de la partition.
+
+### Partitions
+
+- Gravure par Fari : clés de sol, fa, ut et percussions, armures,
+  chiffrages (avec changements), ligatures selon la mesure, nolets,
+  liaisons, accords, voix, grande portée de piano (les voix `//` vont à
+  leur main), batterie, nuances et soufflets, articulations, paroles,
+  symboles d'accords, reprises, coupure en lignes équilibrées.
+- Fenêtre (défilement, zoom, écoute avec curseur, `S` pour l'image),
+  PNG et SVG (`enregistrer(m, "air.png")`, pages A4 ou lettre).
+
+### Fichiers
+
+- Écrire et relire MIDI, ABC, LilyPond, MusicXML (`.musicxml`, `.mxl`)
+  et la notation Fari (`.txt`) ; écrire WAV, FLAC et OGG Vorbis (rendu du
+  morceau) ; relire WAV, FLAC, OGG ou MP3 en transcrivant la mélodie.
+
+### En direct
+
+- `instrument_direct` : appuyer, relâcher, pédale ; ce qui est joué est
+  enregistré en morceau.
+- `boucle` : des boucles qui restent en mesure et se remplacent pendant
+  qu'elles jouent (*live coding*).
+- `piano()` : le clavier de l'ordinateur devient un piano (position
+  physique des touches, AZERTY, QWERTY ou QWERTZ devinés), souris,
+  pédale, octave et force aux flèches ; rend le morceau joué.
+- `clavier_midi`, `midi_ecouter`, `midi_entrees` : clavier MIDI USB
+  (notes, pédale, contrôleurs, molette de hauteur).
+
+### Micro et analyse du son
+
+- Capture du micro par PulseAudio ou ALSA, en Rust : `micro_enregistrer`
+  (attend le premier son, s'arrête au silence), `micro_note`,
+  `micro_frequence`, `micro_niveau`, `micro_tempo`, `micro_transcrire`.
+- `micro_suivre(f)` : appelle `f` toutes les 50 ms avec le niveau, la
+  note, l'écart en cents, `attaque` et `nouvelle_note`.
+- `accordeur()` : accordeur chromatique ou par instrument (guitare,
+  basse, ukulélé, violon, alto, violoncelle, contrebasse, mandoline,
+  banjo), aiguille en cents et trace de la hauteur.
+- Analyse d'un son, d'un fichier ou d'un morceau : `hauteur_son`,
+  `frequence_son`, `attaques_son` (débuts de notes et coups, sans fausse
+  attaque sur le souffle ou le trémolo d'un son tenu), `tempo_son`,
+  `tonalite_son`, `spectre_son`, `niveau_son`, `analyser_son`.
+- `transcrire` : une mélodie enregistrée devient un morceau (hauteurs
+  par YIN, notes rejouées, cordes qu'on laisse sonner, réverbération
+  ignorée, rythme sur une grille de doubles croches).
+- Pour essayer sans matériel : `FARI_MICRO=fichier:chant.wav`,
+  `FARI_MIDI_ENTREE=fichier:notes.bin`.
+
+### Changé
+
+- `FARI_JEU_SANS_FENETRE=1` vaut aussi pour les fenêtres de dessin
+  (courbes, partitions, piano, accordeur) : quelques images sont
+  dessinées sans rien ouvrir.
+- Le moteur de son des jeux joue aussi des sons calculés au fur et à
+  mesure (morceaux longs, instruments en direct) et sait capter un micro.
+- Dépendances : `flacenc` et `vorbis-enc` (encodeurs en Rust).
+
+### Tests
+
+- `tests/musique.rs` : 13 tests de bout en bout (théorie, notation,
+  fichiers aller-retour, audio, transcription, partitions, effets, micro
+  et clavier MIDI simulés, chaque exemple de `exemples/musique/`, et
+  chaque exemple annoté de `MUSIQUE.md` comparé à sa sortie réelle).
+- Tests unitaires dans `src/musique/` (notation, harmonie, synthèse,
+  formats, gravure, analyse et transcription sur plusieurs timbres,
+  attaques, suivi des notes, accordeur, piano, entrée MIDI, capture ALSA).
+
 ## 2.29.0 (2026-12-16) — Mathématiques
 
 Fari calcule juste et s'écrit comme au tableau. Référence complète :

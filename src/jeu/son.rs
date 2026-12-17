@@ -56,6 +56,15 @@ impl Drop for Flux {
 enum Source {
     Clip(Arc<Vec<f32>>),
     Flux(Flux),
+    /// Son calculé à la demande dans le fil du son (instruments joués en direct).
+    Generateur { g: Box<dyn Generateur>, tampon: Vec<f32>, i: usize, fini: bool },
+}
+
+/// Source calculée bloc par bloc dans le fil du son : doit être rapide.
+pub(crate) trait Generateur: Send {
+    /// Remplit `sortie` (stéréo entrelacé, mis à zéro avant) ; `false` : fini
+    /// après ce bloc.
+    fn remplir(&mut self, sortie: &mut [f32]) -> bool;
 }
 
 struct Voix {
@@ -128,11 +137,25 @@ impl Voix {
                 }
                 Some(s)
             }
+            Source::Generateur { g, tampon, i, fini } => {
+                if 2 * *i >= tampon.len() {
+                    if *fini {
+                        return None;
+                    }
+                    tampon.clear();
+                    tampon.resize(BLOC * 2, 0.0);
+                    *fini = !g.remplir(tampon);
+                    *i = 0;
+                }
+                let s = [tampon[2 * *i], tampon[2 * *i + 1]];
+                *i += 1;
+                Some(s)
+            }
         }
     }
 
     fn duree_restante_bornee(&self) -> bool {
-        !self.boucle && !self.musique && matches!(self.source, Source::Clip(_))
+        !self.boucle && !self.musique && matches!(self.source, Source::Clip(_) | Source::Flux(_))
     }
 }
 
@@ -143,6 +166,8 @@ struct Melangeur {
     voix: Vec<Voix>,
     prochain: u64,
     volume_general: f32,
+    /// Volume général appliqué : suit `volume_general` en douceur.
+    general: f32,
     volume_musique: f32,
     sortie: String,
     enregistrement: Option<Vec<f32>>,
@@ -162,6 +187,7 @@ fn partage() -> &'static Partage {
             voix: Vec::new(),
             prochain: 1,
             volume_general: 1.0,
+            general: 1.0,
             volume_musique: 1.0,
             sortie: String::from("aucune (pas encore ouverte)"),
             enregistrement: std::env::var_os("FARI_SON_ENREGISTRER").map(|_| Vec::new()),
@@ -184,7 +210,6 @@ impl Melangeur {
     /// Mélange `BLOC` images dans `sortie` (stéréo entrelacé).
     fn melanger(&mut self, sortie: &mut [f32]) {
         sortie.fill(0.0);
-        let general = self.volume_general;
         let musique = self.volume_musique;
         for v in &mut self.voix {
             if v.pause || v.retiree {
@@ -230,8 +255,12 @@ impl Melangeur {
             }
         }
         self.voix.retain(|v| !v.retiree);
-        for s in sortie.iter_mut() {
-            let x = *s * general;
+        for (k, s) in sortie.iter_mut().enumerate() {
+            // Le volume général suit sa cible en ~5 ms : pas de craquement.
+            if k % 2 == 0 {
+                self.general += (self.volume_general - self.general) * 0.004;
+            }
+            let x = *s * self.general;
             // Limiteur doux au-delà de 0,8 : plusieurs sons forts ne saturent pas.
             *s = if x.abs() <= 0.8 { x } else { x.signum() * (0.8 + 0.2 * ((x.abs() - 0.8) / 0.2).tanh()) };
         }
@@ -743,6 +772,104 @@ fn synthe_depuis(args: &[Value], fonction: &str, line: usize) -> FariResult<(Syn
 
 // ─── Sons rangés, voix, valeurs Fari ─────────────────────────────────────
 
+// ─── Pour la musique (morceaux, instruments en direct) ───────────────────
+
+/// Joue un son produit au fur et à mesure par `produire` (qui remplit un
+/// bloc stéréo et rend `false` à la fin), calculé dans un fil à part avec
+/// environ une seconde d'avance. Rend l'identifiant de la voix.
+/// Remplit un bloc stéréo ; `false` : c'était le dernier.
+pub(crate) type Producteur = Box<dyn FnMut(&mut Vec<f32>) -> bool + Send>;
+
+pub(crate) fn jouer_produit(mut produire: Producteur, volume: f64, pan: f64) -> Result<u64, String> {
+    UTILISE.store(true, Ordering::Relaxed);
+    const TAILLE: usize = 1024;
+    let (tx, rx) = sync_channel::<Vec<f32>>(48);
+    let arret = Arc::new(AtomicBool::new(false));
+    // Un peu d'avance avant de commencer : pas de trou au départ.
+    let mut fini = false;
+    for _ in 0..12 {
+        let mut b = vec![0.0f32; TAILLE * 2];
+        fini = !produire(&mut b);
+        let _ = tx.send(b);
+        if fini {
+            break;
+        }
+    }
+    if !fini {
+        let a = arret.clone();
+        std::thread::Builder::new()
+            .name("fari-morceau".into())
+            .spawn(move || loop {
+                if a.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut b = vec![0.0f32; TAILLE * 2];
+                let encore = produire(&mut b);
+                if tx.send(b).is_err() || !encore {
+                    break;
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    } else {
+        drop(tx);
+    }
+    let mut o = indexmap::IndexMap::new();
+    o.insert("volume".to_string(), Value::Float(volume));
+    o.insert("pan".to_string(), Value::Float(pan));
+    o.insert("boucle".to_string(), Value::Bool(false));
+    let mut m = verrou();
+    Ok(jouer(&mut m, 0, Source::Flux(Flux { blocs: rx, tampon: Vec::new(), fini: false, arret }), &o, false))
+}
+
+/// Joue un générateur (calculé dans le fil du son) ; rend l'identifiant.
+pub(crate) fn jouer_generateur(g: Box<dyn Generateur>, volume: f64) -> u64 {
+    UTILISE.store(true, Ordering::Relaxed);
+    let mut o = indexmap::IndexMap::new();
+    o.insert("volume".to_string(), Value::Float(volume));
+    o.insert("boucle".to_string(), Value::Bool(false));
+    let mut m = verrou();
+    jouer(&mut m, 0, Source::Generateur { g, tampon: Vec::new(), i: 0, fini: false }, &o, false)
+}
+
+/// Volume général (0 à 4), après réglage s'il est donné.
+pub(crate) fn volume_general(nouveau: Option<f32>) -> f32 {
+    let mut m = verrou();
+    if let Some(v) = nouveau {
+        m.volume_general = v.clamp(0.0, 4.0);
+    }
+    m.volume_general
+}
+
+/// La voix `id` joue-t-elle encore ?
+pub(crate) fn voix_en_cours(id: u64) -> bool {
+    let m = verrou();
+    m.voix.iter().any(|v| v.id == id && !v.finie && !v.retiree && !matches!(v.fondu, Some((_, _, true))))
+}
+
+/// Arrête la voix `id` (fondu en secondes).
+pub(crate) fn arreter_voix(id: u64, fondu: f64) {
+    let mut m = verrou();
+    let v: Vec<usize> = (0..m.voix.len()).filter(|i| m.voix[*i].id == id).collect();
+    arreter(&mut m, &v, fondu);
+}
+
+/// Range des échantillons (stéréo 48 kHz) comme un son de `son_charger`.
+pub(crate) fn ranger_son(echantillons: Vec<f32>) -> Value {
+    UTILISE.store(true, Ordering::Relaxed);
+    ranger(echantillons)
+}
+
+/// Échantillons d'un son (dict « son ») : stéréo 48 kHz.
+pub(crate) fn echantillons_son(v: &Value) -> Option<Arc<Vec<f32>>> {
+    let id = id_son(v)?;
+    verrou().clips.get(&id).cloned()
+}
+
+/// Décode un fichier audio en stéréo 48 kHz.
+pub(crate) fn charger_fichier(chemin: &str) -> Result<Vec<f32>, String> {
+    charger(chemin)
+}
+
 fn ranger(echantillons: Vec<f32>) -> Value {
     let duree = (echantillons.len() / 2) as f64 / TAUX as f64;
     let mut m = verrou();
@@ -1124,11 +1251,7 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
             }
         }
         "volume_general" => {
-            let mut m = verrou();
-            if let Some(v) = args.first().and_then(Value::to_number) {
-                m.volume_general = v.clamp(0.0, 4.0) as f32;
-            }
-            Ok(Value::Float(m.volume_general as f64))
+            Ok(Value::Float(volume_general(args.first().and_then(Value::to_number).map(|v| v as f32)) as f64))
         }
         "musique_jouer" => {
             // musique_jouer(chemin | son, options {volume, boucle=vrai, fondu, fondu_croise})
@@ -1217,7 +1340,7 @@ mod tests {
 
     #[test]
     fn melange_fondu_et_fin() {
-        let mut m = Melangeur { clips: HashMap::new(), voix: Vec::new(), prochain: 1, volume_general: 1.0, volume_musique: 1.0, sortie: String::new(), enregistrement: None, fil_lance: true };
+        let mut m = Melangeur { clips: HashMap::new(), voix: Vec::new(), prochain: 1, volume_general: 1.0, general: 1.0, volume_musique: 1.0, sortie: String::new(), enregistrement: None, fil_lance: true };
         let c = Arc::new(vec![0.5f32; BLOC * 2 * 3]);
         let o = indexmap::IndexMap::new();
         jouer(&mut m, 1, Source::Clip(c), &o, false);

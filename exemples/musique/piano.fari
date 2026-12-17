@@ -1,0 +1,25 @@
+# Le clavier de l'ordinateur devient un piano.
+# Lancer : fari exemples/musique/piano.fari [instrument]
+#
+# Rangée du bas (W X C V… en AZERTY) et rangée du haut (A Z E R…) : deux
+# octaves et demie ; les touches de chiffres et la rangée du milieu font
+# les dièses. Flèches gauche/droite : octave ; haut/bas : force ;
+# Espace : pédale ; Entrée : recommencer ; Échap : terminer.
+# Un clavier MIDI branché joue aussi.
+
+quet instrument <- "piano"
+si longueur(arguments()) > 1:
+    instrument <- arguments()[2]
+ci fine
+
+quet joue <- piano(instrument)
+si joue == nul:
+    dist "Rien n'a été joué."
+altresi:
+    # Ce qui a été joué, aligné sur la double croche, en partition et en MIDI.
+    quet propre <- quantifier(joue, 1/4)
+    dist notation(propre)
+    enregistrer(propre, "improvisation.mid")
+    dist "→ improvisation.mid"
+    partition(propre)
+ci fine

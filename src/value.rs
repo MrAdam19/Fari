@@ -112,6 +112,9 @@ pub enum Value {
     Matrice(crate::maths::matrice::FariMatrice),
     /// Partie de ℝ : union d'intervalles (solutions d'une inéquation).
     Intervalle(Arc<crate::maths::intervalle::Ensemble>),
+    /// Valeur musicale : note, intervalle, accord, gamme, morceau,
+    /// instrument, instrument joué en direct (voir `musique::valeur`).
+    Musique(Arc<crate::musique::Valeur>),
 }
 
 impl Value {
@@ -167,6 +170,7 @@ impl Value {
             },
             Value::Matrice(m) => if m.0.verrou().vecteur { "vecteur" } else { "matrice" },
             Value::Intervalle(_) => "intervalle",
+            Value::Musique(m) => crate::musique::valeur::type_nom(m),
         }
     }
 
@@ -238,6 +242,7 @@ impl Value {
                 crate::maths::matrice::afficher(&m)
             }
             Value::Intervalle(e) => e.to_string(),
+            Value::Musique(m) => crate::musique::valeur::afficher(m),
         }
     }
 
@@ -282,6 +287,9 @@ impl Value {
     }
 
     pub fn add(&self, other: &Value) -> Result<Value, FariError> {
+        if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
+            if let Some(r) = crate::musique::operer(&BinOp::Add, self, other) { return r; }
+        }
         match (self, other) {
             (Value::Int(a), Value::Int(b)) if a.checked_add(*b).is_some() => Ok(Value::Int(a + b)),
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
@@ -300,6 +308,9 @@ impl Value {
     }
 
     pub fn sub(&self, other: &Value) -> Result<Value, FariError> {
+        if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
+            if let Some(r) = crate::musique::operer(&BinOp::Sub, self, other) { return r; }
+        }
         match (self, other) {
             (Value::Int(a), Value::Int(b)) if a.checked_sub(*b).is_some() => Ok(Value::Int(a - b)),
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a - b)),
@@ -310,6 +321,9 @@ impl Value {
     }
 
     pub fn mul(&self, other: &Value) -> Result<Value, FariError> {
+        if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
+            if let Some(r) = crate::musique::operer(&BinOp::Mul, self, other) { return r; }
+        }
         match (self, other) {
             (Value::Int(a), Value::Int(b)) if a.checked_mul(*b).is_some() => Ok(Value::Int(a * b)),
             (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
@@ -406,11 +420,15 @@ impl Value {
                 crate::maths::nombre::oppose(self).ok_or_else(|| FariError::new("Négation impossible."))
             }
             Value::Sym(_) | Value::Matrice(_) => crate::maths::arith(&BinOp::Mul, &Value::Int(-1), self),
+            Value::Musique(m) => crate::musique::valeur::oppose(m).unwrap_or_else(|| Err(FariError::new(format!("Négation impossible sur {}", self.type_name())))),
             _ => Err(FariError::new(format!("Négation impossible sur {}", self.type_name()))),
         }
     }
 
     pub fn compare_eq(&self, other: &Value) -> bool {
+        if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
+            return crate::musique::egal(self, other).or_else(|| crate::musique::egal(other, self)).unwrap_or(false);
+        }
         if crate::maths::nouveau_type(self) || crate::maths::nouveau_type(other) {
             if let Some(r) = crate::maths::egal(self, other) { return r; }
         }
@@ -457,6 +475,9 @@ impl Value {
     }
 
     pub fn compare_lt(&self, other: &Value) -> Result<bool, FariError> {
+        if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
+            if let Some(r) = crate::musique::inferieur(self, other) { return r; }
+        }
         if crate::maths::nouveau_type(self) || crate::maths::nouveau_type(other) {
             if let Some(r) = crate::maths::inferieur(self, other) { return r; }
         }
@@ -504,6 +525,7 @@ impl Value {
                 Value::Str(k) if matches!(k.as_str(), "den" | "denominateur") => Ok(crate::maths::nombre::entier(q.denom().clone())),
                 _ => Err(FariError::new("Une fraction n'a que f[\"num\"] et f[\"den\"] (ou numerateur(f), denominateur(f)).")),
             },
+            Value::Musique(m) => crate::musique::valeur::indexer(m, idx),
             _ => Err(FariError::new(format!("'{}' n'est pas indexable.", self.type_name()))),
         }
     }
@@ -549,6 +571,7 @@ impl Value {
                 let copie = m.0.verrou().clone();
                 copie.en_valeur()
             }
+            Value::Musique(m) => crate::musique::valeur::copie(m),
             other => other.clone(),
         }
     }

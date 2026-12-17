@@ -91,6 +91,22 @@ régression pour chaque fonctionnalité/correction (dans
   (chiffres exacts de π, e, √2…), `entiers.rs` (arithmétique),
   `fonctions.rs`, `analyse.rs`, `proba.rs`, `courbes.rs` (figures, PNG,
   SVG, fenêtre zoomable), `api*.rs` (fonctions Fari)
+- `musique/` — musique (voir [`MUSIQUE.md`](MUSIQUE.md)) : `mod.rs`
+  (table des fonctions, `intercepter`, méthodes), `valeur.rs`
+  (`Value::Musique` : note, intervalle, accord, gamme, morceau,
+  instrument, instrument en direct ; opérateurs), `hauteur.rs`,
+  `intervalle.rs`, `accord.rs`, `gamme.rs`, `harmonie.rs` (théorie),
+  `reglages.rs` (diapason, tempéraments, notation anglaise),
+  `notation.rs` (notation compacte, lecture et écriture), `morceau.rs`,
+  `ecriture.rs`, `synthe/` (instruments : modèles physiques, FM, orgue,
+  soustractif, batterie, échantillons et SoundFont ; effets ;
+  `niveau.rs` : niveau automatique et plafond), `direct.rs`
+  (instruments en direct, boucles), `volume.rs` (curseur des fenêtres), `audio.rs` (WAV, FLAC, OGG),
+  `midi.rs`, `formats/` (ABC, LilyPond, MusicXML), `fichiers.rs`,
+  `partition.rs` (gravure, fenêtre, PNG, SVG), `analyse.rs` (YIN,
+  attaques, tempo, tonalité, transcription), `micro.rs` (capture,
+  suivi, accordeur), `midi_entree.rs` (claviers MIDI), `clavier.rs`
+  (piano au clavier de l'ordinateur), `api*.rs` (fonctions Fari)
 - `ia.rs` — Agents IA (appel Claude, boucle d'outils, multi-agents)
 - `activitypub/` — serveur fédéré (acteur, crypto, livraison, stockage)
 - `web.rs` — client HTTP(S) commun (`ureq` 3 + `rustls`, cryptographie
@@ -173,14 +189,21 @@ régression pour chaque fonctionnalité/correction (dans
   inéquation ; `resoudre`, `deriver`, `integrer`, `limite`, `matrice`,
   `tracer`… `/` reste décimal (`fraction(1, 3)` ou `⅓` pour l'exact).
   Référence : [`MATHS.md`](MATHS.md)
+- Musique : `note("la3")`, `accord("Sol7")`, `gamme("ré dorien")`,
+  `morceau("tempo:96 do3 ré mi:2 | sol:4", "piano")`, `jouer`,
+  `partition`, `enregistrer(m, "air.mid")`, `piano()`, `accordeur()`,
+  `micro_transcrire()`. Tests sans matériel : `FARI_SON=silencieux`,
+  `FARI_MICRO=fichier:…`, `FARI_MIDI_ENTREE=fichier:…`. Référence :
+  [`MUSIQUE.md`](MUSIQUE.md)
 
 ### Tout en Rust
 Hors système (libc, X11/Wayland, pilotes graphiques), Fari ne compile
 plus de C : HTTPS (`web.rs`), SQL (`bd.rs`, Turso), archives zip (deflate,
 bzip2, xz, lzma, deflate64, ppmd en Rust ; zstd, seul format encore en C,
 n'est pas activé), téléchargement de Chromium (`navigator.rs`), son des
-jeux (`jeu/son_pulse.rs`, `jeu/son_alsa.rs` : ni libpulse ni libasound,
-même à l'exécution). Vérifier après un
+jeux et micro (`jeu/son_pulse.rs`, `jeu/son_alsa.rs` : ni libpulse ni
+libasound, même à l'exécution), export FLAC (`flacenc`) et OGG Vorbis
+(`vorbis-enc`, port Rust d'aoTuV). Vérifier après un
 changement de dépendances :
 `cargo tree -e normal -i <crate>` pour `ring`, `aws-lc-sys`, `openssl-sys`,
 `libsqlite3-sys`, `zstd-sys`, `bzip2-sys`, `lzma-sys` → aucun ne doit

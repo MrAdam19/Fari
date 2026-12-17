@@ -43,10 +43,17 @@ ci fine
   calcul formel (développer, factoriser, dériver, intégrer, limites) ;
   équations, inéquations, matrices, probabilités ; courbes zoomables et
   export PNG/SVG — voir [`MATHS.md`](MATHS.md)
+- **Musique** — notes, accords, gammes et harmonie ; morceaux écrits en
+  quelques lignes (`"do ré mi:2 | sol:4"`) ou par fonctions ; 128
+  instruments et une batterie synthétisés, effets ; partitions gravées
+  (fenêtre, PNG, SVG) ; MIDI, ABC, LilyPond, MusicXML, WAV, FLAC, OGG ;
+  clavier de l'ordinateur en piano, clavier MIDI, micro (transcription,
+  accordeur) — voir [`MUSIQUE.md`](MUSIQUE.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
   pilotes graphiques), aucun code C : HTTPS (rustls + RustCrypto), bases
   SQL compatibles SQLite (Turso), archives zip, téléchargement de
-  Chromium, son des jeux (PulseAudio/PipeWire et ALSA parlés en Rust)
+  Chromium, son des jeux et micro (PulseAudio/PipeWire et ALSA parlés en
+  Rust), export FLAC et OGG Vorbis
 
 ## Installation
 
@@ -91,7 +98,9 @@ Le dossier [`exemples/`](exemples/) contient des programmes de
 démonstration (tri, héritage/polymorphisme, blockchain, etc.) — voir
 [`exemples/README.md`](exemples/README.md) — et
 [`exemples/jeux/`](exemples/jeux/) huit petits jeux,
-[`exemples/maths/`](exemples/maths/) des calculs et des courbes.
+[`exemples/maths/`](exemples/maths/) des calculs et des courbes,
+[`exemples/musique/`](exemples/musique/) de quoi composer, graver, jouer
+et écouter.
 
 Un jeu en quelques lignes :
 
@@ -129,6 +138,8 @@ cargo test --release
 - [`JEUX.md`](JEUX.md) — jeux vidéo : dessin, son, entrées, 3D, styles
 - [`MATHS.md`](MATHS.md) — mathématiques : nombres exacts, notation, calcul
   formel, équations, matrices, probabilités, courbes
+- [`MUSIQUE.md`](MUSIQUE.md) — musique : théorie, notation, composition,
+  instruments et effets, partitions, fichiers, jeu en direct, micro
 - [`NAVIGATOR.md`](NAVIGATOR.md) — documentation de Fari-Navigator
   (pilotage de navigateur)
 

@@ -1,0 +1,14 @@
+# Partition : un menuet pour piano, affiché sur deux portées.
+# Lancer : fari exemples/musique/partition.fari
+# Molette : défiler · +/− : zoom · Espace : écouter · S : PNG · Échap : fermer.
+
+quet menuet <- morceau("tempo:120 mesure:3/4 tonalite:sol_majeur mf
+    ré4:1 sol3:1/2 la si do4 | ré4:1 sol3 sol | mi4:1 do4:1/2 ré mi fa# | sol4:1 sol3 sol |
+    do4:1 ré4:1/2 do si la | si3:1 do4:1/2 si la sol | la3:1 si:1/2 la sol fa# | sol3:3 |
+    // sol2:2 la:1 | si:3 | do3:3 | si2:3 | la2:3 | sol2:3 | ré3:2 si2:1 | sol2:3 |", "piano")
+menuet.titre <- "Menuet"
+menuet.compositeur <- "d'après Petzold"
+
+enregistrer(menuet, "menuet.svg")
+dist "→ menuet.svg"
+partition(menuet)

@@ -536,6 +536,11 @@ impl Interpreter {
                 let container = self.eval_expr(obj)?;
                 if let Value::Instance(inst) = container {
                     inst.attrs.verrou().insert(attr.clone(), val);
+                } else if let Value::Musique(m) = &container {
+                    crate::musique::valeur::regler_attribut(m, attr, val).map_err(|mut e| {
+                        if e.line.is_none() { e.line = Some(line); }
+                        e
+                    })?;
                 } else {
                     return Err(FariError::at(
                         format!("Affectation d'attribut '.{}' sur une valeur qui n'est pas une instance.", attr),
@@ -768,6 +773,8 @@ impl Interpreter {
                         let e = FariError::new(format!("Attribut '{}' introuvable.", attr));
                         match hint { Some(h) => e.with_hint(h), None => e }
                     })
+                } else if let Value::Musique(m) = &obj_val {
+                    crate::musique::valeur::attribut(m, attr)
                 } else {
                     Err(FariError::new(format!("'{}' n'est pas une instance.", obj_val.type_name())))
                 }
@@ -974,6 +981,7 @@ impl Interpreter {
                     Value::Str(s)    => Ok(Value::Bool(s.contains(l.to_display().as_str()))),
                     Value::Set(set)  => Ok(Value::Bool(set.0.verrou().contains_key(&l.to_display()))),
                     Value::Intervalle(e) => Ok(Value::Bool(e.contient(&l)?)),
+                    Value::Musique(m) => Ok(Value::Bool(crate::musique::valeur::contient(m, &l)?)),
                     _ => Err(FariError::new(format!("'in': '{}' n'est pas une collection.", r.type_name()))),
                 }
             }
@@ -984,6 +992,7 @@ impl Interpreter {
                     Value::Str(s)    => Ok(Value::Bool(!s.contains(l.to_display().as_str()))),
                     Value::Set(set)  => Ok(Value::Bool(!set.0.verrou().contains_key(&l.to_display()))),
                     Value::Intervalle(e) => Ok(Value::Bool(!e.contient(&l)?)),
+                    Value::Musique(m) => Ok(Value::Bool(!crate::musique::valeur::contient(m, &l)?)),
                     _ => Err(FariError::new(format!("'non in': '{}' n'est pas une collection.", r.type_name()))),
                 }
             }
@@ -1260,6 +1269,7 @@ impl Interpreter {
             Value::Matrice(_) | Value::Sym(_) | Value::Grand(_) | Value::Fraction(_) | Value::Complexe(_) => {
                 crate::maths::methode(self, obj, method, args, line)
             }
+            Value::Musique(_) => crate::musique::methode(self, obj, method, args, line),
             _ => Err(Self::err_at(format!(
                 "Méthode '.{}()' indisponible sur '{}'.", method, obj.type_name()
             ), line)),
@@ -1461,6 +1471,10 @@ impl Interpreter {
             Value::Queue(q) => Ok(q.0.verrou().iter().cloned().collect()),
             Value::Stack(s) => Ok(s.0.verrou().iter().cloned().collect()),
             Value::Matrice(ref m) => Ok(crate::maths::matrice::parcours(m)),
+            Value::Musique(ref m) => crate::musique::valeur::parcourir(m).map_err(|mut e| {
+                if e.line.is_none() { e.line = Some(line); }
+                e
+            }),
             Value::Instance(ref inst) => {
                 let class_name = inst.class_name.clone();
                 if self.find_method(&class_name, "__iter__").is_some() {

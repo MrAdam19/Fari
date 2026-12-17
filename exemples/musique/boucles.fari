@@ -1,0 +1,22 @@
+# Boucles en direct : chaque boucle repart en mesure avec les autres ;
+# on les remplace en jouant, comme en « live coding ».
+# Lancer : fari exemples/musique/boucles.fari
+
+tempo_boucles(112)
+boucle("batterie", batterie("funk", 1))
+boucle("basse", "do2:1/2 do do3 do2 mib2:1 fa | ", "basse")
+attendre(4300)
+
+boucle("accords", accords("Do7:4", {"style": "plaque", "instrument": "orgue"}), {"volume": 0.6})
+attendre(4300)
+
+# Changement de basse : pris au début de la mesure suivante.
+boucle("basse", "do2:1/2 sib1 do2 mib fa:1 sol |", "basse")
+boucle("melodie", "sol4:1/2 sib4 do5 sib4 sol:1 fa |", "trompette")
+attendre(8600)
+
+dist boucles()
+arreter_boucle("melodie")
+attendre(2150)
+arreter_boucles()
+attendre(1000)

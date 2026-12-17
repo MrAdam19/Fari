@@ -243,6 +243,97 @@ impl Sortie for Pulse {
     }
 }
 
+// ─── Capture (micro) ──────────────────────────────────────────────────────
+
+/// Flux d'enregistrement : mono, f32, 48 kHz, depuis la source par défaut.
+pub(crate) struct PulseCapture {
+    lien: BufReader<Box<dyn Lien>>,
+    version: u16,
+    canal: u32,
+}
+
+impl PulseCapture {
+    pub(crate) fn ouvrir() -> Result<PulseCapture, String> {
+        let liste = adresses(
+            std::env::var("PULSE_SERVER").ok().as_deref(),
+            std::env::var("PULSE_RUNTIME_PATH").ok().as_deref(),
+            std::env::var("XDG_RUNTIME_DIR").ok().as_deref(),
+            // SAFETY: getuid ne peut pas échouer.
+            unsafe { libc::getuid() },
+        );
+        let mut erreurs = Vec::new();
+        for a in &liste {
+            if let Adresse::Unix(c) = a {
+                if !c.exists() {
+                    continue;
+                }
+            }
+            match connecter(a).and_then(|l| PulseCapture::sur(l, cookie())) {
+                Ok(p) => return Ok(p),
+                Err(e) => erreurs.push(e),
+            }
+        }
+        if erreurs.is_empty() {
+            Err("pas de serveur (aucune prise pulse/native)".into())
+        } else {
+            Err(erreurs.join(" ; "))
+        }
+    }
+
+    fn sur(lien: Box<dyn Lien>, cookie: Vec<u8>) -> Result<PulseCapture, String> {
+        let mut lien = BufReader::new(lien);
+        let auth = pa::AuthParams { version: pa::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie };
+        pa::write_command_message(lien.get_mut(), 0, &pa::Command::Auth(auth), pa::MAX_VERSION).map_err(erreur)?;
+        let (_, r) = pa::read_reply_message::<pa::AuthReply>(&mut lien, pa::MAX_VERSION).map_err(erreur)?;
+        let version = pa::MAX_VERSION.min(r.version);
+        let mut client = pa::Props::new();
+        client.set(pa::Prop::ApplicationName, c"Fari");
+        client.set(pa::Prop::ApplicationProcessBinary, c"fari");
+        pa::write_command_message(lien.get_mut(), 1, &pa::Command::SetClientName(client), version).map_err(erreur)?;
+        pa::read_reply_message::<pa::SetClientNameReply>(&mut lien, version).map_err(erreur)?;
+        let mut props = pa::Props::new();
+        props.set(pa::Prop::MediaName, c"micro");
+        props.set(pa::Prop::MediaRole, c"music");
+        // Fragments de 20 ms : réponse rapide de l'accordeur.
+        let fragment = (TAUX as f32 * 0.02) as u32 * 4;
+        let params = pa::RecordStreamParams {
+            sample_spec: pa::SampleSpec { format: pa::SampleFormat::Float32Le, channels: 1, sample_rate: TAUX },
+            channel_map: pa::ChannelMap::mono(),
+            buffer_attr: pa::stream::BufferAttr { fragment_size: fragment, ..Default::default() },
+            props,
+            flags: pa::stream::StreamFlags { adjust_latency: true, ..Default::default() },
+            ..Default::default()
+        };
+        pa::write_command_message(lien.get_mut(), 2, &pa::Command::CreateRecordStream(params), version).map_err(erreur)?;
+        let (_, flux) = pa::read_reply_message::<pa::CreateRecordStreamReply>(&mut lien, version).map_err(erreur)?;
+        // Les données peuvent tarder (micro qui s'éveille) : délai plus long.
+        Ok(PulseCapture { lien, version, canal: flux.channel })
+    }
+
+    /// Attend le prochain paquet d'échantillons et l'ajoute à `sortie`.
+    pub(crate) fn lire(&mut self, sortie: &mut Vec<f32>) -> Result<(), String> {
+        loop {
+            let desc = pa::read_descriptor(&mut self.lien).map_err(erreur)?;
+            if desc.length > MESSAGE_MAX {
+                return Err("message du serveur trop gros".into());
+            }
+            let mut corps = vec![0u8; desc.length as usize];
+            self.lien.read_exact(&mut corps).map_err(|e| erreur(e.into()))?;
+            if desc.channel == self.canal {
+                sortie.extend(corps.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)));
+                return Ok(());
+            }
+            if desc.channel == u32::MAX {
+                match pa::Command::read_tag_prefixed(&mut Cursor::new(&corps[..]), self.version) {
+                    Ok((_, pa::Command::RecordStreamKilled(c))) if c == self.canal => return Err("le serveur a fermé le flux du micro".into()),
+                    Ok((_, pa::Command::Error(e))) => return Err(format!("refusé par le serveur ({e:?})")),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

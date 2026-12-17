@@ -1,0 +1,19 @@
+# Fichiers : un même air en MIDI, ABC, LilyPond, MusicXML, audio et
+# partition ; puis relu depuis chacun.
+# Lancer : fari exemples/musique/formats.fari
+
+quet air <- morceau("tempo:92 titre:Au_clair_de_la_lune
+    do3:1 do do ré | mi:2 ré | do:1 mi ré ré | do:4 |", "piano")
+
+dist formats_musique()
+por cadhuna f in ["lune.mid", "lune.abc", "lune.ly", "lune.musicxml", "lune.mxl", "lune.txt", "lune.wav", "lune.flac", "lune.ogg", "lune.svg", "lune.png"]:
+    enregistrer(air, f)
+ci fine
+dist "→ fichiers lune.* écrits"
+
+por cadhuna f in ["lune.mid", "lune.abc", "lune.ly", "lune.musicxml", "lune.mxl", "lune.txt"]:
+    dist f + " : " + notation(charger_morceau(f)).remplacer("\n", " ")
+ci fine
+
+# Un fichier audio se relit en transcrivant sa mélodie.
+dist "lune.wav : " + notation(charger_morceau("lune.wav")).remplacer("\n", " ")

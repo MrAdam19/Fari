@@ -15,6 +15,9 @@ use crate::value::Value;
 pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Mathématiques (nombres exacts, symbolique, matrices, courbes…) : avant
     // les fonctions plus anciennes de même nom, quand elles s'appliquent.
+    // Musique (notes, accords, morceaux, jouer…) : avant les mathématiques
+    // (« intervalle », « degre », « transposer » y ont un autre sens).
+    if let Some(r) = crate::musique::intercepter(interp, name, &args, line) { return r; }
     if let Some(r) = crate::maths::intercepter(interp, name, &args, line) { return r; }
     // ── I/O ───────────────────────────────────────────────────────────
     match name {
@@ -850,6 +853,7 @@ pub fn noms() -> &'static [&'static str] {
         noms.extend_from_slice(crate::tui::NOMS);
         noms.extend_from_slice(crate::jeu::noms());
         noms.extend(crate::maths::noms());
+        noms.extend(crate::musique::noms());
         noms.sort_unstable();
         noms.dedup();
         noms
