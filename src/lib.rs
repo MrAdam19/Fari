@@ -30,11 +30,11 @@ pub fn run_source(source: &str, file: &str) -> Result<(), error::FariError> {
 
 /// Exécute un script ; `arguments` (le script puis ses arguments) sont `$0`,
 /// `$1`… dans ses commandes `$ …`.
-pub fn run_source_avec(source: &str, _file: &str, arguments: Vec<String>) -> Result<(), error::FariError> {
-    let ast = parser::parse(source)?;
+pub fn run_source_avec(source: &str, file: &str, arguments: Vec<String>) -> Result<(), error::FariError> {
+    let ast = parser::parse(source).map_err(|e| e.with_file_si_absent(file))?;
     let mut interp = Interpreter::new();
     interp.shell.arguments = arguments;
-    interp.exec_program(&ast)
+    interp.exec_program(&ast).map_err(|e| e.with_file_si_absent(file))
 }
 
 /// Fait tourner uniquement le lexage + le parsing (sans exécution), pour le

@@ -24,6 +24,11 @@ impl FariError {
         self.file = Some(file.to_string());
         self
     }
+    /// Comme `with_file`, mais garde le fichier déjà connu (une erreur venue
+    /// d'un module importé nomme ce module, pas le script appelant).
+    pub fn with_file_si_absent(self, file: &str) -> Self {
+        if self.file.is_some() { self } else { self.with_file(file) }
+    }
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self

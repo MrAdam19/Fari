@@ -4,6 +4,14 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## Prochaine release — Corrections
+
+- **`:charger`** : le message « chargé » n'est plus affiché quand l'analyse
+  ou l'exécution du fichier échoue ; l'erreur nomme alors le fichier.
+- **Nom du fichier dans les erreurs** : `fari script.fari` indique le
+  fichier dans les erreurs de syntaxe et d'exécution (`[script.fari] Ligne N`).
+  Une erreur venue d'un module importé garde le nom de ce module.
+
 ## 2.30.2 (2026-12-17) — Installer et mettre à jour sans compiler
 
 - **Programmes prêts à l'emploi** : à chaque release, GitHub compile Fari

@@ -112,3 +112,17 @@ fn sans_annotation_reste_permissif() {
     let out = run("savir f(x, y): x + y\ndist f(\"a\", \"b\")\n");
     assert_eq!(out.trim(), "ab");
 }
+
+#[test]
+fn erreur_d_execution_nomme_le_fichier() {
+    // Régression : `run_source_avec` ignorait le nom du fichier (`_file`).
+    let out = run("dist entier(\"abc\")\n");
+    assert!(out.contains("fari_errmsg_"), "{}", out);
+    assert!(out.contains("Ligne 1"), "{}", out);
+}
+
+#[test]
+fn erreur_de_syntaxe_nomme_le_fichier() {
+    let out = run("savir (:\n");
+    assert!(out.contains("fari_errmsg_"), "{}", out);
+}

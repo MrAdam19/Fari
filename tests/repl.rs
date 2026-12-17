@@ -43,3 +43,20 @@ fn erreur_dans_un_bloc_nexecute_pas_la_suite() {
     assert!(out.contains("rompu") && out.contains("apres"), "{out}");
     assert!(!out.lines().any(|l| l.trim() == "dangereux"), "{out}");
 }
+
+#[test]
+fn charger_n_affiche_pas_chargé_si_le_fichier_echoue() {
+    // Régression : `:charger` annonçait « chargé » même après une erreur.
+    let dir = std::env::temp_dir();
+    let mauvais = dir.join(format!("fari_charger_ko_{}.fari", std::process::id()));
+    let bon = dir.join(format!("fari_charger_ok_{}.fari", std::process::id()));
+    std::fs::write(&mauvais, "dist entier(\"abc\")\n").unwrap();
+    std::fs::write(&bon, "quet x <- 1\n").unwrap();
+    let ko = repl(&format!(":charger {}\n", mauvais.display()));
+    let ok = repl(&format!(":charger {}\n", bon.display()));
+    let _ = std::fs::remove_file(&mauvais);
+    let _ = std::fs::remove_file(&bon);
+    assert!(!ko.contains("chargé."), "{ko}");
+    assert!(ko.contains("Sagrament rompu"), "{ko}");
+    assert!(ok.contains("chargé."), "{ok}");
+}

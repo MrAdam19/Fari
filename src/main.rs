@@ -65,11 +65,14 @@ fn repl() {
                 match std::fs::read_to_string(path) {
                     Err(_) => eprintln!("Impossible de lire '{}'", path),
                     Ok(src) => {
-                        match parser::parse(&src) {
-                            Err(e) => eprintln!("{}", e),
-                            Ok(ast) => { if let Err(e) = interp.exec_program(&ast) { eprintln!("{}", e); } }
+                        // Le message de réussite n'apparaît que si l'analyse
+                        // ET l'exécution ont réussi.
+                        let resultat = parser::parse(&src)
+                            .and_then(|ast| interp.exec_program(&ast));
+                        match resultat {
+                            Ok(_) => println!("'{}' chargé.", path),
+                            Err(e) => eprintln!("{}", e.with_file_si_absent(path)),
                         }
-                        println!("'{}' chargé.", path);
                     }
                 }
                 continue;
