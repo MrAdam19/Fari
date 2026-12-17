@@ -22,6 +22,9 @@ effectuées) est dans [`CHANGELOG.md`](CHANGELOG.md).
 - Fichier : `cargo run -- fichier.fari`
 - Shell : `cargo run -- --shell` ; terminal graphique : `cargo run -- --terminal`
 - Tests : `cargo test --release`
+- Releases : `.github/workflows/release.yml` compile Fari pour Linux
+  (x86_64, aarch64, sur Ubuntu 22.04) et joint
+  `fari-linux-<arch>.tar.gz` + `.sha256` à chaque release publiée
 - Suite Fari : `./target/release/fari tests/fari/regression.fari`
   → doit afficher « ✓ TOUS LES TESTS PASSENT »
 - Fuzzing (parser) : `fuzz/` (`cargo-fuzz`, cible `parser`, nécessite la
@@ -48,7 +51,11 @@ régression pour chaque fonctionnalité/correction (dans
   Queue, Stack, Instance, Func, Bytes, Cellule, Fil, et pour les maths
   Grand, Fraction, Complexe, Sym, Matrice, Intervalle)
 - `error.rs` — FariError, Signal (Return/Break/Continue)
-- `main.rs` — REPL, chargement de fichier, `--shell`, `--terminal`
+- `main.rs` — REPL, chargement de fichier, `--shell`, `--terminal`,
+  `--mettre-a-jour`
+- `mise_a_jour.rs` — `fari --mettre-a-jour` : dernière release GitHub,
+  archive de la machine, empreinte SHA-256, essai du nouveau programme,
+  remplacement par renommage ; refuse un programme de `cargo build`
 - `shell/` — shell Fari : `syntaxe.rs` (analyse des commandes),
   `expansion.rs` (variables, `${…}`, jokers, accolades, tilde),
   `execution.rs` (tuyaux, redirections, groupes de processus, tâches),

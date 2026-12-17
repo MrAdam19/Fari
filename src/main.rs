@@ -156,12 +156,14 @@ fn main() {
             println!("  fari --shell -c \"commande\"    Exécute une ligne du shell");
             println!("  fari --shell <script> [args]  Exécute un script du shell (lignes aiguillées)");
             println!("  fari --terminal, -t           Terminal graphique (onglets ; « fari -t --help »)");
+            println!("  fari --mettre-a-jour          Installe la dernière version publiée sur GitHub");
             println!("  fari --version, -V            Affiche la version");
             println!("  fari --help, -h               Affiche cette aide");
             0
         }
         Some("--shell" | "-s") => shell(&args[2..]),
         Some("--terminal" | "-t") => fari::terminal::lancer(&args[2..]),
+        Some("--mettre-a-jour" | "--update") => fari::mise_a_jour::lancer(&args[2..]),
         Some(option) if option.starts_with('-') && option.len() > 1 => {
             eprintln!("fari : option inconnue « {option} » (voir fari --help)");
             2

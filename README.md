@@ -57,6 +57,30 @@ ci fine
 
 ## Installation
 
+### Sans compiler (Linux)
+
+Chaque release contient Fari prêt à l'emploi pour Linux, sur processeur
+Intel/AMD (`x86_64`) ou ARM (`aarch64`) :
+
+```bash
+curl -LO https://github.com/MrAdam19/Fari/releases/latest/download/fari-linux-x86_64.tar.gz
+tar -xzf fari-linux-x86_64.tar.gz
+mkdir -p ~/.local/bin && mv fari ~/.local/bin/
+fari --version
+```
+
+Sur ARM, remplacez `x86_64` par `aarch64`. Il faut un Linux de 2022 ou plus
+récent (glibc 2.35 : Debian 12, Ubuntu 22.04 et suivants). Si la commande
+`fari` reste introuvable, ajoutez `~/.local/bin` au `PATH` ou ouvrez un
+nouveau terminal. L'empreinte de chaque archive est jointe à la release
+(`.sha256`), à vérifier avec `sha256sum -c`.
+
+**Mettre à jour** : `fari --mettre-a-jour` télécharge la dernière version,
+vérifie son empreinte, s'assure qu'elle se lance, puis remplace l'ancienne.
+Fari ne contacte GitHub que lorsque l'on tape cette commande.
+
+### Depuis le code
+
 Nécessite [Rust](https://rustup.rs/) (édition 2021).
 
 ```bash
@@ -65,7 +89,8 @@ cd fari
 cargo build --release
 ```
 
-Le binaire est produit dans `target/release/fari`.
+Le binaire est produit dans `target/release/fari`. Pour mettre à jour :
+`git pull`, puis `cargo build --release`.
 
 ## Utilisation
 

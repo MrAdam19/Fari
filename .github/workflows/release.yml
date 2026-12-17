@@ -1,0 +1,88 @@
+name: Programmes des releases
+
+# À chaque release publiée, GitHub compile Fari pour Linux (x86_64 et
+# aarch64) et joint à la release `fari-linux-<arch>.tar.gz` et son empreinte
+# SHA-256. On peut alors installer Fari sans Rust, et `fari --mettre-a-jour`
+# s'en sert.
+#
+# Compilé sur Ubuntu 22.04 : le programme demande une glibc 2.35 au plus, il
+# tourne donc aussi sur des Linux plus anciens que le runner le plus récent
+# (Debian 12, Ubuntu 22.04 et suivants).
+
+on:
+  release:
+    types: [published]
+  # Pour compléter une release à la main : Actions → ce workflow → Run.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release à compléter (par exemple v2.30.2)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Libérer de l'espace disque (outils préinstallés inutiles ici)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Installer les dépendances système (eframe/egui, X11)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libspeechd-dev \
+            libssl-dev
+
+      - name: Installer Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Compiler (optimisé)
+        run: cargo build --release --locked
+
+      - name: Vérifier le programme
+        run: |
+          test "$(./target/release/fari --version)" = "fari ${TAG#v}"
+          ldd ./target/release/fari
+          objdump -T ./target/release/fari | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
+
+      - name: Empaqueter
+        run: |
+          strip target/release/fari
+          NOM=fari-linux-${{ matrix.arch }}.tar.gz
+          tar -C target/release -czf "$NOM" fari
+          sha256sum "$NOM" > "$NOM.sha256"
+          ls -l "$NOM"
+          cat "$NOM.sha256"
+
+      - name: Joindre à la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOM=fari-linux-${{ matrix.arch }}.tar.gz
+          gh release upload "$TAG" "$NOM" "$NOM.sha256" --clobber --repo "$GITHUB_REPOSITORY"

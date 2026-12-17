@@ -4,6 +4,23 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.30.2 (2026-12-17) — Installer et mettre à jour sans compiler
+
+- **Programmes prêts à l'emploi** : à chaque release, GitHub compile Fari
+  pour Linux (`x86_64` et `aarch64`) et joint à la release
+  `fari-linux-<arch>.tar.gz` et son empreinte `.sha256`
+  (`.github/workflows/release.yml`). Compilés sur Ubuntu 22.04, ils
+  tournent sur les Linux de 2022 et plus récents (glibc 2.35). Le README
+  explique l'installation sans Rust.
+- **`fari --mettre-a-jour`** (ou `--update`) : lit la dernière release,
+  télécharge l'archive de la machine, vérifie son empreinte SHA-256, lance
+  le nouveau programme pour vérifier sa version, puis le met à la place de
+  l'ancien d'un seul coup (jamais de programme à moitié écrit). Messages
+  clairs si c'est déjà à jour, si le programme n'est pas encore prêt, si le
+  dossier est protégé (`sudo`) ou si Fari a été compilé depuis son code
+  (`git pull` puis `cargo build --release`, sans rien remplacer). Fari ne
+  contacte GitHub que lorsque l'on tape cette commande.
+
 ## 2.30.1 (2026-12-17) — Volume des fichiers, options vérifiées
 
 ### Ajouts
