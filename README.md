@@ -49,6 +49,10 @@ ci fine
   (fenêtre, PNG, SVG) ; MIDI, ABC, LilyPond, MusicXML, WAV, FLAC, OGG ;
   clavier de l'ordinateur en piano, clavier MIDI, micro (transcription,
   accordeur) — voir [`MUSIQUE.md`](MUSIQUE.md)
+- **Science** — grandeurs avec leurs unités écrites dans le code
+  (`30 km/h`, `v en m/s`, `20 °C`), vérifiées et converties ; mesures et
+  incertitudes propagées (`9.81 ± 0.02 m/s²`), type A et B, écart
+  normalisé ; constantes CODATA 2022 — voir [`SCIENCE.md`](SCIENCE.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
   pilotes graphiques), aucun code C : HTTPS (rustls + RustCrypto), bases
   SQL compatibles SQLite (Turso), archives zip, téléchargement de
@@ -125,7 +129,8 @@ démonstration (tri, héritage/polymorphisme, blockchain, etc.) — voir
 [`exemples/jeux/`](exemples/jeux/) huit petits jeux,
 [`exemples/maths/`](exemples/maths/) des calculs et des courbes,
 [`exemples/musique/`](exemples/musique/) de quoi composer, graver, jouer
-et écouter.
+et écouter, [`exemples/science/`](exemples/science/) des mesures et des
+calculs de physique.
 
 Un jeu en quelques lignes :
 
@@ -165,6 +170,8 @@ cargo test --release
   formel, équations, matrices, probabilités, courbes
 - [`MUSIQUE.md`](MUSIQUE.md) — musique : théorie, notation, composition,
   instruments et effets, partitions, fichiers, jeu en direct, micro
+- [`SCIENCE.md`](SCIENCE.md) — science : grandeurs et unités, conversions,
+  températures, mesures et incertitudes, constantes
 - [`NAVIGATOR.md`](NAVIGATOR.md) — documentation de Fari-Navigator
   (pilotage de navigateur)
 

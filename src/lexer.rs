@@ -99,6 +99,8 @@ pub enum Tok {
     Barre,
     /// `⌊` `⌋` `⌈` `⌉`
     PlancherG, PlancherD, PlafondG, PlafondD,
+    /// `±` (ou `+/-`) : mesure et son incertitude, `9.81 ± 0.02`.
+    PlusMoins,
     /// Nombre exact écrit `½`, `2¾` : « n/d ».
     Exact(String),
 }
@@ -159,6 +161,13 @@ impl Token {
             | Tok::Exact(_) | Tok::Exposant(_) | Tok::Transposee | Tok::Bang | Tok::Degre
             | Tok::PlancherD | Tok::PlafondD)
     }
+}
+
+/// Les derniers jetons sont-ils un nombre suivi de `%` (`5 %`, `5%`) ?
+pub(crate) fn pourcentage_final(toks: &[Token]) -> bool {
+    let n = toks.len();
+    n >= 2 && toks[n - 1].kind == Tok::Percent
+        && matches!(toks[n - 2].kind, Tok::Int(_) | Tok::Float(_) | Tok::IntOverflow(_) | Tok::Exact(_))
 }
 
 /// Découpe une source complète. Le résultat se termine toujours par `Eof`,
@@ -283,6 +292,8 @@ impl<'s> Lexer<'s> {
     fn ends_with_continuation(&self, t: &Token) -> bool {
         match &t.kind {
             Tok::Str(_) | Tok::Shell(_) | Tok::Capture { .. } => false,
+            // `quet taux <- 5 %` : un pourcentage, pas un modulo inachevé.
+            Tok::Percent if pourcentage_final(&self.tokens) => false,
             Tok::Ident(w) => t.space_before && matches!(w.as_str(), "et" | "ou" | "non"),
             // `|` n'en est pas : `|x|` finit souvent une ligne.
             _ => t.text(self.src).ends_with(
@@ -443,6 +454,7 @@ impl<'s> Lexer<'s> {
         // Du plus long au plus court : `**<-` avant `**`, `<-` avant `<`.
         const TABLE: &[(&str, Tok)] = &[
             ("**<-", Tok::OpArrow(BinOp::Pow)),
+            ("+/-", Tok::PlusMoins),
             ("//<-", Tok::OpArrow(BinOp::FloorDiv)),
             ("+<-", Tok::OpArrow(BinOp::Add)),
             ("-<-", Tok::OpArrow(BinOp::Sub)),
@@ -458,6 +470,7 @@ impl<'s> Lexer<'s> {
             ("!=", Tok::NotEq),
             ("..", Tok::DotDot),
             ("×", Tok::Croix),
+            ("±", Tok::PlusMoins),
             ("·", Tok::Star),
             ("⋅", Tok::Star),
             ("∙", Tok::Star),

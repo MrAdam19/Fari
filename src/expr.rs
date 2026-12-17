@@ -11,8 +11,10 @@
 //! | `et`         |                                            | gauche        |
 //! | `non`        |                                            | préfixe       |
 //! | comparaisons | `=` `==` `!=` `<` `<=` `>` `>=` `in` `non in` | aucune     |
+//! | conversion   | `v en km/h`                                | gauche        |
 //! | `+`          |                                            | gauche        |
 //! | `-`          |                                            | gauche        |
+//! | `±`          | `9.81 ± 0.02` (aussi `+/-`)                | gauche        |
 //! | `* / // % ×` |                                            | gauche        |
 //! | `-x`         |                                            | préfixe       |
 //! | produit implicite | `2x`, `3(x + 1)`, `(a + b)(a - b)`    | gauche        |
@@ -20,6 +22,11 @@
 //! | postfixes    | `f(x)` `t[i]` `t[a..b pas c]` `o.m(x)` `o.a` `n!` `Aᵀ` `30°` | gauche |
 //!
 //! Le produit implicite (sans espace) lie plus fort que `/` : `1/2x` = 1/(2x).
+//!
+//! Une unité suit un nombre, séparée par une espace : `30 km/h`, `9.81 m/s²`,
+//! `-5 °C` (aussi `20°C`). Ses jetons sont collés ; la plus longue suite qui
+//! forme une unité connue est prise (`10 m/s*2` vaut (10 m/s)·2). Un nom
+//! seul après un nombre n'avait pas de sens : rien d'existant ne change.
 //!
 //! `-` est volontairement plus fort que `+` : `"reste : " + n - 1` vaut
 //! `"reste : " + (n - 1)`, ce sur quoi des programmes Fari reposent.
@@ -45,9 +52,11 @@ const OR: u8 = 1;
 const AND: u8 = 2;
 const NOT: u8 = 3;
 const CMP: u8 = 4;
-const ADD: u8 = 5;
-const SUB: u8 = 6;
-const MUL: u8 = 7;
+const EN: u8 = 5;
+const ADD: u8 = 6;
+const SUB: u8 = 7;
+const PM: u8 = 8;
+const MUL: u8 = 9;
 
 /// Expression et hauteur de son arbre.
 pub(crate) type Node = (Expr, u32);
@@ -61,6 +70,14 @@ struct Pending {
 enum PendingKind {
     Not,
     Binary(BinOp, Node),
+    /// Opérateur écrit comme un appel interne (`a ± b` → `#mesure(a, b)`).
+    Call(&'static str, Node),
+}
+
+/// Opérateur binaire : un `BinOp`, ou un appel interne.
+enum Op {
+    Bin(BinOp),
+    Call(&'static str),
 }
 
 /// Analyse `src` comme une expression complète. Une source vide vaut `nul`.
@@ -191,7 +208,15 @@ impl<'t> Parser<'t> {
     }
 
     /// Opérateur binaire à la position courante : priorité, opérateur, jetons.
-    fn binary_op(&self) -> Option<(u8, BinOp, usize)> {
+    fn binary_op(&self) -> Option<(u8, Op, usize)> {
+        if *self.peek() == Tok::PlusMoins {
+            return Some((PM, Op::Call("#mesure"), 1));
+        }
+        let (prec, op, width) = self.binary_bin()?;
+        Some((prec, Op::Bin(op), width))
+    }
+
+    fn binary_bin(&self) -> Option<(u8, BinOp, usize)> {
         Some(match self.peek() {
             Tok::Ident(w) => match w.as_str() {
                 "ou" => (OR, BinOp::Or, 1),
@@ -230,20 +255,96 @@ impl<'t> Parser<'t> {
                 pending.push(Pending { prec: NOT, kind: PendingKind::Not });
             }
             let mut value = self.unary()?;
+            // `v en km/h` : conversion, appliquée à tout ce qui précède
+            // jusqu'aux comparaisons.
+            while let Some((unit, width)) = self.conversion_here() {
+                value = self.reduce(&mut pending, value, EN)?;
+                self.pos += 1 + width;
+                let h = value.1;
+                value = self.node(Expr::Call { name: "#en".into(), args: vec![value.0, Expr::Str(unit)], line: self.line }, h)?;
+            }
             let next = self.binary_op();
             let next_prec = next.as_ref().map_or(0, |n| n.0);
-            while let Some(top) = pending.pop_if(|top| top.prec >= next_prec) {
-                value = match top.kind {
-                    PendingKind::Not => self.node(Expr::UnaryOp { op: UnOp::Not, expr: Box::new(value.0) }, value.1)?,
-                    PendingKind::Binary(..) if top.prec == CMP && next_prec == CMP => return Err(self.err(
-                        "Comparaisons enchaînées : relier les deux par « et » (1 < x et x < 10)")),
-                    PendingKind::Binary(op, left) => self.binop(op, left, value)?,
-                };
-            }
+            value = self.reduce(&mut pending, value, next_prec)?;
             let Some((prec, op, width)) = next else { return Ok(value) };
             self.pos += width;
-            pending.push(Pending { prec, kind: PendingKind::Binary(op, value) });
+            let kind = match op {
+                Op::Bin(op) => PendingKind::Binary(op, value),
+                Op::Call(name) => PendingKind::Call(name, value),
+            };
+            pending.push(Pending { prec, kind });
         }
+    }
+
+    /// Applique les opérateurs en attente de priorité ≥ `next_prec`.
+    fn reduce(&self, pending: &mut Vec<Pending>, mut value: Node, next_prec: u8) -> FariResult<Node> {
+        while let Some(top) = pending.pop_if(|top| top.prec >= next_prec) {
+            value = match top.kind {
+                PendingKind::Not => self.node(Expr::UnaryOp { op: UnOp::Not, expr: Box::new(value.0) }, value.1)?,
+                PendingKind::Binary(..) if top.prec == CMP && next_prec == CMP => return Err(self.err(
+                    "Comparaisons enchaînées : relier les deux par « et » (1 < x et x < 10)")),
+                PendingKind::Binary(op, left) => self.binop(op, left, value)?,
+                PendingKind::Call(name, left) => {
+                    let h = left.1.max(value.1);
+                    self.node(Expr::Call { name: name.into(), args: vec![left.0, value.0], line: self.line }, h)?
+                }
+            };
+        }
+        Ok(value)
+    }
+
+    /// `en km/h` après une valeur : (texte de l'unité, nombre de jetons).
+    fn conversion_here(&self) -> Option<(String, usize)> {
+        if !self.is_word("en") || !self.at(0).space_before || !self.at(1).space_before { return None; }
+        self.unit_at(1, true)
+    }
+
+    /// Unité écrite à partir du jeton `self.pos + k` : jetons collés, la plus
+    /// longue suite qui forme une unité connue. (texte, nombre de jetons)
+    fn unit_at(&self, k: usize, after_en: bool) -> Option<(String, usize)> {
+        let first = self.at(k);
+        let ok = match &first.kind {
+            Tok::Ident(w) => !is_keyword(w) && !matches!(w.as_str(), "en" | "jusques" | "de"),
+            Tok::Degre => true,
+            // ‰, ‱, ′ (minute d'arc), ″ (seconde d'arc) : signes sans autre sens.
+            Tok::Unknown('‰' | '‱' | '′' | '″') => true,
+            // `50 %` : un pourcentage quand rien ne peut suivre un modulo
+            // (`reel(50 %)`, `[5 %, 20 %]`, `50 % en ‰`) ; `a % b` reste un modulo.
+            Tok::Percent => after_en || {
+                let next = self.at(k + 1);
+                matches!(next.kind, Tok::RParen | Tok::RBracket | Tok::RBrace | Tok::Comma | Tok::Colon
+                    | Tok::Newline | Tok::Eof | Tok::Eq | Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Le
+                    | Tok::Gt | Tok::Ge | Tok::Star | Tok::Slash | Tok::PlusMoins)
+                    || next.is_word("en") || next.is_word("et") || next.is_word("ou")
+            },
+            _ => false,
+        };
+        if !ok { return None; }
+        let mut n = 1;
+        while n < 24 {
+            let t = self.at(k + n);
+            if t.space_before || !matches!(t.kind, Tok::Ident(_) | Tok::Exposant(_) | Tok::Slash | Tok::Star
+                | Tok::StarStar | Tok::Int(_) | Tok::Minus | Tok::LParen | Tok::RParen | Tok::Degre
+                | Tok::Unknown('‰' | '‱' | '′' | '″')) { break; }
+            n += 1;
+        }
+        (1..=n).rev().find_map(|m| {
+            let text = &self.src[first.start..self.at(k + m - 1).end];
+            crate::science::unite::lire_code(text).then(|| (text.to_string(), m))
+        })
+    }
+
+    /// Nombre suivi d'une unité (`30 km/h`, `20 °C`, `20°C`) : grandeur.
+    fn with_unit(&mut self, num: Node) -> FariResult<Node> {
+        let t = self.at(0);
+        let degre = t.kind == Tok::Degre;
+        let signe = matches!(t.kind, Tok::Percent | Tok::Unknown('‰' | '‱' | '′' | '″'));
+        if !t.space_before && !degre && !signe { return Ok(num); }
+        let Some((unit, width)) = self.unit_at(0, false) else { return Ok(num) };
+        // `30°`, `30 °` : degrés des mathématiques ; `°C`, `°F` : températures.
+        if degre && !(unit.starts_with("°C") || unit.starts_with("°F")) { return Ok(num); }
+        self.pos += width;
+        self.node(Expr::Call { name: "#grandeur".into(), args: vec![num.0, Expr::Str(unit)], line: self.line }, num.1)
     }
 
     /// `non` est un opérateur s'il est suivi d'un opérande ; sinon c'est un nom.
@@ -264,7 +365,7 @@ impl<'t> Parser<'t> {
                 self.pos += 1;
                 if let Some(lit) = self.negated_literal() {
                     self.pos += 1;
-                    return Ok((lit, 1));
+                    return self.with_unit((lit, 1));
                 }
                 let (e, h) = self.nested(Self::unary)?;
                 self.node(Expr::UnaryOp { op: UnOp::Neg, expr: Box::new(e) }, h)
@@ -504,10 +605,17 @@ impl<'t> Parser<'t> {
 
     fn primary(&mut self) -> FariResult<Node> {
         let leaf = match self.peek() {
-            Tok::Int(n) => Expr::Int(*n),
-            // Entier hors de i64 : exact (entier sans limite).
-            Tok::IntOverflow(s) | Tok::Exact(s) => Expr::Exact(s.clone()),
-            Tok::Float(f) => Expr::Float(*f),
+            Tok::Int(_) | Tok::IntOverflow(_) | Tok::Exact(_) | Tok::Float(_) => {
+                let leaf = match self.peek() {
+                    Tok::Int(n) => Expr::Int(*n),
+                    // Entier hors de i64 : exact (entier sans limite).
+                    Tok::IntOverflow(s) | Tok::Exact(s) => Expr::Exact(s.clone()),
+                    Tok::Float(f) => Expr::Float(*f),
+                    _ => return Err(self.unexpected()),
+                };
+                self.pos += 1;
+                return self.with_unit((leaf, 1));
+            }
             Tok::Barre | Tok::PlancherG | Tok::PlafondG => return self.delimited(),
             Tok::Str(s) if s.terminated => {
                 let n = self.string(s)?;

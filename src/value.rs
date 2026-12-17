@@ -115,6 +115,9 @@ pub enum Value {
     /// Valeur musicale : note, intervalle, accord, gamme, morceau,
     /// instrument, instrument joué en direct (voir `musique::valeur`).
     Musique(Arc<crate::musique::Valeur>),
+    /// Valeur scientifique : grandeur avec unité et incertitude (`30 km/h`,
+    /// `9.81 ± 0.02 m/s²`), voir `science`.
+    Science(Arc<crate::science::Valeur>),
 }
 
 impl Value {
@@ -139,6 +142,7 @@ impl Value {
             },
             Value::Matrice(m) => !m.0.verrou().d.is_empty(),
             Value::Intervalle(e) => !e.0.is_empty(),
+            Value::Science(s) => crate::science::verite(s),
             _ => true,
         }
     }
@@ -171,6 +175,7 @@ impl Value {
             Value::Matrice(m) => if m.0.verrou().vecteur { "vecteur" } else { "matrice" },
             Value::Intervalle(_) => "intervalle",
             Value::Musique(m) => crate::musique::valeur::type_nom(m),
+            Value::Science(s) => crate::science::type_nom(s),
         }
     }
 
@@ -243,6 +248,7 @@ impl Value {
             }
             Value::Intervalle(e) => e.to_string(),
             Value::Musique(m) => crate::musique::valeur::afficher(m),
+            Value::Science(s) => crate::science::afficher(s),
         }
     }
 
@@ -267,6 +273,7 @@ impl Value {
             Value::Grand(_) | Value::Fraction(_) => crate::maths::nombre::reel(self),
             Value::Complexe(c) => (c.im == 0.0).then_some(c.re),
             Value::Sym(e) => e.constante().filter(|c| c.im == 0.0).map(|c| c.re),
+            Value::Science(s) => crate::science::en_nombre(s),
             _ => None,
         }
     }
@@ -287,6 +294,7 @@ impl Value {
     }
 
     pub fn add(&self, other: &Value) -> Result<Value, FariError> {
+        if let Some(r) = crate::science::operer(&BinOp::Add, self, other) { return r; }
         if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
             if let Some(r) = crate::musique::operer(&BinOp::Add, self, other) { return r; }
         }
@@ -308,6 +316,7 @@ impl Value {
     }
 
     pub fn sub(&self, other: &Value) -> Result<Value, FariError> {
+        if let Some(r) = crate::science::operer(&BinOp::Sub, self, other) { return r; }
         if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
             if let Some(r) = crate::musique::operer(&BinOp::Sub, self, other) { return r; }
         }
@@ -321,6 +330,7 @@ impl Value {
     }
 
     pub fn mul(&self, other: &Value) -> Result<Value, FariError> {
+        if let Some(r) = crate::science::operer(&BinOp::Mul, self, other) { return r; }
         if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
             if let Some(r) = crate::musique::operer(&BinOp::Mul, self, other) { return r; }
         }
@@ -346,6 +356,7 @@ impl Value {
     }
 
     pub fn div(&self, other: &Value) -> Result<Value, FariError> {
+        if let Some(r) = crate::science::operer(&BinOp::Div, self, other) { return r; }
         if let Some(r) = crate::maths::operer(&BinOp::Div, self, other) { return r; }
         let b = other.to_number().ok_or_else(|| FariError::new("Division: nombre requis"))?;
         if b == 0.0 { return Err(FariError::new("Division par zéro.")); }
@@ -354,6 +365,7 @@ impl Value {
     }
 
     pub fn floor_div(&self, other: &Value) -> Result<Value, FariError> {
+        if let Some(r) = crate::science::operer(&BinOp::FloorDiv, self, other) { return r; }
         if crate::maths::nouveau_type(self) || crate::maths::nouveau_type(other) {
             if let Some(r) = crate::maths::operer(&BinOp::FloorDiv, self, other) { return r; }
         }
@@ -380,6 +392,7 @@ impl Value {
     }
 
     pub fn modulo(&self, other: &Value) -> Result<Value, FariError> {
+        if let Some(r) = crate::science::operer(&BinOp::Mod, self, other) { return r; }
         if crate::maths::nouveau_type(self) || crate::maths::nouveau_type(other) {
             if let Some(r) = crate::maths::operer(&BinOp::Mod, self, other) { return r; }
         }
@@ -406,6 +419,7 @@ impl Value {
     }
 
     pub fn pow(&self, other: &Value) -> Result<Value, FariError> {
+        if let Some(r) = crate::science::operer(&BinOp::Pow, self, other) { return r; }
         if let Some(r) = crate::maths::operer(&BinOp::Pow, self, other) { return r; }
         let a = self.to_number().ok_or_else(|| FariError::new("**: nombre requis"))?;
         let b = other.to_number().ok_or_else(|| FariError::new("**: nombre requis"))?;
@@ -421,11 +435,13 @@ impl Value {
             }
             Value::Sym(_) | Value::Matrice(_) => crate::maths::arith(&BinOp::Mul, &Value::Int(-1), self),
             Value::Musique(m) => crate::musique::valeur::oppose(m).unwrap_or_else(|| Err(FariError::new(format!("Négation impossible sur {}", self.type_name())))),
+            Value::Science(s) => crate::science::oppose(s),
             _ => Err(FariError::new(format!("Négation impossible sur {}", self.type_name()))),
         }
     }
 
     pub fn compare_eq(&self, other: &Value) -> bool {
+        if let Some(r) = crate::science::egal(self, other) { return r; }
         if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
             return crate::musique::egal(self, other).or_else(|| crate::musique::egal(other, self)).unwrap_or(false);
         }
@@ -475,6 +491,7 @@ impl Value {
     }
 
     pub fn compare_lt(&self, other: &Value) -> Result<bool, FariError> {
+        if let Some(r) = crate::science::inferieur(self, other) { return r; }
         if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
             if let Some(r) = crate::musique::inferieur(self, other) { return r; }
         }

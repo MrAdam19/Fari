@@ -1,0 +1,32 @@
+# Quelques calculs avec les constantes de la physique (CODATA 2022).
+# Lancer : fari exemples/science/univers.fari
+
+quet G <- constante("G")
+quet c <- constante("c")
+quet h <- constante("h")
+
+dire "── La Terre ──"
+quet M <- constante("Mterre")
+quet R <- constante("Rterre")
+dire "Pesanteur à la surface : {(G * M / R²) en m/s²}"
+dire "Vitesse de libération : {racine(2 * G * M / R) en km/s}"
+# Un jour sidéral : la Terre fait un tour sur elle-même en 86 164 s.
+dire "Satellite géostationnaire : r = {racine_cubique(G * M * (86164.1 s)² / (4 * π²)) en km}"
+
+dire ""
+dire "── La lumière ──"
+quet lambda <- 532 nm
+quet E <- h * c / lambda
+dire "Photon vert ({lambda}) : {E en eV}, fréquence {prefixe((c / lambda) en Hz)}"
+dire "Lumière du Soleil jusqu'à la Terre : {(1 ua / c) en min}"
+dire "Un parsec : {1 pc en al}"
+
+dire ""
+dire "── Le Soleil ──"
+quet Ms <- constante("Msoleil")
+quet L <- constante("Lsoleil")
+dire "Masse : {Ms}"
+dire "Masse perdue chaque seconde (E = mc²) : {(L * 1 s / c²) en t}"
+quet sigma <- constante("σ")
+quet Rs <- constante("Rsoleil")
+dire "Température de surface : {racine_n(L / (4 * π * Rs² * sigma), 4) en K}"

@@ -17,6 +17,10 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
     // les fonctions plus anciennes de même nom, quand elles s'appliquent.
     // Musique (notes, accords, morceaux, jouer…) : avant les mathématiques
     // (« intervalle », « degre », « transposer » y ont un autre sens).
+    // Science (grandeurs avec unités, incertitudes, constantes) : avant la
+    // musique et les mathématiques, mais seulement pour ses propres valeurs
+    // quand le nom existe déjà (`racine(16 m²)`, `moyenne([1 m, 2 m])`).
+    if let Some(r) = crate::science::intercepter(interp, name, &args, line) { return r; }
     if let Some(r) = crate::musique::intercepter(interp, name, &args, line) { return r; }
     if let Some(r) = crate::maths::intercepter(interp, name, &args, line) { return r; }
     // ── I/O ───────────────────────────────────────────────────────────
@@ -604,6 +608,8 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             println!("║ Jeu          : jeu_ouvrir(t, l, h) jeu_image()   ║");
             println!("║ Maths        : symboles x  resoudre(x² < 4, x)   ║");
             println!("║ Exact        : ½ + ⅓   √12   2 ** 100   30!      ║");
+            println!("║ Unités       : 30 km/h en m/s   2 kg * 9.81 m/s² ║");
+            println!("║ Mesures      : 9.81 ± 0.02 m/s²  constante(\"G\")  ║");
             println!("╚══════════════════════════════════════════════════╝");
             Ok(Value::Null)
         }
@@ -854,6 +860,7 @@ pub fn noms() -> &'static [&'static str] {
         noms.extend_from_slice(crate::jeu::noms());
         noms.extend(crate::maths::noms());
         noms.extend(crate::musique::noms());
+        noms.extend(crate::science::noms());
         noms.sort_unstable();
         noms.dedup();
         noms

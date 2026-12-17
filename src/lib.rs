@@ -15,6 +15,7 @@ pub mod ia;
 pub mod jeu;
 pub mod maths;
 pub mod mise_a_jour;
+pub mod science;
 pub mod musique;
 pub mod interruption;
 pub mod shell;

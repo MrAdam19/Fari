@@ -98,6 +98,18 @@ régression pour chaque fonctionnalité/correction (dans
   (chiffres exacts de π, e, √2…), `entiers.rs` (arithmétique),
   `fonctions.rs`, `analyse.rs`, `proba.rs`, `courbes.rs` (figures, PNG,
   SVG, fenêtre zoomable), `api*.rs` (fonctions Fari)
+- `science/` — science (voir [`SCIENCE.md`](SCIENCE.md)) : `mod.rs`
+  (`Value::Science`, opérateurs, table des fonctions, `intercepter` —
+  appelé avant la musique et les maths, seulement pour ses propres noms ou
+  quand un argument est une grandeur), `dimension.rs` (exposants des sept
+  grandeurs de base, noms des grandeurs), `unite.rs` (table des unités,
+  préfixes, lecture `km/h` / « kilomètre par heure », produits,
+  conversions), `grandeur.rs` (valeur, unité, incertitude par composantes
+  — corrélations exactes —, opérations, températures repérées, affichage),
+  `constantes.rs` (CODATA 2022, UAI), `api.rs` (fonctions Fari). Dans le
+  parser (`expr.rs`), une unité suit un nombre (`30 km/h` →
+  `#grandeur(30, "km/h")`), `±` vaut `#mesure(a, b)` et `v en km/h`
+  `#en(v, "km/h")`
 - `musique/` — musique (voir [`MUSIQUE.md`](MUSIQUE.md)) : `mod.rs`
   (table des fonctions, `intercepter`, méthodes), `valeur.rs`
   (`Value::Musique` : note, intervalle, accord, gamme, morceau,
@@ -202,6 +214,9 @@ régression pour chaque fonctionnalité/correction (dans
   `micro_transcrire()`. Tests sans matériel : `FARI_SON=silencieux`,
   `FARI_MICRO=fichier:…`, `FARI_MIDI_ENTREE=fichier:…`. Référence :
   [`MUSIQUE.md`](MUSIQUE.md)
+- Science : `30 km/h`, `v en m/s`, `9.81 ± 0.02 m/s²`, `20 °C en K`,
+  `constante("G")`, `incertitude_type_a(liste)`, `ecart_normalise(a, b)`,
+  `bilan_incertitudes(g)`. Référence : [`SCIENCE.md`](SCIENCE.md)
 
 ### Tout en Rust
 Hors système (libc, X11/Wayland, pilotes graphiques), Fari ne compile

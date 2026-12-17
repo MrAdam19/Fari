@@ -1,0 +1,277 @@
+//! Science : grandeurs avec unités, conversions, températures, incertitudes,
+//! constantes — de bout en bout, en lançant le binaire `fari` sur de petits
+//! programmes.
+
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static COMPTEUR: AtomicU32 = AtomicU32::new(0);
+
+/// (sortie, erreurs, succès)
+fn lancer(src: &str) -> (String, String, bool) {
+    let id = COMPTEUR.fetch_add(1, Ordering::SeqCst);
+    let d = std::env::temp_dir().join(format!("fari_science_{}_{}", std::process::id(), id));
+    std::fs::create_dir_all(&d).expect("dossier temporaire");
+    let chemin = d.join("essai.fari");
+    std::fs::write(&chemin, src).expect("écriture du programme");
+    let sortie = Command::new(env!("CARGO_BIN_EXE_fari"))
+        .arg(&chemin)
+        .current_dir(&d)
+        .env("FARI_SON", "silencieux")
+        .env("FARI_JEU_SANS_FENETRE", "1")
+        .output()
+        .expect("lancement de fari");
+    let _ = std::fs::remove_dir_all(&d);
+    (
+        String::from_utf8_lossy(&sortie.stdout).into_owned(),
+        String::from_utf8_lossy(&sortie.stderr).into_owned(),
+        sortie.status.success(),
+    )
+}
+
+/// Lignes affichées ; échoue si le programme échoue.
+fn lignes(src: &str) -> Vec<String> {
+    let (out, err, ok) = lancer(src);
+    assert!(ok, "le programme a échoué :\n{src}\n--- erreurs ---\n{err}\n--- sortie ---\n{out}");
+    out.lines().map(str::to_string).collect()
+}
+
+/// Message d'erreur d'un programme qui doit échouer.
+fn erreur(src: &str) -> String {
+    let (out, err, ok) = lancer(src);
+    assert!(!ok, "le programme aurait dû échouer :\n{src}\n--- sortie ---\n{out}");
+    err
+}
+
+fn une(src: &str) -> String {
+    lignes(&format!("dist {src}")).join(" / ")
+}
+
+#[test]
+fn ecritures_du_code() {
+    assert_eq!(une("30 km/h"), "30 km/h");
+    assert_eq!(une("20°C"), "20 °C");
+    assert_eq!(une("-5 °C"), "-5 °C");
+    assert_eq!(une("-2.5 m"), "-2.5 m");
+    assert_eq!(une("5 m/s/s"), "5 m/s²");
+    assert_eq!(une("10 m/s*2"), "20 m/s");
+    assert_eq!(une("100 km/h/2"), "50 km/h");
+    assert_eq!(une("9.81 +/- 0.02 m/s^2"), "(9.81 ± 0.02) m/s²");
+    assert_eq!(une("5 N*m"), "5 N·m");
+    assert_eq!(une("3 W/m·K"), "3 W/(m·K)");
+    assert_eq!(une("1½ h en min"), "90 min");
+    assert_eq!(une("2.5e3 m en km"), "2.5 km");
+    // Rien de l'existant ne change.
+    assert_eq!(une("sin(30°)"), "1/2");
+    assert_eq!(une("5 in [1, 5]"), "vrai");
+    assert_eq!(lignes("quet x <- 3\ndist 2x + 1"), ["7"]);
+    assert_eq!(lignes("quet m <- 4\ndist m * 2"), ["8"]);
+    assert_eq!(une("[1, 2, 3, 4, 5][1..5 pas 2]"), "[1, 3, 5]");
+    assert_eq!(une("10 % 3"), "1");
+    assert_eq!(lignes("quet a <- 10\nquet b <- 4\ndist a % b"), ["2"]);
+    // Pourcentages : quand rien ne peut suivre un modulo.
+    assert_eq!(une("[5 %, 20%]"), "[5 %, 20 %]");
+    assert_eq!(une("reel(15 %)"), "0.15");
+    assert_eq!(une("2.5 % en ‰"), "25 ‰");
+    assert_eq!(une("50 kg * 10 %"), "5 kg");
+    assert_eq!(une("2 * 15 %"), "30 %");
+    assert_eq!(une("3 ‰ en %"), "0.3 %");
+    assert_eq!(une("25 ‱ en %"), "0.25 %");
+    assert_eq!(une("30′ en deg"), "0.5°");
+    assert_eq!(une("(1 ″ en mas)"), "1000 mas");
+    // En fin de ligne, `5 %` ne prolonge pas la ligne ; `a %` si.
+    assert_eq!(lignes("quet taux <- 5 %\ndist taux\nquet a <- 7\nquet r <- a %\n    4\ndist r"), ["5 %", "3"]);
+    assert_eq!(lignes("quet en <- 2\ndist en + 1"), ["3"]);
+    // Conversions : `en`, interpolation, variable.
+    assert_eq!(lignes("quet v <- 36 km/h\ndist v en m/s\ndist \"{v en m/s}\""), ["10 m/s", "10 m/s"]);
+    assert_eq!(lignes("quet a <- 1 km\nquet b <- 500 m\ndist a + b en m"), ["1500 m"]);
+    assert_eq!(une("1 km + 1 m en m > 1000 m"), "vrai");
+}
+
+#[test]
+fn calculs_et_dimensions() {
+    assert_eq!(une("2 kg * 9.81 m/s²"), "19.62 kg·m/s²");
+    assert_eq!(une("simplifier(2 kg * 9.81 m/s²)"), "19.62 N");
+    assert_eq!(une("1 km / 1 m"), "1000.0");
+    assert_eq!(une("50 Hz * 2 s"), "100.0");
+    assert_eq!(une("(2 m)³"), "8 m³");
+    assert_eq!(une("racine(9 m²/s²)"), "3 m/s");
+}
+
+#[test]
+fn messages_d_erreur() {
+    let e = erreur("dist 5 m + 3 s");
+    assert!(e.contains("5 m + 3 s") && e.contains("longueur") && e.contains("durée"), "{e}");
+    let e = erreur("dist 5 m en s");
+    assert!(e.contains("conversion impossible"), "{e}");
+    let e = erreur("dist 20 °C + 10 °C");
+    assert!(e.contains("20 °C + 10 K"), "{e}");
+    let e = erreur("quet R <- constante(\"R\")\ndist R * 25 °C");
+    assert!(e.contains("298.15 K") && e.contains("kelvins"), "{e}");
+    let e = erreur("dist exp(5 m)");
+    assert!(e.contains("sans unité"), "{e}");
+    let e = erreur("dist entier(5 m)");
+    assert!(e.contains(".valeur"), "{e}");
+    let e = erreur("dist sin(5 m)");
+    assert!(e.contains("angle"), "{e}");
+    let e = erreur("dist constante(\"vitesse de la lumier\")");
+    assert!(e.contains("inconnue"), "{e}");
+    let e = erreur("dist grandeur(5, \"kmh\")");
+    assert!(e.contains("kmh"), "{e}");
+    let e = erreur("dist (5 m).valeurr");
+    assert!(e.contains("valeur"), "{e}");
+}
+
+#[test]
+fn incertitudes() {
+    // Corrélations exactes.
+    assert_eq!(lignes("quet x <- 10.0 ± 0.5 m\ndist x - x\ndist x / x\ndist 2 * x - x"), ["0 m", "1.0", "(10.0 ± 0.5) m"]);
+    // Indépendantes : quadrature.
+    assert_eq!(une("(10.0 ± 0.3 m) + (20.0 ± 0.4 m)"), "(30.0 ± 0.5) m");
+    // Puissance : incertitude relative multipliée.
+    assert_eq!(une("(2.00 ± 0.01 m)²"), "(4.00 ± 0.04) m²");
+    // Constantes : même source à chaque appel.
+    assert_eq!(une("constante(\"G\") - constante(\"G\")"), "0 m³/(kg·s²)");
+    assert_eq!(une("incertitude_type_a([1 m, 2 m, 3 m])"), "(2.00 ± 0.58) m");
+    assert_eq!(une("mesure(\"12.5 +/- 0.3 cm\")"), "(12.5 ± 0.3) cm");
+    assert_eq!(une("mesure(5 m, 1 cm)"), "(5.00 ± 0.01) m");
+    assert_eq!(une("est_mesure(5 ± 1)"), "vrai");
+    assert_eq!(une("est_mesure(5 m)"), "faux");
+}
+
+#[test]
+fn temperatures() {
+    assert_eq!(une("0 K en °C"), "-273.15 °C");
+    assert_eq!(une("-40 °C en °F"), "-40 °F");
+    assert_eq!(une("98.6 °F en °C"), "37 °C");
+    assert_eq!(une("(25 °C).si"), "298.15 K");
+    assert_eq!(une("moyenne([20 °C, 22 °C])"), "21 °C");
+    assert_eq!(une("ecart_type([20 °C, 22 °C])"), "1.41421356237 K");
+    assert_eq!(une("10 K + 20 °C"), "30 °C");
+}
+
+#[test]
+fn constantes_codata_2022() {
+    assert_eq!(une("constante(\"h\")"), "6.62607015×10⁻³⁴ J·s");
+    assert_eq!(une("constante(\"e\")"), "1.602176634×10⁻¹⁹ C");
+    assert_eq!(une("constante(\"k\")"), "1.380649×10⁻²³ J/K");
+    assert_eq!(une("constante(\"mp\")"), "(1.67262192595 ± 0.00000000052)×10⁻²⁷ kg");
+    assert_eq!(une("constante(\"α\")"), "0.0072973525643 ± 0.0000000000011");
+    // 1/α du CODATA vaut 137.035999177(21) ; tiré de la valeur arrondie de α,
+    // il vaut 137.0359991776 : la neuvième décimale s'arrondit à 8.
+    assert_eq!(une("1 / constante(\"alpha\")"), "137.035999178 ± 0.000000021");
+    assert_eq!(une("constante(\"Vm\")"), "22.413969545 L/mol");
+    assert_eq!(une("constante(\"masse de la Terre\")"), "(5.97217 ± 0.00013)×10²⁴ kg");
+    assert_eq!(une("longueur(constantes())"), "47");
+    // Masses par GM/G : G·M est connu sans l'incertitude de G.
+    assert_eq!(une("incertitude(constante(\"G\") * constante(\"Mterre\"))"), "0 m³/s²");
+    assert_eq!(une("prefixe(5.6e14 s⁻¹)"), "560 ps⁻¹");
+}
+
+#[test]
+fn fonctions_et_listes() {
+    assert_eq!(une("trier([3 m, 20 cm, 1 km])"), "[20 cm, 3 m, 1 km]");
+    assert_eq!(une("min([3 m, 20 cm, 1 km])"), "20 cm");
+    assert_eq!(une("mediane([3 m, 20 cm, 1 m])"), "1 m");
+    assert_eq!(une("variance([1 m, 3 m])"), "2 m²");
+    assert_eq!(une("atan2(1 m, 1 m) en deg"), "45°");
+    assert_eq!(une("abs(-3 m)"), "3 m");
+    assert_eq!(une("signe(-3 °C)"), "1");
+    assert_eq!(une("reel(50 %)"), "0.5");
+    assert_eq!(une("puissance(4 m², 0.5)"), "2 m");
+    assert_eq!(une("plancher(2.7 kg)"), "2 kg");
+    assert_eq!(une("unite(9.81 m/s²)"), "m/s²");
+    assert_eq!(une("nature(1 V/m)"), "champ électrique");
+    assert_eq!(une("est_grandeur(5 m)"), "vrai");
+    assert_eq!(une("est_grandeur(5)"), "faux");
+    assert_eq!(lignes("quet t0 <- timestamp()\nattendre(1.1 s)\ndist timestamp() - t0 >= 1"), ["vrai"]);
+    // « N » est le newton, « J » le joule ; « Θ » la lettre de la température.
+    assert_eq!(une("dimension(\"N\")"), "L·M·T⁻²");
+    assert_eq!(une("dimension(\"Θ\")"), "Θ");
+    assert_eq!(une("meme_dimension(\"J\", \"N·m\")"), "vrai");
+    assert_eq!(une("nature(\"L\")"), "volume");
+}
+
+#[test]
+fn methodes_et_attributs() {
+    let l = lignes("quet g <- 9.81 ± 0.02 m/s²\ndist g.en(\"cm/s²\")\ndist g.valeur\ndist g.incertitude\ndist g.si\ndist g.dimension\ndist g.chiffres");
+    assert_eq!(l, ["(981 ± 2) cm/s²", "9.81", "0.02 m/s²", "(9.81 ± 0.02) m/s²", "L·T⁻²", "nul"]);
+    assert_eq!(une("(9.81 m/s²).chiffres(2).chiffres"), "2");
+    assert_eq!(une("(0.000047 F).prefixe()"), "47 µF");
+    assert_eq!(une("(5 m).copie()"), "5 m");
+    assert_eq!(une("(5 m).texte()"), "5 m");
+}
+
+/// Chaque exemple de `SCIENCE.md` tourne, chaque `# → …` est bien ce que
+/// la ligne affiche, et chaque `# → ✦ …` s'arrête sur une erreur.
+#[test]
+fn reference_science_md() {
+    let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/SCIENCE.md")).expect("SCIENCE.md");
+    let mut blocs: Vec<Vec<&str>> = Vec::new();
+    let mut courant: Option<Vec<&str>> = None;
+    let mut dans_texte = false;
+    for l in doc.lines() {
+        if let Some(langue) = l.strip_prefix("```") {
+            match (&mut courant, dans_texte) {
+                (Some(_), _) => blocs.push(courant.take().unwrap_or_default()),
+                (None, true) => dans_texte = false,
+                (None, false) if langue.is_empty() => courant = Some(Vec::new()),
+                (None, false) => dans_texte = true,
+            }
+        } else if let Some(b) = &mut courant {
+            b.push(l);
+        }
+    }
+    assert!(blocs.len() >= 15, "{} blocs seulement", blocs.len());
+    for (k, bloc) in blocs.iter().enumerate() {
+        let echoue = |l: &str| l.contains("# → ✦");
+        // Les lignes qui doivent échouer : chacune à part, après le reste du bloc.
+        for (i, l) in bloc.iter().enumerate().filter(|(_, l)| echoue(l)) {
+            let mut prog: String = bloc[..i].iter().filter(|x| !echoue(x)).map(|x| format!("{x}\n")).collect();
+            prog.push_str(l);
+            erreur(&prog);
+        }
+        let mut prog = String::new();
+        let mut attendus: Vec<(usize, String, String)> = Vec::new();
+        for (i, l) in bloc.iter().enumerate().filter(|(_, l)| !echoue(l)) {
+            if l.trim_start().starts_with("dist ") {
+                prog.push_str(&format!("dire \"⟦{i}⟧\"\n"));
+                if let Some(p) = l.find("# → ") {
+                    attendus.push((i, l[..p].trim().to_string(), l[p + "# → ".len()..].to_string()));
+                }
+            }
+            prog.push_str(l);
+            prog.push('\n');
+        }
+        let (out, err, ok) = lancer(&prog);
+        assert!(ok, "bloc {k} :\n{}\n{err}", bloc.join("\n"));
+        let mut sorties: std::collections::HashMap<usize, Vec<&str>> = std::collections::HashMap::new();
+        let mut repere = None;
+        for l in out.lines() {
+            if let Some(i) = l.strip_prefix('⟦').and_then(|r| r.strip_suffix('⟧')).and_then(|n| n.parse::<usize>().ok()) {
+                repere = Some(i);
+                sorties.entry(i).or_default();
+            } else if let Some(i) = repere {
+                sorties.entry(i).or_default().push(l);
+            }
+        }
+        for (i, ligne, attendu) in attendus {
+            let obtenu = sorties.get(&i).map(|v| v.join(" / ")).unwrap_or_default();
+            assert_eq!(obtenu, attendu, "SCIENCE.md, bloc {k} : « {ligne} »");
+        }
+    }
+}
+
+/// Chaque exemple de `exemples/science/` tourne sans erreur.
+#[test]
+fn exemples_de_science() {
+    let rep = concat!(env!("CARGO_MANIFEST_DIR"), "/exemples/science");
+    let mut exemples: Vec<_> = std::fs::read_dir(rep).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "fari")).collect();
+    exemples.sort();
+    assert!(exemples.len() >= 3, "exemples manquants : {exemples:?}");
+    for f in exemples {
+        let src = std::fs::read_to_string(&f).unwrap();
+        let (_, err, ok) = lancer(&src);
+        assert!(ok && err.is_empty(), "{} : {err}", f.display());
+    }
+}

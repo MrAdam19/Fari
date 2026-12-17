@@ -1,0 +1,16 @@
+# Conversions d'unités de tous les jours.
+# Lancer : fari exemples/science/conversions.fari
+
+dire "Vitesses :"
+por cadhuna v in [50 km/h, 90 km/h, 130 km/h]:
+    dire "  {v} = {arrondir(v en m/s, 1)} = {arrondir(v en mph, 1)}"
+ci fine
+
+dire "Cuisine : {180 °C en °F}, {arrondir(350 °F en °C, 0)}"
+dire "Marathon : {42.195 km en mi}"
+dire "Écran de 27 po : {27 po en cm}"
+dire "Pression d'un pneu : {2.2 bar en psi}"
+dire "Une année-lumière : {prefixe(1 al en m)}"
+dire "Une calorie alimentaire : {1 Cal en kJ}"
+dire "Une tasse de café (80 mg de caféine, 180 mL) : {80 mg / 180 mL en g/L}"
+dire "Rotation d'un disque vinyle : {33.33 tr/min en rad/s}"

@@ -775,6 +775,8 @@ impl Interpreter {
                     })
                 } else if let Value::Musique(m) = &obj_val {
                     crate::musique::valeur::attribut(m, attr)
+                } else if let Value::Science(s) = &obj_val {
+                    crate::science::attribut(s, attr)
                 } else {
                     Err(FariError::new(format!("'{}' n'est pas une instance.", obj_val.type_name())))
                 }
@@ -1270,6 +1272,7 @@ impl Interpreter {
                 crate::maths::methode(self, obj, method, args, line)
             }
             Value::Musique(_) => crate::musique::methode(self, obj, method, args, line),
+            Value::Science(_) => crate::science::methode(self, obj, method, args, line),
             _ => Err(Self::err_at(format!(
                 "Méthode '.{}()' indisponible sur '{}'.", method, obj.type_name()
             ), line)),

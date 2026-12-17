@@ -1,0 +1,36 @@
+# Mesurer l'intensité de la pesanteur avec un pendule simple.
+# Dix oscillations chronométrées cinq fois, une longueur lue sur une règle :
+# g = 4π²L/T², avec son incertitude, comparée à la valeur de référence.
+# Lancer : fari exemples/science/pendule.fari
+
+dire "── Mesures ──"
+# Longueur du fil, lue sur une règle graduée au millimètre.
+quet L <- mesure_graduee(98.6 cm, 1 mm)
+dire "Longueur : L = {L}"
+
+# Durée de dix oscillations, chronométrée cinq fois (type A).
+quet durees <- [19.92 s, 19.85 s, 20.01 s, 19.88 s, 19.95 s]
+quet dix <- incertitude_type_a(durees)
+quet T <- dix / 10
+dire "Dix oscillations : {dix}"
+dire "Période : T = {T}"
+
+dire ""
+dire "── Résultat ──"
+quet g <- (4 * π² * L / T²) en m/s²
+dire "g = {g}"
+dire "Incertitude relative : {arrondir(100 * incertitude_relative(g), 2)} %"
+por cadhuna b in bilan_incertitudes(g):
+    dire "  source {b["source"]} : {b["part"]} % de l'incertitude"
+ci fine
+
+dire ""
+dire "── Comparaison ──"
+quet reference <- constante("g")
+dire "Référence : {reference}"
+dire "Écart normalisé : {arrondir(ecart_normalise(g, reference), 2)}"
+si compatibles(g, reference):
+    dire "La mesure est compatible avec la référence."
+altresi:
+    dire "La mesure n'est pas compatible : une erreur systématique ?"
+ci fine

@@ -4,7 +4,50 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
-## Prochaine release — Corrections
+## 2.31.0 (en préparation) — Science
+
+Premier volet : les grandeurs physiques. Référence : [`SCIENCE.md`](SCIENCE.md),
+exemples : [`exemples/science/`](exemples/science/).
+
+- **Unités dans le code** : une unité suit un nombre, séparée par une
+  espace (`30 km/h`, `9.81 m/s²`, `4186 J/(kg·K)`, `-40 °C`, `20°C`,
+  `5 minutes`, `15 %`, `3 ‰`, `30′`). Environ 90 unités (SI, admises,
+  anglo-saxonnes, astronomie, chimie, angles, rapports) et tous les
+  préfixes de `q` à `Q`. `15 %` est un pourcentage quand rien ne le suit
+  (fin de ligne, `)`, `,`…) ; `a % b` reste le reste de la division.
+  Un nom seul après un nombre n'avait pas de sens : aucun programme
+  existant ne change (`30°`, `2x`, `5 in liste` gardent leur sens).
+- **Conversions** : `v en km/h` (opérateur), `.en("…")`, `convertir`,
+  `en_si` / `.si`, `simplifier` (kg·m/s² → N), `prefixe` (0.0047 F →
+  4.7 mF). Dimensions vérifiées : `5 m + 3 s` et `5 m en s` sont des
+  erreurs qui nomment les grandeurs en jeu.
+- **Calculs** : unités combinées et fondues (`100 km / 2 h` = 50 km/h,
+  `2 km * 300 m` = 0.6 km²), sans dimension → nombre (`1 km / 1 m`),
+  puissances et racines d'unités, comparaisons entre unités, angles gardés
+  ou retirés selon la physique (ω·r en m/s, ω·t en rad), hertz = tour par
+  seconde (`50 Hz en rad/s`).
+- **Températures repérées** (°C, °F) : conversions avec décalage, repère ±
+  écart, différence de deux repères en K ; additionner deux repères ou en
+  multiplier un est une erreur qui explique quoi faire (PV = nRT).
+- **Mesures et incertitudes** : `9.81 ± 0.02 m/s²` (ou `+/-`), `mesure(…)` ;
+  propagation au premier ordre par composantes (GUM), corrélations
+  exactes (`x - x` vaut 0 ± 0) ; affichage à deux chiffres significatifs ;
+  `incertitude_type_a`, `incertitude_type_b`, `mesure_graduee`,
+  `incertitude_elargie`, `ecart_normalise`, `compatibles`,
+  `bilan_incertitudes`, `chiffres_significatifs`.
+- **Constantes** : `constante("G")`, `constante("vitesse de la lumière")`,
+  `constantes()` — 47 constantes CODATA 2022 (vérifiées sur la table du
+  NIST) et astronomiques (UAI) ; les masses du Soleil, de la Terre et de
+  la Lune, tirées de GM/G, sont corrélées à G.
+- **Fonctions mathématiques** avec unités et incertitudes : racines,
+  puissances, trigonométrie (angles), `exp`/`ln`/`log` (sans dimension),
+  `hypot`, `atan2`, arrondis, `min`/`max`/`somme`/`moyenne`/`mediane`/
+  `ecart_type`/`variance`, `attendre(0.5 s)`.
+- **Lecture de textes** : `grandeur("9,81 ± 0,02 m/s²")`,
+  `grandeur("6.02×10²³ mol⁻¹")`, unités en toutes lettres
+  (« kilomètre par heure »).
+
+### Corrections
 
 - **`:charger`** : le message « chargé » n'est plus affiché quand l'analyse
   ou l'exécution du fichier échoue ; l'erreur nomme alors le fichier.

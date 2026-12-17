@@ -40,11 +40,13 @@ pub fn wants_more(src: &str) -> Option<bool> {
         }
     }
     if depth > 0 { return Some(true); }
-    let last = toks.iter().rev().find(|t| !matches!(t.kind, Tok::Newline | Tok::Eof));
+    let fin = toks.iter().rposition(|t| !matches!(t.kind, Tok::Newline | Tok::Eof)).map_or(0, |p| p + 1);
+    let last = toks[..fin].last();
     let open_end = match last.map(|t| &t.kind) {
+        Some(Tok::Percent) if crate::lexer::pourcentage_final(&toks[..fin]) => false,
         Some(Tok::Capture { closed, .. }) => !closed,
         Some(Tok::Shell(cmd)) => crate::shell::syntaxe::analyser(cmd) == Err(crate::shell::syntaxe::Erreur::Incomplete),
-        Some(Tok::Plus | Tok::Minus | Tok::Star | Tok::StarStar | Tok::Slash | Tok::SlashSlash | Tok::Percent
+        Some(Tok::Plus | Tok::Minus | Tok::Star | Tok::StarStar | Tok::Slash | Tok::SlashSlash | Tok::Percent | Tok::PlusMoins
             | Tok::Eq | Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge
             | Tok::Arrow | Tok::OpArrow(_) | Tok::Comma | Tok::DotDot) => true,
         Some(Tok::Ident(w)) => matches!(w.as_str(), "et" | "ou" | "non"),

@@ -1,0 +1,282 @@
+//! Science : grandeurs physiques avec unités et incertitudes, constantes,
+//! conversions (et, à venir, chimie, biologie, astronomie, données).
+//!
+//! Les valeurs scientifiques sont des `Value::Science` ; les fonctions Fari
+//! sont dans les tables `api*.rs`, appelées avant les fonctions
+//! mathématiques (voir `intercepter`). Dans le code, une unité s'écrit après
+//! un nombre, séparée par une espace (`30 km/h`, `9.81 ± 0.02 m/s²`), et une
+//! conversion avec `en` (`v en km/h`) : voir `expr.rs`.
+
+pub mod api;
+pub mod constantes;
+pub mod dimension;
+pub mod grandeur;
+pub mod unite;
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+use crate::ast::BinOp;
+use crate::error::{FariError, FariResult};
+use crate::interpreter::Interpreter;
+use crate::value::{Value, Verrou as _};
+pub use grandeur::Grandeur;
+
+/// Valeur scientifique (toujours derrière un `Arc`, dans `Value::Science`).
+#[derive(Debug)]
+pub enum Valeur {
+    Grandeur(Grandeur),
+}
+
+pub fn err(m: impl Into<String>) -> FariError {
+    FariError::new(m)
+}
+
+/// Minuscules, sans accents, `-`/`_`/espaces → `_`.
+pub fn normaliser(s: &str) -> String {
+    normaliser_espaces(s).replace(' ', "_")
+}
+
+/// Minuscules, sans accents, tirets et apostrophes → espace, espaces simples.
+pub fn normaliser_espaces(s: &str) -> String {
+    let mut r = String::with_capacity(s.len());
+    for c in s.trim().chars().flat_map(char::to_lowercase) {
+        match c {
+            'à' | 'â' | 'ä' | 'á' => r.push('a'),
+            'é' | 'è' | 'ê' | 'ë' => r.push('e'),
+            'î' | 'ï' | 'í' => r.push('i'),
+            'ô' | 'ö' | 'ó' => r.push('o'),
+            'ù' | 'û' | 'ü' | 'ú' => r.push('u'),
+            'ç' => r.push('c'),
+            'œ' => r.push_str("oe"),
+            'æ' => r.push_str("ae"),
+            '-' | '_' | '\'' | '’' => r.push(' '),
+            c => r.push(c),
+        }
+    }
+    r.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+// ─── Valeurs ─────────────────────────────────────────────────────────────
+
+/// Grandeur → valeur Fari : un nombre sans unité ni incertitude redevient
+/// un réel.
+pub fn g_v(g: Grandeur) -> Value {
+    if g.unite.est_vide() && g.inc.is_empty() && g.chiffres.is_none() {
+        return Value::Float(g.v);
+    }
+    Value::Science(Arc::new(Valeur::Grandeur(g)))
+}
+
+/// Comme `g_v`, mais garde toujours la grandeur (`grandeur(5, "")`).
+pub fn g_toujours(g: Grandeur) -> Value {
+    Value::Science(Arc::new(Valeur::Grandeur(g)))
+}
+
+/// Grandeur d'une valeur Fari : nombre (sans unité) ou grandeur.
+pub fn en_grandeur(v: &Value) -> Option<Grandeur> {
+    match v {
+        Value::Science(s) => match &**s {
+            Valeur::Grandeur(g) => Some(g.clone()),
+        },
+        Value::Int(_) | Value::Float(_) | Value::Grand(_) | Value::Fraction(_) => v.to_number().map(Grandeur::nombre),
+        Value::Sym(_) => v.to_number().map(Grandeur::nombre),
+        _ => None,
+    }
+}
+
+pub fn est_grandeur(v: &Value) -> bool {
+    matches!(v, Value::Science(s) if matches!(**s, Valeur::Grandeur(_)))
+}
+
+pub fn type_nom(x: &Valeur) -> &'static str {
+    match x {
+        Valeur::Grandeur(g) if !g.inc.is_empty() => "mesure",
+        Valeur::Grandeur(_) => "grandeur",
+    }
+}
+
+pub fn afficher(x: &Valeur) -> String {
+    match x {
+        Valeur::Grandeur(g) => g.afficher(),
+    }
+}
+
+pub fn verite(x: &Valeur) -> bool {
+    match x {
+        Valeur::Grandeur(g) => g.v != 0.0,
+    }
+}
+
+/// Nombre ordinaire d'une grandeur sans dimension (pour les fonctions qui
+/// attendent un nombre) ; `None` sinon.
+pub fn en_nombre(x: &Valeur) -> Option<f64> {
+    match x {
+        Valeur::Grandeur(g) => grandeur::sans_unite(g).ok().map(|g| g.v),
+    }
+}
+
+// ─── Opérateurs ──────────────────────────────────────────────────────────
+
+fn situer(r: grandeur::R<Grandeur>) -> FariResult<Value> {
+    r.map(g_v).map_err(err)
+}
+
+/// Opération où l'un des deux opérandes au moins est une valeur
+/// scientifique ; `None` si elle ne relève pas de ce module.
+pub fn operer(op: &BinOp, a: &Value, b: &Value) -> Option<FariResult<Value>> {
+    if !matches!(a, Value::Science(_)) && !matches!(b, Value::Science(_)) {
+        return None;
+    }
+    let (x, y) = (en_grandeur(a)?, en_grandeur(b)?);
+    Some(match op {
+        BinOp::Add => situer(grandeur::ajouter(&x, &y, 1.0)),
+        BinOp::Sub => situer(grandeur::ajouter(&x, &y, -1.0)),
+        BinOp::Mul | BinOp::Croix => situer(grandeur::multiplier(&x, &y)),
+        BinOp::Div => situer(grandeur::diviser(&x, &y)),
+        BinOp::Pow => situer(grandeur::puissance_mesure(&x, &y)),
+        BinOp::FloorDiv | BinOp::Mod => {
+            // a // b : combien de fois b dans a ; a % b : ce qui reste.
+            let q = match grandeur::diviser(&x, &y).and_then(|q| grandeur::sans_unite(&q)) {
+                Ok(q) => q.v.floor(),
+                Err(e) => return Some(Err(err(e))),
+            };
+            if *op == BinOp::FloorDiv {
+                return Some(Ok(Value::Int(q as i64)));
+            }
+            situer(grandeur::multiplier(&y, &Grandeur::nombre(q)).and_then(|p| grandeur::ajouter(&x, &p, -1.0)))
+        }
+        _ => return None,
+    })
+}
+
+pub fn oppose(x: &Valeur) -> FariResult<Value> {
+    match x {
+        Valeur::Grandeur(g) => Ok(g_v(grandeur::oppose(g))),
+    }
+}
+
+/// `a == b` : mêmes dimensions et même valeur une fois converties.
+pub fn egal(a: &Value, b: &Value) -> Option<bool> {
+    if !matches!(a, Value::Science(_)) && !matches!(b, Value::Science(_)) {
+        return None;
+    }
+    match (en_grandeur(a), en_grandeur(b)) {
+        (Some(x), Some(y)) => Some(grandeur::egales(&x, &y)),
+        _ => Some(false),
+    }
+}
+
+pub fn inferieur(a: &Value, b: &Value) -> Option<FariResult<bool>> {
+    if !matches!(a, Value::Science(_)) && !matches!(b, Value::Science(_)) {
+        return None;
+    }
+    Some(match (en_grandeur(a), en_grandeur(b)) {
+        (Some(x), Some(y)) => grandeur::comparer(&x, &y).map(|o| o == Ordering::Less).map_err(err),
+        _ => Err(err(format!("comparaison '<' impossible entre {} et {}", a.type_name(), b.type_name()))),
+    })
+}
+
+/// `g.valeur`, `g.unite`, `g.incertitude`…
+pub fn attribut(x: &Valeur, nom: &str) -> FariResult<Value> {
+    let Valeur::Grandeur(g) = x;
+    api::attribut(g, nom)
+}
+
+// ─── Fonctions et méthodes ───────────────────────────────────────────────
+
+pub(crate) type Api = fn(&mut Interpreter, &[Value]) -> FariResult<Value>;
+
+/// Quand une fonction de ce module prend la main sur un nom existant.
+#[derive(Clone, Copy)]
+pub(crate) enum Quand {
+    Toujours,
+    /// Seulement si un argument (ou un élément d'une liste en argument) est
+    /// une grandeur : `racine(16 m²)`, `moyenne([1 m, 2 m])`.
+    AvecGrandeur,
+    /// Sauf si le premier argument est une valeur musicale (`mesure(m)`
+    /// est la mesure d'un morceau).
+    PasMusique,
+}
+
+fn table() -> &'static HashMap<&'static str, (Api, Quand)> {
+    static T: OnceLock<HashMap<&'static str, (Api, Quand)>> = OnceLock::new();
+    T.get_or_init(|| {
+        let mut t = HashMap::new();
+        for (noms, f, q) in api::TABLE {
+            for n in *noms {
+                t.insert(*n, (*f, *q));
+            }
+        }
+        t
+    })
+}
+
+pub fn contient_grandeur(args: &[Value]) -> bool {
+    args.iter().any(|a| match a {
+        Value::Science(_) => true,
+        Value::List(l) => l.0.verrou().iter().any(|x| matches!(x, Value::Science(_))),
+        _ => false,
+    })
+}
+
+/// Appel d'une fonction scientifique : `None` si ce module ne la prend pas.
+pub fn intercepter(interp: &mut Interpreter, nom: &str, args: &[Value], line: usize) -> Option<FariResult<Value>> {
+    let (f, quand) = table().get(nom)?;
+    let prendre = match quand {
+        Quand::Toujours => true,
+        Quand::AvecGrandeur => contient_grandeur(args),
+        Quand::PasMusique => !matches!(args.first(), Some(Value::Musique(_))),
+    };
+    if !prendre {
+        return None;
+    }
+    Some(f(interp, args).map_err(|e| situer_err(e, nom, line)))
+}
+
+fn situer_err(mut e: FariError, nom: &str, line: usize) -> FariError {
+    if e.line.is_none() && line > 0 {
+        e.line = Some(line);
+    }
+    let public = nom.chars().all(|c| c.is_alphanumeric() || c == '_');
+    if public && !e.message.starts_with(nom) && !e.message.contains(" : ") {
+        e.message = format!("{nom} : {}", e.message);
+    }
+    e
+}
+
+/// Méthode sur une valeur scientifique : `x.f(a, b)` vaut `f(x, a, b)`.
+pub fn methode(interp: &mut Interpreter, obj: Value, nom: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let nom_fn = match nom {
+        "en" | "convertir_en" | "vers" => "convertir",
+        "si" => "en_si",
+        "copie" | "copier" | "clone" => return Ok(obj),
+        "texte" | "en_texte" => return Ok(Value::Str(obj.to_display())),
+        "arrondi" => "arrondir",
+        "chiffres" => "chiffres_significatifs",
+        autre => autre,
+    };
+    let mut tous = vec![obj.clone()];
+    tous.extend(args);
+    if let Some((f, _)) = table().get(nom_fn) {
+        return f(interp, &tous).map_err(|e| situer_err(e, nom_fn, line));
+    }
+    let proposition = crate::error::suggest(nom, table().keys().copied().filter(|n| n.chars().all(|c| c.is_alphanumeric() || c == '_')));
+    let mut e = FariError::at(format!("Méthode '.{nom}()' indisponible sur '{}'.", obj.type_name()), line);
+    if let Some(p) = proposition {
+        e = e.with_hint(format!(".{p}()"));
+    }
+    Err(e)
+}
+
+/// Noms des fonctions scientifiques (complétion, `noms()` des prédéfinies).
+pub fn noms() -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = table()
+        .iter()
+        .filter(|(n, (_, q))| !matches!(q, Quand::AvecGrandeur) && n.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        .map(|(n, _)| *n)
+        .collect();
+    v.sort_unstable();
+    v
+}

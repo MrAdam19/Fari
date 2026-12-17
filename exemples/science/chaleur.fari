@@ -1,0 +1,23 @@
+# Chauffer de l'eau : énergie, durée, coût.
+# Lancer : fari exemples/science/chaleur.fari
+
+quet volume <- 1.5 L
+quet masse <- volume * 1 kg/L
+quet c_eau <- 4186 J/(kg·K)
+quet T1 <- 18 °C
+quet T2 <- 100 °C
+
+quet Q <- masse * c_eau * (T2 - T1)
+dire "Pour chauffer {volume} d'eau de {T1} à {T2} :"
+dire "  énergie : {prefixe(Q)} = {Q en kWh}"
+
+quet P <- 2.2 kW
+quet duree <- Q / P
+dire "  avec une bouilloire de {P} : {arrondir(duree en s, 0)}, soit {arrondir(duree en min, 1)}"
+
+quet prix <- 0.2516 / (1 kWh)
+dire "  coût de l'électricité : {arrondir(reel(Q * prix * 100), 2)} centimes"
+
+dire ""
+dire "En degrés Fahrenheit : de {T1 en °F} à {T2 en °F}."
+dire "L'écart, {T2 - T1}, est le même dans les deux échelles de Celsius et Kelvin."
