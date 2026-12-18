@@ -1,0 +1,23 @@
+# Pendule simple : l'enregistreur donne un fichier CSV (virgule décimale,
+# point-virgule, unités dans l'en-tête). On ajuste une sinusoïde, on en
+# tire la période et on la compare à 2π·√(L/g).
+# Lancer : fari exemples/donnees/pendule.fari
+
+ecrire("pendule.csv", "# pendule de 57,5 cm\nt (s);angle (°);u(angle) (°)\n0,0;9,8;0,1\n0,2;6,6;0,1\n0,4;-1,0;0,1\n0,6;-7,9;0,1\n0,8;-9,6;0,1\n1,0;-5,1;0,1\n1,2;2,6;0,1\n1,4;8,7;0,1\n1,6;9,3;0,1\n1,8;3,8;0,1\n2,0;-4,2;0,1\n2,2;-9,1;0,1\n2,4;-8,6;0,1\n2,6;-2,4;0,1\n2,8;5,5;0,1\n3,0;9,8;0,1\n")
+quet t <- lire_mesures("pendule.csv")
+dire "{longueur(t)} mesures, colonnes {t.colonnes}, unités {t.unites}"
+
+quet aj <- ajuster(t, "t", "angle", "sinus")
+dist aj
+quet T <- 2 * pi * 1 rad / aj.omega
+dire "période d'après l'ajustement : {T}"
+dire "période d'après les passages : {periode_signal(t, 't', 'angle')}"
+
+quet L <- 0.575 ± 0.002 m
+quet attendue <- 2 * pi * racine(L / constante("g"))
+dire "période attendue 2π·√(L/g) : {attendue}"
+dire "compatibles : {compatibles(T, attendue)}"
+
+tracer_ajustement(aj, {"fichier": "pendule.svg", "titre": "Pendule simple"})
+ecrire_mesures(t, "pendule_relu.csv")
+dire "Figure : pendule.svg ; tableau réécrit dans pendule_relu.csv"

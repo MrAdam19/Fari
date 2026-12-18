@@ -505,3 +505,62 @@ fn astronomie_de_bout_en_bout() {
     assert!(erreur("dist date_julienne(\"x\")").contains("jour julien attendu"));
     assert!(erreur("dist saisons(2026, {\"fuseau\": \"Mars/Olympus\"})").contains("Mars/Olympus"));
 }
+
+/// Même vérification pour `DONNEES.md`.
+#[test]
+fn reference_donnees_md() {
+    verifier_md("DONNEES.md", 30);
+}
+
+/// Chaque exemple de `exemples/donnees/` tourne sans erreur.
+#[test]
+fn exemples_de_donnees() {
+    exemples("donnees");
+}
+
+/// Données d'expériences : noms partagés, tableaux modifiés sur place,
+/// cases vides, fichiers, corrélations, erreurs.
+#[test]
+fn donnees_de_bout_en_bout() {
+    // Les noms existants gardent leur sens hors des tableaux.
+    assert_eq!(une("longueur(adn(\"ATGC\"))"), "4");
+    assert_eq!(une("longueur([1, 2])"), "2");
+    assert_eq!(une("trier([3, 1, 2])"), "[1, 2, 3]");
+    assert_eq!(une("filtrer([1, 2, 3], savir(x): returnar x > 1)"), "[2, 3]");
+    assert_eq!(une("colonne(matrice([[1, 2], [3, 4]]), 2)"), "(2, 4)");
+    assert_eq!(lignes("savir ajuster(x):\n    returnar x + 1\nci fine\ndist ajuster(1)"), ["2"]);
+    // Sur un tableau : fonctions et méthodes.
+    assert_eq!(une("len(tableau({\"x\": [1, 2, 3]}))"), "3");
+    assert_eq!(une("tableau({\"x\": [1, 3, 2]}).trier(\"x\", vrai)[\"x\"]"), "[3.0, 2.0, 1.0]");
+    assert_eq!(une("type(tableau())"), "tableau");
+    // Un tableau se modifie sur place ; sa copie est indépendante.
+    let prog = "quet t <- tableau({\"x\": [1, 2]})\nquet u <- t\nquet c <- t.copie()\nt[\"y\"] <- [3, 4]\ndist u.colonnes\ndist c.colonnes";
+    assert_eq!(lignes(prog), ["[\"x\", \"y\"]", "[\"x\"]"]);
+    // Cases vides : affichées « — », écartées des calculs.
+    assert_eq!(une("ajuster(tableau({\"x\": [1, nul, 3, 4], \"y\": [2, 4, 6, 8]}), \"x\", \"y\").n"), "3");
+    assert_eq!(une("resume(tableau({\"x\": [1, nul, 3]}))[\"x\"][\"n\"]"), "2");
+    // Fichiers : aller-retour, virgule décimale, colonne de texte.
+    let prog = "quet t <- tableau({\"nom\": [\"a\", \"b\"], \"x\": [1.5 ± 0.1 m, 2.31 ± 0.1 m]})\necrire_mesures(t, \"m.csv\", {\"virgule\": vrai})\nquet r <- lire_mesures(\"m.csv\")\ndist r[\"x\"]\ndist r[\"nom\"]";
+    assert_eq!(lignes(prog), ["[(1.5 ± 0.1) m, (2.3 ± 0.1) m]", "[\"a\", \"b\"]"]);
+    // Une colonne calculée garde la corrélation avec ses sources.
+    let prog = "quet t <- tableau({\"x\": [2 ± 0.1 m]})\najouter_colonne(t, \"y\", savir(l): returnar 2 * l[\"x\"])\ndist t[\"y\"][1] - 2 * t[\"x\"][1]";
+    assert_eq!(lignes(prog), ["0 m"]);
+    // Paramètres corrélés : a·1 + b = predire(aj, 1), même incertitude.
+    let prog = "quet aj <- ajuster([1, 2, 3, 4, 5], [2.9, 5.1, 7.2, 9.0, 11.1], \"affine\", {\"incertitudes\": 0.1})\ndist aj.a + aj.b == predire(aj, 1)\ndist incertitude(aj.a + aj.b) < incertitude(aj.b)";
+    assert_eq!(lignes(prog), ["vrai", "vrai"]);
+    // Unités des paramètres et conversions.
+    assert_eq!(une("ajuster([1 s, 2 s, 3 s], [2 m, 4 m, 6 m], \"lineaire\").a"), "2 m/s");
+    assert_eq!(une("ajuster([0 s, 1 s, 2 s, 3 s, 4 s], [10 V, 6.1 V, 3.6 V, 2.2 V, 1.4 V], \"decroissance\").tau.unite"), "s");
+    assert_eq!(une("ajuster([1 km, 2 km, 3 km], [2 m, 4 m, 6 m], \"lineaire\").a"), "0.002");
+    // Erreurs claires
+    assert!(erreur("dist ajuster([1, 2], [1, 2, 3])").contains("2 x pour 3 y"));
+    assert!(erreur("dist ajuster([1, 2, 3], [1, 2, 3], \"affine\", {\"incertitudes\": [0.1, 0, 0.1]})").contains("le point 2 n'a pas d'incertitude"));
+    assert!(erreur("dist ajuster([1, 2], [1, 2], \"parabole\")").contains("2 points pour 3 paramètres"));
+    assert!(erreur("dist tableau({\"x\": [1, 2], \"y\": [1]})").contains("a 1 valeur, le tableau 2 lignes"));
+    assert!(erreur("dist tableau({\"x\": [1 m, 2 s]})").contains("valeur 2"));
+    assert!(erreur("dist tableau({\"x\": [1]})[\"y\"]").contains("pas de colonne « y »"));
+    assert!(erreur("dist lire_mesures(\"absent.csv\")").contains("absent.csv"));
+    assert!(erreur("dist spectre([1, 2, 4, 5, 6], [1, 2, 3, 4, 5])").contains("irrégulier"));
+    assert!(erreur("dist predire(3, 1)").contains("ajustement attendu"));
+    assert!(erreur("dist interpoler_donnees([1, 2], [1, 2], 2, \"cubic\")").contains("méthode « cubic » inconnue"));
+}

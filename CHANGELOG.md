@@ -236,6 +236,45 @@ exemples : [`exemples/astronomie/`](exemples/astronomie/).
 - Les grands réels s'affichent sans bruit : `2461222.916667`, plus
   `2461222.9166669999`.
 
+Sixième volet : les données d'expériences. Référence :
+[`DONNEES.md`](DONNEES.md), exemples : [`exemples/donnees/`](exemples/donnees/).
+
+- **Tableaux de mesures** : `tableau` (colonnes ou lignes ; options
+  `"unites"` et `"incertitudes"`), colonnes de grandeurs, de mesures ou de
+  textes, cases vides (`nul`). `t["x"]`, `t[2]`, `t.colonnes`,
+  `por cadhuna ligne in t`, `t["v"] <- …` ; `ajouter_colonne` (liste ou
+  fonction de la ligne, incertitudes propagées avec leurs corrélations),
+  `ajouter_ligne`, `retirer_colonne`, `renommer_colonne`, `trier`,
+  `filtrer`, `sans_lignes`, `longueur`, `t.copie()`.
+- **Fichiers** : `lire_mesures` lit les CSV des tableurs et des
+  enregistreurs (unités dans l'en-tête `t (s)`, `x [mm]`, `v/(m/s)` ;
+  colonnes `u(x)` ou `Δx` ; cases `1.23 ± 0.02` ; séparateur et virgule
+  décimale devinés) ; `ecrire_mesures` les écrit pour qu'ils se relisent
+  tels quels.
+- **Ajustements** : `ajuster(xs, ys, modèle, options)` — affine,
+  linéaire, polynômes, exponentielle, décroissance, puissance,
+  logarithme, gaussienne, lorentzienne, sinusoïde, logistique, une
+  fonction Fari ou une expression. Moindres carrés pondérés par les
+  incertitudes (Levenberg-Marquardt), incertitudes sur x par la variance
+  effective, valeurs de départ trouvées seules. Paramètres avec leurs
+  unités, et corrélés entre eux dans les calculs ; χ², ddl, probabilité,
+  R², résidus, covariance, corrélation, formule, verdict. `predire(aj, x)`
+  avec son incertitude.
+- **Figures** : `tracer_ajustement` (barres d'erreur, modèle, bande
+  d'incertitude), `courbe_ajustement`, `tracer_residus`, `tracer_mesures` ;
+  `nuage` accepte des grandeurs et des mesures (barres d'erreur, unités
+  sur les axes, options `"erreurs_x"`, `"erreurs_y"`) ; toutes les figures
+  ont des échelles logarithmiques (`"echelle_x"`, `"echelle_y"`).
+- **Statistiques** : `resume`, `moyenne_ponderee` (facteur de Birge),
+  `valeurs_aberrantes` et `sans_aberrantes` (Grubbs, Chauvenet, Tukey),
+  `test_student` (Welch, apparié, face à une valeur),
+  `intervalle_confiance`.
+- **Signaux** : `deriver_donnees`, `integrer_donnees`,
+  `aire_sous_courbe`, `interpoler_donnees` (linéaire, spline), `lisser`
+  (moyenne glissante, médiane, Savitzky-Golay), `spectre`,
+  `frequence_dominante`, `pics`, `periode_signal`, `frequence_signal` —
+  incertitudes et unités propagées.
+
 ### Corrections
 
 - **`:charger`** : le message « chargé » n'est plus affiché quand l'analyse

@@ -13,6 +13,7 @@ pub mod biologie;
 pub mod chimie;
 pub mod constantes;
 pub mod dimension;
+pub mod donnees;
 pub mod grandeur;
 pub mod physique;
 pub mod unite;
@@ -45,6 +46,10 @@ pub enum Valeur {
     Corps(std::sync::Arc<std::sync::Mutex<physique::simulation::Simulation>>, usize),
     /// Séquence biologique : ADN, ARN ou protéine.
     Sequence(biologie::sequence::Sequence),
+    /// Tableau de mesures (colonnes avec unités et incertitudes), modifiable.
+    Tableau(Arc<std::sync::Mutex<donnees::tableau::Tableau>>),
+    /// Résultat d'un ajustement de modèle.
+    Ajustement(Box<donnees::Ajustement>),
 }
 
 pub fn err(m: impl Into<String>) -> FariError {
@@ -120,6 +125,8 @@ pub fn type_nom(x: &Valeur) -> &'static str {
         Valeur::Simulation(_) => "simulation",
         Valeur::Corps(..) => "corps",
         Valeur::Sequence(_) => "séquence",
+        Valeur::Tableau(_) => "tableau",
+        Valeur::Ajustement(_) => "ajustement",
     }
 }
 
@@ -128,7 +135,42 @@ pub fn afficher(x: &Valeur) -> String {
         Valeur::Grandeur(g) => g.afficher(),
         Valeur::Simulation(_) | Valeur::Corps(..) => physique::api::afficher(x),
         Valeur::Sequence(s) => biologie::api::afficher(s),
+        Valeur::Tableau(t) => donnees::api::afficher_tableau(t),
+        Valeur::Ajustement(a) => donnees::api::afficher_ajustement(a),
         autre => chimie::api::afficher(autre),
+    }
+}
+
+/// `t["x"]`, `t[3]`, `aj["a"]`.
+pub fn indexer(x: &Valeur, idx: &Value) -> FariResult<Value> {
+    match x {
+        Valeur::Tableau(t) => donnees::api::indexer_tableau(t, idx),
+        Valeur::Ajustement(a) => donnees::api::indexer_ajustement(a, idx),
+        autre => Err(err(format!("un(e) {} n'est pas indexable", type_nom(autre)))),
+    }
+}
+
+/// `t["v"] <- valeurs`.
+pub fn indexer_poser(x: &Valeur, idx: &Value, v: Value) -> FariResult<()> {
+    match x {
+        Valeur::Tableau(t) => donnees::api::poser_tableau(t, idx, v),
+        autre => Err(err(format!("un(e) {} ne se modifie pas par indice", type_nom(autre)))),
+    }
+}
+
+/// `por cadhuna ligne in t`.
+pub fn parcourir(x: &Valeur) -> FariResult<Vec<Value>> {
+    match x {
+        Valeur::Tableau(t) => Ok(donnees::api::parcourir_tableau(t)),
+        autre => Err(err(format!("un(e) {} n'est pas itérable", type_nom(autre)))),
+    }
+}
+
+/// Copie profonde (`copie(t)`) : un tableau copié se modifie à part.
+pub fn copie(x: &Arc<Valeur>) -> Value {
+    match &**x {
+        Valeur::Tableau(t) => donnees::api::copier_tableau(t),
+        _ => Value::Science(x.clone()),
     }
 }
 
@@ -203,6 +245,8 @@ pub fn egal(a: &Value, b: &Value) -> Option<bool> {
             (Valeur::Simulation(p), Valeur::Simulation(q)) => return Some(Arc::ptr_eq(p, q)),
             (Valeur::Corps(p, i), Valeur::Corps(q, j)) => return Some(Arc::ptr_eq(p, q) && i == j),
             (Valeur::Sequence(p), Valeur::Sequence(q)) => return Some(p.genre == q.genre && p.residus == q.residus),
+            (Valeur::Tableau(p), Valeur::Tableau(q)) => return Some(Arc::ptr_eq(p, q)),
+            (Valeur::Ajustement(p), Valeur::Ajustement(q)) => return Some(std::ptr::eq(&**p, &**q)),
             _ => {}
         }
     }
@@ -231,6 +275,8 @@ pub fn attribut(x: &Valeur, nom: &str) -> FariResult<Value> {
         Valeur::Grandeur(g) => api::attribut(g, nom),
         Valeur::Simulation(_) | Valeur::Corps(..) => physique::api::attribut(x, nom),
         Valeur::Sequence(s) => biologie::api::attribut(s, nom),
+        Valeur::Tableau(t) => donnees::api::attribut_tableau(t, nom),
+        Valeur::Ajustement(a) => donnees::api::attribut_ajustement(a, nom),
         autre => chimie::api::attribut(autre, nom),
     }
 }
@@ -254,17 +300,39 @@ pub(crate) enum Quand {
     Si(fn(&[Value]) -> bool),
 }
 
-fn table() -> &'static HashMap<&'static str, (Api, Quand)> {
-    static T: OnceLock<HashMap<&'static str, (Api, Quand)>> = OnceLock::new();
+/// Fonctions par nom ; un même nom peut servir à plusieurs volets
+/// (`longueur` d'une séquence, d'un tableau) : la première entrée dont la
+/// condition vaut pour les arguments prend la main.
+fn table() -> &'static HashMap<&'static str, Vec<(Api, Quand)>> {
+    static T: OnceLock<HashMap<&'static str, Vec<(Api, Quand)>>> = OnceLock::new();
     T.get_or_init(|| {
-        let mut t = HashMap::new();
-        for (noms, f, q) in api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE).chain(biologie::api::TABLE).chain(astronomie::api::TABLE) {
+        let mut t: HashMap<&'static str, Vec<(Api, Quand)>> = HashMap::new();
+        let tables = api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE).chain(biologie::api::TABLE).chain(astronomie::api::TABLE).chain(donnees::api::TABLE);
+        for (noms, f, q) in tables {
             for n in *noms {
-                t.insert(*n, (*f, *q));
+                let e = t.entry(*n).or_default();
+                // Une entrée sans condition remplace les précédentes (comme avant).
+                if matches!(q, Quand::Toujours) {
+                    e.retain(|(_, x)| !matches!(x, Quand::Toujours));
+                }
+                e.push((*f, *q));
             }
+        }
+        // Les entrées conditionnelles d'abord, celle qui vaut toujours en dernier.
+        for e in t.values_mut() {
+            e.sort_by_key(|(_, q)| matches!(q, Quand::Toujours));
         }
         t
     })
+}
+
+fn prend(quand: &Quand, args: &[Value]) -> bool {
+    match quand {
+        Quand::Toujours => true,
+        Quand::AvecGrandeur => contient_grandeur(args),
+        Quand::PasMusique => !matches!(args.first(), Some(Value::Musique(_))),
+        Quand::Si(f) => f(args),
+    }
 }
 
 pub fn contient_grandeur(args: &[Value]) -> bool {
@@ -277,16 +345,7 @@ pub fn contient_grandeur(args: &[Value]) -> bool {
 
 /// Appel d'une fonction scientifique : `None` si ce module ne la prend pas.
 pub fn intercepter(interp: &mut Interpreter, nom: &str, args: &[Value], line: usize) -> Option<FariResult<Value>> {
-    let (f, quand) = table().get(nom)?;
-    let prendre = match quand {
-        Quand::Toujours => true,
-        Quand::AvecGrandeur => contient_grandeur(args),
-        Quand::PasMusique => !matches!(args.first(), Some(Value::Musique(_))),
-        Quand::Si(f) => f(args),
-    };
-    if !prendre {
-        return None;
-    }
+    let (f, _) = table().get(nom)?.iter().find(|(_, q)| prend(q, args))?;
     Some(f(interp, args).map_err(|e| situer_err(e, nom, line)))
 }
 
@@ -306,7 +365,10 @@ pub fn methode(interp: &mut Interpreter, obj: Value, nom: &str, args: Vec<Value>
     let nom_fn = match nom {
         "en" | "convertir_en" | "vers" => "convertir",
         "si" => "en_si",
-        "copie" | "copier" | "clone" => return Ok(obj),
+        "copie" | "copier" | "clone" => return Ok(match &obj {
+            Value::Science(s) => copie(s),
+            autre => autre.clone(),
+        }),
         "texte" | "en_texte" => return Ok(Value::Str(obj.to_display())),
         "arrondi" => "arrondir",
         "chiffres" => "chiffres_significatifs",
@@ -314,7 +376,8 @@ pub fn methode(interp: &mut Interpreter, obj: Value, nom: &str, args: Vec<Value>
     };
     let mut tous = vec![obj.clone()];
     tous.extend(args);
-    if let Some((f, _)) = table().get(nom_fn) {
+    if let Some(e) = table().get(nom_fn) {
+        let (f, _) = e.iter().find(|(_, q)| prend(q, &tous)).unwrap_or(&e[0]);
         return f(interp, &tous).map_err(|e| situer_err(e, nom_fn, line));
     }
     let proposition = crate::error::suggest(nom, table().keys().copied().filter(|n| n.chars().all(|c| c.is_alphanumeric() || c == '_')));
@@ -329,7 +392,7 @@ pub fn methode(interp: &mut Interpreter, obj: Value, nom: &str, args: Vec<Value>
 pub fn noms() -> Vec<&'static str> {
     let mut v: Vec<&'static str> = table()
         .iter()
-        .filter(|(n, (_, q))| !matches!(q, Quand::AvecGrandeur | Quand::Si(_)) && n.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        .filter(|(n, e)| e.iter().any(|(_, q)| !matches!(q, Quand::AvecGrandeur | Quand::Si(_))) && n.chars().all(|c| c.is_alphanumeric() || c == '_'))
         .map(|(n, _)| *n)
         .collect();
     v.sort_unstable();

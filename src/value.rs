@@ -547,6 +547,7 @@ impl Value {
                 _ => Err(FariError::new("Une fraction n'a que f[\"num\"] et f[\"den\"] (ou numerateur(f), denominateur(f)).")),
             },
             Value::Musique(m) => crate::musique::valeur::indexer(m, idx),
+            Value::Science(s) => crate::science::indexer(s, idx),
             _ => Err(FariError::new(format!("'{}' n'est pas indexable.", self.type_name()))),
         }
     }
@@ -567,6 +568,7 @@ impl Value {
                 Ok(())
             }
             Value::Matrice(m) => crate::maths::matrice::index_set(m, idx, val),
+            Value::Science(s) => crate::science::indexer_poser(s, idx, val),
             _ => Err(FariError::new(format!("'{}' n'est pas indexable.", self.type_name()))),
         }
     }
@@ -593,6 +595,7 @@ impl Value {
                 copie.en_valeur()
             }
             Value::Musique(m) => crate::musique::valeur::copie(m),
+            Value::Science(s) => crate::science::copie(s),
             other => other.clone(),
         }
     }

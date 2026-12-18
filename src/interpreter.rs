@@ -1478,6 +1478,10 @@ impl Interpreter {
                 if e.line.is_none() { e.line = Some(line); }
                 e
             }),
+            Value::Science(ref s) => crate::science::parcourir(s).map_err(|mut e| {
+                if e.line.is_none() { e.line = Some(line); }
+                e
+            }),
             Value::Instance(ref inst) => {
                 let class_name = inst.class_name.clone();
                 if self.find_method(&class_name, "__iter__").is_some() {

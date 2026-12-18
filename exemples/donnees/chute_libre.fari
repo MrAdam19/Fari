@@ -1,0 +1,30 @@
+# Chute libre : positions d'une bille relevées sur une vidéo (toutes les
+# 40 ms, à 1,5 mm près). On en tire la vitesse, puis g par deux méthodes.
+# Lancer : fari exemples/donnees/chute_libre.fari
+
+quet t <- tableau({
+    "t": [0, 0.04, 0.08, 0.12, 0.16, 0.20, 0.24, 0.28, 0.32, 0.36],
+    "y": [0.000, 0.009, 0.031, 0.071, 0.125, 0.196, 0.283, 0.383, 0.502, 0.635]
+}, {"unites": {"t": "s", "y": "m"}, "incertitudes": {"y": 0.0015}})
+
+# Vitesse en chaque point (incertitudes propagées).
+ajouter_colonne(t, "v", deriver_donnees(t, "t", "y"))
+dist t
+dire ""
+
+# 1) Parabole sur les positions : y = c0 + c1·t + c2·t², g = 2·c2.
+quet p <- ajuster(t, "t", "y", "parabole")
+dist p
+dire "g d'après les positions : {2 * p.c2}"
+dire "{p.verdict}"
+dire ""
+
+# 2) Droite sur les vitesses : v = a·t + b, g = a. Aux deux bouts, la
+#    dérivée n'a qu'un côté : on les laisse de côté.
+quet d <- ajuster(t, "t", "v", "affine", {"entre": [0.04 s, 0.32 s]})
+dire "g d'après les vitesses : {d.a}"
+dire "écart entre les deux : {arrondir(ecart_normalise(2 * p.c2, d.a), 1)} incertitude(s)"
+
+tracer_ajustement(p, {"fichier": "chute_libre.svg", "titre": "Chute libre", "bande": vrai})
+tracer_residus(p, {"fichier": "chute_libre_residus.svg"})
+dire "Figures : chute_libre.svg, chute_libre_residus.svg"

@@ -1,0 +1,30 @@
+# Un signal bruité, échantillonné à 500 Hz : lissage, spectre, pics,
+# fréquence et période.
+# Lancer : fari exemples/donnees/signal.fari
+
+quet ts <- []
+quet ys <- []
+quet bruit <- 0.0
+de k <- 0 jusques a 999
+    quet t <- k * 0.002
+    # Bruit pseudo-aléatoire reproductible.
+    bruit <- (bruit * 7.31 + 0.137) % 1
+    ts.ajouter(t * 1 s)
+    ys.ajouter(2 * sin(2 * pi * 50 * t) + 0.6 * sin(2 * pi * 120 * t) + (bruit - 0.5) * 0.8)
+ci fine
+
+quet s <- spectre(ts, ys)
+dire "pic principal : {s['frequence']} (amplitude {arrondir(s['amplitude'], 2)})"
+por cadhuna p in pics(s["frequences"], s["amplitudes"], {"nombre": 2})
+    dire "  pic à {p['x']}, amplitude {arrondir(p['y'], 2)}"
+ci fine
+
+quet lisse <- lisser(ys, {"methode": "savitzky_golay", "fenetre": 7, "degre": 3})
+dire "fréquence d'après les passages : {frequence_signal(ts, lisse)}"
+quet pentes <- deriver_donnees(ts, lisse)
+dire "pente la plus forte du signal lissé : {arrondir(max(pentes), 0)}"
+
+figure({"titre": "Spectre", "echelle_y": "log", "etiquette_x": "f (Hz)"})
+nuage(s["frequences"], s["amplitudes"], {"relier": vrai})
+enregistrer_figure("spectre.svg")
+dire "Figure : spectre.svg"

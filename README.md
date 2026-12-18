@@ -69,6 +69,10 @@ ci fine
   comètes et de 2 896 étoiles ; levers et couchers, saisons, phases,
   éclipses, almanach, carte du ciel ; coordonnées ; astrophysique et
   cosmologie — voir [`ASTRONOMIE.md`](ASTRONOMIE.md)
+- **Données d'expériences** — tableaux de mesures (unités, incertitudes,
+  fichiers CSV), ajustements pondérés (incertitudes des paramètres, χ²),
+  barres d'erreur, résidus et échelles log, statistiques de mesures,
+  traitement de signaux — voir [`DONNEES.md`](DONNEES.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
   pilotes graphiques), aucun code C : HTTPS (rustls + RustCrypto), bases
   SQL compatibles SQLite (Turso), archives zip, téléchargement de
@@ -197,6 +201,8 @@ cargo test --release
 - [`ASTRONOMIE.md`](ASTRONOMIE.md) — astronomie : dates, lieux,
   coordonnées, positions, levers et couchers, Lune, éclipses, carte du
   ciel, astrophysique
+- [`DONNEES.md`](DONNEES.md) — données d'expériences : tableaux de
+  mesures, fichiers CSV, ajustements, figures, statistiques, signaux
 - [`NAVIGATOR.md`](NAVIGATOR.md) — documentation de Fari-Navigator
   (pilotage de navigateur)
 

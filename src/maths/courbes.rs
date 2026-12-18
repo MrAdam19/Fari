@@ -58,7 +58,10 @@ enum Forme {
     Parametrique { fx: Fct, fy: Option<Fct>, t0: f64, t1: f64 },
     Polaire { r: Fct, t0: f64, t1: f64 },
     Implicite { f: Fct },
-    Points { pts: Vec<(f64, f64)>, relier: bool },
+    /// Points ; `erreurs` : demi-largeurs des barres d'erreur (x, y), ou vide.
+    Points { pts: Vec<(f64, f64)>, relier: bool, erreurs: Vec<(f64, f64)> },
+    /// Ligne brisée sans marqueurs (modèle ajusté, données reliées).
+    Polyligne { pts: Vec<(f64, f64)> },
     Barres { barres: Vec<(f64, f64, f64)> },
     Segment { a: (f64, f64), b: (f64, f64) },
     Point { p: (f64, f64), nom: Option<String> },
@@ -89,6 +92,9 @@ struct Figure {
     etiquette_y: Option<String>,
     graduations_pi: bool,
     series: usize,
+    /// Échelles logarithmiques (base 10).
+    log_x: bool,
+    log_y: bool,
 }
 
 impl Default for Figure {
@@ -96,7 +102,7 @@ impl Default for Figure {
         Figure {
             titre: None, traces: Vec::new(), x: (None, None), y: (None, None),
             taille: Vec2::new(800.0, 560.0), grille: true, axes: true, orthonorme: false, legende: true,
-            etiquette_x: None, etiquette_y: None, graduations_pi: false, series: 0,
+            etiquette_x: None, etiquette_y: None, graduations_pi: false, series: 0, log_x: false, log_y: false,
         }
     }
 }
@@ -148,6 +154,12 @@ fn appliquer_options_figure(fig: &mut Figure, o: &IndexMap<String, Value>) -> Fa
     if let Some(v) = opt(o, &["graduations_pi", "pi"]) { fig.graduations_pi = v.is_truthy(); }
     if let Some(t) = opt_texte(o, &["etiquette_x", "nom_x"]) { fig.etiquette_x = Some(t); }
     if let Some(t) = opt_texte(o, &["etiquette_y", "nom_y"]) { fig.etiquette_y = Some(t); }
+    let echelle = |noms: &[&str], log: &[&str]| -> Option<bool> {
+        if let Some(v) = opt(o, log) { return Some(v.is_truthy()); }
+        opt_texte(o, noms).map(|e| matches!(e.to_lowercase().as_str(), "log" | "log10" | "logarithmique"))
+    };
+    if let Some(b) = echelle(&["echelle_x", "échelle_x"], &["log_x"]) { fig.log_x = b; }
+    if let Some(b) = echelle(&["echelle_y", "échelle_y"], &["log_y"]) { fig.log_y = b; }
     Ok(())
 }
 
@@ -295,22 +307,75 @@ fn courbe_implicite(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 }
 
 fn nuage(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
-    let xs = reels_liste(arg(a, 0, "xs")?, "xs")?;
-    let (ys, io) = match a.get(1) {
-        Some(v @ (Value::List(_) | Value::Matrice(_))) => (reels_liste(v, "ys")?, 2),
-        _ => ((1..=xs.len()).map(|k| k as f64).collect::<Vec<_>>(), 1),
+    let (xs, ux, unite_x) = serie(arg(a, 0, "xs")?, "xs")?;
+    let ((ys, uy, unite_y), io) = match a.get(1) {
+        Some(v @ (Value::List(_) | Value::Matrice(_))) => (serie(v, "ys")?, 2),
+        _ => ((((1..=xs.len()).map(|k| k as f64).collect::<Vec<_>>()), None, String::new()), 1),
     };
     // nuage(ys) seul : abscisses 1, 2, 3…
-    let (xs, ys) = if io == 1 { (ys, xs) } else { (xs, ys) };
+    let ((xs, ux, unite_x), (ys, uy, unite_y)) = if io == 1 { ((ys, uy, unite_y), (xs, ux, unite_x)) } else { ((xs, ux, unite_x), (ys, uy, unite_y)) };
     if xs.len() != ys.len() { return Err(err("nuage(xs, ys) : listes de même longueur attendues.")); }
     let o = options(a, io);
     let relier = opt(&o, &["relier", "lignes"]).is_some_and(Value::is_truthy);
+    let incertitudes = |noms: &[&str], auto: Option<Vec<f64>>| -> FariResult<Option<Vec<f64>>> {
+        match opt(&o, noms) {
+            Some(v @ (Value::List(_) | Value::Matrice(_))) => {
+                let u = serie(v, "incertitudes")?.0;
+                if u.len() != xs.len() { return Err(err("nuage : autant d'incertitudes que de points attendues.")); }
+                Ok(Some(u))
+            }
+            Some(v) => Ok(Some(vec![serie_nombre(v)?; xs.len()])),
+            None => Ok(auto),
+        }
+    };
+    let ex = incertitudes(&["erreurs_x", "incertitudes_x"], ux)?;
+    let ey = incertitudes(&["erreurs_y", "incertitudes_y", "erreurs", "incertitudes"], uy)?;
+    let erreurs: Vec<(f64, f64)> = if ex.is_some() || ey.is_some() {
+        (0..xs.len()).map(|k| (ex.as_ref().map_or(0.0, |u| u[k].abs()), ey.as_ref().map_or(0.0, |u| u[k].abs()))).collect()
+    } else { Vec::new() };
     avec(|fig| -> FariResult<()> {
-        let t = style(fig, &o, Forme::Points { pts: xs.into_iter().zip(ys).collect(), relier }, None)?;
+        // Unités des grandeurs en étiquette des axes (si aucune n'est donnée).
+        if fig.etiquette_x.is_none() && !unite_x.is_empty() { fig.etiquette_x = Some(format!("({unite_x})")); }
+        if fig.etiquette_y.is_none() && !unite_y.is_empty() { fig.etiquette_y = Some(format!("({unite_y})")); }
+        let t = style(fig, &o, Forme::Points { pts: xs.into_iter().zip(ys).collect(), relier, erreurs }, None)?;
         fig.traces.push(t);
         Ok(())
     })?;
     Ok(Value::Null)
+}
+
+/// Liste de nombres ou de grandeurs (converties dans l'unité de la
+/// première) : valeurs, incertitudes des mesures, unité.
+fn serie(v: &Value, quoi: &str) -> FariResult<(Vec<f64>, Option<Vec<f64>>, String)> {
+    let e = super::elements(v).ok_or_else(|| err(format!("liste de nombres attendue ({quoi}).")))?;
+    let premiere = e.iter().find_map(|x| match x {
+        Value::Science(_) => crate::science::en_grandeur(x).filter(|g| !g.unite.est_vide()),
+        _ => None,
+    });
+    let Some(p) = premiere else {
+        if e.iter().any(|x| crate::science::en_grandeur(x).is_some_and(|g| !g.inc.is_empty())) {
+            let gs: Vec<crate::science::Grandeur> = e.iter().map(|x| crate::science::en_grandeur(x).ok_or_else(|| err(format!("nombres attendus ({quoi}).")))).collect::<FariResult<_>>()?;
+            return Ok((gs.iter().map(|g| g.v).collect(), Some(gs.iter().map(|g| g.u()).collect()), String::new()));
+        }
+        return Ok((e.iter().map(super::valeur_reelle).collect::<FariResult<_>>()?, None, String::new()));
+    };
+    let mut vals = Vec::with_capacity(e.len());
+    let mut incs = Vec::with_capacity(e.len());
+    for x in &e {
+        let g = crate::science::en_grandeur(x).ok_or_else(|| err(format!("grandeurs attendues ({quoi}).")))?;
+        let g = g.convertir(&p.unite).map_err(|m| err(format!("{quoi} : {m}")))?;
+        vals.push(g.v);
+        incs.push(g.u());
+    }
+    let a_inc = incs.iter().any(|u| *u > 0.0);
+    Ok((vals, a_inc.then_some(incs), p.unite.to_string()))
+}
+
+fn serie_nombre(v: &Value) -> FariResult<f64> {
+    match crate::science::en_grandeur(v) {
+        Some(g) => Ok(g.v),
+        None => super::valeur_reelle(v),
+    }
 }
 
 /// `histogramme(valeurs, classes)` : `classes` = nombre de classes (10 par
@@ -494,7 +559,7 @@ fn echantillons(i: &mut Interpreter, t: &Trace, vue: &Vue, n: usize) -> FariResu
                 pousser(&mut courant, &mut morceaux, Some((rr * th.cos(), rr * th.sin())));
             }
         }
-        Forme::Points { pts, relier: true } => return Ok(vec![pts.clone()]),
+        Forme::Points { pts, relier: true, .. } | Forme::Polyligne { pts } => return Ok(vec![pts.clone()]),
         Forme::Segment { a, b } => return Ok(vec![vec![*a, *b]]),
         _ => {}
     }
@@ -549,7 +614,12 @@ fn vue_initiale(i: &mut Interpreter, fig: &Figure, taille: Vec2) -> FariResult<V
     for t in &fig.traces {
         match &t.forme {
             Forme::Fonction { a, b, .. } => xs.extend(a.iter().chain(b.iter()).copied()),
-            Forme::Points { pts, .. } => for p in pts { xs.push(p.0); ys.push(p.1); },
+            Forme::Points { pts, erreurs, .. } => for (k, p) in pts.iter().enumerate() {
+                let (ex, ey) = erreurs.get(k).copied().unwrap_or((0.0, 0.0));
+                xs.extend([p.0 - ex, p.0 + ex]);
+                ys.extend([p.1 - ey, p.1 + ey]);
+            },
+            Forme::Polyligne { pts } => for p in pts { xs.push(p.0); ys.push(p.1); },
             Forme::Barres { barres } => for b in barres { xs.push(b.0); xs.push(b.1); ys.push(0.0); ys.push(b.2); },
             Forme::Segment { a, b } => { xs.extend([a.0, b.0]); ys.extend([a.1, b.1]); }
             Forme::Point { p, .. } | Forme::Texte { p, .. } => { xs.push(p.0); ys.push(p.1); }
@@ -726,13 +796,133 @@ fn decouper(pts: &[Pos2], r: Rect) -> Vec<Vec<Pos2>> {
 }
 
 /// Primitives de la figure pour une vue et une taille.
+/// Barres d'erreur (avec petits traits aux bouts).
+fn barres_erreur(p: &mut Vec<Prim>, cadre: &Cadre, pts: &[(f64, f64)], erreurs: &[(f64, f64)], couleur: Color32) {
+    for ((x, y), (ex, ey)) in pts.iter().zip(erreurs) {
+        if *ey > 0.0 {
+            let (a, b) = (cadre.px(*x, y - ey), cadre.px(*x, y + ey));
+            p.push(Prim::Ligne { pts: vec![a, b], couleur, epaisseur: 1.3, pointilles: false });
+            for q in [a, b] {
+                p.push(Prim::Ligne { pts: vec![q - Vec2::new(4.0, 0.0), q + Vec2::new(4.0, 0.0)], couleur, epaisseur: 1.3, pointilles: false });
+            }
+        }
+        if *ex > 0.0 {
+            let (a, b) = (cadre.px(x - ex, *y), cadre.px(x + ex, *y));
+            p.push(Prim::Ligne { pts: vec![a, b], couleur, epaisseur: 1.3, pointilles: false });
+            for q in [a, b] {
+                p.push(Prim::Ligne { pts: vec![q - Vec2::new(0.0, 4.0), q + Vec2::new(0.0, 4.0)], couleur, epaisseur: 1.3, pointilles: false });
+            }
+        }
+    }
+}
+
+/// Graduations d'un axe logarithmique (vue en log10) : puissances de dix,
+/// et 2 et 5 quand l'axe couvre peu de décades.
+fn graduations_log(lo: f64, hi: f64) -> Vec<(f64, String)> {
+    let (k0, k1) = (lo.floor() as i64, hi.ceil() as i64);
+    if k1 - k0 > 300 { return vec![]; }
+    let multiples: &[f64] = if hi - lo <= 1.5 { &[1.0, 2.0, 3.0, 5.0] } else if hi - lo <= 4.0 { &[1.0, 2.0, 5.0] } else { &[1.0] };
+    let saut = (((k1 - k0) as f64) / 10.0).ceil().max(1.0) as i64;
+    let mut v = Vec::new();
+    for k in k0..=k1 {
+        if multiples.len() == 1 && k.rem_euclid(saut) != 0 { continue; }
+        for m in multiples {
+            let x = (m * 10f64.powi(k as i32)).log10();
+            if x >= lo - 1e-9 && x <= hi + 1e-9 {
+                let texte = if (-3..=4).contains(&k) {
+                    fmt_graduation(m * 10f64.powi(k as i32), 10f64.powi(k as i32))
+                } else if *m == 1.0 {
+                    format!("10{}", crate::science::unite::exposant(k as i8))
+                } else {
+                    format!("{m}·10{}", crate::science::unite::exposant(k as i8))
+                };
+                v.push((x, texte));
+            }
+        }
+    }
+    v
+}
+
+/// Figure prête pour des axes logarithmiques : coordonnées en log10 (les
+/// valeurs non positives sont écartées), fonctions échantillonnées.
+fn journaliser(i: &mut Interpreter, fig: &Figure) -> FariResult<Figure> {
+    if !fig.log_x && !fig.log_y { return Ok(fig.clone()); }
+    let lx = |x: f64| if fig.log_x { if x > 0.0 { x.log10() } else { f64::NAN } } else { x };
+    let ly = |y: f64| if fig.log_y { if y > 0.0 { y.log10() } else { f64::NAN } } else { y };
+    let ok = |p: &(f64, f64)| p.0.is_finite() && p.1.is_finite();
+    // Étendue des données en x (pour les fonctions sans bornes).
+    let mut xs: Vec<f64> = Vec::new();
+    for t in &fig.traces {
+        match &t.forme {
+            Forme::Points { pts, .. } | Forme::Polyligne { pts } => xs.extend(pts.iter().map(|p| p.0)),
+            Forme::Fonction { a, b, .. } => xs.extend(a.iter().chain(b.iter())),
+            _ => {}
+        }
+    }
+    let positifs: Vec<f64> = xs.iter().copied().filter(|x| !fig.log_x || *x > 0.0).collect();
+    let (dx0, dx1) = (fig.x.0.or(positifs.iter().copied().reduce(f64::min)), fig.x.1.or(positifs.iter().copied().reduce(f64::max)));
+    let (dx0, dx1) = match (dx0, dx1) {
+        (Some(a), Some(b)) if b > a => (a, b),
+        _ => if fig.log_x { (0.01, 100.0) } else { (-10.0, 10.0) },
+    };
+    let mut g = fig.clone();
+    g.x = (fig.x.0.map(lx), fig.x.1.map(lx));
+    g.y = (fig.y.0.map(ly), fig.y.1.map(ly));
+    g.traces.clear();
+    for t in &fig.traces {
+        let forme = match &t.forme {
+            Forme::Points { pts, relier, erreurs } => {
+                let mut np = Vec::new();
+                let mut ne = Vec::new();
+                for (k, p) in pts.iter().enumerate() {
+                    let q = (lx(p.0), ly(p.1));
+                    if !ok(&q) { continue; }
+                    np.push(q);
+                    if let Some((ex, ey)) = erreurs.get(k) {
+                        // Barre dissymétrique en log : on garde la demi-largeur supérieure.
+                        let e = |v: f64, u: f64, log: bool| if log && u > 0.0 { (v + u).log10() - v.log10() } else { u };
+                        ne.push((e(p.0, *ex, fig.log_x), e(p.1, *ey, fig.log_y)));
+                    }
+                }
+                Forme::Points { pts: np, relier: *relier, erreurs: ne }
+            }
+            Forme::Polyligne { pts } => Forme::Polyligne { pts: pts.iter().map(|p| (lx(p.0), ly(p.1))).filter(ok).collect() },
+            Forme::Fonction { f, a, b } => {
+                let (lo, hi) = (a.unwrap_or(dx0), b.unwrap_or(dx1));
+                let n = 600;
+                let mut pts = Vec::with_capacity(n + 1);
+                for k in 0..=n {
+                    let s = k as f64 / n as f64;
+                    let x = if fig.log_x && lo > 0.0 { lo * (hi / lo).powf(s) } else { lo + (hi - lo) * s };
+                    let y = f.reel(i, x)?;
+                    pts.push((lx(x), ly(y)));
+                }
+                Forme::Polyligne { pts: pts.into_iter().filter(ok).collect() }
+            }
+            Forme::Parametrique { .. } | Forme::Polaire { .. } => {
+                let large = Vue { x0: f64::NEG_INFINITY, x1: f64::INFINITY, y0: 0.0, y1: 0.0 };
+                let mut pts = Vec::new();
+                for m in echantillons(i, t, &large, 800)? { pts.extend(m); }
+                Forme::Polyligne { pts: pts.into_iter().map(|p| (lx(p.0), ly(p.1))).filter(ok).collect() }
+            }
+            Forme::Barres { barres } => Forme::Barres { barres: barres.iter().map(|(a, b, h)| (lx(*a), lx(*b), ly(*h))).filter(|b| b.0.is_finite() && b.1.is_finite() && b.2.is_finite()).collect() },
+            Forme::Segment { a, b } => Forme::Polyligne { pts: vec![(lx(a.0), ly(a.1)), (lx(b.0), ly(b.1))].into_iter().filter(ok).collect() },
+            Forme::Point { p, nom } => Forme::Point { p: (lx(p.0), ly(p.1)), nom: nom.clone() },
+            Forme::Texte { p, texte } => Forme::Texte { p: (lx(p.0), ly(p.1)), texte: texte.clone() },
+            Forme::Implicite { .. } => return Err(err("échelle logarithmique : les courbes implicites n'y sont pas permises.")),
+        };
+        g.traces.push(Trace { forme, ..t.clone() });
+    }
+    Ok(g)
+}
+
 fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: Option<Pos2>) -> FariResult<Vec<Prim>> {
     let plot = cadre_plot(fig, taille);
     let cadre = Cadre { plot, vue };
     let mut p: Vec<Prim> = Vec::new();
     p.push(Prim::Rect { r: Rect::from_min_size(Pos2::ZERO, taille), fond: Some(FOND), bord: None });
-    let gx = graduations(vue.x0, vue.x1, plot.width(), fig.graduations_pi);
-    let gy = graduations(vue.y0, vue.y1, plot.height(), false);
+    let gx = if fig.log_x { graduations_log(vue.x0, vue.x1) } else { graduations(vue.x0, vue.x1, plot.width(), fig.graduations_pi) };
+    let gy = if fig.log_y { graduations_log(vue.y0, vue.y1) } else { graduations(vue.y0, vue.y1, plot.height(), false) };
     if fig.grille {
         for (x, _) in &gx {
             let a = cadre.px(*x, vue.y0);
@@ -744,7 +934,7 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
         }
     }
     // Axes x = 0 et y = 0 s'ils sont visibles.
-    if fig.axes {
+    if fig.axes && !fig.log_x && !fig.log_y {
         if vue.y0 <= 0.0 && vue.y1 >= 0.0 {
             let y = cadre.px(0.0, 0.0).y;
             p.push(Prim::Ligne { pts: vec![Pos2::new(plot.min.x, y), Pos2::new(plot.max.x, y)], couleur: AXES, epaisseur: 1.2, pointilles: false });
@@ -758,7 +948,7 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
     let n = (plot.width() as usize * 2).clamp(200, 4000);
     for t in &fig.traces {
         match &t.forme {
-            Forme::Fonction { .. } | Forme::Parametrique { .. } | Forme::Polaire { .. } | Forme::Points { relier: true, .. } | Forme::Segment { .. } => {
+            Forme::Fonction { .. } | Forme::Parametrique { .. } | Forme::Polaire { .. } | Forme::Points { relier: true, .. } | Forme::Polyligne { .. } | Forme::Segment { .. } => {
                 for m in echantillons(i, t, &vue, n)? {
                     let pts: Vec<Pos2> = m.iter().map(|(x, y)| cadre.px(*x, *y)).collect();
                     let large = plot.expand(t.epaisseur);
@@ -766,7 +956,8 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
                         p.push(Prim::Ligne { pts: morceau, couleur: t.couleur, epaisseur: t.epaisseur, pointilles: t.pointilles });
                     }
                 }
-                if let Forme::Points { pts, .. } = &t.forme {
+                if let Forme::Points { pts, erreurs, .. } = &t.forme {
+                    barres_erreur(&mut p, &cadre, pts, erreurs, t.couleur);
                     for (x, y) in pts {
                         let c = cadre.px(*x, *y);
                         if plot.contains(c) { p.push(Prim::Disque { c, r: 4.0, fond: t.couleur, bord: Some((1.5, FOND)) }); }
@@ -779,7 +970,8 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
                     p.push(Prim::Ligne { pts: vec![cadre.px(s[0].0, s[0].1), cadre.px(s[1].0, s[1].1)], couleur: t.couleur, epaisseur: t.epaisseur, pointilles: false });
                 }
             }
-            Forme::Points { pts, relier: false } => {
+            Forme::Points { pts, relier: false, erreurs } => {
+                barres_erreur(&mut p, &cadre, pts, erreurs, t.couleur);
                 for (x, y) in pts {
                     let c = cadre.px(*x, *y);
                     if plot.contains(c) { p.push(Prim::Disque { c, r: 4.0, fond: t.couleur, bord: Some((1.5, FOND)) }); }
@@ -855,6 +1047,9 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
         let (x, y) = cadre.donnee(c);
         let pas = (vue.x1 - vue.x0) / plot.width() as f64;
         let pas_y = (vue.y1 - vue.y0) / plot.height() as f64;
+        // Échelle logarithmique : la vue est en log10.
+        let (x, pas) = if fig.log_x { (10f64.powf(x), 10f64.powf(x) * pas * std::f64::consts::LN_10) } else { (x, pas) };
+        let (y, pas_y) = if fig.log_y { (10f64.powf(y), 10f64.powf(y) * pas_y * std::f64::consts::LN_10) } else { (y, pas_y) };
         let t = format!("x = {}   y = {}", fmt_graduation(x, pas * 10.0), fmt_graduation(y, pas_y * 10.0));
         p.push(Prim::Texte { p: Pos2::new(plot.max.x - 6.0, plot.max.y - 6.0), texte: t, taille: 12.0, couleur: TEXTE_2, ancre: Vec2::new(1.0, 1.0) });
     }
@@ -963,7 +1158,7 @@ fn figure_courante() -> FariResult<Figure> {
 }
 
 fn enregistrer(i: &mut Interpreter, chemin: &str) -> FariResult<Value> {
-    let fig = figure_courante()?;
+    let fig = journaliser(i, &figure_courante()?)?;
     let vue = vue_initiale(i, &fig, fig.taille)?;
     let prims = composer(i, &fig, vue, fig.taille, None)?;
     let bas = chemin.to_lowercase();
@@ -975,6 +1170,71 @@ fn enregistrer(i: &mut Interpreter, chemin: &str) -> FariResult<Value> {
         return Err(err(format!("« {chemin} » : extension .png ou .svg attendue.")));
     }
     Ok(Value::Str(chemin.to_string()))
+}
+
+// ─── Pour les autres modules (données d'expériences) ─────────────────────
+
+/// Nouvelle figure avec ces options.
+pub(crate) fn nouvelle_figure(o: &IndexMap<String, Value>) -> FariResult<()> {
+    let mut fig = Figure::default();
+    appliquer_options_figure(&mut fig, o)?;
+    avec(|f| *f = fig);
+    Ok(())
+}
+
+/// Étiquettes des axes, si elles ne sont pas déjà données.
+pub(crate) fn etiquettes_par_defaut(x: &str, y: &str) {
+    avec(|f| {
+        if f.etiquette_x.is_none() && !x.is_empty() { f.etiquette_x = Some(x.to_string()); }
+        if f.etiquette_y.is_none() && !y.is_empty() { f.etiquette_y = Some(y.to_string()); }
+    });
+}
+
+/// Ajoute des points (barres d'erreur : (u(x), u(y)) par point, ou vide).
+pub(crate) fn ajouter_points(pts: Vec<(f64, f64)>, erreurs: Vec<(f64, f64)>, nom: Option<String>, o: &IndexMap<String, Value>) -> FariResult<()> {
+    avec(|fig| -> FariResult<()> {
+        let t = style(fig, o, Forme::Points { pts, relier: false, erreurs }, nom)?;
+        fig.traces.push(t);
+        Ok(())
+    })
+}
+
+/// Ajoute une ligne brisée.
+pub(crate) fn ajouter_ligne(pts: Vec<(f64, f64)>, nom: Option<String>, o: &IndexMap<String, Value>) -> FariResult<()> {
+    avec(|fig| -> FariResult<()> {
+        let t = style(fig, o, Forme::Polyligne { pts }, nom)?;
+        fig.traces.push(t);
+        Ok(())
+    })
+}
+
+/// Ajoute deux lignes en tirets fins de la couleur du dernier tracé (bande
+/// d'incertitude d'un modèle).
+pub(crate) fn ajouter_bande(bas: Vec<(f64, f64)>, haut: Vec<(f64, f64)>) {
+    avec(|fig| {
+        let couleur = fig.traces.last().map_or(PALETTE[0], |t| t.couleur);
+        for pts in [bas, haut] {
+            fig.traces.push(Trace { forme: Forme::Polyligne { pts }, couleur, epaisseur: 1.2, pointilles: true, nom: None });
+        }
+    });
+}
+
+/// Ligne de référence grise en tirets (zéro des résidus).
+pub(crate) fn ajouter_reference(pts: Vec<(f64, f64)>) {
+    avec(|fig| fig.traces.push(Trace { forme: Forme::Polyligne { pts }, couleur: AXES, epaisseur: 1.2, pointilles: true, nom: None }));
+}
+
+/// Échelle logarithmique en x sur la figure en cours.
+pub(crate) fn echelle_log_x() -> bool {
+    avec(|f| f.log_x)
+}
+
+/// Affiche la figure, ou l'écrit si l'option `"fichier"` est donnée.
+pub(crate) fn montrer(i: &mut Interpreter, o: &IndexMap<String, Value>) -> FariResult<Value> {
+    match opt_texte(o, &["fichier"]) {
+        Some(chemin) => enregistrer(i, &chemin),
+        None => afficher(i),
+    }
 }
 
 /// Premier nom libre : figure.png, figure_2.png…
@@ -990,7 +1250,7 @@ fn nom_libre() -> String {
 /// Fenêtre interactive : molette = zoom autour du curseur, glisser = déplacer,
 /// Origine (ou R) = vue de départ, S = enregistrer la vue en PNG, Échap = fermer.
 fn afficher(i: &mut Interpreter) -> FariResult<Value> {
-    let fig = figure_courante()?;
+    let fig = journaliser(i, &figure_courante()?)?;
     let depart = vue_initiale(i, &fig, fig.taille)?;
     let mut vue = depart;
     let mut taille_prec = fig.taille;
