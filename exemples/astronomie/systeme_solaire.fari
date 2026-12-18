@@ -1,0 +1,23 @@
+# Le système solaire à une date : où sont les planètes, à quelle distance,
+# quel éclat ; et leurs fiches.
+# Lancer : fari exemples/astronomie/systeme_solaire.fari
+
+quet date <- "2027-02-19 22:00"
+dire "Le {date} (UTC)"
+dire ""
+por cadhuna p in ["Mercure", "Vénus", "Mars", "Jupiter", "Saturne", "Uranus", "Neptune", "Pluton"]
+    quet x <- position(p, date)
+    dire "{p} : {x['constellation']}, {x['distance']}, magnitude {x['magnitude']}, élongation {x['elongation']}, diamètre {x['diametre']}"
+ci fine
+
+dire ""
+dire "Fiches"
+por cadhuna p in planetes()
+    quet f <- planete(p)
+    dire "  {p} : rayon {f['rayon']}, gravité {f['gravite']}, année {f['revolution']}, {f['satellites']} satellites"
+ci fine
+
+dire ""
+quet mars <- position("Mars", date)
+dire "Mars ce soir-là : {hms(mars['ascension_droite'])}, {dms(mars['declinaison'])}, éclairé à {mars['illumination']}"
+dire "Lumière de Mars jusqu'à nous : {convertir(mars['distance'] / constante('c'), 'min').chiffres(3)}"

@@ -1,0 +1,40 @@
+# Durée du jour au fil de l'année, de l'équateur au cercle polaire, et
+# courbe enregistrée en image.
+# Lancer : fari exemples/astronomie/duree_du_jour.fari
+
+quet lieux <- [["Quito", lieu(-0.22, -78.51)], ["Dakar", "Dakar"], ["Paris", "Paris"], ["Oslo", "Oslo"], ["Tromsø", lieu(69.65, 18.96)]]
+quet mois <- ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"]
+
+dire "Durée du jour le 21 de chaque mois (heures)"
+dire "          " + mois.joindre("     ")
+por cadhuna l in lieux
+    quet ligne <- l[1]
+    in quant longueur(ligne) < 10
+        ligne <- ligne + " "
+    ci fine
+    por cadhuna m in mois
+        quet d <- texte(arrondir(duree_du_jour("2027-" + m + "-21", l[2]).valeur, 1))
+        in quant longueur(d) < 7
+            d <- d + " "
+        ci fine
+        ligne <- ligne + d
+    ci fine
+    dire ligne
+ci fine
+
+# La courbe, jour par jour, pour Paris et Oslo.
+quet jours <- []
+quet paris <- []
+quet oslo <- []
+de j <- 0 jusques a 365 pas 5
+    quet date <- date_julienne(jour_julien("2027-01-01") + j)
+    jours.ajouter(j)
+    paris.ajouter(duree_du_jour(date, "Paris").valeur)
+    oslo.ajouter(duree_du_jour(date, "Oslo").valeur)
+ci fine
+figure({"titre": "Durée du jour en 2027", "etiquette_x": "jour de l'année", "etiquette_y": "heures"})
+nuage(jours, paris, {"nom": "Paris"})
+nuage(jours, oslo, {"nom": "Oslo"})
+enregistrer_figure("duree_du_jour.svg")
+dire ""
+dire "Courbe écrite dans duree_du_jour.svg"

@@ -13,8 +13,9 @@ Les programmes de [`exemples/science/`](exemples/science/) montrent tout
 cela en action. La chimie (éléments, réactions, pH, oxydoréduction,
 radioactivité…) a sa propre page : [CHIMIE.md](CHIMIE.md), de même que la
 physique (mécanique, circuits, optique, simulations…) :
-[PHYSIQUE.md](PHYSIQUE.md), et la biologie (séquences, génétique,
-populations…) : [BIOLOGIE.md](BIOLOGIE.md).
+[PHYSIQUE.md](PHYSIQUE.md), la biologie (séquences, génétique,
+populations…) : [BIOLOGIE.md](BIOLOGIE.md), et l'astronomie (positions,
+levers et couchers, éclipses, astrophysique…) : [ASTRONOMIE.md](ASTRONOMIE.md).
 
 - [Premier aperçu](#premier-aperçu)
 - [Écrire une grandeur](#écrire-une-grandeur)

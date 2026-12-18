@@ -438,3 +438,70 @@ fn biologie_de_bout_en_bout() {
     // Une longue séquence s'affiche en abrégé.
     assert!(une("adn(\"ACGT\" * 30)").contains("(120 nt)"));
 }
+
+/// Chaque exemple de `ASTRONOMIE.md` donne ce qu'il annonce.
+#[test]
+fn reference_astronomie_md() {
+    verifier_md("ASTRONOMIE.md", 25);
+}
+
+/// Chaque exemple de `exemples/astronomie/` tourne sans erreur.
+#[test]
+fn exemples_de_astronomie() {
+    exemples("astronomie");
+}
+
+/// Astronomie : écritures des dates et des angles, cas limites, erreurs.
+#[test]
+fn astronomie_de_bout_en_bout() {
+    // Les fonctions de l'utilisateur gardent la priorité.
+    assert_eq!(lignes("savir position(x):\n    returnar x * 2\nci fine\ndist position(21)"), ["42"]);
+    // Même instant, écrit de cinq façons.
+    for d in ["\"2026-07-01 12:00+02:00\"", "\"2026-07-01T10:00:00Z\"", "\"2026-07-01 10:00 UTC\"", "2461222.916667"] {
+        assert_eq!(une(&format!("date_julienne(jour_julien({d}))")), "2026-07-01 10:00:00", "{d}");
+    }
+    assert_eq!(une("jour_julien(\"2026-07-01 12:00\", {\"fuseau\": \"Europe/Paris\"})"), "2461222.916667");
+    assert_eq!(une("jour_julien({\"annee\": 2026, \"mois\": 7, \"jour\": 1, \"heure\": 10})"), "2461222.916667");
+    // L'heure d'hiver et d'été, l'hémisphère sud, les décalages fixes.
+    assert_eq!(une("date_julienne(2461041.5, {\"fuseau\": \"Europe/Paris\"})"), "2026-01-01 01:00:00");
+    assert_eq!(une("date_julienne(2461041.5, {\"fuseau\": \"Australia/Sydney\"})"), "2026-01-01 11:00:00");
+    assert_eq!(une("date_julienne(2461041.5, {\"fuseau\": \"UTC−3\"})"), "2025-12-31 21:00:00");
+    assert_eq!(une("date_julienne(2461041.5, {\"fuseau\": \"+05:30\"})"), "2026-01-01 05:30:00");
+    // Calendrier julien avant 1582, an 0 et années négatives.
+    assert_eq!(une("jour_julien(\"1582-10-15\") - jour_julien(\"1582-10-04\")"), "1.0");
+    assert_eq!(une("date_julienne(jour_julien(\"-0500-03-21\"))"), "-0500-03-21 00:00:00");
+    // Angles : nombres en degrés, textes, π exact, points cardinaux.
+    assert_eq!(une("angle(30 deg)"), "30°");
+    assert_eq!(une("angle(π/6)"), "30°");
+    assert_eq!(une("angle(\"73°34′O\")"), "-73.5666667°");
+    assert_eq!(une("hms(\"6h45m08.9s\")"), "6h 45m 08.9s");
+    // Coordonnées : aller-retour.
+    let retour = |aller: &str, retour: &str| {
+        format!("quet g <- {aller}(101.287, -16.716)\nquet r <- {retour}(g[\"longitude\"], g[\"latitude\"])\ndist separation_angulaire(r, {{\"ascension_droite\": 101.287, \"declinaison\": -16.716}}) < 0.00002 deg")
+    };
+    assert_eq!(lignes(&retour("vers_galactiques", "depuis_galactiques")), ["vrai"]);
+    assert_eq!(lignes(&retour("vers_ecliptiques", "depuis_ecliptiques")), ["vrai"]);
+    // Positions : Soleil au solstice, Lune pleine, étoile circumpolaire.
+    assert_eq!(une("position(\"Soleil\", \"2026-06-21 08:24\")[\"declinaison\"] > 23.43 deg"), "vrai");
+    assert_eq!(une("position(\"Lune\", \"2026-03-03 11:38\")[\"illumination\"] > 99.5 %"), "vrai");
+    assert_eq!(une("ephemerides(\"Dubhe\", \"2026-12-18\", \"Oslo\")[\"toujours_leve\"]"), "vrai");
+    assert_eq!(une("ephemerides(\"Canopus\", \"2026-12-18\", \"Paris\")[\"jamais_leve\"]"), "vrai");
+    // Les heures d'une ville suivent son fuseau ; l'option le change.
+    assert_eq!(une("heure_lever(\"Soleil\", \"2026-12-18\", \"Paris\", {\"fuseau\": \"UTC\"})"), "2026-12-18 07:39");
+    // Saisons, phases, éclipses : années éloignées.
+    assert_eq!(une("saisons(2000)[\"equinoxe_mars\"]"), "2000-03-20 07:35");
+    assert_eq!(une("eclipses(1999, {\"sorte\": \"solaire\"})[2][\"sorte\"]"), "de Soleil totale");
+    assert_eq!(une("eclipses(1999, {\"sorte\": \"solaire\"})[2][\"maximum\"].commence_par(\"1999-08-11 11:03\")"), "vrai");
+    // Astrophysique : dimensions vérifiées.
+    assert!(erreur("dist rayon_schwarzschild(3 m)").contains("il faut une masse"));
+    assert!(erreur("dist distance_parallaxe(3 kg)").contains("il faut un angle"));
+    assert!(erreur("dist cosmologie(-1)").contains("positif"));
+    // Erreurs claires
+    assert!(erreur("dist position(\"Mars\", \"hier soir\")").contains("illisible"));
+    assert!(erreur("dist position(\"Mars\", \"2026-01-01\", \"Atlantis\")").contains("ville « Atlantis » inconnue"));
+    assert!(erreur("dist lieu(\"95°N\", 0)").contains("hors de"));
+    assert!(erreur("dist etoiles({\"couleur\": 1})").contains("options"));
+    assert!(erreur("dist position({\"e\": 0.5})").contains("« q »"));
+    assert!(erreur("dist date_julienne(\"x\")").contains("jour julien attendu"));
+    assert!(erreur("dist saisons(2026, {\"fuseau\": \"Mars/Olympus\"})").contains("Mars/Olympus"));
+}

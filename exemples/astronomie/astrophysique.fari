@@ -1,0 +1,35 @@
+# Astrophysique : distances des étoiles, luminosités, trous noirs, voyage
+# vers Mars, expansion de l'Univers.
+# Lancer : fari exemples/astronomie/astrophysique.fari
+
+dire "Étoiles proches et brillantes"
+por cadhuna nom in ["Sirius", "Véga", "Altaïr", "Arcturus", "Bételgeuse", "Rigel", "Deneb"]
+    quet e <- etoile(nom)
+    quet d <- e.get('distance', 'distance inconnue')
+    dire "  {nom} ({e['type_spectral']}) : {d}, magnitude {e['magnitude']}"
+ci fine
+
+dire ""
+dire "Le Soleil vu d'ailleurs"
+por cadhuna d in [1 ua, 5.2 ua, 30 ua, 10 pc, 8.6 al]
+    dire "  à {d} : magnitude {magnitude_apparente(4.83, d)}"
+ci fine
+
+dire ""
+dire "Trous noirs : rayon de Schwarzschild"
+por cadhuna x in [["la Terre", constante("M⊕")], ["le Soleil", constante("M☉")], ["10 soleils", 10 * constante("M☉")], ["Sagittarius A*", 4.3e6 * constante("M☉")]]
+    dire "  {x[1]} : {rayon_schwarzschild(x[2])}"
+ci fine
+
+dire ""
+quet h <- transfert_hohmann(1 ua, 1.524 ua)
+dire "Vers Mars (Hohmann) : Δv {h['dv_total']}, voyage {h['duree']}"
+dire "Ergols pour 5 t de sonde (Isp 320 s) : {(5 t * (exp(h['dv_total'] / (320 s * 9.80665 m/s²)) - 1)).chiffres(3)}"
+
+dire ""
+dire "Cosmologie (Planck 2018)"
+por cadhuna z in [0.1, 0.5, 1, 2, 6, 11]
+    quet c <- cosmologie(z)
+    dire "  z = {z} : distance {c['distance_luminosite']}, lumière partie il y a {c['temps_de_regard']}"
+ci fine
+dire "Âge de l'Univers : {age_univers()}"

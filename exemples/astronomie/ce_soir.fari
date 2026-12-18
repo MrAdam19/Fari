@@ -1,0 +1,44 @@
+# Que voir ce soir ? Coucher du Soleil, crépuscule, Lune, planètes et
+# étoiles brillantes au-dessus de l'horizon, vus de la ville choisie.
+# Lancer : fari exemples/astronomie/ce_soir.fari
+
+quet ville <- "Paris"
+quet jour <- maintenant()["date"]
+quet soleil <- ephemerides("Soleil", jour, ville)
+quet nuit <- crepuscules(jour, ville)["astronomique"]["crepuscule"]
+dire "Ciel du {jour} à {ville}"
+dire "  Soleil : lever {soleil['lever']}, coucher {soleil['coucher']}"
+dire "  Nuit noire (crépuscule astronomique) : {nuit}"
+
+# Le ciel une heure après la fin du crépuscule civil.
+quet heure <- crepuscules(jour, ville)["civil"]["crepuscule"]
+si heure == nul
+    heure <- jour + " 22:00"
+ci fine
+quet lune <- position("Lune", heure, ville)
+quet phase <- phase_lune(heure)
+dire ""
+dire "À {heure} :"
+dire "  Lune : {phase['phase']} ({phase['illumination']}), hauteur {lune['hauteur']}"
+
+dire ""
+dire "Planètes au-dessus de l'horizon :"
+por cadhuna p in ["Mercure", "Vénus", "Mars", "Jupiter", "Saturne", "Uranus", "Neptune"]
+    quet x <- position(p, heure, ville)
+    si x["visible"]
+        dire "  {p} : magnitude {x['magnitude']}, azimut {x['azimut']}, hauteur {x['hauteur']}, dans {x['constellation']}"
+    ci fine
+ci fine
+
+dire ""
+dire "Étoiles brillantes hautes dans le ciel :"
+por cadhuna nom in etoiles({"magnitude_max": 1.5})
+    quet x <- position(nom, heure, ville)
+    si x["hauteur"] > 20 deg
+        dire "  {nom} ({x['constellation']}) : hauteur {x['hauteur']}"
+    ci fine
+ci fine
+
+carte_du_ciel(heure, ville, {"fichier": "ciel_ce_soir.svg"})
+dire ""
+dire "Carte du ciel écrite dans ciel_ce_soir.svg"

@@ -194,6 +194,10 @@ impl Value {
                 let s = format!("{:.10}", f);
                 let s = s.trim_end_matches('0');
                 let s = s.trim_end_matches('.');
+                // Grand réel : l'écriture la plus courte qui se relit à
+                // l'identique évite le bruit (2461222.916667, pas …6669999).
+                let court = format!("{}", f);
+                let s = if !court.contains(['e', 'E']) && court.len() < s.len() { court.as_str() } else { s };
                 // Un réel garde sa marque : 2.99999999999 s'affiche 3.0.
                 if s.is_empty() || s == "-" || s == "-0" { "0.0".to_string() }
                 else if s.contains('.') { s.to_string() } else { format!("{s}.0") }

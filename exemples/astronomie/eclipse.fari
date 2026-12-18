@@ -1,0 +1,21 @@
+# L'éclipse totale de Soleil du 12 août 2026 vue de plusieurs villes, et
+# l'éclipse totale de Lune du 3 mars 2026.
+# Lancer : fari exemples/astronomie/eclipse.fari
+
+quet e <- prochaine_eclipse("2026-08-01", {"sorte": "solaire"})
+dire "Éclipse {e['sorte']}, maximum {e['maximum']} UTC, grandeur {e['grandeur']}"
+dire ""
+quet villes_vues <- [["Oviedo", lieu(43.36, -5.85, {"fuseau": "Europe/Madrid"})], ["Valence", lieu(39.47, -0.38, {"fuseau": "Europe/Madrid"})], ["Reykjavik", "Reykjavik"], ["Madrid", "Madrid"], ["Paris", "Paris"], ["Londres", "Londres"]]
+por cadhuna v in villes_vues
+    quet x <- eclipse_locale("2026-08-12", v[2])
+    si x["visible"]
+        quet t <- x.get("duree_totalite", "")
+        dire "{v[1]} : {x['sorte']}, maximum {x['maximum']}, Soleil caché à {x['obscuration']}, hauteur {x['hauteur_soleil']} {t}"
+    altresi
+        dire "{v[1]} : invisible"
+    ci fine
+ci fine
+
+dire ""
+quet l <- eclipse_locale("2026-03-03", "Tokyo")
+dire "Éclipse de Lune du 3 mars 2026 à Tokyo : totalité {l['totalite'][1]} – {l['totalite'][2]}, Lune à {l['hauteur_lune']}"

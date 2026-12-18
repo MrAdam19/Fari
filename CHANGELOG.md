@@ -183,6 +183,59 @@ exemples : [`exemples/biologie/`](exemples/biologie/).
 - `transcrire` reste la transcription musicale d'un enregistrement ; il ne
   transcrit l'ADN que pour une séquence ou un texte fait de bases.
 
+Cinquième volet : l'astronomie. Référence : [`ASTRONOMIE.md`](ASTRONOMIE.md),
+exemples : [`exemples/astronomie/`](exemples/astronomie/).
+
+- **Temps** : dates en texte (`"2026-08-12 18:30"`, ISO, décalages,
+  fuseaux), `jour_julien`, `date_julienne` (calendriers grégorien et
+  julien), `delta_t` (IERS, NASA), `temps_sideral`, `equation_du_temps`.
+  Sans lieu, l'heure est universelle ; avec une ville, c'est la sienne
+  (heure d'été comprise) ; option `"fuseau"` (`"Europe/Paris"`,
+  `"+02:00"`, `"local"`…).
+- **Lieux** : 148 villes et leurs fuseaux, `lieu(latitude, longitude)`,
+  angles en degrés, en texte (`"48°51′N"`, `"6h45m08.9s"`) ou exacts
+  (`π/4`).
+- **Coordonnées** : `hms`, `dms`, `angle`, `vers_horizontales`,
+  `depuis_horizontales`, écliptiques, galactiques, `precession`,
+  `separation_angulaire`, `refraction_atmospherique`, `masse_air`.
+- **Catalogue** : `astre`, `planete`, `planetes`, `etoile` (2 896 étoiles
+  du catalogue Bright Star : noms français et de l'UAI, désignations de
+  Bayer et de Flamsteed, numéros HR), `etoiles`, `messier`,
+  `objets_messier`, `constellation` (les 88, et celle d'une position),
+  `constellations`.
+- **Positions** : `position(astre, date, lieu)` pour le Soleil, la Lune,
+  les planètes, Pluton, les comètes et astéroïdes (éléments d'orbite
+  elliptiques, paraboliques ou hyperboliques), les étoiles et les objets de
+  Messier : coordonnées apparentes, constellation, distance, magnitude,
+  élongation, phase, diamètre, azimut et hauteur. VSOP87 et ELP-2000 :
+  moins de 2″ d'écart avec les éphémérides du JPL.
+- **Levers et couchers** : `ephemerides`, `heure_lever`, `heure_passage`
+  (`culmination`), `heure_coucher`, `crepuscules`, `duree_du_jour` (nuits
+  et jours polaires, astres circumpolaires) ; à la minute près de l'USNO.
+- **Saisons, Lune, éclipses** : `saisons`, `phase_lune`, `phases_lune`,
+  `prochaine_phase`, `eclipses`, `prochaine_eclipse`, `eclipse_locale`
+  (début, maximum, fin, part cachée, durée de la totalité) — vérifiées sur
+  le catalogue de la NASA ; `almanach` (oppositions, conjonctions,
+  élongations, périgées, périhélie).
+- **Carte du ciel** : `carte_du_ciel(date, lieu)` écrit une image SVG du
+  ciel visible.
+- **Astrophysique** : `magnitude_absolue`, `magnitude_apparente`,
+  `distance_module`, `distance_parallaxe`, `somme_magnitudes`,
+  `rapport_flux`, `luminosite_etoile`, `rayon_etoile`,
+  `duree_vie_etoile`, `zone_habitable`, `temperature_equilibre`,
+  `rayon_schwarzschild`, `limite_roche`, `sphere_hill`,
+  `demi_grand_axe`, `transfert_hohmann`, `equation_fusee`,
+  `decalage_spectral`, `vitesse_radiale`, `loi_hubble`,
+  `distance_hubble`, `cosmologie`, `age_univers`.
+- Données reprises, avec leurs licences : VSOP87 (IMCCE), tables de
+  *Astronomical Algorithms* de Jean Meeus (transcrites de la
+  bibliothèque `meeus` de Sonia Keys, MIT), magnitudes des planètes de
+  Mallama et Hilton (d'après Skyfield, MIT), catalogue Bright Star, limites
+  des constellations (CDS VI/42), noms d'étoiles de l'UAI (WGSN), NGC
+  2000 (CDS VII/118), GeoNames (CC BY 4.0), IERS, JPL et NASA.
+- Les grands réels s'affichent sans bruit : `2461222.916667`, plus
+  `2461222.9166669999`.
+
 ### Corrections
 
 - **`:charger`** : le message « chargé » n'est plus affiché quand l'analyse

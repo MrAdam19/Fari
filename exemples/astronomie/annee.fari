@@ -1,0 +1,32 @@
+# L'année astronomique : saisons, éclipses, oppositions, pleines lunes.
+# Lancer : fari exemples/astronomie/annee.fari
+
+quet an <- 2027
+quet fuseau <- {"fuseau": "Europe/Paris"}
+
+dire "Saisons {an} (heure de Paris)"
+quet s <- saisons(an, fuseau)
+dire "  printemps {s['equinoxe_mars']}, été {s['solstice_juin']}"
+dire "  automne {s['equinoxe_septembre']}, hiver {s['solstice_decembre']}"
+
+dire ""
+dire "Éclipses {an}"
+por cadhuna e in eclipses(an)
+    dire "  {e['maximum']} UTC : éclipse {e['sorte']} (grandeur {e['grandeur']})"
+ci fine
+
+dire ""
+dire "Pleines lunes {an}"
+por cadhuna p in phases_lune(an, fuseau)
+    si p["phase"] == "pleine lune"
+        dire "  {p['date']}"
+    ci fine
+ci fine
+
+dire ""
+dire "Planètes, Terre et Lune"
+por cadhuna x in almanach(an, {"lune": faux, "fuseau": "Europe/Paris"})
+    si non x["evenement"].contient("éclipse") et non x["evenement"].contient("équinoxe") et non x["evenement"].contient("solstice")
+        dire "  {x['date']} : {x['evenement']}"
+    ci fine
+ci fine

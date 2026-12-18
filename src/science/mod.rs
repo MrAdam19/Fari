@@ -8,6 +8,7 @@
 //! conversion avec `en` (`v en km/h`) : voir `expr.rs`.
 
 pub mod api;
+pub mod astronomie;
 pub mod biologie;
 pub mod chimie;
 pub mod constantes;
@@ -257,7 +258,7 @@ fn table() -> &'static HashMap<&'static str, (Api, Quand)> {
     static T: OnceLock<HashMap<&'static str, (Api, Quand)>> = OnceLock::new();
     T.get_or_init(|| {
         let mut t = HashMap::new();
-        for (noms, f, q) in api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE).chain(biologie::api::TABLE) {
+        for (noms, f, q) in api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE).chain(biologie::api::TABLE).chain(astronomie::api::TABLE) {
             for n in *noms {
                 t.insert(*n, (*f, *q));
             }

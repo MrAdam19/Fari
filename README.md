@@ -65,6 +65,10 @@ ci fine
   restriction, amorces, mutations), alignements (BLOSUM62), génétique
   (croisements, Hardy-Weinberg, khi-deux), populations, épidémies,
   enzymes — voir [`BIOLOGIE.md`](BIOLOGIE.md)
+- **Astronomie** — positions du Soleil, de la Lune, des planètes, des
+  comètes et de 2 896 étoiles ; levers et couchers, saisons, phases,
+  éclipses, almanach, carte du ciel ; coordonnées ; astrophysique et
+  cosmologie — voir [`ASTRONOMIE.md`](ASTRONOMIE.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
   pilotes graphiques), aucun code C : HTTPS (rustls + RustCrypto), bases
   SQL compatibles SQLite (Turso), archives zip, téléchargement de
@@ -190,6 +194,9 @@ cargo test --release
   ondes, thermique, relativité, matériaux, simulations animées
 - [`BIOLOGIE.md`](BIOLOGIE.md) — biologie : séquences, alignements,
   protéines, génétique, populations, épidémies, enzymes
+- [`ASTRONOMIE.md`](ASTRONOMIE.md) — astronomie : dates, lieux,
+  coordonnées, positions, levers et couchers, Lune, éclipses, carte du
+  ciel, astrophysique
 - [`NAVIGATOR.md`](NAVIGATOR.md) — documentation de Fari-Navigator
   (pilotage de navigateur)
 
