@@ -153,6 +153,36 @@ exemples : [`exemples/physique/`](exemples/physique/).
   `choc`. `avancer`, `corps`, `sol`, `force`… ne concernent une simulation
   qu'appelés sur elle.
 
+Quatrième volet : la biologie. Référence : [`BIOLOGIE.md`](BIOLOGIE.md),
+exemples : [`exemples/biologie/`](exemples/biologie/).
+
+- **Séquences** : `adn`, `arn`, `proteine`, `sequence` (codes de l'IUPAC),
+  `complement`, `complement_inverse`, `transcrire` (brin codant ou
+  matrice), `retrotranscrire`, `traduire` (codes génétiques du NCBI 1, 2,
+  4, 11 ; cadre ; arrêt au stop), `cadres_lecture`, `orfs` (deux brins),
+  `codons`, `code_genetique`, `gc`, `composition`, `chercher_motif`
+  (jokers IUPAC), `enzymes_restriction`, `sites_restriction`, `digerer`
+  (linéaire ou circulaire), `temperature_fusion` (plus proches voisins de
+  SantaLucia avec correction de sel, ou règle de Wallace), `mutations`
+  (transitions, transversions), `effet_mutation` (silencieuse, faux-sens,
+  non-sens, décalage), `lire_fasta`, `ecrire_fasta`.
+- **Alignements** : `aligner` global (Needleman-Wunsch) ou local
+  (Smith-Waterman), pénalités de trou affines (Gotoh), BLOSUM62 pour les
+  protéines.
+- **Protéines** : masse molaire et formule chimique (les fonctions de
+  chimie acceptent une séquence), `point_isoelectrique`,
+  `charge_proteine`, `hydropathie` (GRAVY), `profil_hydropathie`,
+  `coefficient_extinction`, `acide_amine`, `acides_amines`.
+- **Génétique** : `croisement` (plusieurs gènes, codominance, gènes liés
+  à l'X ; génotypes, phénotypes, rapport comme 9:3:3:1), `echiquier`,
+  `hardy_weinberg` (fréquences, ou effectifs avec test), `test_khi2`.
+- **Populations et épidémies** : `croissance_exponentielle`,
+  `croissance_logistique`, `temps_doublement`, `lotka_volterra`,
+  `modele_sir` (R0, pic, personnes touchées).
+- **Enzymes** : `michaelis_menten`, `ajuster_michaelis_menten`.
+- `transcrire` reste la transcription musicale d'un enregistrement ; il ne
+  transcrit l'ADN que pour une séquence ou un texte fait de bases.
+
 ### Corrections
 
 - **`:charger`** : le message « chargé » n'est plus affiché quand l'analyse

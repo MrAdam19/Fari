@@ -1,0 +1,42 @@
+# Les lois de Mendel : croisements, échiquier, test du khi-deux sur les
+# résultats de Mendel (1866). Lancer : fari exemples/biologie/mendel.fari
+
+dire "Croisement de deux hybrides Aa × Aa :"
+dist echiquier("Aa", "Aa")
+quet c <- croisement("Aa", "Aa")
+dire "Phénotypes : {c['phenotypes']} (rapport {c['rapport']})"
+
+dire ""
+dire "Dihybridisme : graines jaunes (J) et rondes (R), JjRr × JjRr :"
+quet d <- croisement("JjRr", "JjRr")
+por cadhuna ph, part in d["phenotypes"]
+    dire "  {ph} : {part}"
+ci fine
+dire "  rapport attendu {d['rapport']}"
+
+dire ""
+dire "Mendel a compté 315 rondes jaunes, 108 rondes vertes, 101 ridées jaunes, 32 ridées vertes."
+quet k <- test_khi2([315, 108, 101, 32], [9, 3, 3, 1])
+dire "  khi² = {k['khi2']} pour {k['ddl']} degrés de liberté, p = {k['p_valeur']}"
+si k["conforme"]
+    dire "  les écarts sont dus au hasard : les résultats suivent bien 9:3:3:1"
+altresi
+    dire "  écarts significatifs"
+ci fine
+
+dire ""
+dire "Hémophilie (gène porté par le X) : mère conductrice × père sain"
+por cadhuna ph, part in croisement("X^H X^h", "X^H Y")["phenotypes"]
+    dire "  {ph} : {part}"
+ci fine
+
+dire ""
+dire "Équilibre de Hardy-Weinberg d'une population (groupes MN, 1 000 personnes) :"
+quet hw <- hardy_weinberg({"MM": 298, "MN": 489, "NN": 213})
+dire "  fréquences p = {hw['p']}, q = {hw['q']} ; attendus {hw['attendus']}"
+dire "  khi² = {hw['khi2']}, p = {hw['p_valeur']}"
+si hw["equilibre"]
+    dire "  la population est à l'équilibre de Hardy-Weinberg"
+altresi
+    dire "  la population n'est pas à l'équilibre"
+ci fine

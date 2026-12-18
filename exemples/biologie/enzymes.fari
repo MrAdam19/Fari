@@ -1,0 +1,14 @@
+# Cinétique enzymatique : ajuster Vmax et Km à des mesures.
+# Lancer : fari exemples/biologie/enzymes.fari
+
+quet s <- [0.5 mM, 1 mM, 2 mM, 4 mM, 8 mM, 16 mM]
+quet v <- [0.41 µmol/min, 0.68 µmol/min, 1.02 µmol/min, 1.33 µmol/min, 1.62 µmol/min, 1.78 µmol/min]
+quet m <- ajuster_michaelis_menten(s, v)
+dire "Vmax = {m['vmax'].chiffres(3)}, Km = {m['km'].chiffres(3)}, R² = {m['r2']}"
+dire "Vitesse prévue pour 3 mM : {michaelis_menten(m['vmax'], m['km'], 3 mM).chiffres(3)}"
+figure({"titre": "Michaelis-Menten", "x": "[S] (mM)", "y": "v (µmol/min)"})
+nuage([reel(x / 1 mM) por cadhuna x in s], [reel(x / (1 µmol/min)) por cadhuna x in v])
+quet xs <- [0.1 * k por cadhuna k in intervalle(1, 171)]
+nuage(xs, [reel(michaelis_menten(m["vmax"], m["km"], x * 1 mM) / (1 µmol/min)) por cadhuna x in xs], {"relier": vrai})
+enregistrer_figure("michaelis.svg")
+dire "Courbe et mesures dans michaelis.svg"

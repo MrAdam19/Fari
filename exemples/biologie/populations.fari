@@ -1,0 +1,30 @@
+# Dynamique des populations : croissance logistique, proies et
+# prédateurs, épidémie. Les courbes sont enregistrées en SVG.
+# Lancer : fari exemples/biologie/populations.fari
+
+dire "Croissance logistique (N0 = 10, r = 0,5 /an, K = 1000) :"
+por cadhuna t in [0, 5, 10, 15, 20]
+    dire "  {t} ans : {arrondir(croissance_logistique(10, 0.5, 1000, t))}"
+ci fine
+
+quet lv <- lotka_volterra(40, 9, {"alpha": 0.1, "beta": 0.02, "gamma": 0.3, "delta": 0.01, "duree": 200})
+figure({"titre": "Proies et prédateurs (Lotka-Volterra)", "x": "temps", "y": "effectif"})
+nuage(lv["t"], lv["proies"], {"relier": vrai})
+nuage(lv["t"], lv["predateurs"], {"relier": vrai})
+enregistrer_figure("lotka_volterra.svg")
+dire ""
+dire "Proies-prédateurs : les proies varient entre {arrondir(min(lv['proies']))} et {arrondir(max(lv['proies']))} (lotka_volterra.svg)"
+
+dire ""
+dire "Épidémie SIR dans une ville de 10 000 habitants :"
+por cadhuna beta in [0.15, 0.25, 0.4]
+    quet ep <- modele_sir(9990, 10, {"beta": beta, "gamma": 0.1, "duree": 300})
+    dire "  R0 = {ep['r0']} : pic au jour {arrondir(ep['pic']['t'])} avec {arrondir(ep['pic']['infectes'])} malades, {arrondir(ep['touches'])} personnes touchées"
+ci fine
+quet ep <- modele_sir(9990, 10, {"beta": 0.25, "gamma": 0.1, "duree": 200})
+figure({"titre": "Épidémie SIR (R0 = 2,5)", "x": "jours", "y": "personnes"})
+nuage(ep["t"], ep["sains"], {"relier": vrai})
+nuage(ep["t"], ep["infectes"], {"relier": vrai})
+nuage(ep["t"], ep["gueris"], {"relier": vrai})
+enregistrer_figure("epidemie.svg")
+dire "  courbes dans epidemie.svg"

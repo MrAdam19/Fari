@@ -8,6 +8,7 @@
 //! conversion avec `en` (`v en km/h`) : voir `expr.rs`.
 
 pub mod api;
+pub mod biologie;
 pub mod chimie;
 pub mod constantes;
 pub mod dimension;
@@ -41,6 +42,8 @@ pub enum Valeur {
     Simulation(std::sync::Arc<std::sync::Mutex<physique::simulation::Simulation>>),
     /// Corps d'une simulation (son numéro).
     Corps(std::sync::Arc<std::sync::Mutex<physique::simulation::Simulation>>, usize),
+    /// Séquence biologique : ADN, ARN ou protéine.
+    Sequence(biologie::sequence::Sequence),
 }
 
 pub fn err(m: impl Into<String>) -> FariError {
@@ -115,6 +118,7 @@ pub fn type_nom(x: &Valeur) -> &'static str {
         Valeur::Reaction(_) => "réaction",
         Valeur::Simulation(_) => "simulation",
         Valeur::Corps(..) => "corps",
+        Valeur::Sequence(_) => "séquence",
     }
 }
 
@@ -122,6 +126,7 @@ pub fn afficher(x: &Valeur) -> String {
     match x {
         Valeur::Grandeur(g) => g.afficher(),
         Valeur::Simulation(_) | Valeur::Corps(..) => physique::api::afficher(x),
+        Valeur::Sequence(s) => biologie::api::afficher(s),
         autre => chimie::api::afficher(autre),
     }
 }
@@ -196,6 +201,7 @@ pub fn egal(a: &Value, b: &Value) -> Option<bool> {
         match (&**x, &**y) {
             (Valeur::Simulation(p), Valeur::Simulation(q)) => return Some(Arc::ptr_eq(p, q)),
             (Valeur::Corps(p, i), Valeur::Corps(q, j)) => return Some(Arc::ptr_eq(p, q) && i == j),
+            (Valeur::Sequence(p), Valeur::Sequence(q)) => return Some(p.genre == q.genre && p.residus == q.residus),
             _ => {}
         }
     }
@@ -223,6 +229,7 @@ pub fn attribut(x: &Valeur, nom: &str) -> FariResult<Value> {
     match x {
         Valeur::Grandeur(g) => api::attribut(g, nom),
         Valeur::Simulation(_) | Valeur::Corps(..) => physique::api::attribut(x, nom),
+        Valeur::Sequence(s) => biologie::api::attribut(s, nom),
         autre => chimie::api::attribut(autre, nom),
     }
 }
@@ -250,7 +257,7 @@ fn table() -> &'static HashMap<&'static str, (Api, Quand)> {
     static T: OnceLock<HashMap<&'static str, (Api, Quand)>> = OnceLock::new();
     T.get_or_init(|| {
         let mut t = HashMap::new();
-        for (noms, f, q) in api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE) {
+        for (noms, f, q) in api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE).chain(biologie::api::TABLE) {
             for n in *noms {
                 t.insert(*n, (*f, *q));
             }

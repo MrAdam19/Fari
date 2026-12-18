@@ -221,6 +221,12 @@ fn reference_physique_md() {
     verifier_md("PHYSIQUE.md", 25);
 }
 
+/// Même vérification pour `BIOLOGIE.md`.
+#[test]
+fn reference_biologie_md() {
+    verifier_md("BIOLOGIE.md", 15);
+}
+
 fn verifier_md(fichier: &str, min_blocs: usize) {
     let doc = std::fs::read_to_string(format!("{}/{fichier}", env!("CARGO_MANIFEST_DIR"))).expect(fichier);
     let mut blocs: Vec<Vec<&str>> = Vec::new();
@@ -294,6 +300,12 @@ fn exemples_de_chimie() {
 #[test]
 fn exemples_de_physique() {
     exemples("physique");
+}
+
+/// Chaque exemple de `exemples/biologie/` tourne sans erreur.
+#[test]
+fn exemples_de_biologie() {
+    exemples("biologie");
 }
 
 fn exemples(dossier: &str) {
@@ -393,4 +405,36 @@ fn physique_de_bout_en_bout() {
     // Unités ajoutées
     assert_eq!(une("60 dB"), "60 dB");
     assert_eq!(une("4 δ en m⁻¹"), "4 m⁻¹");
+}
+
+/// Biologie : cas limites, erreurs, liens avec la chimie et la musique.
+#[test]
+fn biologie_de_bout_en_bout() {
+    // `transcrire` d'autre chose que de l'ADN reste à la musique.
+    assert!(!erreur("dist transcrire(\"absent.wav\")").contains("ADN"));
+    assert_eq!(une("transcrire(\"acgt\")"), "ARN ACGU");
+    // Erreurs claires
+    assert!(erreur("dist adn(\"ATGX\")").contains("« X » (position 4)"));
+    assert!(erreur("dist traduire(proteine(\"MKV\"))").contains("ADN ou ARN attendu"));
+    assert!(erreur("dist traduire(adn(\"ATG\"), {\"table\": 99})").contains("table du code génétique 99"));
+    assert!(erreur("dist traduire(adn(\"ATG\"), {\"cadre\": 4})").contains("cadre de lecture"));
+    assert!(erreur("dist digerer(adn(\"ATG\"), \"EcoRJ\")").contains("enzyme « EcoRJ » inconnue"));
+    assert!(erreur("dist mutations(adn(\"ATG\"), adn(\"AT\"))").contains("même longueur"));
+    assert!(erreur("dist aligner(adn(\"ATG\"), proteine(\"MK\"))").contains("deux protéines"));
+    assert!(erreur("dist croisement(\"Aab\", \"Aa\")").contains("deux allèles"));
+    assert!(erreur("dist croisement(\"AaBb\", \"Aa\")").contains("mêmes gènes"));
+    assert!(erreur("dist hardy_weinberg({\"AA\": 1, \"Aa\": 2})").contains("trois effectifs"));
+    assert!(erreur("dist point_isoelectrique(adn(\"ATG\"))").contains("protéine attendue"));
+    assert!(erreur("dist temperature_fusion(adn(\"ATNGC\"))").contains("ambigu"));
+    // Chimie des séquences
+    assert_eq!(une("formule_brute(adn(\"A\"))"), "C₁₀H₁₃N₅O₃");
+    assert_eq!(une("masse_molaire(proteine(\"G\"))"), "75.067 g/mol");
+    assert_eq!(une("composition(proteine(\"MKKV\"))"), "{K: 2, M: 1, V: 1}");
+    assert_eq!(une("adn(\"ACGT\") == adn(\"acgt\")"), "vrai");
+    assert_eq!(une("type(arn(\"ACGU\"))"), "séquence");
+    assert_eq!(une("adn(\"ATG\", {\"nom\": \"x\"}).nom"), "x");
+    // Groupes sanguins MN (les deux homozygotes en majuscules)
+    assert_eq!(une("hardy_weinberg({\"MM\": 298, \"MN\": 489, \"NN\": 213})[\"p\"]"), "0.5425");
+    // Une longue séquence s'affiche en abrégé.
+    assert!(une("adn(\"ACGT\" * 30)").contains("(120 nt)"));
 }

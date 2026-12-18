@@ -1,0 +1,32 @@
+# D'un gène à sa protéine : transcription, traduction, cadres de lecture,
+# carte de restriction. Lancer : fari exemples/biologie/gene.fari
+
+# Début du gène de l'insuline humaine (préproinsuline, ADN codant :
+# peptide signal et chaîne B), terminé ici par un codon stop ajouté.
+quet gene <- adn("ATGGCCCTGTGGATGCGCCTCCTGCCCCTGCTGGCGCTGCTGGCCCTCTGGGGACCTGACCCAGCCGCAGCCTTTGTGAACCAACACCTGTGCGGCTCACACCTGGTGGAAGCTCTCTACCTAGTGTGCGGGGAACGAGGCTTCTTCTACACACCCAAGACCTAA", {"nom": "insuline"})
+dire "Gène : {gene.longueur} nucléotides, {gc(gene)} de G et C"
+quet arn_m <- transcrire(gene)
+dire "ARN messager : {arn_m}"
+quet p <- traduire(arn_m, {"arret": vrai})
+dire "Protéine : {p.texte} ({p.longueur} acides aminés)"
+dire "  masse {masse_molaire(p).chiffres(5)}, point isoélectrique {point_isoelectrique(p)}, hydropathie {hydropathie(p)}"
+
+dire ""
+dire "Les six cadres de lecture :"
+por cadhuna cadre, prot in cadres_lecture(gene)
+    dire "  {cadre} : {prot}"
+ci fine
+
+dire ""
+dire "Cadres ouverts de lecture d'au moins 30 acides aminés :"
+por cadhuna o in orfs(gene)
+    dire "  brin {o['brin']}, de {o['debut']} à {o['fin']} : {o['longueur']} acides aminés"
+ci fine
+
+dire ""
+dire "Carte de restriction :"
+por cadhuna enzyme, sites in sites_restriction(gene)
+    si longueur(sites) > 0
+        dire "  {enzyme} : coupe après {sites}"
+    ci fine
+ci fine

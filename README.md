@@ -61,6 +61,10 @@ ci fine
   résolution de circuits, optique, ondes et son, thermique, relativité,
   physique atomique, matériaux ; simulations de corps (ressorts, tiges,
   champs, chocs) animées dans une fenêtre — voir [`PHYSIQUE.md`](PHYSIQUE.md)
+- **Biologie** — séquences d'ADN, d'ARN et de protéines (traduction, ORF,
+  restriction, amorces, mutations), alignements (BLOSUM62), génétique
+  (croisements, Hardy-Weinberg, khi-deux), populations, épidémies,
+  enzymes — voir [`BIOLOGIE.md`](BIOLOGIE.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
   pilotes graphiques), aucun code C : HTTPS (rustls + RustCrypto), bases
   SQL compatibles SQLite (Turso), archives zip, téléchargement de
@@ -184,6 +188,8 @@ cargo test --release
   thermochimie, acides et bases, oxydoréduction, cinétique, radioactivité
 - [`PHYSIQUE.md`](PHYSIQUE.md) — physique : mécanique, circuits, optique,
   ondes, thermique, relativité, matériaux, simulations animées
+- [`BIOLOGIE.md`](BIOLOGIE.md) — biologie : séquences, alignements,
+  protéines, génétique, populations, épidémies, enzymes
 - [`NAVIGATOR.md`](NAVIGATOR.md) — documentation de Fari-Navigator
   (pilotage de navigateur)
 

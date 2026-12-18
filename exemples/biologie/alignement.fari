@@ -1,0 +1,32 @@
+# Comparer des séquences : alignement global et local, mutations.
+# Lancer : fari exemples/biologie/alignement.fari
+
+# Début de l'hémoglobine bêta humaine et d'une version mutée (drépanocytose :
+# acide glutamique → valine, appelée Glu6Val car on ne compte pas la
+# méthionine initiale ; ici, Glu7Val).
+quet normale <- adn("ATGGTGCACCTGACTCCTGAGGAGAAGTCTGCCGTTACTGCC")
+quet mutee <- adn("ATGGTGCACCTGACTCCTGTGGAGAAGTCTGCCGTTACTGCC")
+dire "Mutations : {mutations(normale, mutee)}"
+quet e <- effet_mutation(normale, mutee)
+dire "Effet : {e['type']} {e['changements']}"
+dire "  {e['proteine_avant']}"
+dire "  {e['proteine_apres']}"
+
+dire ""
+dire "Alignement global de deux protéines (BLOSUM62) :"
+quet humaine <- proteine("MVHLTPEEKSAVTALWGKVNVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKVKAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGKEFTPPVQAAYQKVVAGVANALAHKYH")
+quet souris <- proteine("MVHLTDAEKAAVSCLWGKVNSDEVGGEALGRLLVVYPWTQRYFDSFGDLSSASAIMGNAKVKAHGKKVITAFNDGLNHLDSLKGTFASLSELHCDKLHVDPENFRLLGNMIVIVLGHHLGKDFTPAAQAAFQKVVAGVATALAHKYH")
+quet al <- aligner(humaine, souris)
+dire "  score {al['score']}, identité {al['identite']}, {al['trous']} trou(s)"
+quet lignes <- al["alignement"].diviser("\n")
+de debut <- 1 jusques a 147 pas 60
+    quet fin <- min(debut + 59, longueur(lignes[1]))
+    por cadhuna l in lignes
+        dire "  " + l[debut..fin]
+    ci fine
+    dire ""
+ci fine
+
+dire "Alignement local : le motif commun le plus fort"
+quet loc <- aligner(proteine("WWWWHEAGAWGHEEWWWW"), proteine("PAWHEAE"), {"mode": "local"})
+dist loc["alignement"]

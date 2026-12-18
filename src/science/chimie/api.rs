@@ -322,6 +322,8 @@ fn espece_arg(a: &[Value], i: usize, quoi: &str) -> FariResult<Formule> {
         Some(Value::Science(s)) => match &**s {
             Valeur::Espece(f) => Ok(f.clone()),
             Valeur::Element(z) => r(formule::lire(element::par_z(*z as u32).map_or("?", |e| e.sym))),
+            // Une séquence biologique : la formule de la molécule.
+            Valeur::Sequence(q) => r(crate::science::biologie::sequence::formule(q).and_then(|f| formule::lire(&f))).map_err(|e| err(format!("{quoi} : {}", e.message))),
             autre => Err(err(format!("{quoi} : espèce chimique attendue, pas {}", crate::science::type_nom(autre)))),
         },
         Some(Value::Str(s)) => r(espece_texte(s)).map_err(|e| err(format!("{quoi} : {}", e.message))),
@@ -933,6 +935,20 @@ fn masse_molaire(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 }
 
 fn composition(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
+    // Séquence biologique : nombre de chaque base ou acide aminé.
+    if let Some(Value::Science(s)) = a.first() {
+        if let Valeur::Sequence(q) = &**s {
+            let mut v: Vec<(String, Value)> = Vec::new();
+            for c in q.residus.chars().filter(|c| *c != '-') {
+                match v.iter_mut().find(|x| x.0 == c.to_string()) {
+                    Some(x) => x.1 = Value::Int(x.1.to_number().unwrap_or(0.0) as i64 + 1),
+                    None => v.push((c.to_string(), Value::Int(1))),
+                }
+            }
+            v.sort_by(|x, y| x.0.cmp(&y.0));
+            return Ok(dict(v));
+        }
+    }
     let f = espece_arg(a, 0, "composition")?;
     Ok(dict(atomes_hill(&f).into_iter().map(|(at, k)| (formule::symbole(at), Value::Int(k))).collect()))
 }
