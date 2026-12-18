@@ -233,7 +233,7 @@ impl Value {
             // Dans sa propre `modifier`, la cellule est verrouillée par ce thread.
             Value::Cellule(c) if en_modification(c) => "Cellule(<en modification>)".to_string(),
             // Tenue par un fil qui attend celui-ci : même affichage.
-            Value::Cellule(c) => match crate::attente::verrouiller_cellule(c) {
+            Value::Cellule(c) => match crate::attente::verrouiller_cellule_pour_afficher(c) {
                 Some(v) => format!("Cellule({})", v.to_repr()),
                 None => "Cellule(<en modification>)".to_string(),
             },

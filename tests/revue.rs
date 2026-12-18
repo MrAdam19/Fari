@@ -93,3 +93,14 @@ fn afficher_depuis_un_fil_attendu_ne_fige_pas() {
     let sortie = lancer_borne("affiche_fil", src);
     assert!(sortie.contains("Cellule(<en modification>)"), "{sortie}");
 }
+
+/// Même chose quand le fil essaie d'afficher la cellule avant que
+/// `modifier()` se mette à l'attendre : l'issue ne dépend pas de l'ordre.
+#[test]
+fn afficher_depuis_un_fil_parti_le_premier_ne_fige_pas() {
+    let src = "quet c <- partage(1)\n\
+        savir corps(x):\n    quet f <- fil(savir(): texte(c))\n    attendre(200)\n    returnar attendre_fil(f)\nci fine\n\
+        c.modifier(corps)\ndist(c)\n";
+    let sortie = lancer_borne("affiche_fil_premier", src);
+    assert!(sortie.contains("Cellule(<en modification>)"), "{sortie}");
+}

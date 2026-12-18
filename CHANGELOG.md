@@ -109,6 +109,12 @@ Deuxième volet : la chimie. Référence : [`CHIMIE.md`](CHIMIE.md), exemples :
 - **Nom du fichier dans les erreurs** : `fari script.fari` indique le
   fichier dans les erreurs de syntaxe et d'exécution (`[script.fari] Ligne N`).
   Une erreur venue d'un module importé garde le nom de ce module.
+- **Afficher une cellule depuis un fil** que `modifier()` attend donne
+  toujours `Cellule(<en modification>)`, quel que soit l'ordre des fils.
+  Si le fil essayait d'afficher la cellule avant que `modifier()` se mette
+  à l'attendre, c'est `attendre_fil` qui signalait un interblocage (vu par
+  la CI de GitHub, plus rapide que le Chromebook). L'affichage réessaie
+  désormais au lieu de s'inscrire comme une attente.
 
 ## 2.30.2 (2026-12-17) — Installer et mettre à jour sans compiler
 

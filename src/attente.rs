@@ -94,6 +94,28 @@ pub fn verrouiller_cellule(cell: &Arc<Mutex<Value>>) -> Option<MutexGuard<'_, Va
     Some(cell.verrou())
 }
 
+/// Verrouille une cellule pour l'afficher, ou renvoie `None` si celui qui la
+/// tient dans `modifier()` attend (directement ou par d'autres) le fil
+/// courant. L'affichage ne s'inscrit pas comme une attente : il réessaie, si
+/// bien que le fil qui tient la cellule peut toujours se mettre à l'attendre,
+/// et l'issue ne dépend pas de l'ordre des fils (sinon, c'est `attendre_fil`
+/// qui échouerait quand l'affichage s'est inscrit le premier).
+pub fn verrouiller_cellule_pour_afficher(cell: &Arc<Mutex<Value>>) -> Option<MutexGuard<'_, Value>> {
+    let moi = thread::current().id();
+    let id = id_cellule(cell);
+    loop {
+        match cell.try_lock() {
+            Ok(g) => return Some(g),
+            Err(TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        if ferme_un_cycle(&registre(), Attente::Cellule(id), moi) {
+            return None;
+        }
+        thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// Marque la cellule comme tenue par ce fil dans `modifier()`, jusqu'à la fin
 /// de la garde. À créer juste après avoir pris le verrou, à lâcher avant lui.
 pub struct GardeTenue(usize);
