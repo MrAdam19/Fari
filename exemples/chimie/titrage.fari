@@ -1,0 +1,29 @@
+# Titrage de l'acide éthanoïque par la soude : courbe, équivalence,
+# indicateur coloré. La courbe est enregistrée dans titrage.svg.
+# Lancer : fari exemples/chimie/titrage.fari
+
+quet t <- titrage("CH3COOH", 0.10 M, 20 mL, "NaOH", 0.10 M)
+
+dire "pH initial : {t['ph_initial']}"
+dire "Demi-équivalence : pH = {t['ph_demi_equivalence']} (le pKa)"
+dire "Équivalence : V = {t['volume_equivalence']}, pH = {t['ph_equivalence']}"
+dire "Indicateurs qui conviennent : {t['indicateurs']}"
+
+dire ""
+dire "Quelques points de la courbe :"
+por cadhuna v in [0, 5, 10, 15, 19, 20, 21, 25, 30]
+    dire "  {v} mL : pH = {ph({'CH3COOH': 0.10 M * 20 / (20 + v), 'NaOH': 0.10 M * v / (20 + v)})}"
+ci fine
+
+figure({"titre": "Titrage de CH₃COOH par NaOH", "x": "V (mL)", "y": "pH"})
+nuage(t["volumes"], t["ph"], {"relier": vrai})
+enregistrer_figure("titrage.svg")
+dire ""
+dire "Courbe enregistrée dans titrage.svg"
+
+dire ""
+dire "Acide phosphorique (10 mL à 0,10 mol/L) : trois acidités."
+quet h <- titrage("H3PO4", 0.10 M, 10 mL, "NaOH", 0.10 M)
+por cadhuna e in h["equivalences"]
+    dire "  équivalence à {e['volume']} : pH {e['ph']}, saut de {e['saut']} unité(s) de pH"
+ci fine

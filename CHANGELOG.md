@@ -47,6 +47,61 @@ exemples : [`exemples/science/`](exemples/science/).
   `grandeur("6.02×10²³ mol⁻¹")`, unités en toutes lettres
   (« kilomètre par heure »).
 
+Deuxième volet : la chimie. Référence : [`CHIMIE.md`](CHIMIE.md), exemples :
+[`exemples/chimie/`](exemples/chimie/).
+
+- **Éléments** : `element("Fe")` (symbole, nom français ou anglais, numéro
+  atomique) et ses propriétés (masse molaire IUPAC, place dans le tableau,
+  configuration électronique, électronégativité, rayon, ionisation,
+  affinité, nombres d'oxydation, état, fusion, ébullition, masse
+  volumique, découverte, isotopes) ; `elements({critères})`,
+  `tableau_periodique()`, `fiche(…)`, `configuration_electronique`
+  (exceptions de Klechkowski et ions compris).
+- **Espèces** : formules (`H2SO4`, `Ca(OH)2`, `CuSO4·5H2O`, `[Fe(CN)6]4-`,
+  `SO4^2-`, `Fe3+`, `D2O`, `¹³CO2`, états `(s)`, `(l)`, `(g)`, `(aq)`),
+  noms dans les deux sens (`nom("Fe2(SO4)3")` → « sulfate de fer(III) »,
+  `espece("dioxyde de soufre")`), SMILES (`smiles("CCO")`), masse molaire
+  (incertitudes de l'IUPAC propagées sur demande), composition massique,
+  formules brute et empirique, insaturations, nombres d'oxydation.
+- **Quantités et solutions** : `quantite`, `masse`, `nombre_entites`,
+  `concentration`, `concentration_massique`, `preparer` (masse à peser,
+  pureté, volume d'un liquide), `dilution`, `facteur_dilution`,
+  `gaz_parfait` (la grandeur manquante parmi P, V, n, T),
+  `volume_molaire`. Le cas est reconnu aux unités des arguments.
+- **Réactions** : `reaction`, `equilibrer` (calcul exact en fractions, y
+  compris les ions et les électrons ; coefficients écrits gardés),
+  `est_equilibree`, loi de Hess (`r1 - r2`, `2 * r`), `avancement`,
+  `tableau_avancement`, `rendement`.
+- **Thermochimie** : `enthalpie_formation`, `entropie_molaire`,
+  `enthalpie_libre_formation`, `reaction_formation`, `enthalpie_reaction`,
+  `entropie_reaction`, `enthalpie_libre_reaction` (à toute température),
+  `constante_equilibre`, `temperature_inversion`, `quotient_reaction`,
+  `sens_evolution` ; 325 corps (valeurs clés du CODATA avec leurs
+  incertitudes, NIST-JANAF, NIST WebBook).
+- **Acides et bases** : `ph` d'une solution ou de n'importe quel mélange,
+  par l'électroneutralité exacte (sels séparés en ions, polyacides, acides
+  inconnus par leur pKa) ; `pka`, `ka`, `pkb`, `poh`, `distribution`,
+  `predominance`, `diagramme_predominance`, `concentration_h3o` ;
+  `titrage` (courbe, équivalences, pH de demi-équivalence, indicateurs) ;
+  21 indicateurs colorés.
+- **Solubilité** : `ksp`, `solubilite` (avec ion commun), `precipite`.
+- **Oxydoréduction** : 344 potentiels standard ; `couple`,
+  `potentiel_standard`, `demi_equation` (construite en milieu acide ou
+  basique pour un couple absent de la table), `equation_redox`, `pile`
+  (pôles, f.é.m., équation, constante), `potentiel` (formule de Nernst).
+- **Cinétique** : `cinetique` (ordres 0, 1, 2), `temps_demi_reaction`,
+  `arrhenius`, `energie_activation`, `ordre_reaction` (ajustement de
+  mesures).
+- **Radioactivité** : 3 558 noyaux et 607 isomères (NUBASE2020) ;
+  `nucleide("C-14")`, `isotopes`, `demi_vie`, `desintegration` (équation
+  ᴬ_Z X et énergie libérée), `chaine_desintegration`, `energie_liaison`,
+  `constante_radioactive`, `decroissance`, `activite`, `datation`.
+- Les tables sont produites par `outils/donnees_chimie.py` et
+  `outils/tables_chimie.py`, sources citées dans `CHIMIE.md`.
+- `pile`, `noyau` et `equation` gardent leur sens : `pile("Zn2+/Zn",
+  "Cu2+/Cu")` est une pile électrochimique, `pile()` reste la structure de
+  données.
+
 ### Corrections
 
 - **`:charger`** : le message « chargé » n'est plus affiché quand l'analyse

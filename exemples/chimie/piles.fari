@@ -1,0 +1,29 @@
+# Oxydoréduction : demi-équations, réactions, pile Daniell.
+# Lancer : fari exemples/chimie/piles.fari
+
+dire "Demi-équations :"
+por cadhuna c in ["MnO4-/Mn2+", "Cr2O7^2-/Cr3+", "O2/H2O", "I2/I-", "S4O6^2-/S2O3^2-"]
+    dire "  {c} : {demi_equation(c)}   E° = {potentiel_standard(c)}"
+ci fine
+
+dire ""
+dire "Dosage du fer(II) par le permanganate :"
+dire "  {equation_redox('MnO4-/Mn2+', 'Fe3+/Fe2+')}"
+dire "Dosage du diiode par le thiosulfate :"
+dire "  {equation_redox('I2/I-', 'S4O6^2-/S2O3^2-')}"
+
+dire ""
+quet p <- pile("Zn2+/Zn", "Cu2+/Cu")
+dire "Pile Daniell : pôle + {p['pole_positif']}, pôle − {p['pole_negatif']}"
+dire "  réaction : {p['equation']}"
+dire "  force électromotrice standard : {p['fem']}"
+dire "  avec [Zn²⁺] = 1 mol/L et [Cu²⁺] décroissant :"
+por cadhuna c in [1 M, 0.1 M, 0.01 M, 0.001 M]
+    dire "    [Cu²⁺] = {c} : e = {pile('Zn2+/Zn', 'Cu2+/Cu', {'Zn2+': 1 M, 'Cu2+': c})['fem']}"
+ci fine
+
+dire ""
+dire "Nombres d'oxydation du manganèse :"
+por cadhuna s in ["Mn", "MnO", "Mn2O3", "MnO2", "MnO4^2-", "MnO4-"]
+    dire "  {espece(s)} : {nombres_oxydation(s)['Mn']}"
+ci fine

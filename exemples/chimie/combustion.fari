@@ -1,0 +1,31 @@
+# Combustions : équations, quantités, énergie libérée par gramme.
+# Lancer : fari exemples/chimie/combustion.fari
+
+quet r <- equilibrer("C3H8 + O2 -> CO2 + H2O")
+dire "Combustion du propane : {r}"
+
+# 2 mol de propane (88 g) brûlent dans 8 mol de dioxygène.
+dire ""
+dist tableau_avancement(r, {"C3H8": 2 mol, "O2": 8 mol})
+
+quet fin <- avancement(r, {"C3H8": 2 mol, "O2": 8 mol})["final"]
+quet co2 <- fin["CO2"]
+dire ""
+dire "Dioxyde de carbone formé : {co2}, soit {masse(co2, 'CO2')}"
+dire "Volume de ce gaz à 20 °C sous 1 bar : {gaz_parfait(co2, 20 °C, 1 bar)}"
+
+dire ""
+dire "Énergie libérée par la combustion de 1 g de combustible :"
+por cadhuna c in ["H2", "CH4", "C3H8", "C8H18", "C2H5OH", "C6H12O6"]
+    # Sans carbone (dihydrogène), il ne se forme que de l'eau.
+    quet produits <- "CO2 + H2O"
+    si non ("C" in c)
+        produits <- "H2O"
+    ci fine
+    quet eq <- equilibrer("{c} + O2 -> {produits}")
+    # Enthalpie pour une mole de combustible.
+    quet k <- eq.coefficients[1]
+    quet dh <- enthalpie_reaction(eq) / k
+    quet par_gramme <- -dh / masse_molaire(c)
+    dire "  {nom(c)} ({c}) : {arrondir(par_gramme en kJ/g, 1)}"
+ci fine

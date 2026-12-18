@@ -1,0 +1,32 @@
+# Solutions : préparation, dilution, pH, solution tampon.
+# Lancer : fari exemples/chimie/solutions.fari
+
+dire "Pour préparer 250 mL de sulfate de cuivre à 0,10 mol/L :"
+dire "  peser {preparer(0.10 M, 250 mL, 'CuSO4·5H2O')} de sulfate de cuivre pentahydraté"
+
+dire ""
+dire "Gamme d'étalonnage à partir de cette solution mère (fioles de 50 mL) :"
+por cadhuna c in [0.02 M, 0.04 M, 0.06 M, 0.08 M]
+    dire "  {c} : prélever {dilution(0.10 M, c, 50 mL)}"
+ci fine
+
+dire ""
+dire "pH de quelques solutions à 0,1 mol/L :"
+por cadhuna s in ["HCl", "CH3COOH", "NH4Cl", "NaCl", "CH3COONa", "NH3", "Na2CO3", "NaOH"]
+    dire "  {s} ({nom(s)}) : pH = {ph(0.1 M, s)}"
+ci fine
+
+dire ""
+dire "Tampon éthanoïque : acide et base conjuguée à 0,1 mol/L chacun."
+quet tampon <- {"CH3COOH": 0.1 M, "CH3COONa": 0.1 M}
+dire "  pH = {ph(tampon)} (pKa = {pka('CH3COOH')})"
+# Ajout de 0,01 mol/L d'acide chlorhydrique :
+quet avec_acide <- {"CH3COOH": 0.1 M, "CH3COONa": 0.1 M, "HCl": 0.01 M}
+dire "  après ajout d'acide fort : pH = {ph(avec_acide)}"
+dire "  dans l'eau pure, le même ajout donnerait pH = {ph(0.01 M, 'HCl')}"
+
+dire ""
+dire "Répartition des formes de l'acide phosphorique à pH 7 :"
+por cadhuna forme, part in distribution("H3PO4", 7)
+    dire "  {forme} : {part}"
+ci fine

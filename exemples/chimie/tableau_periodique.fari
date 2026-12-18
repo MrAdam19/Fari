@@ -1,0 +1,34 @@
+# Le tableau périodique : familles, configurations, électronégativité.
+# Lancer : fari exemples/chimie/tableau_periodique.fari
+
+dist tableau_periodique()
+dire ""
+
+dire "Les halogènes, du plus au moins électronégatif :"
+por cadhuna x in elements({"famille": "halogène"})
+    si x.electronegativite != nul
+        dire "  {x.symbole} ({x.nom}) : χ = {x.electronegativite}, configuration {x.configuration}"
+    ci fine
+ci fine
+dire ""
+
+dire "Les vingt premiers éléments et leurs électrons de valence :"
+de z <- 1 jusques a 20
+    quet e <- element(z)
+    dire "  {z} {e.symbole} : {e.configuration_complete} → {e.electrons_valence} de valence"
+ci fine
+dire ""
+
+dire "Exceptions à la règle de Klechkowski :"
+por cadhuna s in ["Cr", "Cu", "Pd", "Ag", "Au"]
+    dire "  {s} : {configuration_electronique(s)}"
+ci fine
+dire ""
+
+dire "Ions et gaz nobles :"
+por cadhuna ion in ["Na+", "Mg2+", "Cl-", "O2-", "Fe2+", "Fe3+"]
+    dire "  {ion} : {configuration_electronique(ion)}"
+ci fine
+dire ""
+
+dist fiche("Au")

@@ -144,6 +144,7 @@ fn unite_arg(a: &[Value], i: usize, quoi: &str) -> FariResult<Unite> {
         Some(Value::Str(s)) => lire_unite(s),
         Some(Value::Science(s)) => match &**s {
             Valeur::Grandeur(g) => Ok(g.unite.clone()),
+            autre => Err(err(format!("{quoi} : unité attendue, pas {}", super::type_nom(autre)))),
         },
         Some(v) => Err(err(format!("{quoi} : unité attendue (texte comme \"km/h\"), pas {}", v.type_name()))),
         None => Err(err(format!("{quoi} : unité manquante"))),

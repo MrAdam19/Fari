@@ -53,6 +53,10 @@ ci fine
   (`30 km/h`, `v en m/s`, `20 °C`), vérifiées et converties ; mesures et
   incertitudes propagées (`9.81 ± 0.02 m/s²`), type A et B, écart
   normalisé ; constantes CODATA 2022 — voir [`SCIENCE.md`](SCIENCE.md)
+- **Chimie** — 118 éléments et 3 558 noyaux ; formules et noms des
+  espèces ; équations équilibrées, avancement, thermochimie ; pH de tout
+  mélange, titrages, solubilité ; oxydoréduction et piles ; radioactivité
+  — voir [`CHIMIE.md`](CHIMIE.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
   pilotes graphiques), aucun code C : HTTPS (rustls + RustCrypto), bases
   SQL compatibles SQLite (Turso), archives zip, téléchargement de
@@ -172,6 +176,8 @@ cargo test --release
   instruments et effets, partitions, fichiers, jeu en direct, micro
 - [`SCIENCE.md`](SCIENCE.md) — science : grandeurs et unités, conversions,
   températures, mesures et incertitudes, constantes
+- [`CHIMIE.md`](CHIMIE.md) — chimie : éléments, espèces et noms, réactions,
+  thermochimie, acides et bases, oxydoréduction, cinétique, radioactivité
 - [`NAVIGATOR.md`](NAVIGATOR.md) — documentation de Fari-Navigator
   (pilotage de navigateur)
 

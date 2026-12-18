@@ -206,7 +206,17 @@ fn methodes_et_attributs() {
 /// la ligne affiche, et chaque `# → ✦ …` s'arrête sur une erreur.
 #[test]
 fn reference_science_md() {
-    let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/SCIENCE.md")).expect("SCIENCE.md");
+    verifier_md("SCIENCE.md", 15);
+}
+
+/// Même vérification pour `CHIMIE.md`.
+#[test]
+fn reference_chimie_md() {
+    verifier_md("CHIMIE.md", 30);
+}
+
+fn verifier_md(fichier: &str, min_blocs: usize) {
+    let doc = std::fs::read_to_string(format!("{}/{fichier}", env!("CARGO_MANIFEST_DIR"))).expect(fichier);
     let mut blocs: Vec<Vec<&str>> = Vec::new();
     let mut courant: Option<Vec<&str>> = None;
     let mut dans_texte = false;
@@ -222,7 +232,7 @@ fn reference_science_md() {
             b.push(l);
         }
     }
-    assert!(blocs.len() >= 15, "{} blocs seulement", blocs.len());
+    assert!(blocs.len() >= min_blocs, "{fichier} : {} blocs seulement", blocs.len());
     for (k, bloc) in blocs.iter().enumerate() {
         let echoue = |l: &str| l.contains("# → ✦");
         // Les lignes qui doivent échouer : chacune à part, après le reste du bloc.
@@ -244,7 +254,7 @@ fn reference_science_md() {
             prog.push('\n');
         }
         let (out, err, ok) = lancer(&prog);
-        assert!(ok, "bloc {k} :\n{}\n{err}", bloc.join("\n"));
+        assert!(ok, "{fichier}, bloc {k} :\n{}\n{err}", bloc.join("\n"));
         let mut sorties: std::collections::HashMap<usize, Vec<&str>> = std::collections::HashMap::new();
         let mut repere = None;
         for l in out.lines() {
@@ -257,7 +267,7 @@ fn reference_science_md() {
         }
         for (i, ligne, attendu) in attendus {
             let obtenu = sorties.get(&i).map(|v| v.join(" / ")).unwrap_or_default();
-            assert_eq!(obtenu, attendu, "SCIENCE.md, bloc {k} : « {ligne} »");
+            assert_eq!(obtenu, attendu, "{fichier}, bloc {k} : « {ligne} »");
         }
     }
 }
@@ -265,8 +275,18 @@ fn reference_science_md() {
 /// Chaque exemple de `exemples/science/` tourne sans erreur.
 #[test]
 fn exemples_de_science() {
-    let rep = concat!(env!("CARGO_MANIFEST_DIR"), "/exemples/science");
-    let mut exemples: Vec<_> = std::fs::read_dir(rep).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "fari")).collect();
+    exemples("science");
+}
+
+/// Chaque exemple de `exemples/chimie/` tourne sans erreur.
+#[test]
+fn exemples_de_chimie() {
+    exemples("chimie");
+}
+
+fn exemples(dossier: &str) {
+    let rep = format!("{}/exemples/{dossier}", env!("CARGO_MANIFEST_DIR"));
+    let mut exemples: Vec<_> = std::fs::read_dir(&rep).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "fari")).collect();
     exemples.sort();
     assert!(exemples.len() >= 3, "exemples manquants : {exemples:?}");
     for f in exemples {
@@ -274,4 +294,54 @@ fn exemples_de_science() {
         let (_, err, ok) = lancer(&src);
         assert!(ok && err.is_empty(), "{} : {err}", f.display());
     }
+}
+
+/// Chimie : cas limites, erreurs, et noms déjà pris par d'autres parties
+/// de Fari.
+#[test]
+fn chimie_de_bout_en_bout() {
+    // Les noms existants gardent leur sens.
+    assert_eq!(lignes("quet p <- pile()\np.empiler(3)\ndist p.longueur()"), ["1"]);
+    assert_eq!(une("pile(\"Zn2+/Zn\", \"Cu2+/Cu\")[\"fem\"]"), "1.0988 V");
+    assert_eq!(lignes("symboles x\ndist equation(x + 1, 3)"), ["x + 1 = 3"]);
+    // Interpolation et égalités.
+    assert_eq!(une("\"réaction : {equilibrer('H2 + O2 -> H2O')}\""), "réaction : 2 H₂ + O₂ → 2 H₂O");
+    assert_eq!(une("espece(\"H2O\") == espece(\"eau\")"), "vrai");
+    assert_eq!(une("element(\"Fe\") == element(26)"), "vrai");
+    assert_eq!(une("reaction(\"2 H2 + O2 -> 2 H2O\") == 2 * reaction(\"H2 + 1/2 O2 -> H2O\")"), "vrai");
+    assert_eq!(une("-reaction(\"H2 + 1/2 O2 -> H2O\")"), "H₂O → H₂ + 1/2 O₂");
+    assert_eq!(une("type(espece(\"NaCl\"))"), "espèce");
+    // Écritures
+    assert_eq!(une("espece(\"SO4 2-\").charge"), "-2");
+    assert_eq!(une("espece(\"Co\").nom"), "cobalt");
+    assert_eq!(une("fiche(\"CO\")").split(" / ").next().unwrap_or(""), "CO — monoxyde de carbone");
+    assert_eq!(une("equilibrer(\"2 H2 + 2 O2 -> 2 H2O\")"), "2 H₂ + O₂ → 2 H₂O");
+    // Erreurs claires
+    assert!(erreur("dist element(\"Fx\")").contains("élément « Fx » inconnu"));
+    assert!(erreur("dist element(119)").contains("1 à 118"));
+    assert!(erreur("dist espece(\"Xy2\")").contains("l'élément « Xy » n'existe pas"));
+    assert!(erreur("dist espece(\"sulfat de cuivre\")").contains("sulfate de cuivre"));
+    assert!(erreur("dist espece(\"chlorure de fer\")").contains("« chlorure de fer(II) » ou « chlorure de fer(III) »"));
+    assert!(erreur("dist equilibrer(\"C + O2 -> CO + CO2\")").contains("plusieurs façons"));
+    assert!(erreur("dist equilibrer(\"H2O -> H2 + O2 + NaCl\")").contains("ne participe pas"));
+    assert!(erreur("dist avancement(\"H2 + O2 -> H2O\", {\"H2\": 1 mol})").contains("n'est pas équilibrée"));
+    assert!(erreur("dist avancement(\"2 H2 + O2 -> 2 H2O\", {\"N2\": 1 mol})").contains("n'apparaît pas"));
+    assert!(erreur("dist demi_vie(\"C-12\")").contains("stable"));
+    assert!(erreur("dist nucleide(\"C-40\")").contains("n'existe pas"));
+    assert!(erreur("dist masse_molaire(\"H2O\", {\"incertitud\": vrai})").contains("incertitude"));
+    assert!(erreur("dist ph(0.1 M, \"glucose\")").contains("pKa"));
+    assert!(erreur("dist dilution(0.1 M, 1 M, 100 mL)").contains("plus concentrée"));
+    assert!(erreur("dist enthalpie_reaction(\"Fe3+ + e- -> Fe2+\")").contains("demi-équation"));
+    assert!(erreur("dist reaction(\"H2 + O2\")").contains("flèche"));
+    assert!(erreur("dist element(\"Fe\").masse_molair").contains("masse_molaire"));
+    // Unités : les résultats se convertissent.
+    assert_eq!(une("masse_molaire(\"H2O\") en kg/mol"), "0.018015 kg/mol");
+    assert_eq!(une("quantite(1 kg, \"H2O\").chiffres(4)"), "55.51 mol");
+    assert_eq!(une("demi_vie(\"Rn-222\") en h"), "91.716 h");
+    assert_eq!(une("concentration(1 mmol, 10 mL)"), "0.1 mol/L");
+    // Calculs avec incertitudes propagées.
+    assert_eq!(une("enthalpie_reaction(\"C + O2 -> CO2\", {\"incertitude\": vrai})"), "(-393.51 ± 0.13) kJ/mol");
+    // pH : pas d'approximation d'acide faible.
+    assert_eq!(une("ph(1e-4 M, \"HF\")"), "4.05");
+    assert_eq!(une("ph(1e-7 M, \"NaOH\")"), "7.21");
 }

@@ -10,7 +10,8 @@ des incertitudes), et les constantes de la physique sont celles du
 CODATA 2022.
 
 Les programmes de [`exemples/science/`](exemples/science/) montrent tout
-cela en action.
+cela en action. La chimie (éléments, réactions, pH, oxydoréduction,
+radioactivité…) a sa propre page : [CHIMIE.md](CHIMIE.md).
 
 - [Premier aperçu](#premier-aperçu)
 - [Écrire une grandeur](#écrire-une-grandeur)

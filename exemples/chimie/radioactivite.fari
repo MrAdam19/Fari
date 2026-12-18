@@ -1,0 +1,33 @@
+# Radioactivité : famille de l'uranium 238, datation au carbone 14.
+# Lancer : fari exemples/chimie/radioactivite.fari
+
+dire "Famille radioactive de l'uranium 238 :"
+por cadhuna n in chaine_desintegration("U-238")
+    si n.stable
+        dire "  {n} : stable"
+    altresi
+        dire "  {n} : {n.desintegration}, demi-vie {n.demi_vie}"
+    ci fine
+ci fine
+
+dire ""
+dire "La première désintégration : {desintegration('U-238')['equation']}"
+dire "  énergie libérée : {desintegration('U-238')['energie']}"
+
+dire ""
+dire "Datation au carbone 14 (demi-vie {demi_vie('C-14')}) :"
+por cadhuna reste in [90 %, 50 %, 25 %, 10 %, 1 %]
+    dire "  il reste {reste} du carbone 14 : âge ≈ {arrondir(datation(reste, 'C-14'), -1)}"
+ci fine
+
+dire ""
+dire "Activité d'un gramme de quelques nucléides :"
+por cadhuna x in ["Ra-226", "U-238", "Co-60", "I-131"]
+    dire "  {nucleide(x)} : {prefixe(activite(1 g, x)).chiffres(3)}"
+ci fine
+
+dire ""
+dire "Énergie de liaison par nucléon (stabilité des noyaux) :"
+por cadhuna x in ["H-2", "He-4", "C-12", "O-16", "Fe-56", "U-235"]
+    dire "  {nucleide(x)} : {arrondir(energie_liaison_par_nucleon(x), 3)}"
+ci fine

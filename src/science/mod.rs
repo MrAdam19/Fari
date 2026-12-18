@@ -8,6 +8,7 @@
 //! conversion avec `en` (`v en km/h`) : voir `expr.rs`.
 
 pub mod api;
+pub mod chimie;
 pub mod constantes;
 pub mod dimension;
 pub mod grandeur;
@@ -27,6 +28,14 @@ pub use grandeur::Grandeur;
 #[derive(Debug)]
 pub enum Valeur {
     Grandeur(Grandeur),
+    /// Élément chimique (numéro atomique).
+    Element(u8),
+    /// Nucléide (noyau atomique, éventuellement isomère).
+    Noyau(chimie::nucleaire::Noyau),
+    /// Espèce chimique : molécule, ion, solide ionique (`H2O`, `SO4^2-`).
+    Espece(chimie::formule::Formule),
+    /// Équation de réaction (`2 H2 + O2 -> 2 H2O`).
+    Reaction(chimie::reaction::Reaction),
 }
 
 pub fn err(m: impl Into<String>) -> FariError {
@@ -79,6 +88,7 @@ pub fn en_grandeur(v: &Value) -> Option<Grandeur> {
     match v {
         Value::Science(s) => match &**s {
             Valeur::Grandeur(g) => Some(g.clone()),
+            _ => None,
         },
         Value::Int(_) | Value::Float(_) | Value::Grand(_) | Value::Fraction(_) => v.to_number().map(Grandeur::nombre),
         Value::Sym(_) => v.to_number().map(Grandeur::nombre),
@@ -94,18 +104,24 @@ pub fn type_nom(x: &Valeur) -> &'static str {
     match x {
         Valeur::Grandeur(g) if !g.inc.is_empty() => "mesure",
         Valeur::Grandeur(_) => "grandeur",
+        Valeur::Element(_) => "élément",
+        Valeur::Noyau(_) => "nucléide",
+        Valeur::Espece(_) => "espèce",
+        Valeur::Reaction(_) => "réaction",
     }
 }
 
 pub fn afficher(x: &Valeur) -> String {
     match x {
         Valeur::Grandeur(g) => g.afficher(),
+        autre => chimie::api::afficher(autre),
     }
 }
 
 pub fn verite(x: &Valeur) -> bool {
     match x {
         Valeur::Grandeur(g) => g.v != 0.0,
+        _ => true,
     }
 }
 
@@ -114,6 +130,7 @@ pub fn verite(x: &Valeur) -> bool {
 pub fn en_nombre(x: &Valeur) -> Option<f64> {
     match x {
         Valeur::Grandeur(g) => grandeur::sans_unite(g).ok().map(|g| g.v),
+        _ => None,
     }
 }
 
@@ -128,6 +145,9 @@ fn situer(r: grandeur::R<Grandeur>) -> FariResult<Value> {
 pub fn operer(op: &BinOp, a: &Value, b: &Value) -> Option<FariResult<Value>> {
     if !matches!(a, Value::Science(_)) && !matches!(b, Value::Science(_)) {
         return None;
+    }
+    if let Some(r) = chimie::api::operer(op, a, b) {
+        return Some(r);
     }
     let (x, y) = (en_grandeur(a)?, en_grandeur(b)?);
     Some(match op {
@@ -154,6 +174,8 @@ pub fn operer(op: &BinOp, a: &Value, b: &Value) -> Option<FariResult<Value>> {
 pub fn oppose(x: &Valeur) -> FariResult<Value> {
     match x {
         Valeur::Grandeur(g) => Ok(g_v(grandeur::oppose(g))),
+        Valeur::Reaction(r) => Ok(Value::Science(Arc::new(Valeur::Reaction(r.inverse())))),
+        autre => Err(err(format!("opposé d'un(e) {} impossible", type_nom(autre)))),
     }
 }
 
@@ -161,6 +183,9 @@ pub fn oppose(x: &Valeur) -> FariResult<Value> {
 pub fn egal(a: &Value, b: &Value) -> Option<bool> {
     if !matches!(a, Value::Science(_)) && !matches!(b, Value::Science(_)) {
         return None;
+    }
+    if let Some(r) = chimie::api::egal(a, b) {
+        return Some(r);
     }
     match (en_grandeur(a), en_grandeur(b)) {
         (Some(x), Some(y)) => Some(grandeur::egales(&x, &y)),
@@ -180,8 +205,10 @@ pub fn inferieur(a: &Value, b: &Value) -> Option<FariResult<bool>> {
 
 /// `g.valeur`, `g.unite`, `g.incertitude`…
 pub fn attribut(x: &Valeur, nom: &str) -> FariResult<Value> {
-    let Valeur::Grandeur(g) = x;
-    api::attribut(g, nom)
+    match x {
+        Valeur::Grandeur(g) => api::attribut(g, nom),
+        autre => chimie::api::attribut(autre, nom),
+    }
 }
 
 // ─── Fonctions et méthodes ───────────────────────────────────────────────
@@ -198,13 +225,16 @@ pub(crate) enum Quand {
     /// Sauf si le premier argument est une valeur musicale (`mesure(m)`
     /// est la mesure d'un morceau).
     PasMusique,
+    /// Seulement si les arguments s'y prêtent (`pile("Zn2+/Zn", "Cu2+/Cu")`
+    /// face à la pile, structure de données).
+    Si(fn(&[Value]) -> bool),
 }
 
 fn table() -> &'static HashMap<&'static str, (Api, Quand)> {
     static T: OnceLock<HashMap<&'static str, (Api, Quand)>> = OnceLock::new();
     T.get_or_init(|| {
         let mut t = HashMap::new();
-        for (noms, f, q) in api::TABLE {
+        for (noms, f, q) in api::TABLE.iter().chain(chimie::api::TABLE) {
             for n in *noms {
                 t.insert(*n, (*f, *q));
             }
@@ -215,8 +245,8 @@ fn table() -> &'static HashMap<&'static str, (Api, Quand)> {
 
 pub fn contient_grandeur(args: &[Value]) -> bool {
     args.iter().any(|a| match a {
-        Value::Science(_) => true,
-        Value::List(l) => l.0.verrou().iter().any(|x| matches!(x, Value::Science(_))),
+        Value::Science(_) => est_grandeur(a),
+        Value::List(l) => l.0.verrou().iter().any(est_grandeur),
         _ => false,
     })
 }
@@ -228,6 +258,7 @@ pub fn intercepter(interp: &mut Interpreter, nom: &str, args: &[Value], line: us
         Quand::Toujours => true,
         Quand::AvecGrandeur => contient_grandeur(args),
         Quand::PasMusique => !matches!(args.first(), Some(Value::Musique(_))),
+        Quand::Si(f) => f(args),
     };
     if !prendre {
         return None;
@@ -274,7 +305,7 @@ pub fn methode(interp: &mut Interpreter, obj: Value, nom: &str, args: Vec<Value>
 pub fn noms() -> Vec<&'static str> {
     let mut v: Vec<&'static str> = table()
         .iter()
-        .filter(|(n, (_, q))| !matches!(q, Quand::AvecGrandeur) && n.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        .filter(|(n, (_, q))| !matches!(q, Quand::AvecGrandeur | Quand::Si(_)) && n.chars().all(|c| c.is_alphanumeric() || c == '_'))
         .map(|(n, _)| *n)
         .collect();
     v.sort_unstable();
