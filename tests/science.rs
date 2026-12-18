@@ -564,3 +564,65 @@ fn donnees_de_bout_en_bout() {
     assert!(erreur("dist predire(3, 1)").contains("ajustement attendu"));
     assert!(erreur("dist interpoler_donnees([1, 2], [1, 2], 2, \"cubic\")").contains("méthode « cubic » inconnue"));
 }
+
+/// Les exemples de CAPTEURS.md donnent bien ce qui est écrit.
+#[test]
+fn reference_capteurs_md() {
+    verifier_md("CAPTEURS.md", 15);
+}
+
+/// Chaque exemple de `exemples/capteurs/` tourne sans erreur (sans carte
+/// branchée : carte et port simulés).
+#[test]
+fn exemples_de_capteurs() {
+    exemples("capteurs");
+}
+
+/// Capteurs : noms partagés, méthodes, appareils simulés, acquisition,
+/// fichiers, courbe, erreurs.
+#[test]
+fn capteurs_de_bout_en_bout() {
+    // Les noms existants gardent leur sens hors des appareils.
+    assert_eq!(lignes("ecrire(\"f.txt\", \"bonjour\")\ndist lire(\"f.txt\")"), ["bonjour"]);
+    assert_eq!(lignes("quet l <- [1, 2]\nl.vider()\ndist l"), ["[]"]);
+    assert_eq!(lignes("savir allumer(x):\n    returnar x * 2\nci fine\ndist allumer(21)"), ["42"]);
+    // Types et méthodes.
+    assert_eq!(une("type(carte_simulee())"), "carte");
+    assert_eq!(une("type(port_serie(\"simule\"))"), "port série");
+    let prog = "quet c <- carte_simulee()\nc.allumer(13)\ndist c.lire_numerique(13)\nc.eteindre(13)\ndist c.lire_numerique(13)";
+    assert_eq!(lignes(prog), ["vrai", "faux"]);
+    // Angles : un nombre est en degrés ; 90° et pi/2 sont des angles.
+    let prog = "quet c <- carte_simulee()\nservo(c, 5, 90°)\nservo(c, 6, 90)\nservo(c, 7, pi / 2)\necrire_tension(c, 9, 2.5 V)\ndist c.journal[\"valeur\"]";
+    assert_eq!(lignes(prog), ["[90.0, 90.0, 90.0, 0.5]"]);
+    // Un port fermé le dit.
+    assert!(erreur("quet p <- port_serie(\"simule\")\nfermer(p)\ndist lire_ligne(p)").contains("est fermé"));
+    // Acquisition : en-tête, plusieurs lignes, noms, unités, colonne t.
+    let prog = "dist acquerir(savir(t): \"temps;valeur\\n\" + texte(t) + \";\" + texte(2 * t), {\"nombre\": 2, \"temps\": \"simule\", \"periode\": 1 s})[\"valeur\"]";
+    assert_eq!(lignes(prog), ["[0.0, 2.0]"]);
+    assert_eq!(une("acquerir(savir(): \"x;y\", {\"nombre\": 3, \"temps\": \"simule\"}).colonnes"), "[\"t\"]");
+    assert_eq!(une("acquerir(savir(t): t, {\"nombre\": 2, \"temps\": \"simule\", \"unites\": [\"s\"]})[\"v\"]"), "[0 s, 0.1 s]");
+    assert_eq!(une("acquerir(savir(t): {\"t\": t, \"x\": 1}, {\"nombre\": 2, \"temps\": \"simule\"}).colonnes"), "[\"t\", \"t_appareil\", \"x\"]");
+    let prog = "savir f(t):\n    si t > 0:\n        returnar 2 s\n    ci fine\n    returnar 1 m\nci fine\ndist acquerir(f, {\"nombre\": 2, \"temps\": \"simule\"})";
+    assert!(erreur(prog).contains("ne se convertit pas"));
+    // Fichier CSV et courbe écrits.
+    let prog = "quet c <- carte_simulee()\nsimuler(c, \"A0\", savir(t): t)\nquet m <- acquerir(c, {\"nombre\": 3, \"periode\": 1 s, \"temps\": \"simule\", \"en\": \"brut\", \"fichier\": \"m.csv\", \"tracer\": \"m.svg\"})\ndist lire(\"m.csv\").supprimer_espaces()\ndist lire(\"m.svg\").commence_par(\"<svg\")";
+    assert_eq!(lignes(prog), ["t (s),A0", "0,0", "1,205", "2,409", "vrai"]);
+    // Courbe en direct, sans écran : quelques images, puis la mesure va au bout.
+    assert_eq!(une("longueur(acquerir(savir(t): t, {\"duree\": 1 s, \"temps\": \"simule\", \"tracer\": vrai}))"), "11");
+    assert_eq!(une("longueur(acquerir(savir(t): t, {\"nombre\": 3, \"periode\": 10 ms, \"tracer\": vrai}))"), "3");
+    // Bus I2C simulé, entrées numériques.
+    assert_eq!(lignes("quet c <- carte_simulee()\nsimuler_i2c(c, 0x40, savir(r, n): [r, n])\ndist i2c_lire(c, 0x40, 7, 2)"), ["[7, 2]"]);
+    assert_eq!(lignes("quet c <- carte_simulee()\nsimuler(c, 4, vrai)\ndist lire_numerique(c, \"D4\")\ndist lire_numerique(c, 5)"), ["vrai", "faux"]);
+    // Erreurs claires.
+    assert!(erreur("dist lire_numerique(carte_simulee(), 25)").contains("pas de broche 25"));
+    assert!(erreur("dist lire_tension(carte_simulee(), \"A7\")").contains("pas d'entrée analogique A7"));
+    assert!(erreur("dist servo(carte_simulee(), 9, 200)").contains("entre 0 et 180"));
+    assert!(erreur("dist ecrire_pwm(carte_simulee(), 9, 1.5)").contains("entre 0 et 1"));
+    assert!(erreur("dist ecrire_pwm(carte_simulee(), 4, 0.5)").contains("ecrire_pwm : la broche 4 n'a pas de PWM"));
+    assert!(erreur("dist port_serie(\"/dev/ttyINEXISTANT\")").contains("n'existe pas"));
+    assert!(erreur("dist mode_broche(carte_simulee(), 3, \"pwn\")").contains("inconnu"));
+    assert!(erreur("dist acquerir(savir(t): t, {\"duree\": 1 s, \"temp\": \"simule\"})").contains("« temp » n'existe pas"));
+    assert!(erreur("dist acquerir(savir(t): t, {\"periode\": 1 s})").contains("ne finirait pas"));
+    let e = erreur("dist acquerir(\"batterie.tension\", {\"nombre\": 2, \"temps\": \"simule\"})");
+    assert!(e.contains("temps simulé") || e.contains("pas de capteur"), "{e}");
+}

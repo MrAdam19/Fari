@@ -945,6 +945,7 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
         }
     }
     // Tracés
+    let debut_traces = p.len();
     let n = (plot.width() as usize * 2).clamp(200, 4000);
     for t in &fig.traces {
         match &t.forme {
@@ -1030,7 +1031,26 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
     if fig.legende && noms.len() >= 2 {
         let largeur = noms.iter().map(|(n, _, _)| n.chars().count()).max().unwrap_or(4) as f32 * 7.2 + 44.0;
         let h = noms.len() as f32 * 20.0 + 10.0;
-        let r = Rect::from_min_size(Pos2::new(plot.max.x - largeur - 10.0, plot.min.y + 10.0), Vec2::new(largeur, h));
+        // Le coin où elle cache le moins de points : en haut à droite, sauf
+        // si les données y sont.
+        let coins = [
+            Pos2::new(plot.max.x - largeur - 10.0, plot.min.y + 10.0),
+            Pos2::new(plot.min.x + 10.0, plot.min.y + 10.0),
+            Pos2::new(plot.max.x - largeur - 10.0, plot.max.y - h - 10.0),
+            Pos2::new(plot.min.x + 10.0, plot.max.y - h - 10.0),
+        ];
+        let caches = |r: &Rect| -> usize {
+            p[debut_traces..].iter().map(|x| match x {
+                Prim::Disque { c, .. } => 4 * r.expand(4.0).contains(*c) as usize,
+                Prim::Ligne { pts, .. } => pts.windows(2).filter(|w| r.contains(w[0].lerp(w[1], 0.5)) || r.contains(w[0])).count(),
+                _ => 0,
+            }).sum()
+        };
+        let r = coins
+            .iter()
+            .map(|c| Rect::from_min_size(*c, Vec2::new(largeur, h)))
+            .min_by_key(caches)
+            .unwrap_or_else(|| Rect::from_min_size(coins[0], Vec2::new(largeur, h)));
         p.push(Prim::Rect { r, fond: Some(Color32::from_rgba_unmultiplied(255, 255, 255, 235)), bord: Some((1.0, Color32::from_rgb(0xdd, 0xdd, 0xdd))) });
         for (k, (n, c, point)) in noms.iter().enumerate() {
             let y = r.min.y + 15.0 + k as f32 * 20.0;
@@ -1222,6 +1242,77 @@ pub(crate) fn ajouter_bande(bas: Vec<(f64, f64)>, haut: Vec<(f64, f64)>) {
 /// Ligne de référence grise en tirets (zéro des résidus).
 pub(crate) fn ajouter_reference(pts: Vec<(f64, f64)>) {
     avec(|fig| fig.traces.push(Trace { forme: Forme::Polyligne { pts }, couleur: AXES, epaisseur: 1.2, pointilles: true, nom: None }));
+}
+
+/// Ajoute des points reliés par une ligne (même couleur).
+pub(crate) fn ajouter_points_relies(pts: Vec<(f64, f64)>, nom: Option<String>, o: &IndexMap<String, Value>) -> FariResult<()> {
+    avec(|fig| -> FariResult<()> {
+        let t = style(fig, o, Forme::Points { pts, relier: true, erreurs: Vec::new() }, nom)?;
+        fig.traces.push(t);
+        Ok(())
+    })
+}
+
+/// Écrit la figure en cours (PNG ou SVG).
+pub(crate) fn enregistrer_figure_courante(i: &mut Interpreter, chemin: &str) -> FariResult<Value> {
+    enregistrer(i, chemin)
+}
+
+/// Fenêtre d'une figure qui change : `maj` refait la figure en cours avant
+/// chaque image et rend faux quand plus rien ne changera (la dernière image
+/// reste alors affichée). Échap, Q ou la croix ferment ; S enregistre l'image.
+pub(crate) fn afficher_direct(i: &mut Interpreter, titre: &str, maj: &mut dyn FnMut(&mut Interpreter) -> FariResult<bool>) -> FariResult<()> {
+    let taille0 = avec(|f| f.taille);
+    let mut erreur: Option<crate::error::FariError> = None;
+    let mut fermer = false;
+    let mut sauver = false;
+    let mut actif = true;
+    let mut cache: Option<(Vec2, Vec<Cmd>)> = None;
+    let r = crate::jeu::visualiser(titre, taille0, FOND, &mut |taille, evenements| {
+        if erreur.is_some() || fermer { return None; }
+        for e in evenements {
+            if let egui::Event::Key { key, pressed: true, .. } = e {
+                match key {
+                    egui::Key::Escape | egui::Key::Q => fermer = true,
+                    egui::Key::S => sauver = true,
+                    _ => {}
+                }
+            }
+        }
+        if fermer { return None; }
+        if actif {
+            match maj(i) {
+                Ok(a) => { actif = a; cache = None; }
+                Err(e) => { erreur = Some(e); return None; }
+            }
+        }
+        if let Some((t, cmds)) = &cache {
+            if *t == taille && !sauver { return Some(cmds.clone()); }
+        }
+        let r = journaliser(i, &avec(|f| f.clone())).and_then(|fig| {
+            let vue = vue_initiale(i, &fig, taille)?;
+            composer(i, &fig, vue, taille, None)
+        });
+        match r {
+            Ok(prims) => {
+                let cmds = vers_cmds(&prims);
+                if sauver {
+                    sauver = false;
+                    let nom = nom_libre();
+                    match crate::jeu::rendre_png(taille, FOND, &cmds, &nom) {
+                        Ok(()) => println!("Figure enregistrée : {nom}"),
+                        Err(e) => eprintln!("Enregistrement impossible : {e}"),
+                    }
+                }
+                cache = Some((taille, cmds.clone()));
+                Some(cmds)
+            }
+            Err(e) => { erreur = Some(e); None }
+        }
+    });
+    if let Some(e) = erreur { return Err(e); }
+    r.map_err(|e| err(format!("impossible d'ouvrir la fenêtre ({e})")))?;
+    Ok(())
 }
 
 /// Échelle logarithmique en x sur la figure en cours.

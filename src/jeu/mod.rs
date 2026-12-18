@@ -305,10 +305,16 @@ pub fn visualiser(titre: &str, taille: Vec2, fond: Color32, dessiner: &mut Dessi
     // Sans fenêtre (essais, CI) : quelques images dessinées pour rien.
     if std::env::var("FARI_JEU_SANS_FENETRE").is_ok_and(|v| !v.is_empty() && v != "0") {
         let n = std::env::var("FARI_JEU_IMAGES_MAX").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(3);
+        let mut derniere = None;
         for _ in 0..n.max(1) {
-            if dessiner(taille, &[]).is_none() {
-                break;
+            match dessiner(taille, &[]) {
+                Some(cmds) => derniere = Some(cmds),
+                None => break,
             }
+        }
+        // FARI_JEU_CAPTURE : la dernière image dessinée, en PNG.
+        if let (Some(cmds), Some(chemin)) = (derniere, std::env::var("FARI_JEU_CAPTURE").ok().filter(|c| !c.is_empty())) {
+            rendre_png(taille, fond, &cmds, &chemin)?;
         }
         return Ok(());
     }

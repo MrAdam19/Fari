@@ -1,0 +1,39 @@
+# Premiers pas avec une carte Arduino : une DEL qui clignote, un bouton,
+# un potentiomètre, une DEL réglée en PWM.
+# Carte réelle : téléverser le croquis StandardFirmata (IDE Arduino), puis
+# brancher un bouton entre la broche 2 et la masse, un potentiomètre sur
+# A0 et une DEL (avec sa résistance) sur la broche 9 ; la DEL de la broche
+# 13 est sur la carte. Sans carte branchée, une carte simulée la remplace.
+# Lancer : fari exemples/capteurs/clignotant.fari
+
+quet carte <- nul
+si trouver_arduino() != nul:
+    carte <- arduino()
+altresi:
+    carte <- carte_simulee()
+    # Le bouton est appuyé entre 0,2 s et 0,4 s ; le potentiomètre tourne.
+    simuler(carte, 2, savir(t): t < 0.2 ou t > 0.4)
+    simuler(carte, "A0", savir(t): 2.5 + 2 * sin(3 * t))
+ci fine
+dist carte
+
+de k <- 1 jusques a 3
+    allumer(carte, 13)
+    attendre(100)
+    eteindre(carte, 13)
+    attendre(100)
+ci fine
+dire "La DEL a changé {longueur(carte.journal)} fois."
+
+si lire_numerique(carte, 2, {"pullup": vrai}):
+    dire "Bouton relâché"
+altresi:
+    dire "Bouton appuyé"
+ci fine
+
+quet u <- lire_tension(carte, "A0", {"moyenne": 10})
+dire "Potentiomètre : {u}"
+# La seconde DEL brille d'autant plus que le potentiomètre est tourné.
+ecrire_pwm(carte, 9, u / tension_reference(carte))
+dire "Rapport cyclique sur la broche 9 : {arrondir(carte.journal['valeur'][longueur(carte.journal)] * 100, 1)} %"
+fermer(carte)

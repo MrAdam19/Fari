@@ -1,0 +1,38 @@
+# Station météo : une carte Arduino envoie une ligne par seconde sur le
+# port série, sous la forme « T=21.4;H=48;P=1013.2 » (croquis avec
+# Serial.print). Fari reçoit les lignes, les range dans un tableau avec
+# leurs unités, les écrit au fil de l'eau dans un fichier CSV et en fait
+# le résumé. Sans carte branchée, un port simulé envoie les lignes.
+# Lancer : fari exemples/capteurs/station_meteo.fari
+
+savir ligne(t):
+    # Une heure d'après-midi, en accéléré : la température monte, l'humidité baisse.
+    quet T <- 21 + 3 * (1 - exp(-t / 1200)) + 0.1 * sin(t / 37)
+    quet H <- 48 - 6 * (1 - exp(-t / 1500))
+    quet P <- 1013.2 - 0.0004 * t
+    returnar "T=" + texte(arrondir(T, 1)) + ";H=" + texte(arrondir(H, 0)) + ";P=" + texte(arrondir(P, 1))
+ci fine
+
+quet p <- nul
+quet temps <- "reel"
+quet duree <- 30 s
+si trouver_arduino() != nul:
+    p <- port_serie({"attente": 2 s})
+altresi:
+    p <- port_serie("simule", {"lignes": ligne, "periode": 60 s})
+    temps <- "simule"
+    duree <- 3600 s
+ci fine
+dist p
+dire "Première ligne : {lire_valeurs(ligne(0))}"
+
+quet m <- acquerir(p, {"duree": duree, "temps": temps, "unites": {"T": "°C", "H": "%", "P": "hPa"}, "fichier": "meteo.csv"})
+dire "{longueur(m)} relevés, colonnes {m.colonnes}"
+por cadhuna nom in ["T", "H", "P"]:
+    quet r <- resume(m[nom])
+    dire "{nom} : de {r['min']} à {r['max']}, moyenne {arrondir(r['moyenne'], 2)}"
+ci fine
+quet chaud <- filtrer(m, savir(l): l["T"] > 23.5 °C)
+dire "Plus de 23,5 °C pendant {longueur(chaud)} relevés"
+tracer_mesures(m, "t", "T", {"relier": vrai, "fichier": "meteo.png"})
+dire "Fichiers : meteo.csv, meteo.png"

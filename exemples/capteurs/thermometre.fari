@@ -1,0 +1,35 @@
+# Thermomètre à thermistance : une CTN de 10 kΩ (β = 3950 K) en bas d'un
+# pont diviseur avec une résistance de 10 kΩ, sous 5 V, point milieu sur
+# A0. Chaque mesure va de la tension lue (avec l'incertitude de la
+# quantification) à la température, incertitudes propagées. On suit le
+# refroidissement d'une tasse et on en tire la constante de temps.
+# Sans carte branchée, une carte simulée la remplace, en temps simulé.
+# Lancer : fari exemples/capteurs/thermometre.fari
+
+quet carte <- nul
+quet temps <- "reel"
+si trouver_arduino() != nul:
+    carte <- arduino()
+altresi:
+    carte <- carte_simulee()
+    temps <- "simule"
+    # Tension du pont pour une eau qui passe de 60 °C à 20 °C (τ = 400 s).
+    savir tension_pont(t):
+        quet T <- 273.15 + 20 + 40 * exp(-t / 400)
+        quet r <- 10000 * exp(3950 * (1 / T - 1 / 298.15))
+        returnar 5 * r / (r + 10000)
+    ci fine
+    simuler(carte, "A0", tension_pont)
+ci fine
+
+savir temperature(t):
+    returnar thermistance(resistance_diviseur(lire_tension(carte, "A0")))
+ci fine
+
+dire "Maintenant : {temperature(0)}"
+quet m <- acquerir(temperature, {"duree": 1200 s, "periode": 60 s, "temps": temps})
+dist m
+quet aj <- ajuster(m, "t", "temperature", "decroissance")
+dire "Température finale (pièce) : {aj.c}"
+dire "Constante de temps : {aj.tau}"
+dire "χ²/ddl = {arrondir(aj.chi2_reduit, 2)} : les incertitudes de quantification suffisent-elles ?"

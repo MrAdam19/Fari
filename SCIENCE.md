@@ -16,8 +16,9 @@ physique (mécanique, circuits, optique, simulations…) :
 [PHYSIQUE.md](PHYSIQUE.md), la biologie (séquences, génétique,
 populations…) : [BIOLOGIE.md](BIOLOGIE.md), l'astronomie (positions,
 levers et couchers, éclipses, astrophysique…) : [ASTRONOMIE.md](ASTRONOMIE.md),
-et les données d'expériences (tableaux de mesures, ajustements, barres
-d'erreur, signaux…) : [DONNEES.md](DONNEES.md).
+les données d'expériences (tableaux de mesures, ajustements, barres
+d'erreur, signaux…) : [DONNEES.md](DONNEES.md), et les capteurs (cartes
+Arduino, ports série, acquisition…) : [CAPTEURS.md](CAPTEURS.md).
 
 - [Premier aperçu](#premier-aperçu)
 - [Écrire une grandeur](#écrire-une-grandeur)

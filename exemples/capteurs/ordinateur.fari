@@ -1,0 +1,25 @@
+# Les capteurs de l'ordinateur lui-même : batterie, secteur, températures,
+# et selon la machine accéléromètre, gyroscope, lumière ambiante… Puis une
+# courte acquisition de la tension de la batterie.
+# Lancer : fari exemples/capteurs/ordinateur.fari
+
+quet capteurs <- capteurs_systeme()
+si longueur(capteurs) == 0:
+    dire "Aucun capteur lisible sur cette machine."
+altresi:
+    por cadhuna c in capteurs:
+        dire "{c['nom']} = {c['valeur']}   ({c['description']})"
+    ci fine
+    quet nom <- capteurs[1]["nom"]
+    por cadhuna c in capteurs:
+        si c["nom"] == "batterie.tension": nom <- c["nom"]
+    ci fine
+    quet m <- acquerir(nom, {"nombre": 3, "periode": 0.2 s})
+    dist m
+ci fine
+
+dire "Ports série :"
+por cadhuna p in ports_serie():
+    dire "  {p['chemin']} : {p['description']}"
+ci fine
+dire "Carte Arduino : {trouver_arduino()}"

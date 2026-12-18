@@ -1,5 +1,6 @@
 //! Science : grandeurs physiques avec unités et incertitudes, constantes,
-//! conversions (et, à venir, chimie, biologie, astronomie, données).
+//! conversions, chimie, physique, biologie, astronomie, données
+//! d'expériences, capteurs.
 //!
 //! Les valeurs scientifiques sont des `Value::Science` ; les fonctions Fari
 //! sont dans les tables `api*.rs`, appelées avant les fonctions
@@ -10,6 +11,7 @@
 pub mod api;
 pub mod astronomie;
 pub mod biologie;
+pub mod capteurs;
 pub mod chimie;
 pub mod constantes;
 pub mod dimension;
@@ -50,6 +52,10 @@ pub enum Valeur {
     Tableau(Arc<std::sync::Mutex<donnees::tableau::Tableau>>),
     /// Résultat d'un ajustement de modèle.
     Ajustement(Box<donnees::Ajustement>),
+    /// Port série ouvert (réel ou simulé).
+    Port(Arc<capteurs::appareil::PortFari>),
+    /// Carte Arduino pilotée en Firmata (réelle ou simulée).
+    Carte(Arc<capteurs::appareil::CarteFari>),
 }
 
 pub fn err(m: impl Into<String>) -> FariError {
@@ -127,6 +133,8 @@ pub fn type_nom(x: &Valeur) -> &'static str {
         Valeur::Sequence(_) => "séquence",
         Valeur::Tableau(_) => "tableau",
         Valeur::Ajustement(_) => "ajustement",
+        Valeur::Port(_) => "port série",
+        Valeur::Carte(_) => "carte",
     }
 }
 
@@ -137,6 +145,8 @@ pub fn afficher(x: &Valeur) -> String {
         Valeur::Sequence(s) => biologie::api::afficher(s),
         Valeur::Tableau(t) => donnees::api::afficher_tableau(t),
         Valeur::Ajustement(a) => donnees::api::afficher_ajustement(a),
+        Valeur::Port(p) => capteurs::api::afficher_port(p),
+        Valeur::Carte(c) => capteurs::api::afficher_carte(c),
         autre => chimie::api::afficher(autre),
     }
 }
@@ -247,6 +257,8 @@ pub fn egal(a: &Value, b: &Value) -> Option<bool> {
             (Valeur::Sequence(p), Valeur::Sequence(q)) => return Some(p.genre == q.genre && p.residus == q.residus),
             (Valeur::Tableau(p), Valeur::Tableau(q)) => return Some(Arc::ptr_eq(p, q)),
             (Valeur::Ajustement(p), Valeur::Ajustement(q)) => return Some(std::ptr::eq(&**p, &**q)),
+            (Valeur::Port(p), Valeur::Port(q)) => return Some(Arc::ptr_eq(p, q)),
+            (Valeur::Carte(p), Valeur::Carte(q)) => return Some(Arc::ptr_eq(p, q)),
             _ => {}
         }
     }
@@ -277,6 +289,8 @@ pub fn attribut(x: &Valeur, nom: &str) -> FariResult<Value> {
         Valeur::Sequence(s) => biologie::api::attribut(s, nom),
         Valeur::Tableau(t) => donnees::api::attribut_tableau(t, nom),
         Valeur::Ajustement(a) => donnees::api::attribut_ajustement(a, nom),
+        Valeur::Port(p) => capteurs::api::attribut_port(p, nom),
+        Valeur::Carte(c) => capteurs::api::attribut_carte(c, nom),
         autre => chimie::api::attribut(autre, nom),
     }
 }
@@ -307,7 +321,7 @@ fn table() -> &'static HashMap<&'static str, Vec<(Api, Quand)>> {
     static T: OnceLock<HashMap<&'static str, Vec<(Api, Quand)>>> = OnceLock::new();
     T.get_or_init(|| {
         let mut t: HashMap<&'static str, Vec<(Api, Quand)>> = HashMap::new();
-        let tables = api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE).chain(biologie::api::TABLE).chain(astronomie::api::TABLE).chain(donnees::api::TABLE);
+        let tables = api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE).chain(biologie::api::TABLE).chain(astronomie::api::TABLE).chain(donnees::api::TABLE).chain(capteurs::api::TABLE);
         for (noms, f, q) in tables {
             for n in *noms {
                 let e = t.entry(*n).or_default();

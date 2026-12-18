@@ -73,6 +73,9 @@ ci fine
   fichiers CSV), ajustements pondérés (incertitudes des paramètres, χ²),
   barres d'erreur, résidus et échelles log, statistiques de mesures,
   traitement de signaux — voir [`DONNEES.md`](DONNEES.md)
+- **Capteurs** — cartes Arduino pilotées sans code pour la carte
+  (Firmata), ports série, capteurs de l'ordinateur, carte et port simulés,
+  acquisition avec courbe en direct — voir [`CAPTEURS.md`](CAPTEURS.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
   pilotes graphiques), aucun code C : HTTPS (rustls + RustCrypto), bases
   SQL compatibles SQLite (Turso), archives zip, téléchargement de
@@ -203,6 +206,8 @@ cargo test --release
   ciel, astrophysique
 - [`DONNEES.md`](DONNEES.md) — données d'expériences : tableaux de
   mesures, fichiers CSV, ajustements, figures, statistiques, signaux
+- [`CAPTEURS.md`](CAPTEURS.md) — capteurs : cartes Arduino, ports série,
+  capteurs de l'ordinateur, acquisition, capteurs usuels
 - [`NAVIGATOR.md`](NAVIGATOR.md) — documentation de Fari-Navigator
   (pilotage de navigateur)
 

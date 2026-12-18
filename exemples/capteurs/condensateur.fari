@@ -1,0 +1,42 @@
+# Charge d'un condensateur : R = 10 kΩ, C = 47 µF, sous 5 V (broche 7),
+# tension aux bornes du condensateur mesurée sur A0.
+# On acquiert la charge, on ajuste une exponentielle et on compare la
+# constante de temps à RC. Sans carte branchée, une carte simulée la
+# remplace (en temps simulé : le résultat est immédiat).
+# Lancer : fari exemples/capteurs/condensateur.fari
+
+quet R <- 10.0 ± 0.1 kΩ
+quet C <- 47 ± 2 µF
+quet rc <- (R * C) en s
+
+quet carte <- nul
+quet temps <- "reel"
+si trouver_arduino() != nul:
+    carte <- arduino()
+    # Décharger d'abord le condensateur.
+    eteindre(carte, 7)
+    attendre(3000)
+altresi:
+    carte <- carte_simulee()
+    temps <- "simule"
+    # La charge, avec un léger bruit reproductible.
+    simuler(carte, "A0", savir(t): 5 * (1 - exp(-t / 0.4712)) + 0.004 * sin(91 * t))
+ci fine
+
+allumer(carte, 7)
+quet m <- acquerir(carte, {"broches": ["A0"], "duree": 2.5 s, "periode": 50 ms, "temps": temps})
+dire "{longueur(m)} mesures, de {m['A0'][1]} à {m['A0'][longueur(m)]}"
+
+quet aj <- ajuster(m, "t", "A0", "decroissance")
+dist aj
+dire "τ mesuré : {aj.tau}"
+dire "τ = RC   : {rc}"
+dire "compatibles : {compatibles(aj.tau, rc)}"
+# Un χ²/ddl bien plus grand que 1 : les mesures fluctuent plus que la seule
+# quantification (5 V/1023, soit u = 1,4 mV) ne l'explique : bruit du
+# montage, de l'alimentation USB…
+si aj.chi2_reduit > 2:
+    dire "χ²/ddl = {arrondir(aj.chi2_reduit, 1)} : il y a d'autres sources de bruit que la quantification."
+ci fine
+tracer_ajustement(aj, {"fichier": "condensateur.png", "titre": "Charge d'un condensateur"})
+dire "Figure : condensateur.png"

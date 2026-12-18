@@ -275,6 +275,46 @@ Sixième volet : les données d'expériences. Référence :
   `frequence_dominante`, `pics`, `periode_signal`, `frequence_signal` —
   incertitudes et unités propagées.
 
+Septième volet : les capteurs. Référence : [`CAPTEURS.md`](CAPTEURS.md),
+exemples : [`exemples/capteurs/`](exemples/capteurs/).
+
+- **Cartes Arduino** pilotées en Firmata (croquis StandardFirmata), sans
+  code à écrire pour la carte : `arduino()` (port trouvé seul),
+  `allumer`, `eteindre`, `ecrire_numerique`, `ecrire_pwm` (`25 %`),
+  `ecrire_tension`, `servo` (`90` ou `90°`), `lire_numerique` (résistance
+  de tirage), `lire_analogique`, `lire_tension` (avec l'incertitude de
+  quantification, et la dispersion de plusieurs mesures),
+  `mode_broche`, `tension_reference`, `intervalle_echantillonnage`, bus
+  I2C (`i2c_ecrire`, `i2c_lire`) ; broches `13`, `"D13"`, `"A0"` ;
+  `carte.broches`, `carte.journal` des sorties écrites.
+- **Carte et port simulés** pour apprendre et vérifier un programme sans
+  matériel : `carte_simulee()` (un Uno ; `simuler(carte, broche, f)`,
+  entrées fonctions du temps ; `simuler_i2c`) ; `port_serie("simule")`
+  qui envoie les lignes d'une fonction, ou renvoie ce qu'on lui écrit.
+- **Ports série** par les appels du système, sans bibliothèque C :
+  `ports_serie`, `trouver_arduino`, `port_serie`, `lire_ligne`,
+  `lire_lignes`, `ecrire`, `ecrire_ligne`, `vider`, `fermer` ; messages
+  clairs (groupe « dialout », port occupé, carte débranchée).
+- **`lire_valeurs`** lit les lignes des appareils : `23.5,40`,
+  `T=23.5;H=40`, `T:23.5 H:40` (traceur série d'Arduino),
+  `temp: 23.5 °C`, `9.81 ± 0.02 m/s²`, `nan`.
+- **Capteurs de l'ordinateur** : `capteurs_systeme`, `lire_capteur`
+  (batterie, secteur, températures, et selon la machine accéléromètre,
+  gyroscope, boussole, lumière ambiante).
+- **Acquisition** : `acquerir(source, options)` — une fonction, une carte
+  (entrées mesurées par la carte et horodatées, sans perte), un port série
+  (lu en parallèle ; une ligne d'en-tête nomme les colonnes) ou des
+  capteurs de l'ordinateur — jusqu'à une durée, un nombre de mesures ou
+  une condition ; temps simulé pour les appareils simulés ; fichier CSV
+  écrit au fur et à mesure ; courbe en direct dans une fenêtre (dernières
+  valeurs en titre, fenêtre glissante) ou dans un fichier ; résultat en
+  tableau de mesures.
+- **Capteurs usuels** : `thermistance` (modèle β ou Steinhart-Hart),
+  `resistance_diviseur`, `temperature_lm35`, `temperature_tmp36`,
+  incertitudes propagées.
+- La **légende** d'une figure se place dans le coin où elle cache le
+  moins de points.
+
 ### Corrections
 
 - **`:charger`** : le message « chargé » n'est plus affiché quand l'analyse
