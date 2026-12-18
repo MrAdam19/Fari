@@ -102,6 +102,57 @@ Deuxième volet : la chimie. Référence : [`CHIMIE.md`](CHIMIE.md), exemples :
   "Cu2+/Cu")` est une pile électrochimique, `pile()` reste la structure de
   données.
 
+Troisième volet : la physique. Référence : [`PHYSIQUE.md`](PHYSIQUE.md),
+exemples : [`exemples/physique/`](exemples/physique/).
+
+- **Mécanique** : `poids`, `energie_cinetique`, `energie_potentielle`,
+  `energie_elastique`, `quantite_mouvement`, `travail`,
+  `force_centripete`, `chute_libre`, `projectile`, `periode_pendule`
+  (exacte à toute amplitude, par l'intégrale elliptique),
+  `periode_ressort`, `choc` (frontal, élastique ou non).
+- **Gravitation** : `force_gravitation`, `champ_gravitation`,
+  `vitesse_orbitale`, `periode_orbitale`, `vitesse_liberation`.
+- **Fluides** : `pression_hydrostatique`, `poussee_archimede`, `reynolds`.
+- **Électricité** : `loi_ohm` et `puissance_electrique` (la grandeur
+  manquante d'après les unités), `serie` et `parallele` (résistances,
+  bobines, condensateurs), `resistance_fil` (résistivité et température),
+  `circuit_rc`, `circuit_rl`, `circuit_rlc`, `force_coulomb`,
+  `champ_electrique`, `energie_condensateur`, `energie_bobine`.
+- **Circuits** : `circuit(composants, {"frequence": f})` résout un circuit
+  linéaire par l'analyse nodale modifiée (comme SPICE) : résistances,
+  condensateurs, bobines, sources de tension et de courant, en continu ou
+  en régime sinusoïdal (amplitudes et phases) ; potentiels, tensions,
+  courants et puissances.
+- **Optique** : `lentille` (conjugaison, grandissement, nature de
+  l'image), `vergence`, `refraction`, `angle_limite`, `interfrange`,
+  `diffraction`, `reseau`, `energie_photon`, `couleur_lumiere`,
+  `effet_photoelectrique`.
+- **Ondes et son** : `vitesse_son`, `doppler`, `niveau_sonore`,
+  `intensite_sonore`, `somme_niveaux`, `frequences_corde`, `battements`.
+- **Thermique** : `chaleur`, `chaleur_latente`, `changement_etat`,
+  `equilibre_thermique`, `rendement_carnot`, `flux_thermique`,
+  `rayonnement` (Stefan-Boltzmann), `loi_wien`.
+- **Relativité** : `facteur_lorentz`, `dilatation_temps`,
+  `contraction_longueur`, `energie_masse`, `energie_relativiste`,
+  `addition_vitesses`. **Physique atomique** : `de_broglie`,
+  `niveau_hydrogene`, `raie_hydrogene`, `serie_hydrogene`.
+- **Matériaux** : une soixantaine de matériaux (masse volumique, capacité
+  thermique, conductivité thermique, résistivité et coefficient de
+  température, indice de réfraction, vitesse du son, changements d'état) :
+  `materiau`, `materiaux`, `masse_volumique`, `capacite_thermique_massique`,
+  `conductivite_thermique`, `resistivite`, `indice_refraction`.
+- **Simulations** : `simulation({…})`, `s.corps`, `s.ressort`, `s.lien`
+  (tiges rigides, tensions calculées par multiplicateurs de Lagrange),
+  `s.sol`, `s.boite`, `s.force` (forces écrites en Fari), `s.avancer`
+  (Runge-Kutta adaptatif de Dormand-Prince ; arrêt sur un événement, situé
+  par dichotomie), pesanteur, gravitation mutuelle, forces de Coulomb et
+  de Lorentz, frottements fluides, chocs ; `s.energie()`, trajectoires ;
+  `s.animer()` montre la simulation dans une fenêtre (moteur des jeux).
+- Unités ajoutées : `dB` (niveau, étiquette) et `δ` (dioptrie).
+- `collision` reste la fonction des jeux ; le choc de deux masses est
+  `choc`. `avancer`, `corps`, `sol`, `force`… ne concernent une simulation
+  qu'appelés sur elle.
+
 ### Corrections
 
 - **`:charger`** : le message « chargé » n'est plus affiché quand l'analyse

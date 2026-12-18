@@ -1,0 +1,36 @@
+# Orbites : un satellite, puis le système Terre-Lune, avec les lois de
+# Kepler. Lancer : fari exemples/physique/orbites.fari
+
+quet M <- constante("M⊕")
+quet r <- 6771 km
+dire "Station à {arrondir(r - constante('R⊕') en km)} d'altitude :"
+dire "  vitesse orbitale {vitesse_orbitale(M, r).chiffres(4)}, période {(periode_orbitale(M, r) en min).chiffres(4)}"
+
+# Orbite elliptique : départ à 7000 km, 10 % plus vite que l'orbite circulaire.
+quet s <- simulation({"gravitation": vrai})
+s.corps({"masse": M, "fixe": vrai, "nom": "Terre"})
+quet sat <- s.corps({"masse": 1000 kg, "position": [7000 km, 0 m], "vitesse": [0 m/s, 1.1 * vitesse_orbitale(M, 7000 km)]})
+s.avancer(5 h)
+quet tr <- sat.trajectoire
+quet distances <- []
+de i <- 1 jusques a longueur(tr["x"])
+    distances.ajouter(racine(tr["x"][i]² + tr["y"][i]²))
+ci fine
+quet perigee <- min(distances) * 1 m
+quet apogee <- max(distances) * 1 m
+dire "Orbite elliptique : périgée {(perigee en km).chiffres(5)}, apogée {(apogee en km).chiffres(5)}"
+quet a <- (perigee + apogee) / 2
+dire "  période (Kepler) : {(periode_orbitale(M, a) en h).chiffres(4)}"
+dire "  énergie conservée : {s.energie()['totale'].chiffres(6)}"
+
+dire ""
+dire "Terre et Lune autour de leur centre de masse (un mois) :"
+quet tl <- simulation({"gravitation": vrai})
+quet ml <- constante("Mlune")
+quet d <- 384400 km
+quet v <- racine(constante("G") * (M + ml) / d)
+quet terre <- tl.corps({"masse": M, "vitesse": [0 m/s, -v * ml / (M + ml)], "nom": "Terre"})
+quet lune <- tl.corps({"masse": ml, "position": [d, 0 m], "vitesse": [0 m/s, v * M / (M + ml)], "nom": "Lune"})
+tl.avancer(27.32 j)
+dire "  après 27,32 jours, la Lune est revenue à x = {arrondir(lune.x en km)}, y = {arrondir(lune.y en km)}"
+dire "  la Terre décrit un petit cercle autour du centre de masse : x = {(terre.x en km).chiffres(3)}"

@@ -1,0 +1,25 @@
+# Optique : lentille, réfraction, spectre de l'hydrogène.
+# Lancer : fari exemples/physique/optique.fari
+
+dire "Lentille convergente de 10 cm, objet de plus en plus proche :"
+por cadhuna oa in [-50 cm, -30 cm, -20 cm, -15 cm, -5 cm]
+    quet i <- lentille(10 cm, oa)
+    dire "  objet à {oa} : image {i['image']} et {i['sens']} à {i['position_image'].chiffres(3)}, grandissement {arrondir(i['grandissement'], 2)}"
+ci fine
+
+dire ""
+dire "Lumière passant de l'eau à l'air :"
+por cadhuna i1 in [10°, 30°, 45°, 48°]
+    assaier
+        dire "  {i1 en °} → {refraction('eau', i1, 'air').chiffres(4)}"
+    si damno e
+        dire "  {i1 en °} → réflexion totale"
+    ci fine
+ci fine
+dire "  angle limite : {angle_limite('eau', 'air').chiffres(4)}"
+
+dire ""
+dire "Série de Balmer (visible) :"
+por cadhuna l in serie_hydrogene("Balmer", 4)
+    dire "  {l.chiffres(5)} : {couleur_lumiere(l)['nom']}, {energie_photon(l).chiffres(4)}"
+ci fine

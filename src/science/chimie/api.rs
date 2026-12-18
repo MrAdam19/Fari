@@ -213,6 +213,7 @@ pub fn afficher(x: &Valeur) -> String {
         Valeur::Espece(f) => f.afficher(),
         Valeur::Reaction(r) => r.afficher(),
         Valeur::Grandeur(g) => g.afficher(),
+        _ => String::new(),
     }
 }
 
@@ -2159,7 +2160,7 @@ pub fn attribut(x: &Valeur, nom: &str) -> FariResult<Value> {
             "texte" => texte(x.afficher()),
             autre => return Err(inconnu(autre, "une réaction", ATTRIBUTS_REACTION)),
         }),
-        Valeur::Grandeur(_) => Err(err("grandeur")),
+        _ => Err(err("attribut")),
     }
 }
 

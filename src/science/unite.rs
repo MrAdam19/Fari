@@ -150,6 +150,8 @@ pub static DEFS: &[Def] = &[
     u("Ci", &[], &["curie"], 3.7e10, FREQUENCE, Tous),
     // Chimie
     u("M", &[], &["molaire"], 1e3, dd(-3, 0, 0, 0, 0, 1, 0), Tous),
+    // Optique : vergence
+    u("δ", &["dpt"], &["dioptrie"], 1.0, dd(-1, 0, 0, 0, 0, 0, 0), Aucun),
     // Longueurs (astronomie, atomes)
     u("ua", &["au"], &["unite astronomique"], UA, LONGUEUR, Aucun),
     u("al", &["ly"], &["annee lumiere"], ANNEE_LUMIERE, LONGUEUR, Grands),
@@ -168,6 +170,9 @@ pub static DEFS: &[Def] = &[
     rapport("‱", &[], &["pour dix mille", "point de base"], 1e-4),
     rapport("ppm", &[], &["partie par million"], 1e-6),
     rapport("ppb", &[], &["partie par milliard"], 1e-9),
+    // Niveau en décibels : une étiquette (60 dB vaut 60), le calcul des
+    // niveaux se fait par les fonctions d'acoustique.
+    rapport("dB", &["db"], &["decibel"], 1.0),
     // Unités anglo-saxonnes, marine
     u("po", &["inch", "in"], &["pouce", "inch"], 0.0254, LONGUEUR, Aucun),
     u("ft", &[], &["pied", "foot", "feet"], 0.3048, LONGUEUR, Aucun),

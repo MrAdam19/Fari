@@ -215,6 +215,12 @@ fn reference_chimie_md() {
     verifier_md("CHIMIE.md", 30);
 }
 
+/// Même vérification pour `PHYSIQUE.md`.
+#[test]
+fn reference_physique_md() {
+    verifier_md("PHYSIQUE.md", 25);
+}
+
 fn verifier_md(fichier: &str, min_blocs: usize) {
     let doc = std::fs::read_to_string(format!("{}/{fichier}", env!("CARGO_MANIFEST_DIR"))).expect(fichier);
     let mut blocs: Vec<Vec<&str>> = Vec::new();
@@ -284,6 +290,12 @@ fn exemples_de_chimie() {
     exemples("chimie");
 }
 
+/// Chaque exemple de `exemples/physique/` tourne sans erreur.
+#[test]
+fn exemples_de_physique() {
+    exemples("physique");
+}
+
 fn exemples(dossier: &str) {
     let rep = format!("{}/exemples/{dossier}", env!("CARGO_MANIFEST_DIR"));
     let mut exemples: Vec<_> = std::fs::read_dir(&rep).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "fari")).collect();
@@ -344,4 +356,41 @@ fn chimie_de_bout_en_bout() {
     // pH : pas d'approximation d'acide faible.
     assert_eq!(une("ph(1e-4 M, \"HF\")"), "4.05");
     assert_eq!(une("ph(1e-7 M, \"NaOH\")"), "7.21");
+}
+
+/// Physique : cas limites, erreurs, noms partagés avec les jeux et le
+/// navigateur, animation sans écran.
+#[test]
+fn physique_de_bout_en_bout() {
+    // Noms partagés : la géométrie des jeux garde `collision`.
+    assert_eq!(une("collision([0, 0, 10], [5, 0, 10])"), "vrai");
+    assert_eq!(une("collision(1 kg, 2 m/s, 1 kg, 0 m/s)"), "[0 m/s, 2 m/s]");
+    // Unités vérifiées
+    assert!(erreur("dist poids(70 m)").contains("masse attendue"));
+    assert!(erreur("dist loi_ohm(12 V, 3 s)").contains("deux grandeurs parmi"));
+    assert!(erreur("dist serie(1 Ω, 1 µF)").contains("même sorte"));
+    assert!(erreur("dist projectile(20 m/s, 45°, {\"hauteur\": 2 kg})").contains("hauteur attendue"));
+    assert!(erreur("dist periode_pendule(1 m, {\"amplitud\": 30°})").contains("amplitude"));
+    assert!(erreur("dist chaleur(1 kg, \"eau\", 20 °C)").contains("écart de température"));
+    assert!(erreur("dist facteur_lorentz(2)").contains("inférieure à celle de la lumière"));
+    assert!(erreur("dist lentille(10 cm, -10 cm)").contains("infini"));
+    // Circuits mal posés
+    assert!(erreur("dist circuit([[\"V1\", \"a\", \"b\", 5 V], [\"R1\", \"a\", \"b\", 1 Ω]])").contains("masse"));
+    assert!(erreur("dist circuit([[\"V1\", \"a\", \"0\", 5 V], [\"C1\", \"a\", \"b\", 1 µF]])").contains("mal posé"));
+    assert!(erreur("dist circuit([[\"X1\", \"a\", \"0\", 5 V]])").contains("commence par R"));
+    assert!(erreur("dist circuit([[\"R1\", \"a\", \"0\", 5 V]])").contains("résistance attendue"));
+    assert_eq!(une("circuit(\"I1 0 a 2 mA; R1 a 0 1 kΩ\")[\"potentiels\"][\"a\"]"), "2 V");
+    // Simulations
+    assert!(erreur("quet s <- simulation()\ns.corps({\"position\": [0 m, 0 m]})").contains("masse est obligatoire"));
+    assert!(erreur("quet s <- simulation()\ns.avancer(1 s)").contains("aucun corps"));
+    assert!(erreur("quet s <- simulation({\"dimensions\": 4})").contains("2 ou 3"));
+    assert_eq!(lignes("quet s <- simulation({\"dimensions\": 3, \"gravite\": vrai})\nquet c <- s.corps({\"masse\": 1 kg, \"vitesse\": [1 m/s, 0 m/s, 2 m/s]})\ns.avancer(1 s)\ndist c.z\ndist s.dimensions"), ["2 m", "3"]);
+    assert_eq!(lignes("quet s <- simulation()\nquet a <- s.corps({\"masse\": 1 kg})\nquet b <- s.corps({\"masse\": 1 kg})\ndist a == b\ndist a == s.corps[1]\ndist type(s)\ndist type(a)"), ["faux", "vrai", "simulation", "corps"]);
+    // Une force qui lit la simulation pendant qu'elle avance : erreur claire.
+    assert!(erreur("quet s <- simulation()\nquet c <- s.corps({\"masse\": 1 kg})\ns.force(savir(e, t): [s.temps / 1 s * 1 N, 0 N])\ns.avancer(1 s)").contains("en train d'avancer"));
+    // Animation sans écran : se termine après la durée demandée.
+    assert_eq!(lignes("quet s <- simulation({\"gravite\": vrai})\nquet c <- s.corps({\"masse\": 1 kg, \"rayon\": 5 cm})\ns.sol(-1 m)\ns.animer({\"duree\": 0.5 s})\ndist s.temps.chiffres(2)"), ["0.50 s"]);
+    // Unités ajoutées
+    assert_eq!(une("60 dB"), "60 dB");
+    assert_eq!(une("4 δ en m⁻¹"), "4 m⁻¹");
 }

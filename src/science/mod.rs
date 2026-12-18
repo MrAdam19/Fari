@@ -12,6 +12,7 @@ pub mod chimie;
 pub mod constantes;
 pub mod dimension;
 pub mod grandeur;
+pub mod physique;
 pub mod unite;
 
 use std::cmp::Ordering;
@@ -36,6 +37,10 @@ pub enum Valeur {
     Espece(chimie::formule::Formule),
     /// Équation de réaction (`2 H2 + O2 -> 2 H2O`).
     Reaction(chimie::reaction::Reaction),
+    /// Simulation de corps (`simulation({…})`), partagée et modifiable.
+    Simulation(std::sync::Arc<std::sync::Mutex<physique::simulation::Simulation>>),
+    /// Corps d'une simulation (son numéro).
+    Corps(std::sync::Arc<std::sync::Mutex<physique::simulation::Simulation>>, usize),
 }
 
 pub fn err(m: impl Into<String>) -> FariError {
@@ -108,12 +113,15 @@ pub fn type_nom(x: &Valeur) -> &'static str {
         Valeur::Noyau(_) => "nucléide",
         Valeur::Espece(_) => "espèce",
         Valeur::Reaction(_) => "réaction",
+        Valeur::Simulation(_) => "simulation",
+        Valeur::Corps(..) => "corps",
     }
 }
 
 pub fn afficher(x: &Valeur) -> String {
     match x {
         Valeur::Grandeur(g) => g.afficher(),
+        Valeur::Simulation(_) | Valeur::Corps(..) => physique::api::afficher(x),
         autre => chimie::api::afficher(autre),
     }
 }
@@ -184,6 +192,13 @@ pub fn egal(a: &Value, b: &Value) -> Option<bool> {
     if !matches!(a, Value::Science(_)) && !matches!(b, Value::Science(_)) {
         return None;
     }
+    if let (Value::Science(x), Value::Science(y)) = (a, b) {
+        match (&**x, &**y) {
+            (Valeur::Simulation(p), Valeur::Simulation(q)) => return Some(Arc::ptr_eq(p, q)),
+            (Valeur::Corps(p, i), Valeur::Corps(q, j)) => return Some(Arc::ptr_eq(p, q) && i == j),
+            _ => {}
+        }
+    }
     if let Some(r) = chimie::api::egal(a, b) {
         return Some(r);
     }
@@ -207,6 +222,7 @@ pub fn inferieur(a: &Value, b: &Value) -> Option<FariResult<bool>> {
 pub fn attribut(x: &Valeur, nom: &str) -> FariResult<Value> {
     match x {
         Valeur::Grandeur(g) => api::attribut(g, nom),
+        Valeur::Simulation(_) | Valeur::Corps(..) => physique::api::attribut(x, nom),
         autre => chimie::api::attribut(autre, nom),
     }
 }
@@ -234,7 +250,7 @@ fn table() -> &'static HashMap<&'static str, (Api, Quand)> {
     static T: OnceLock<HashMap<&'static str, (Api, Quand)>> = OnceLock::new();
     T.get_or_init(|| {
         let mut t = HashMap::new();
-        for (noms, f, q) in api::TABLE.iter().chain(chimie::api::TABLE) {
+        for (noms, f, q) in api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE) {
             for n in *noms {
                 t.insert(*n, (*f, *q));
             }

@@ -1,0 +1,21 @@
+# Deux masses reliées par des ressorts entre deux murs : modes propres.
+# Lancer : fari exemples/physique/ressorts.fari
+
+quet k <- 10 N/m
+quet m <- 1 kg
+quet s <- simulation()
+quet a <- s.corps({"masse": m, "position": [1.1 m, 0 m], "rayon": 5 cm})
+quet b <- s.corps({"masse": m, "position": [2 m, 0 m], "rayon": 5 cm})
+s.ressort([0 m, 0 m], a, {"raideur": k, "longueur": 1 m})
+s.ressort(a, b, {"raideur": k, "longueur": 1 m})
+s.ressort(b, [3 m, 0 m], {"raideur": k, "longueur": 1 m})
+quet e0 <- s.energie()["totale"]
+s.avancer(20 s)
+dire "Énergie au départ {e0.chiffres(4)}, après 20 s {s.energie()['totale'].chiffres(4)}"
+dire "Pulsations propres : √(k/m) = {racine(k / m).chiffres(4)} et √(3k/m) = {racine(3 * k / m).chiffres(4)}"
+quet tr <- a.trajectoire
+figure({"titre": "Masses couplées", "x": "t (s)", "y": "x (m)"})
+nuage(tr["t"], tr["x"], {"relier": vrai})
+nuage(b.trajectoire["t"], b.trajectoire["x"], {"relier": vrai})
+enregistrer_figure("ressorts.svg")
+dire "Positions enregistrées dans ressorts.svg"

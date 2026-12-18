@@ -1,0 +1,32 @@
+# Tir d'un projectile : formule, simulation sans frottement, puis avec la
+# résistance de l'air. Lancer : fari exemples/physique/tir.fari
+
+quet v0 <- 30 m/s
+quet angle <- 40°
+quet p <- projectile(v0, angle)
+dire "Sans frottement (formule) : portée {p['portee'].chiffres(4)}, flèche {p['hauteur_max'].chiffres(4)}, durée {p['duree'].chiffres(3)}"
+
+savir tirer(options_corps):
+    quet s <- simulation({"gravite": vrai})
+    options_corps["masse"] <- 0.43 kg
+    options_corps["vitesse"] <- [v0 * cos(angle), v0 * sin(angle)]
+    quet b <- s.corps(options_corps)
+    s.avancer(10 s, {"arret": savir(c, t): t > 0.1 s et c[1]["position"][2] <= 0 m})
+    returnar b
+ci fine
+
+quet b1 <- tirer({})
+dire "Sans frottement (simulation) : portée {b1.x.chiffres(4)}"
+
+# Ballon de football : traînée ½·ρ·Cd·S·v², Cd ≈ 0,25, diamètre 22 cm.
+quet k <- 0.5 * 1.204 kg/m³ * 0.25 * π * (11 cm)²
+quet b2 <- tirer({"frottement_quadratique": k})
+dire "Avec la résistance de l'air : portée {b2.x.chiffres(4)}, {arrondir(reel(100 * (1 - b2.x / b1.x)), 1)} % plus court"
+
+quet tr <- b2.trajectoire
+figure({"titre": "Tir avec et sans frottement", "x": "x (m)", "y": "y (m)"})
+quet t1 <- b1.trajectoire
+nuage(t1["x"], t1["y"], {"relier": vrai})
+nuage(tr["x"], tr["y"], {"relier": vrai})
+enregistrer_figure("tir.svg")
+dire "Trajectoires enregistrées dans tir.svg"

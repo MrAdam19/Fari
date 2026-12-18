@@ -57,6 +57,10 @@ ci fine
   espèces ; équations équilibrées, avancement, thermochimie ; pH de tout
   mélange, titrages, solubilité ; oxydoréduction et piles ; radioactivité
   — voir [`CHIMIE.md`](CHIMIE.md)
+- **Physique** — mécanique, gravitation, fluides, électricité et
+  résolution de circuits, optique, ondes et son, thermique, relativité,
+  physique atomique, matériaux ; simulations de corps (ressorts, tiges,
+  champs, chocs) animées dans une fenêtre — voir [`PHYSIQUE.md`](PHYSIQUE.md)
 - **Tout en Rust** — hors bibliothèques du système (libc, affichage,
   pilotes graphiques), aucun code C : HTTPS (rustls + RustCrypto), bases
   SQL compatibles SQLite (Turso), archives zip, téléchargement de
@@ -178,6 +182,8 @@ cargo test --release
   températures, mesures et incertitudes, constantes
 - [`CHIMIE.md`](CHIMIE.md) — chimie : éléments, espèces et noms, réactions,
   thermochimie, acides et bases, oxydoréduction, cinétique, radioactivité
+- [`PHYSIQUE.md`](PHYSIQUE.md) — physique : mécanique, circuits, optique,
+  ondes, thermique, relativité, matériaux, simulations animées
 - [`NAVIGATOR.md`](NAVIGATOR.md) — documentation de Fari-Navigator
   (pilotage de navigateur)
 

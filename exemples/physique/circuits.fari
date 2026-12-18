@@ -1,0 +1,29 @@
+# Circuits électriques : pont diviseur, pont de Wheatstone, filtre RC.
+# Lancer : fari exemples/physique/circuits.fari
+
+quet d <- circuit("V1 a 0 9 V; R1 a s 4.7 kΩ; R2 s 0 10 kΩ")
+dire "Pont diviseur : Vs = {d['potentiels']['s'].chiffres(4)}, courant {(d['courants']['V1'] en mA).chiffres(4)}"
+
+# Pont de Wheatstone : équilibré quand R1/R2 = R3/R4.
+savir pont(r4):
+    quet c <- circuit([["V1", "a", "0", 10 V], ["R1", "a", "b", 1 kΩ], ["R2", "b", "0", 2 kΩ],
+                       ["R3", "a", "c", 1.5 kΩ], ["R4", "c", "0", r4], ["RG", "b", "c", 100 Ω]])
+    returnar c["courants"]["RG"]
+ci fine
+dire "Pont de Wheatstone, courant dans le galvanomètre :"
+por cadhuna r4 in [2.5 kΩ, 3 kΩ, 3.5 kΩ]
+    dire "  R4 = {r4} : {(pont(r4) en µA).chiffres(3)}"
+ci fine
+
+dire ""
+dire "Filtre RC passe-bas (R = 1 kΩ, C = 1 µF) :"
+quet fc <- 1 / (2 * π * 1 kΩ * 1 µF) en Hz
+dire "  fréquence de coupure {fc.chiffres(4)}"
+por cadhuna f in [10 Hz, 100 Hz, fc, 1 kHz, 10 kHz]
+    quet s <- circuit([["V1", "e", "0", 1 V], ["R1", "e", "s", 1 kΩ], ["C1", "s", "0", 1 µF]], {"frequence": f})["potentiels"]["s"]
+    dire "  {f.chiffres(4)} : gain {s['valeur'].chiffres(3)}, déphasage {s['phase'].chiffres(3)}"
+ci fine
+
+dire ""
+quet rlc <- circuit_rlc(10 Ω, 10 mH, 1 µF)
+dire "Circuit RLC : f0 = {rlc['frequence_propre'].chiffres(4)}, Q = {rlc['facteur_qualite']}, régime {rlc['regime']}"

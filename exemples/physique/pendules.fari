@@ -1,0 +1,43 @@
+# Pendule simple et double pendule. La période du pendule simple dépend de
+# l'amplitude ; le double pendule est chaotique.
+# Lancer : fari exemples/physique/pendules.fari   (fenêtre : ajouter « animer »)
+
+quet L <- 1 m
+dire "Période d'un pendule de {L} :"
+por cadhuna a in [5°, 30°, 60°, 90°, 120°]
+    dire "  amplitude {a en °} : {periode_pendule(L, {'amplitude': a}).chiffres(5)}"
+ci fine
+
+# Mesure de la période dans une simulation : temps entre deux passages
+# par la verticale dans le même sens.
+quet s <- simulation({"gravite": vrai, "pas_max": 1 ms})
+quet m <- s.corps({"masse": 1 kg, "position": [L * sin(60°), -L * cos(60°)]})
+s.lien([0 m, 0 m], m)
+s.avancer(5 s)
+quet tr <- m.trajectoire
+quet passages <- []
+de i <- 2 jusques a longueur(tr["x"])
+    si tr["x"][i - 1] < 0 et tr["x"][i] >= 0
+        passages.ajouter(tr["t"][i])
+    ci fine
+ci fine
+dire "  simulation, amplitude 60° : {arrondir(passages[2] - passages[1], 3)} s"
+
+dire ""
+dire "Double pendule lâché presque à la verticale : deux départs qui ne diffèrent"
+dire "que d'un millième de degré finissent par n'avoir plus rien à voir."
+savir double(depart):
+    quet d <- simulation({"gravite": vrai})
+    quet a <- d.corps({"masse": 1 kg, "position": [L * sin(depart), -L * cos(depart)]})
+    quet b <- d.corps({"masse": 1 kg, "position": [2 * L * sin(depart), -2 * L * cos(depart)]})
+    d.lien([0 m, 0 m], a)
+    d.lien(a, b)
+    returnar [d, b]
+ci fine
+quet p1 <- double(170°)
+quet p2 <- double(170.001°)
+por cadhuna duree in [2 s, 2 s, 2 s, 2 s, 2 s, 2 s]
+    p1[1].avancer(duree)
+    p2[1].avancer(duree)
+    dire "  t = {p1[1].temps} : x = {p1[2].x.chiffres(3)} et x = {p2[2].x.chiffres(3)}"
+ci fine
