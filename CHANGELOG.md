@@ -4,7 +4,7 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
-## 2.31.0 (en préparation) — Science
+## 2.31.0 (2026-12-18) — Science
 
 Premier volet : les grandeurs physiques. Référence : [`SCIENCE.md`](SCIENCE.md),
 exemples : [`exemples/science/`](exemples/science/).
@@ -314,6 +314,10 @@ exemples : [`exemples/capteurs/`](exemples/capteurs/).
   incertitudes propagées.
 - La **légende** d'une figure se place dans le coin où elle cache le
   moins de points.
+
+Les cartes et les ports série sont vérifiés avec une carte Firmata factice
+reliée par un pseudo-terminal ; l'essai sur une vraie carte Arduino reste
+à faire.
 
 ### Corrections
 

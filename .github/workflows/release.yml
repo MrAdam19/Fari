@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release à compléter (par exemple v2.30.2)"
+        description: "Release à compléter (par exemple v2.31.0)"
         required: true
 
 permissions:
