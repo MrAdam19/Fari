@@ -416,6 +416,13 @@ impl<'s> Lexer<'s> {
     fn ident(&mut self) {
         let start = self.pos;
         let len = self.rest().find(|c| !is_ident_char(c)).unwrap_or(self.rest().len());
+        // `r"…"`, `r'…'` : texte brut, sans échappement ni interpolation.
+        if len == 1 && self.rest().starts_with('r') {
+            if let Some(quote) = self.rest()[1..].chars().next().filter(|&c| c == '"' || c == '\'') {
+                self.raw_string(start, quote);
+                return;
+            }
+        }
         // `πr²` : π suivi d'un nom, comme en mathématiques (π·r²).
         let len = if self.rest().starts_with('π') && len > 'π'.len_utf8() { 'π'.len_utf8() } else { len };
         self.pos += len;
@@ -638,6 +645,21 @@ impl<'s> Lexer<'s> {
     /// interpolation n'y mettent pas fin : `"{d["cle"]}"` est une seule chaîne.
     /// Si les accolades ne s'équilibrent pas, on retombe sur la règle simple :
     /// la chaîne s'arrête au premier guillemet non échappé.
+    /// Texte brut `r"…"` : tout jusqu'au guillemet suivant, sur une ligne ;
+    /// `\` et `{` y sont des caractères ordinaires (motifs de regex).
+    fn raw_string(&mut self, start: usize, quote: char) {
+        let debut = start + 2;
+        let eol = self.src[debut..self.end].find('\n').map_or(self.end, |n| debut + n);
+        let (fin, terminated) = match self.src[debut..eol].find(quote) {
+            Some(n) => (debut + n + 1, true),
+            None => (eol, false),
+        };
+        let texte = self.src[debut..if terminated { fin - 1 } else { fin }].to_string();
+        self.pos = fin;
+        let line = self.line;
+        self.push(Tok::Str(StrLit { quote, parts: vec![StrPart::Text(texte)], terminated }), start, line);
+    }
+
     fn string(&mut self, quote: char) {
         let start = self.pos;
         let b = &self.src.as_bytes()[..self.end];
@@ -849,6 +871,16 @@ mod tests {
 
     fn kinds(src: &str) -> Vec<Tok> {
         lex(src).into_iter().map(|t| t.kind).collect()
+    }
+
+    #[test]
+    fn texte_brut() {
+        let brut = |t: &str| Tok::Str(StrLit { quote: '"', parts: vec![StrPart::Text(t.into())], terminated: true });
+        assert_eq!(kinds(r#"r"a\d{2}""#)[0], brut(r"a\d{2}"));
+        assert_eq!(kinds(r#"r"""#)[0], brut(""));
+        assert!(matches!(&kinds(r#"r"abc"#)[0], Tok::Str(s) if !s.terminated));
+        assert!(matches!(&kinds("r <- 1")[0], Tok::Ident(w) if w == "r"));
+        assert!(matches!(&kinds(r#"pour"x""#)[0], Tok::Ident(w) if w == "pour"));
     }
 
     /// Jetons d'une seule ligne, sans `Newline` ni `Eof`.

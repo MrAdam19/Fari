@@ -8,6 +8,9 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 
 ### Texte
 
+- **Textes bruts `r"…"` et `r'…'`** : ni échappement ni interpolation,
+  pour écrire les motifs de regex sans doubler les `\` ni les `{`
+  (`regex_teste(r"\d{3}", x)`).
 - **`formater(x, spéc)` et `"{x:spéc}"`** : le mini-langage de format de
   Python (alignement, signe, largeur, séparateurs de milliers, précision,
   types `b c d e f g n o s x %`…). `formater(0.1)` sans spéc garde
