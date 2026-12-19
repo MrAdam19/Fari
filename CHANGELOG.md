@@ -4,6 +4,21 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.32.0 (en préparation)
+
+### Corrections
+
+- **Exemple de l'instrument en direct** (`MUSIQUE.md`) : l'enregistrement
+  est mesuré en temps réel, si bien que sur une machine très chargée sa
+  durée passait de 0.8 s à 0.9 s et le test de la référence échouait.
+  L'exemple range maintenant l'enregistrement sur les noires avec
+  `quantifier` : le résultat est le même jusqu'à 0,2 s de retard.
+- **Exemple de `separation_angulaire`** (`ASTRONOMIE.md`) : sans date,
+  la séparation est celle du jour (positions apparentes), et l'exemple
+  ne donnait le résultat écrit que le jour où il a été écrit. Il donne
+  maintenant sa date. C'était le seul exemple des références qui
+  dépendait du jour (vérifié en décalant l'horloge de 400 jours).
+
 ## 2.31.0 (2026-12-18) — Science
 
 Premier volet : les grandeurs physiques. Référence : [`SCIENCE.md`](SCIENCE.md),

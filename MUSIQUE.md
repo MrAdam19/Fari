@@ -588,12 +588,15 @@ p.relacher()
 p.jouer("sol3", 0.3)
 p.pedale(vrai)
 attendre(400)
-dist p.enregistrement(120)            # → morceau (1 piste, 1 mesure, 0.8 s)
+quet m <- p.enregistrement(120)
+dist quantifier(m, 1)                 # → morceau (1 piste, 1 mesure, 1 s)
 p.fermer()
 ```
 
 Les notes jouées sont enregistrées : `enregistrement(tempo)` rend le
-morceau joué, `effacer()` recommence.
+morceau joué, au rythme exact du jeu, et `effacer()` recommence.
+`quantifier(m, 1)` range ensuite les notes sur les noires : ici `do3` et
+l'accord de mi sur le premier temps, `sol3` sur le deuxième.
 
 ### Boucles
 

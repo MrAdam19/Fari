@@ -147,7 +147,7 @@ dist precession("2h44m11.986s", "49°13′42.48″", "J2000", 2050)   # → {asc
 (qui relève les astres près de l'horizon) et masse d'air traversée :
 
 ```
-dist separation_angulaire("Véga", "Altaïr")                # → 34.19644°
+dist separation_angulaire("Véga", "Altaïr", {"date": "2026-12-18"})   # → 34.19647°
 dist separation_angulaire(0, 0, 90, 0)                     # → 90°
 dist separation_angulaire("Lune", "Jupiter", {"date": "2026-12-18"})   # → 141.68014°
 dist refraction_atmospherique(0)                           # → 28.98′
