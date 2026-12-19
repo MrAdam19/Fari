@@ -275,8 +275,7 @@ pub fn encoder_html(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 pub fn decoder_html(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "decoder_html", line)?;
-    Ok(Value::Str(s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-        .replace("&quot;", "\"").replace("&#x27;", "'").replace("&nbsp;", " ")))
+    Ok(Value::Str(super::html::decoder(&s)))
 }
 pub fn encoder_url(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "encoder_url", line)?;
@@ -413,45 +412,124 @@ pub fn valider_carte_bancaire(args: Vec<Value>, line: usize) -> FariResult<Value
 
 // ─── Regex ────────────────────────────────────────────────────────────────────
 
-pub fn regex_chercher(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let pattern = str_arg(&args, 0, "regex_chercher", line)?;
-    let text = str_arg(&args, 1, "regex_chercher", line)?;
-    let re = regex::Regex::new(&pattern).map_err(|e| FariError::at(e.to_string(), line))?;
-    match re.find(&text) {
-        Some(m) => Ok(Value::Str(m.as_str().to_string())),
-        None => Ok(Value::Null),
+/// Motif compilé, gardé en mémoire : une boucle qui applique le même motif
+/// à chaque ligne d'un fichier ne le recompile pas à chaque tour.
+pub(crate) fn motif(nom: &str, p: &str, line: usize) -> FariResult<regex::Regex> {
+    thread_local! {
+        static CACHE: std::cell::RefCell<std::collections::HashMap<String, regex::Regex>> = Default::default();
     }
+    if let Some(re) = CACHE.with(|c| c.borrow().get(p).cloned()) {
+        return Ok(re);
+    }
+    let re = regex::Regex::new(p).map_err(|e| {
+        let detail = e.to_string();
+        let detail = detail.lines().last().unwrap_or("").trim().trim_start_matches("error: ").to_string();
+        FariError::at(format!("{nom} : motif « {p} » invalide ({detail})."), line)
+    })?;
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= 256 { c.clear(); }
+        c.insert(p.to_string(), re.clone());
+    });
+    Ok(re)
+}
+
+fn motif_et_texte(args: &[Value], nom: &str, line: usize) -> FariResult<(regex::Regex, String)> {
+    let p = str_arg(args, 0, nom, line)?;
+    let texte = str_arg(args, 1, nom, line)?;
+    Ok((motif(nom, &p, line)?, texte))
+}
+
+fn liste(v: Vec<Value>) -> Value {
+    Value::List(FariList(Arc::new(Mutex::new(v))))
+}
+
+fn texte_ou_nul(m: Option<regex::Match>) -> Value {
+    m.map_or(Value::Null, |m| Value::Str(m.as_str().to_string()))
+}
+
+/// Groupes d'une correspondance (`nul` pour un groupe qui n'a rien pris) ;
+/// sans groupe dans le motif, la correspondance entière.
+fn groupes(re: &regex::Regex, c: &regex::Captures) -> Value {
+    if re.captures_len() == 1 {
+        return liste(vec![texte_ou_nul(c.get(0))]);
+    }
+    liste((1..re.captures_len()).map(|i| texte_ou_nul(c.get(i))).collect())
+}
+
+pub fn regex_chercher(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let (re, texte) = motif_et_texte(&args, "regex_chercher", line)?;
+    Ok(texte_ou_nul(re.find(&texte)))
+}
+
+/// `regex_groupes(motif, texte)` : groupes de la première correspondance.
+pub fn regex_groupes(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let (re, texte) = motif_et_texte(&args, "regex_groupes", line)?;
+    Ok(re.captures(&texte).map_or(Value::Null, |c| groupes(&re, &c)))
+}
+
+/// `regex_groupes_tous(motif, texte)` : groupes de chaque correspondance.
+pub fn regex_groupes_tous(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let (re, texte) = motif_et_texte(&args, "regex_groupes_tous", line)?;
+    Ok(liste(re.captures_iter(&texte).map(|c| groupes(&re, &c)).collect()))
 }
 
 pub fn regex_findall(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let pattern = str_arg(&args, 0, "regex_findall", line)?;
-    let text = str_arg(&args, 1, "regex_findall", line)?;
-    let re = regex::Regex::new(&pattern).map_err(|e| FariError::at(e.to_string(), line))?;
-    let results: Vec<Value> = re.find_iter(&text).map(|m| Value::Str(m.as_str().to_string())).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(results)))))
+    let (re, texte) = motif_et_texte(&args, "regex_trouver_tout", line)?;
+    Ok(liste(re.find_iter(&texte).map(|m| Value::Str(m.as_str().to_string())).collect()))
 }
 
-pub fn regex_remplacer(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let pattern = str_arg(&args, 0, "regex_remplacer", line)?;
-    let text = str_arg(&args, 1, "regex_remplacer", line)?;
-    let repl = str_arg(&args, 2, "regex_remplacer", line)?;
-    let re = regex::Regex::new(&pattern).map_err(|e| FariError::at(e.to_string(), line))?;
-    Ok(Value::Str(re.replace_all(&text, repl.as_str()).to_string()))
+/// `regex_diviser(motif, texte)` : morceaux entre les correspondances.
+pub fn regex_diviser(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let (re, texte) = motif_et_texte(&args, "regex_diviser", line)?;
+    Ok(liste(re.split(&texte).map(|s| Value::Str(s.to_string())).collect()))
+}
+
+/// `regex_remplacer(motif, texte, remplacement)` : `remplacement` est un
+/// texte (`$1`, `${nom}` pour les groupes) ou une fonction, qui reçoit la
+/// correspondance puis ses groupes (autant que de paramètres) et rend le
+/// texte à mettre à la place.
+pub fn regex_remplacer(interp: &mut crate::interpreter::Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let (re, texte) = motif_et_texte(&args, "regex_remplacer", line)?;
+    match args.get(2) {
+        Some(Value::Func(f)) => {
+            let f = f.clone();
+            let n = f.params.len().max(1);
+            let possibles = re.captures_len();
+            let obligatoires = f.params.iter().filter(|p| !f.defaults.contains_key(*p)).count();
+            if obligatoires > possibles {
+                return Err(FariError::at(format!(
+                    "regex_remplacer : la fonction attend {obligatoires} paramètres, mais elle ne reçoit que la correspondance et {} groupe(s) du motif.",
+                    possibles - 1), line));
+            }
+            let mut sortie = String::with_capacity(texte.len());
+            let mut fin = 0;
+            for c in re.captures_iter(&texte) {
+                let m = c.get(0).expect("correspondance");
+                sortie.push_str(&texte[fin..m.start()]);
+                let valeurs: Vec<Value> = (0..n.min(possibles)).map(|i| texte_ou_nul(c.get(i))).collect();
+                let r = interp.call_user_func(&f, valeurs, line)?;
+                sortie.push_str(&interp.display_value(&r));
+                fin = m.end();
+            }
+            sortie.push_str(&texte[fin..]);
+            Ok(Value::Str(sortie))
+        }
+        Some(Value::Str(r)) => Ok(Value::Str(re.replace_all(&texte, r.as_str()).to_string())),
+        Some(autre) => Err(FariError::at(format!("regex_remplacer : le remplacement est un texte ou une fonction, pas {}.", autre.type_name()), line)),
+        None => Err(FariError::at("regex_remplacer(motif, texte, remplacement) : remplacement manquant.", line)),
+    }
 }
 
 pub fn regex_teste(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let pattern = str_arg(&args, 0, "regex_teste", line)?;
-    let text = str_arg(&args, 1, "regex_teste", line)?;
-    let re = regex::Regex::new(&pattern).map_err(|e| FariError::at(e.to_string(), line))?;
-    Ok(Value::Bool(re.is_match(&text)))
+    let (re, texte) = motif_et_texte(&args, "regex_teste", line)?;
+    Ok(Value::Bool(re.is_match(&texte)))
 }
 
 pub fn regex_groupes_nommes(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let pattern = str_arg(&args, 0, "chercher_groupes_nommes", line)?;
-    let text = str_arg(&args, 1, "chercher_groupes_nommes", line)?;
-    let re = regex::Regex::new(&pattern).map_err(|e| FariError::at(e.to_string(), line))?;
+    let (re, texte) = motif_et_texte(&args, "chercher_groupes_nommes", line)?;
     let mut map = IndexMap::new();
-    if let Some(caps) = re.captures(&text) {
+    if let Some(caps) = re.captures(&texte) {
         for name in re.capture_names().flatten() {
             if let Some(m) = caps.name(name) {
                 map.insert(name.to_string(), Value::Str(m.as_str().to_string()));
@@ -463,14 +541,45 @@ pub fn regex_groupes_nommes(args: Vec<Value>, line: usize) -> FariResult<Value> 
 
 // ─── Conversions octets ───────────────────────────────────────────────────────
 
+/// Encodage nommé dans `octets(texte, enc)` et `octets_vers_texte(o, enc)`.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Encodage { Utf8, Latin1 }
+
+pub fn encodage(v: Option<&Value>, nom: &str, line: usize) -> FariResult<Encodage> {
+    let Some(v) = v else { return Ok(Encodage::Utf8) };
+    let Value::Str(s) = v else {
+        return Err(FariError::at(format!("{nom} : l'encodage est un texte (\"utf-8\" ou \"latin-1\"), pas {}.", v.type_name()), line));
+    };
+    match s.to_lowercase().replace(['_', ' '], "-").as_str() {
+        "utf-8" | "utf8" => Ok(Encodage::Utf8),
+        "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1" => Ok(Encodage::Latin1),
+        _ => Err(FariError::at(format!("{nom} : encodage « {s} » inconnu (\"utf-8\" ou \"latin-1\")."), line)),
+    }
+}
+
+/// Octets → texte : UTF-8 (une suite invalide devient « � ») ou latin-1
+/// (chaque octet est le caractère de même code).
+pub fn decoder_octets(b: &[u8], enc: Encodage) -> String {
+    match enc {
+        Encodage::Utf8 => String::from_utf8_lossy(b).into_owned(),
+        Encodage::Latin1 => b.iter().map(|&o| o as char).collect(),
+    }
+}
+
 pub fn vers_octets(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "octets", line)?;
-    Ok(Value::Bytes(s.into_bytes()))
+    match encodage(args.get(1), "octets", line)? {
+        Encodage::Utf8 => Ok(Value::Bytes(s.into_bytes())),
+        Encodage::Latin1 => s.chars().map(|c| u8::try_from(c as u32).map_err(|_| {
+            FariError::at(format!("octets : « {c} » n'existe pas en latin-1."), line)
+        })).collect::<FariResult<Vec<u8>>>().map(Value::Bytes),
+    }
 }
 pub fn octets_vers_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    match args.into_iter().next() {
-        Some(Value::Bytes(b)) => Ok(Value::Str(String::from_utf8_lossy(&b).to_string())),
-        _ => Err(FariError::at("octets_vers_texte(): octets requis.", line)),
+    let enc = encodage(args.get(1), "octets_vers_texte", line)?;
+    match args.first() {
+        Some(Value::Bytes(b)) => Ok(Value::Str(decoder_octets(b, enc))),
+        _ => Err(FariError::at("octets_vers_texte(octets, encodage) : octets requis.", line)),
     }
 }
 
@@ -507,17 +616,47 @@ pub fn depuis_octal(args: Vec<Value>, line: usize) -> FariResult<Value> {
         .map_err(|_| FariError::at(format!("depuis_octal(): '{}' invalide.", s), line))
 }
 
+/// `formater_nombre(n, décimales=2, séparateur=" ", virgule=".")` :
+/// `formater_nombre(1234567.891, 2, " ", ",")` → `1 234 567,89`.
 pub fn formater_nombre(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.first().and_then(|v| v.to_number())
-        .ok_or_else(|| FariError::at("formater_nombre(): nombre requis.", line))?;
-    let decimals = args.get(1).and_then(|v| v.to_int()).unwrap_or(2);
-    let sep = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| " ".to_string());
-    let s = format!("{:.prec$}", n, prec = decimals as usize);
-    let parts: Vec<&str> = s.splitn(2, '.').collect();
-    let int_part: String = parts[0].chars().rev().enumerate()
-        .flat_map(|(i, c)| if i > 0 && i % 3 == 0 { vec![sep.chars().next().unwrap_or(' '), c] } else { vec![c] })
-        .collect::<String>().chars().rev().collect();
-    Ok(Value::Str(if parts.len() > 1 { format!("{}.{}", int_part, parts[1]) } else { int_part }))
+    let decimales = match args.get(1) {
+        None | Some(Value::Null) => 2,
+        Some(v) => match v.to_int() {
+            Some(d) if (0..=100).contains(&d) => d as usize,
+            _ => return Err(FariError::at(format!("formater_nombre : nombre de décimales entre 0 et 100 attendu, pas {}.", v.to_display()), line)),
+        },
+    };
+    let texte = |i: usize, defaut: &str| match args.get(i) {
+        None | Some(Value::Null) => Ok(defaut.to_string()),
+        Some(Value::Str(s)) => Ok(s.clone()),
+        Some(v) => Err(FariError::at(format!("formater_nombre : séparateur texte attendu, pas {}.", v.type_name()), line)),
+    };
+    let sep = texte(2, " ")?;
+    let virgule = texte(3, ".")?;
+    let (negatif, chiffres) = match args.first() {
+        Some(Value::Int(n)) => (*n < 0, format!("{}{}", n.unsigned_abs(), if decimales > 0 { format!(".{}", "0".repeat(decimales)) } else { String::new() })),
+        Some(Value::Grand(n)) => (num_traits::Signed::is_negative(n.as_ref()), format!("{}{}", num_traits::Signed::abs(n.as_ref()),
+            if decimales > 0 { format!(".{}", "0".repeat(decimales)) } else { String::new() })),
+        Some(v) => match v.to_number() {
+            Some(x) if x.is_finite() => (x.is_sign_negative(), format!("{:.decimales$}", x.abs())),
+            Some(x) => return Ok(Value::Str(x.to_string())),
+            None => return Err(FariError::at(format!("formater_nombre : nombre attendu, pas {}.", v.type_name()), line)),
+        },
+        None => return Err(FariError::at("formater_nombre(n, décimales, séparateur, virgule) : nombre requis.", line)),
+    };
+    let (entiers, fraction) = chiffres.split_once('.').map_or((chiffres.as_str(), None), |(e, f)| (e, Some(f)));
+    let mut s = String::new();
+    // « -0.00 » : un nombre arrondi à zéro s'écrit sans signe.
+    if negatif && chiffres.bytes().any(|c| c.is_ascii_digit() && c != b'0') { s.push('-'); }
+    for (i, c) in entiers.chars().enumerate() {
+        if i > 0 && (entiers.len() - i) % 3 == 0 { s.push_str(&sep); }
+        s.push(c);
+    }
+    if let Some(f) = fraction {
+        s.push_str(&virgule);
+        s.push_str(f);
+    }
+    Ok(Value::Str(s))
 }
 
 pub fn formater_duree(args: Vec<Value>, _line: usize) -> FariResult<Value> {

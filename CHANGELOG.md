@@ -6,6 +6,34 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 
 ## 2.32.0 (en préparation)
 
+### Texte
+
+- **`formater(x, spéc)` et `"{x:spéc}"`** : le mini-langage de format de
+  Python (alignement, signe, largeur, séparateurs de milliers, précision,
+  types `b c d e f g n o s x %`…). `formater(0.1)` sans spéc garde
+  l'affichage habituel.
+- **Expressions régulières** : `regex_groupes` (alias `chercher_groupes`)
+  rend enfin les groupes (`nul` pour un groupe absent), nouveaux
+  `regex_groupes_tous`, `regex_diviser`, `regex_teste`,
+  `regex_groupes_nommes` ; `regex_remplacer` accepte une fonction appelée
+  avec la correspondance puis ses groupes. Les motifs compilés sont
+  gardés en cache.
+- **`decoder_html`** suit la norme HTML (les 2231 entités du WHATWG,
+  formes sans `;`, références numériques) : `&nbsp;` donne maintenant
+  U+00A0. La table est produite par `outils/entites_html.fari`.
+- **Latin-1** : `lire(chemin, "latin-1")`, `octets(texte, "latin-1")`,
+  `octets_vers_texte(o, "latin-1")`. Un fichier qui n'est pas en UTF-8
+  donne une erreur claire au lieu de caractères remplacés.
+- **`formater_nombre`** : le signe des négatifs (`-1 234.50`, plus
+  `- 123`), `-0.00` devient `0.00`, séparateur vide ou de plusieurs
+  caractères, grands entiers exacts.
+
+### Outils
+
+- `outils/donnees_chimie.py` est réécrit en Fari
+  (`outils/donnees_chimie.fari`) : il produit exactement le même
+  `src/science/chimie/donnees.rs`.
+
 ### Corrections
 
 - **Exemple de l'instrument en direct** (`MUSIQUE.md`) : l'enregistrement
@@ -111,7 +139,8 @@ Deuxième volet : la chimie. Référence : [`CHIMIE.md`](CHIMIE.md), exemples :
   `nucleide("C-14")`, `isotopes`, `demi_vie`, `desintegration` (équation
   ᴬ_Z X et énergie libérée), `chaine_desintegration`, `energie_liaison`,
   `constante_radioactive`, `decroissance`, `activite`, `datation`.
-- Les tables sont produites par `outils/donnees_chimie.py` et
+- Les tables sont produites par `outils/donnees_chimie.py` (aujourd'hui
+  `outils/donnees_chimie.fari`) et
   `outils/tables_chimie.py`, sources citées dans `CHIMIE.md`.
 - `pile`, `noyau` et `equation` gardent leur sens : `pile("Zn2+/Zn",
   "Cu2+/Cu")` est une pile électrochimique, `pile()` reste la structure de

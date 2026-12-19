@@ -692,6 +692,10 @@ impl Interpreter {
             Expr::Str(s) => Ok(Value::Str(s.clone())),
 
             Expr::Capture { cmd, line } => crate::shell::capturer(self, cmd, *line).map(Value::Str),
+            Expr::Format { expr, spec } => {
+                let v = self.eval_expr(expr)?;
+                crate::builtins::format::formater(&v, spec, &mut |v| self.display_value(v)).map(Value::Str).map_err(FariError::new)
+            }
 
             Expr::Ident(name) => {
                 if let Some(v) = self.env.get(name) { return Ok(v); }

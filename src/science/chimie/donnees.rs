@@ -1,4 +1,4 @@
-//! Données des éléments et des nucléides. **Fichier produit par un script, ne pas le modifier à la main.**
+//! Données des éléments et des nucléides. **Fichier produit par `outils/donnees_chimie.fari`, ne pas le modifier à la main.**
 //!
 //! - Masses atomiques abrégées et leur incertitude : CIAAW (IUPAC), « Abridged Standard
 //!   Atomic Weights » (ciaaw.org). Éléments sans masse atomique standard : nombre de masse

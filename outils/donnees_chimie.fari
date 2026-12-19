@@ -1,0 +1,229 @@
+# Produit src/science/chimie/donnees.rs : les 118 éléments et les nucléides,
+# à partir de sources publiques rangées dans un dossier (voir
+# outils/telecharger_sources.fari) :
+#   pubchem.csv        PubChem, tableau périodique
+#                      https://pubchem.ncbi.nlm.nih.gov/rest/pug/periodictable/CSV
+#   ciaaw_abrege.html  CIAAW (IUPAC), « Abridged Standard Atomic Weights »
+#                      https://www.ciaaw.org/abridged-atomic-weights.htm
+#   nist_tous.txt      NIST, « Atomic Weights and Isotopic Compositions », tous les éléments
+#                      https://physics.nist.gov/cgi-bin/Compositions/stand_alone.pl?ele=&all=all&ascii=ascii2&isotype=all
+#
+# Usage : fari outils/donnees_chimie.fari DOSSIER src/science/chimie/donnees.rs
+
+a <- arguments()
+si longueur(a) != 3:
+    dire_err("Usage : fari outils/donnees_chimie.fari DOSSIER_DES_SOURCES SORTIE.rs")
+    sortir(1)
+ci fine
+D <- a[2]
+SORTIE <- a[3]
+
+savir verifier(condition, message):
+    si non condition:
+        dire_err("donnees_chimie : " + message)
+        sortir(1)
+    ci fine
+ci fine
+
+NOMS <- diviser("hydrogène hélium lithium béryllium bore carbone azote oxygène fluor néon sodium
+    magnésium aluminium silicium phosphore soufre chlore argon potassium calcium scandium titane
+    vanadium chrome manganèse fer cobalt nickel cuivre zinc gallium germanium arsenic sélénium brome
+    krypton rubidium strontium yttrium zirconium niobium molybdène technétium ruthénium rhodium
+    palladium argent cadmium indium étain antimoine tellure iode xénon césium baryum lanthane cérium
+    praséodyme néodyme prométhium samarium europium gadolinium terbium dysprosium holmium erbium
+    thulium ytterbium lutécium hafnium tantale tungstène rhénium osmium iridium platine or mercure
+    thallium plomb bismuth polonium astate radon francium radium actinium thorium protactinium uranium
+    neptunium plutonium américium curium berkélium californium einsteinium fermium mendélévium
+    nobélium lawrencium rutherfordium dubnium seaborgium bohrium hassium meitnérium darmstadtium
+    roentgenium copernicium nihonium flérovium moscovium livermorium tennesse oganesson")
+verifier(longueur(NOMS) == 118, "il faut 118 noms d'éléments")
+
+FAMILLE <- {
+    "Nonmetal": "non-métal", "Noble gas": "gaz noble", "Alkali metal": "métal alcalin",
+    "Alkaline earth metal": "métal alcalino-terreux", "Metalloid": "métalloïde", "Halogen": "halogène",
+    "Post-transition metal": "métal pauvre", "Transition metal": "métal de transition",
+    "Lanthanide": "lanthanide", "Actinide": "actinide",
+}
+ETAT <- {
+    "Gas": "gaz", "Liquid": "liquide", "Solid": "solide",
+    "Expected to be a Solid": "solide (prévu)", "Expected to be a Gas": "gaz (prévu)",
+}
+# Isotope le plus stable (nombre de masse) des éléments sans masse atomique
+# standard, quand le NIST n'en donne pas : valeurs du tableau de l'IUPAC.
+PLUS_STABLE <- {
+    "95": 243, "96": 247, "97": 247, "98": 251, "99": 252, "100": 257, "101": 258, "102": 259,
+    "103": 262, "104": 267, "105": 268, "106": 269, "107": 270, "108": 269, "109": 278, "110": 281,
+    "111": 282, "112": 285, "113": 286, "114": 290, "115": 290, "116": 293, "117": 294, "118": 294,
+}
+
+# Écriture exacte d'un réel, au plus court (« 1.008 », « 1e-05 »).
+savir exact(x):
+    rendre formater(reel(x), "")
+ci fine
+
+# Trois chiffres significatifs, relus puis écrits exactement.
+savir trois_chiffres(x):
+    rendre exact(reel(formater(x, ".3g")))
+ci fine
+
+# « 12.0000000(00) » → [12.0, 0.0, faux] ; « 84.95058(43#) » → estimée.
+savir valeur_inc(s):
+    s <- s.supprimer_espaces()
+    quet m <- regex_groupes("^([0-9.]+)\\(([0-9]+)(#?)\\)$", s)
+    si m == nul:
+        quet m2 <- regex_groupes("^([0-9.]+)(#?)$", s)
+        si m2 != nul: rendre [reel(m2[1]), 0.0, m2[2] != ""]
+        rendre nul
+    ci fine
+    quet v <- m[1]
+    quet dec <- longueur(diviser(v, ".")[2]) si v.contient(".") autrement 0
+    rendre [reel(v), entier(m[2]) * 10.0 ^ (-dec), m[3] != ""]
+ci fine
+
+# ─── PubChem ─────────────────────────────────────────────────────────────
+
+pub <- lire_csv(D + "/pubchem.csv")
+verifier(longueur(pub) == 118, "pubchem.csv : 118 éléments attendus")
+
+# ─── CIAAW : masses atomiques abrégées ───────────────────────────────────
+
+abr <- {}
+t <- lire(D + "/ciaaw_abrege.html")
+por cadhuna r in regex_groupes_tous("(?s)<tr[^>]*>(.*?)</tr>", t):
+    quet c <- []
+    por cadhuna x in regex_groupes_tous("(?s)<t[dh][^>]*>(.*?)</t[dh]>", r[1]):
+        c.ajouter(decoder_html(regex_remplacer("<[^>]+>", x[1], "")).supprimer_espaces())
+    ci fine
+    si longueur(c) > 0 et regex_teste("^\\d+$", c[1]):
+        quet m <- regex_groupes("^([0-9.]+)\\s*±\\s*([0-9.]+)$", c[4].remplacer(caractere(160), " "))
+        abr[texte(entier(c[1]))] <- [reel(m[1]), reel(m[2])] si m != nul autrement nul
+    ci fine
+ci fine
+verifier(longueur(abr) == 118, "ciaaw_abrege.html : {longueur(abr)} éléments au lieu de 118")
+
+# ─── NIST : nucléides ────────────────────────────────────────────────────
+
+nuc <- []
+saw <- {}
+por cadhuna bloc in diviser(lire(D + "/nist_tous.txt"), "Atomic Number = ")[2..]:
+    quet champs <- {}
+    por cadhuna g in regex_groupes_tous("(?m)^([A-Za-z ]+?) = (.*)$", "Atomic Number = " + bloc):
+        champs[g[1]] <- g[2]
+    ci fine
+    quet z <- entier(champs["Atomic Number"])
+    quet n_a <- entier(champs["Mass Number"])
+    quet m <- valeur_inc(champs["Relative Atomic Mass"])
+    si m == nul:
+        dire_err("masse illisible {z} {n_a} {champs["Relative Atomic Mass"]}")
+        avant
+    ci fine
+    quet ic <- champs.obtenir("Isotopic Composition", "").remplacer("&nbsp;", "").supprimer_espaces()
+    quet ab <- valeur_inc(ic) si ic != "" autrement nul
+    nuc.ajouter([z, n_a, m[1], m[2], m[3], ab[1] si ab != nul autrement -1.0, ab[2] si ab != nul autrement 0.0])
+    quet mm <- regex_groupes("^\\[(\\d+)\\]$", champs.obtenir("Standard Atomic Weight", "").supprimer_espaces())
+    si mm != nul: saw[texte(z)] <- entier(mm[1])
+ci fine
+nuc <- trier_par(nuc, savir(n): n[1] * 10000 + n[2])
+# Un seul nucléide par (Z, A) : D et T sont des nucléides de l'hydrogène.
+vus <- {}
+uniques <- []
+por cadhuna n in nuc:
+    quet cle <- "{n[1]} {n[2]}"
+    si non (cle in vus):
+        vus[cle] <- vrai
+        uniques.ajouter(n)
+    ci fine
+ci fine
+
+# Nombre de masse de l'isotope le plus stable : NIST, sinon IUPAC.
+savir plus_stable(z):
+    rendre saw[texte(z)] si texte(z) in saw autrement PLUS_STABLE[texte(z)]
+ci fine
+
+savir opt(x):
+    x <- x.supprimer_espaces()
+    rendre "Some({exact(x)})" si x != "" et x != "-" autrement "None"
+ci fine
+
+savir ox(s):
+    quet v <- []
+    por cadhuna x in diviser(s, ","):
+        si x.supprimer_espaces() != "": v.ajouter(texte(entier(x.supprimer_espaces().remplacer("+", ""))))
+    ci fine
+    rendre "&[" + joindre(v, ", ") + "]"
+ci fine
+
+# ─── Écriture ────────────────────────────────────────────────────────────
+
+L <- [
+    "//! Données des éléments et des nucléides. **Fichier produit par `outils/donnees_chimie.fari`, ne pas le modifier à la main.**",
+    "//!",
+    "//! - Masses atomiques abrégées et leur incertitude : CIAAW (IUPAC), « Abridged Standard",
+    "//!   Atomic Weights » (ciaaw.org). Éléments sans masse atomique standard : nombre de masse",
+    "//!   de l'isotope le plus stable (NIST, sinon tableau périodique de l'IUPAC).",
+    "//! - Nucléides (masses, compositions isotopiques) : NIST, « Atomic Weights and Isotopic",
+    "//!   Compositions for All Elements » (masses de l'AME 2020) ; `estimee` : valeur notée `#`.",
+    "//! - Électronégativité (Pauling), rayon atomique (pm), énergie d'ionisation et affinité",
+    "//!   électronique (eV), états d'oxydation, état standard, températures de fusion et",
+    "//!   d'ébullition (K), masse volumique (g/cm³), famille, année de découverte, couleur CPK :",
+    "//!   PubChem (NCBI), tableau périodique.",
+    "",
+    "pub struct DonneesElement {{",
+]
+por cadhuna ch in ["pub z: u8", "pub sym: &'static str", "pub nom: &'static str", "pub nom_en: &'static str",
+        "pub masse: f64", "pub inc_masse: f64", "/// Pas de masse atomique standard : `masse` est un nombre de masse.\n    pub radioactif: bool",
+        "pub famille: &'static str", "pub electronegativite: Option<f64>", "pub rayon: Option<f64>",
+        "pub ionisation: Option<f64>", "pub affinite: Option<f64>", "pub oxydation: &'static [i8]",
+        "pub etat: &'static str", "pub fusion: Option<f64>", "pub ebullition: Option<f64>",
+        "pub masse_volumique: Option<f64>", "/// 0 : connu depuis l'Antiquité.\n    pub decouverte: u16", "pub couleur: &'static str"]:
+    L.ajouter("    {ch},")
+ci fine
+L.ajouter("}")
+L.ajouter("")
+L.ajouter("pub struct Nucleide {{")
+L.ajouter("    pub z: u8,\n    pub a: u16,\n    /// Masse atomique (u) et son incertitude-type.\n    pub masse: f64,\n    pub inc: f64,\n    pub estimee: bool,\n    /// Abondance naturelle (fraction) ; négative si nulle ou inconnue.\n    pub abondance: f64,\n    pub inc_abondance: f64,")
+L.ajouter("}")
+L.ajouter("")
+L.ajouter("pub static ELEMENTS: [DonneesElement; 118] = [")
+de i <- 1 jusques a 118:
+    quet e <- pub[i]
+    verifier(entier(e["AtomicNumber"]) == i, "pubchem.csv : élément {i} mal placé")
+    quet masse <- 0.0
+    quet inc <- 0.0
+    quet rad <- "true"
+    si abr[texte(i)] != nul:
+        masse <- abr[texte(i)][1]
+        inc <- abr[texte(i)][2]
+        rad <- "false"
+    altresi:
+        masse <- reel(plus_stable(i))
+    ci fine
+    quet dec <- 0 si e["YearDiscovered"] == "Ancient" autrement entier(e["YearDiscovered"])
+    L.ajouter("    DonneesElement {{ z: {i}, sym: \"{e["Symbol"]}\", nom: \"{NOMS[i]}\", nom_en: \"{minuscules(e["Name"])}\", masse: {exact(masse)}, inc_masse: {exact(inc)}, radioactif: {rad}, "
+        + "famille: \"{FAMILLE[e["GroupBlock"]]}\", electronegativite: {opt(e["Electronegativity"])}, rayon: {opt(e["AtomicRadius"])}, "
+        + "ionisation: {opt(e["IonizationEnergy"])}, affinite: {opt(e["ElectronAffinity"])}, oxydation: {ox(e["OxidationStates"])}, "
+        + "etat: \"{ETAT[e["StandardState"]]}\", fusion: {opt(e["MeltingPoint"])}, ebullition: {opt(e["BoilingPoint"])}, "
+        + "masse_volumique: {opt(e["Density"])}, decouverte: {dec}, couleur: \"{e["CPKHexColor"]}\" }},")
+ci fine
+L.ajouter("];")
+L.ajouter("")
+L.ajouter("const fn n(z: u8, a: u16, masse: f64, inc: f64, estimee: bool, abondance: f64, inc_abondance: f64) -> Nucleide {{")
+L.ajouter("    Nucleide {{ z, a, masse, inc, estimee, abondance, inc_abondance }}")
+L.ajouter("}")
+L.ajouter("")
+L.ajouter("/// {longueur(uniques)} nucléides, rangés par Z puis A.")
+L.ajouter("pub const NUCLEIDES: &[Nucleide] = &[")
+por cadhuna n in uniques:
+    L.ajouter("    n({n[1]}, {n[2]}, {exact(n[3])}, {trois_chiffres(n[4])}, {"true" si n[5] autrement "false"}, {exact(n[6])}, {trois_chiffres(n[7])}),")
+ci fine
+L.ajouter("];")
+ecrire(SORTIE, joindre(L, "\n") + "\n")
+
+radioactifs <- []
+de z <- 1 jusques a 118:
+    si abr[texte(z)] == nul:
+        radioactifs.ajouter("{pub[z]["Symbol"]} {plus_stable(z)}")
+    ci fine
+ci fine
+dire "éléments radioactifs : {joindre(radioactifs, ", ")}"
+dire "nucléides : {longueur(uniques)}"

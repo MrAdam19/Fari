@@ -1,6 +1,9 @@
 use crate::value::Verrou as _;
 pub mod math;
 pub mod text;
+pub mod format;
+pub mod html;
+mod entites_html;
 pub mod io;
 pub mod algo;
 pub mod system;
@@ -297,7 +300,13 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "joindre" => text::joindre(args, line),
         "diviser" | "split" | "diviser_motif" => text::diviser(args, line),
         "remplacer" | "remplacer_motif" => text::remplacer(args, line),
-        "formater" | "format" => text::formater(args, line),
+        "formater" | "format" => match args.as_slice() {
+            // formater(x, ".2f") : mêmes formats que Python (voir format.rs).
+            [v, Value::Str(spec), ..] => format::formater(v, spec, &mut |v| interp.display_value(v))
+                .map(Value::Str).map_err(|e| FariError::at(e, line)),
+            [_, autre, ..] => Err(FariError::at(format!("formater : le format est un texte (\".2f\", \">10\"…), pas {}", autre.type_name()), line)),
+            _ => text::formater(args, line),
+        },
         "ord" | "code_caractere" => text::ord(args, line),
         "chr" | "caractere" => text::chr(args, line),
         "contient" | "contient_texte" | "assaier_contient" if name.starts_with("assaier") => text::contient(args, line),
@@ -335,9 +344,12 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "valider_carte_bancaire" => text::valider_carte_bancaire(args, line),
 
         // ── REGEX ─────────────────────────────────────────────────────
-        "regex_chercher" | "regex_match" | "chercher_groupes" | "matcher" | "correspond" => text::regex_chercher(args, line),
+        "regex_chercher" | "regex_match" | "matcher" | "correspond" => text::regex_chercher(args, line),
+        "regex_groupes" | "chercher_groupes" => text::regex_groupes(args, line),
+        "regex_groupes_tous" | "chercher_tous_groupes" => text::regex_groupes_tous(args, line),
         "regex_trouver_tout" | "regex_findall" | "chercher_tout" => text::regex_findall(args, line),
-        "regex_remplacer" | "regex_sub" => text::regex_remplacer(args, line),
+        "regex_diviser" | "regex_split" => text::regex_diviser(args, line),
+        "regex_remplacer" | "regex_sub" => text::regex_remplacer(interp, args, line),
         "regex_teste" | "correspond_motif" => text::regex_teste(args, line),
         "chercher_groupes_nommes" => text::regex_groupes_nommes(args, line),
 

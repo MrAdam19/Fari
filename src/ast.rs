@@ -123,6 +123,8 @@ pub enum Expr {
     DictComp { key: Box<Expr>, val: Box<Expr>, var: String, iter: Box<Expr>, cond: Option<Box<Expr>> },
     /// `$(commande)` : sortie standard de la commande.
     Capture { cmd: String, line: usize },
+    /// `"{x:.2f}"` : valeur mise en forme (mêmes formats que `formater`).
+    Format { expr: Box<Expr>, spec: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]

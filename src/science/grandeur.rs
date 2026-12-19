@@ -485,7 +485,7 @@ pub fn avec_unite(nombre: &str, u: &Unite) -> String {
 }
 
 /// `(9.81 ± 0.02) m/s²` ; sans unité : `9.81 ± 0.02`.
-fn avec_unite_mesure(mesure: &str, u: &Unite) -> String {
+pub fn avec_unite_mesure(mesure: &str, u: &Unite) -> String {
     if u.est_vide() {
         mesure.to_string()
     } else if colle(u) {

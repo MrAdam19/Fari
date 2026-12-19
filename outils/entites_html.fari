@@ -1,0 +1,38 @@
+# Produit src/builtins/entites_html.rs, la table des entités HTML que lit
+# decoder_html, à partir de la liste officielle de la norme HTML :
+#   https://html.spec.whatwg.org/entities.json
+#
+# Usage : fari outils/entites_html.fari entities.json src/builtins/entites_html.rs
+
+a <- arguments()
+si longueur(a) != 3:
+    dire_err("Usage : fari outils/entites_html.fari entities.json sortie.rs")
+    sortir(1)
+ci fine
+liste_officielle <- json_analyser(lire(a[2]))
+
+# Caractères écrits en \u{…} : le fichier reste en ASCII.
+savir rust(texte):
+    quet s <- ""
+    por cadhuna c in texte:
+        s <- s + "\\u{{{ord(c):X}}}"
+    ci fine
+    rendre s
+ci fine
+
+L <- [
+    "// Table produite par `outils/entites_html.fari` à partir de la liste",
+    "// officielle de la norme HTML (https://html.spec.whatwg.org/entities.json).",
+    "// Ne pas modifier à la main : relancer l'outil.",
+    "",
+    "/// Entités HTML (nom sans `&`, avec ou sans `;`) et leur texte, triées",
+    "/// pour la recherche dichotomique.",
+    "pub static ENTITES: &[(&str, &str)] = &[",
+]
+quet noms <- trier([n[2..] por cadhuna n in liste_officielle.cles()])
+por cadhuna n in noms:
+    L.ajouter("    (\"{n}\", \"{rust(liste_officielle["&" + n]["characters"])}\"),")
+ci fine
+L.ajouter("];")
+ecrire(a[3], joindre(L, "\n") + "\n")
+dire "{longueur(noms)} entités écrites dans {a[3]}"

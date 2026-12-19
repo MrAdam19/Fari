@@ -32,9 +32,15 @@ pub fn builtin_ecrire(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn builtin_lire_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "lire", line)?;
-    std::fs::read_to_string(&path)
-        .map(Value::Str)
-        .map_err(|e| FariError::at(format!("lire '{}': {}", path, e), line))
+    let enc = super::text::encodage(args.get(1), "lire", line)?;
+    let octets = std::fs::read(&path).map_err(|e| FariError::at(format!("lire '{}': {}", path, e), line))?;
+    if enc == super::text::Encodage::Latin1 {
+        return Ok(Value::Str(super::text::decoder_octets(&octets, enc)));
+    }
+    String::from_utf8(octets).map(Value::Str).map_err(|e| {
+        FariError::at(format!("lire '{path}' : le fichier n'est pas en UTF-8 (octet {} invalide).", e.utf8_error().valid_up_to() + 1), line)
+            .with_hint("lire(chemin, \"latin-1\") pour un fichier en latin-1, ou octets_vers_texte(lire_octets(chemin)) pour remplacer les octets invalides par « � ».")
+    })
 }
 
 pub fn builtin_ajouter_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {

@@ -867,9 +867,7 @@ impl<'t> Parser<'t> {
                 StrPart::Text(t) => (Expr::Str(t.clone()), 1),
                 StrPart::Interp { closed: false, .. } => return Err(self.err(
                     "Interpolation « { » non fermée (pour une accolade littérale, écrire « {{ »)")),
-                StrPart::Interp { tokens, .. } => self.nested(|p| {
-                    Parser::new(p.src, tokens, p.line, p.depth).full()
-                }).map_err(in_interpolation)?,
+                StrPart::Interp { tokens, .. } => self.nested(|p| p.interpolation(tokens)).map_err(in_interpolation)?,
                 StrPart::TooDeep => return Err(self.too_deep()),
             });
         }
@@ -886,6 +884,49 @@ impl<'t> Parser<'t> {
         }
         Ok(result)
     }
+}
+
+impl Parser<'_> {
+    /// Contenu d'un `{…}` : une expression, suivie ou non d'un format
+    /// (`{x:.2f}`, `{nom:>10}`) après un `:` hors de toute parenthèse.
+    fn interpolation(&mut self, tokens: &[Token]) -> FariResult<Node> {
+        if let Some((avant, spec)) = format_interpole(self.src, tokens) {
+            if let Ok((e, n)) = Parser::new(self.src, &avant, self.line, self.depth).full() {
+                return Ok((Expr::Format { expr: Box::new(e), spec }, n + 1));
+            }
+        }
+        Parser::new(self.src, tokens, self.line, self.depth).full()
+    }
+}
+
+/// Jetons de l'expression et texte du format, si `{…}` en a un valide.
+/// Un lambda (`{savir(x): x}`) n'est pas un format.
+fn format_interpole(src: &str, tokens: &[Token]) -> Option<(Vec<Token>, String)> {
+    if tokens.first().is_some_and(|t| matches!(&t.kind, Tok::Ident(w) if w == "savir")) {
+        return None;
+    }
+    let mut prof = 0i32;
+    let mut deux_points = None;
+    for (i, t) in tokens.iter().enumerate() {
+        match t.kind {
+            Tok::LParen | Tok::LBracket | Tok::LBrace => prof += 1,
+            Tok::RParen | Tok::RBracket | Tok::RBrace => prof -= 1,
+            Tok::Colon if prof == 0 => { deux_points = Some(i); break; }
+            _ => {}
+        }
+    }
+    let i = deux_points?;
+    // `{"cle": 1}` est du JSON écrit sans `{{` : formater un texte constant
+    // n'aurait pas de sens, on garde l'erreur qui l'explique.
+    if i == 1 && matches!(tokens[0].kind, Tok::Str(_)) {
+        return None;
+    }
+    let fin = tokens.last().filter(|t| t.kind == Tok::Eof)?;
+    let spec = src.get(tokens[i].end..fin.start)?.to_string();
+    crate::builtins::format::Spec::lire(&spec).ok()?;
+    let mut avant = tokens[..i].to_vec();
+    avant.push(Token { kind: Tok::Eof, start: tokens[i].start, end: tokens[i].start, line: tokens[i].line, space_before: false });
+    Some((avant, spec))
 }
 
 fn is_ident(s: &str) -> bool {
@@ -969,6 +1010,7 @@ mod tests {
             Expr::DictComp { key, val, var, iter, cond } =>
                 format!("{{{}:{} | {var} {} {}}}", show(key), show(val), show(iter), opt(cond)),
             Expr::Capture { cmd, .. } => format!("$({cmd})"),
+            Expr::Format { expr, spec } => format!("{{{}:{spec}}}", show(expr)),
         }
     }
 
