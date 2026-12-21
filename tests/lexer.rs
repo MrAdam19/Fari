@@ -140,7 +140,7 @@ fn preprocess_lines(lines: &[String]) -> Vec<String> {
         }
         if last > i {
             out[i] = combined;
-            for m in (i + 1)..=last { out[m] = String::new(); }
+            for case in &mut out[(i + 1)..=last] { case.clear(); }
         }
         i = last + 1;
     }

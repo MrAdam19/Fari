@@ -107,7 +107,7 @@ fn block_depth(src: &str) -> i32 {
 }
 
 fn strip_colon(l: &str) -> &str {
-    if l.ends_with(':') { l[..l.len()-1].trim_end() } else { l }
+    l.strip_suffix(':').map_or(l, str::trim_end)
 }
 
 fn opens_block(l: &str) -> bool {

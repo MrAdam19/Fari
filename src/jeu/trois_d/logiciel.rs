@@ -192,7 +192,8 @@ impl<'a> Tri<'a> {
             ecran[k] = [(v.clip[0] * inv_w[k] + 1.0) * 0.5 * l, (1.0 - v.clip[1] * inv_w[k]) * 0.5 * h, v.clip[2] * inv_w[k]];
         }
         let aire = (ecran[1][0] - ecran[0][0]) * (ecran[2][1] - ecran[0][1]) - (ecran[2][0] - ecran[0][0]) * (ecran[1][1] - ecran[0][1]);
-        if !(aire.abs() >= 1e-9) {
+        // Aussi NaN (sommet dégénéré) : rien à dessiner.
+        if !matches!(aire.abs().partial_cmp(&1e-9), Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)) {
             return None;
         }
         // L'axe y de l'écran descend : aire négative = sens trigonométrique = face avant.

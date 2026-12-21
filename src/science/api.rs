@@ -332,12 +332,12 @@ fn mesure_f(i: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     match a {
         [Value::Str(s)] => lire_grandeur(s).map(g_toujours).map_err(err),
         [Value::List(_)] => incertitude_type_a(i, a),
-        [v, u] => plus_moins(&g_arg(&[v.clone()], 0, "mesure")?, &g_arg(&[u.clone()], 0, "mesure")?).map(g_toujours).map_err(err),
+        [v, u] => plus_moins(&g_arg(std::slice::from_ref(v), 0, "mesure")?, &g_arg(std::slice::from_ref(u), 0, "mesure")?).map(g_toujours).map_err(err),
         [_, u, Value::Str(un)] => {
             let unite = lire_unite(un)?;
             let x = g_arg(a, 0, "mesure")?;
             let x = if x.unite.est_vide() { Grandeur { unite, ..x } } else { x.convertir(&unite).map_err(err)? };
-            plus_moins(&x, &g_arg(&[u.clone()], 0, "mesure")?).map(g_toujours).map_err(err)
+            plus_moins(&x, &g_arg(std::slice::from_ref(u), 0, "mesure")?).map(g_toujours).map_err(err)
         }
         _ => Err(err("mesure(valeur, incertitude, \"unité\")")),
     }
@@ -406,7 +406,7 @@ fn unites(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let dim = match a.first() {
         None => None,
         Some(Value::Str(s)) => Some(dim_de_texte(s)?),
-        Some(v) => Some(g_arg(&[v.clone()], 0, "unites")?.dim()),
+        Some(v) => Some(g_arg(std::slice::from_ref(v), 0, "unites")?.dim()),
     };
     Ok(liste(unite::liste(dim).into_iter().map(Value::Str).collect()))
 }

@@ -792,20 +792,23 @@ pub fn matrice_colonne(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     Ok(Value::List(FariList(Arc::new(Mutex::new(col)))))
 }
 
-pub fn determinant(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let a = get_matrix(args.first().unwrap_or(&Value::Null));
+pub fn determinant(args: Vec<Value>, _line: usize) -> FariResult<Value> {
+    Ok(Value::Float(det_laplace(&get_matrix(args.first().unwrap_or(&Value::Null)))))
+}
+
+/// Déterminant par développement de Laplace selon la première ligne.
+fn det_laplace(a: &[Vec<f64>]) -> f64 {
     let n = a.len();
-    if n == 0 { return Ok(Value::Float(1.0)); }
-    if n == 1 { return Ok(Value::Float(a[0][0])); }
-    if n == 2 { return Ok(Value::Float(a[0][0] * a[1][1] - a[0][1] * a[1][0])); }
-    // Laplace expansion
-    let mut det = 0.0f64;
-    for j in 0..n {
-        let minor: Vec<Vec<f64>> = (1..n).map(|i| (0..n).filter(|&k| k != j).map(|k| a[i][k]).collect()).collect();
-        let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
-        if let Value::Float(d) = determinant(vec![matrix_to_value(minor)], line)? { det += sign * a[0][j] * d; }
+    match n {
+        0 => 1.0,
+        1 => a[0][0],
+        2 => a[0][0] * a[1][1] - a[0][1] * a[1][0],
+        _ => (0..n).map(|j| {
+            let minor: Vec<Vec<f64>> = (1..n).map(|i| (0..n).filter(|&k| k != j).map(|k| a[i][k]).collect()).collect();
+            let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
+            sign * a[0][j] * det_laplace(&minor)
+        }).sum(),
     }
-    Ok(Value::Float(det))
 }
 
 pub fn inverse_matrice(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -822,7 +825,7 @@ pub fn inverse_matrice(args: Vec<Value>, line: usize) -> FariResult<Value> {
         m.swap(col, pivot);
         let d = m[col][col];
         if d.abs() < 1e-10 { return Err(FariError::at("inverse_matrice(): matrice singulière.", line)); }
-        for j in 0..2*n { m[col][j] /= d; }
+        for v in m[col].iter_mut() { *v /= d; }
         for i in 0..n {
             if i != col { let f = m[i][col]; for j in 0..2*n { let v = m[col][j]; m[i][j] -= f * v; } }
         }

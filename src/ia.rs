@@ -626,7 +626,7 @@ mod tests {
         let id_val = ia_creer_agent(&mut interp, vec![Value::Str("Tu es un assistant.".into())], 0).unwrap();
         let Value::Int(id) = id_val else { unreachable!() };
         ia_fermer_agent(&mut interp, vec![Value::Int(id)], 0).unwrap();
-        assert!(interp.ia_agents.get(&id).is_none());
+        assert!(!interp.ia_agents.contains_key(&id));
     }
 
     // ── Bug corrigé : un tool_use sans tool_result corrompt l'historique ──

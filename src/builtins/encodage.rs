@@ -115,7 +115,7 @@ pub fn decoder(b: &[u8], enc: Encodage, strict: bool) -> Result<String, usize> {
             if strict && b.len() % 2 == 1 {
                 return Err(entier);
             }
-            let unites = b.chunks_exact(2).map(|p| if gros { u16::from_be_bytes([p[0], p[1]]) } else { u16::from_le_bytes([p[0], p[1]]) });
+            let unites = b.as_chunks::<2>().0.iter().map(|&p| if gros { u16::from_be_bytes(p) } else { u16::from_le_bytes(p) });
             let mut s = String::with_capacity(b.len() / 2);
             // Unités de 16 bits déjà lues : position de l'octet fautif.
             let mut lues = 0;

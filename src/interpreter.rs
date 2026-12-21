@@ -33,6 +33,10 @@ pub struct ClassDef {
     pub parent: Option<String>,
 }
 
+impl Default for Env {
+    fn default() -> Self { Self::new() }
+}
+
 impl Env {
     pub fn new() -> Self {
         Env {
@@ -195,6 +199,10 @@ pub struct Interpreter {
     pub shell: crate::shell::Etat,
 }
 
+impl Default for Interpreter {
+    fn default() -> Self { Self::new() }
+}
+
 impl Interpreter {
     pub fn new() -> Self {
         Interpreter {
@@ -308,10 +316,10 @@ impl Interpreter {
                             )))))
                             .collect()
                     } else {
-                        self.to_iter(iterable, *line)?
+                        self.elements_iterables(iterable, *line)?
                     }
                 } else {
-                    self.to_iter(iterable, *line)?
+                    self.elements_iterables(iterable, *line)?
                 };
                 self.env.push(); // portée réutilisée sur toutes les itérations
                 let mut outcome = Ok(None);
@@ -320,7 +328,7 @@ impl Interpreter {
                     if vars.len() == 1 {
                         self.env.set_local(&vars[0], item);
                     } else {
-                        match self.to_iter(item, *line) {
+                        match self.elements_iterables(item, *line) {
                             Ok(parts) => for (i, v) in vars.iter().enumerate() {
                                 self.env.set_local(v, parts.get(i).cloned().unwrap_or(Value::Null));
                             },
@@ -447,7 +455,7 @@ impl Interpreter {
 
             Stmt::Unpack { names, value, line } => {
                 let val = self.eval_expr(value)?;
-                let items = self.to_iter(val, *line).unwrap_or_default();
+                let items = self.elements_iterables(val, *line).unwrap_or_default();
                 for (i, name) in names.iter().enumerate() {
                     let v = items.get(i).cloned().unwrap_or(Value::Null);
                     self.env.set_local(name, v);
@@ -568,7 +576,7 @@ impl Interpreter {
                 // `val` (RHS) est aplati en éléments via le même mécanisme
                 // d'itération que `por cadhuna` (liste, texte, ensemble…) AVANT
                 // d'emprunter la liste cible → pas d'auto-emprunt sur `l[..] <- l`.
-                let repl = self.to_iter(val, line)?;
+                let repl = self.elements_iterables(val, line)?;
                 let container = self.eval_expr(obj)?;
                 let sv  = start.as_ref().map(|e| self.eval_expr(e)).transpose()?;
                 let ev  = end.as_ref().map(|e| self.eval_expr(e)).transpose()?;
@@ -857,7 +865,7 @@ impl Interpreter {
 
             Expr::ListComp { expr, var, iter, cond } => {
                 let iterable = self.eval_expr(iter)?;
-                let items = self.to_iter(iterable, 0)?;
+                let items = self.elements_iterables(iterable, 0)?;
                 let mut result = Vec::new();
                 for item in items {
                     self.env.push();
@@ -879,7 +887,7 @@ impl Interpreter {
 
             Expr::DictComp { key, val, var, iter, cond } => {
                 let iterable = self.eval_expr(iter)?;
-                let items = self.to_iter(iterable, 0)?;
+                let items = self.elements_iterables(iterable, 0)?;
                 let mut map = IndexMap::new();
                 for item in items {
                     self.env.push();
@@ -1498,7 +1506,7 @@ impl Interpreter {
 
     // ─── Iteration helper ─────────────────────────────────────────────────────
 
-    fn to_iter(&mut self, val: Value, line: usize) -> FariResult<Vec<Value>> {
+    fn elements_iterables(&mut self, val: Value, line: usize) -> FariResult<Vec<Value>> {
         match val {
             Value::List(l) => Ok(l.0.verrou().clone()),
             Value::Str(s) => Ok(s.chars().map(|c| Value::Str(c.to_string())).collect()),
@@ -1519,7 +1527,7 @@ impl Interpreter {
                 let class_name = inst.class_name.clone();
                 if self.find_method(&class_name, "__iter__").is_some() {
                     let result = self.call_instance_method(val, "__iter__", vec![], line)?;
-                    self.to_iter(result, line)
+                    self.elements_iterables(result, line)
                 } else {
                     Err(FariError::at(
                         format!("'{}' n'est pas itérable (manque __iter__).", inst.class_name), line

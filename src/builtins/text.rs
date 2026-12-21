@@ -320,43 +320,34 @@ pub fn anagramme(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Bool(ca == cb))
 }
 
-pub fn distance_levenshtein(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "distance_levenshtein", line)?;
-    let t = str_arg(&args, 1, "distance_levenshtein", line)?;
-    let s: Vec<char> = s.chars().collect();
-    let t: Vec<char> = t.chars().collect();
-    let (m, n) = (s.len(), t.len());
-    let mut dp = vec![vec![0usize; n + 1]; m + 1];
-    for i in 0..=m { dp[i][0] = i; }
-    for j in 0..=n { dp[0][j] = j; }
-    for i in 1..=m {
-        for j in 1..=n {
-            dp[i][j] = if s[i-1] == t[j-1] { dp[i-1][j-1] }
-                else { 1 + dp[i-1][j].min(dp[i][j-1]).min(dp[i-1][j-1]) };
+/// Distance d'édition entre deux suites de caractères : insertions,
+/// suppressions et substitutions (deux lignes du tableau suffisent).
+fn levenshtein(s: &[char], t: &[char]) -> usize {
+    let mut prec: Vec<usize> = (0..=t.len()).collect();
+    for (i, cs) in s.iter().enumerate() {
+        let mut cour = Vec::with_capacity(t.len() + 1);
+        cour.push(i + 1);
+        for (j, ct) in t.iter().enumerate() {
+            cour.push(if cs == ct { prec[j] } else { 1 + prec[j + 1].min(cour[j]).min(prec[j]) });
         }
+        prec = cour;
     }
-    Ok(Value::Int(dp[m][n] as i64))
+    prec[t.len()]
 }
 
+pub fn distance_levenshtein(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s: Vec<char> = str_arg(&args, 0, "distance_levenshtein", line)?.chars().collect();
+    let t: Vec<char> = str_arg(&args, 1, "distance_levenshtein", line)?.chars().collect();
+    Ok(Value::Int(levenshtein(&s, &t) as i64))
+}
+
+/// `similarite_texte(a, b)` : 1 − distance / longueur du plus long.
 pub fn similarite_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "similarite_texte", line)?;
-    let t = str_arg(&args, 1, "similarite_texte", line)?;
-    let (m, n) = (s.chars().count(), t.chars().count());
-    if m == 0 && n == 0 { return Ok(Value::Float(1.0)); }
-    if m == 0 || n == 0 { return Ok(Value::Float(0.0)); }
-    let sv: Vec<char> = s.chars().collect();
-    let tv: Vec<char> = t.chars().collect();
-    let mut dp = vec![vec![0usize; n + 1]; m + 1];
-    for i in 0..=m { dp[i][0] = i; }
-    for j in 0..=n { dp[0][j] = j; }
-    for i in 1..=m {
-        for j in 1..=n {
-            dp[i][j] = if sv[i-1] == tv[j-1] { dp[i-1][j-1] }
-                else { 1 + dp[i-1][j].min(dp[i][j-1]).min(dp[i-1][j-1]) };
-        }
-    }
-    let dist = dp[m][n] as f64;
-    Ok(Value::Float(1.0 - dist / m.max(n) as f64))
+    let s: Vec<char> = str_arg(&args, 0, "similarite_texte", line)?.chars().collect();
+    let t: Vec<char> = str_arg(&args, 1, "similarite_texte", line)?.chars().collect();
+    let plus_long = s.len().max(t.len());
+    if plus_long == 0 { return Ok(Value::Float(1.0)); }
+    Ok(Value::Float(1.0 - levenshtein(&s, &t) as f64 / plus_long as f64))
 }
 
 // ─── HTML / URL ───────────────────────────────────────────────────────────────

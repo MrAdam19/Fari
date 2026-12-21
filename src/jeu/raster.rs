@@ -620,9 +620,9 @@ mod tests {
         m.add_triangle(0, 2, 3);
         let px = peint(&[prim(tout(), m)], &t, 8, 1, 1.0);
         // Centre du pixel x : (x + 0,5) / 8 × 255.
-        for x in 0..8 {
+        for (x, p) in px.iter().enumerate().take(8) {
             let attendu = octet((x as f32 + 0.5) / 8.0 * 255.0);
-            assert_eq!(px[x] & 255, attendu, "pixel {x}");
+            assert_eq!(p & 255, attendu, "pixel {x}");
         }
     }
 
@@ -662,9 +662,9 @@ mod tests {
         let uv = Rect::from_min_max(Pos2::new(0.25, 0.25), Pos2::new(0.75, 0.25));
         let px = peint(&[prim(tout(), quad_texture(r, uv))], &t, 4, 1, 1.0);
         // u (texels) aux centres : 0,5 + (x + 0,5) / 4 → poids du vert (x + 0,5) / 4.
-        for x in 0..4 {
+        for (x, p) in px.iter().enumerate().take(4) {
             let w = (x as f32 + 0.5) / 4.0;
-            assert_eq!(px[x], emballer(octet(255.0 * (1.0 - w)), octet(255.0 * w), 0), "pixel {x}");
+            assert_eq!(*p, emballer(octet(255.0 * (1.0 - w)), octet(255.0 * w), 0), "pixel {x}");
         }
     }
 

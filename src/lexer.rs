@@ -425,7 +425,7 @@ impl<'s> Lexer<'s> {
         // `r"…"`, `r'…'` : texte brut, sans échappement ni interpolation.
         if len == 1 && self.rest().starts_with('r') {
             if let Some(quote) = self.rest()[1..].chars().next().filter(|&c| c == '"' || c == '\'') {
-                if self.rest()[1..].as_bytes().starts_with(&[quote as u8; 3]) {
+                if self.rest().as_bytes()[1..].starts_with(&[quote as u8; 3]) {
                     self.triple_string(start, start + 1, quote, true);
                 } else {
                     self.raw_string(start, quote);

@@ -220,7 +220,7 @@ fn process_activity(activity: &Json, raw_json: &str, nom: &str, domaine: &str, d
             let follower_inbox = follower_doc["inbox"].as_str()
                 .ok_or("acteur distant sans inbox déclarée")?.to_string();
             storage::add_follower(&conn, nom, domaine, &follower_uri, &follower_inbox)?;
-            storage::add_inbox_item(&conn, nom, domaine, &activity_id, &atype, actor_uri.as_deref(), None, raw_json)?;
+            storage::add_inbox_item(&conn, nom, domaine, &storage::Recu { activity_id: &activity_id, activity_type: &atype, sender: actor_uri.as_deref(), content: None, raw_json })?;
 
             // Accepte automatiquement (politique par défaut, simple et prévisible).
             let row = storage::get_or_create_actor(&conn, nom, domaine)?;
@@ -253,7 +253,7 @@ fn process_activity(activity: &Json, raw_json: &str, nom: &str, domaine: &str, d
                     storage::remove_follower(&conn, nom, domaine, uri)?;
                 }
             }
-            storage::add_inbox_item(&conn, nom, domaine, &activity_id, &atype, actor_uri.as_deref(), None, raw_json)?;
+            storage::add_inbox_item(&conn, nom, domaine, &storage::Recu { activity_id: &activity_id, activity_type: &atype, sender: actor_uri.as_deref(), content: None, raw_json })?;
             Ok(())
         }
         "Accept" => {
@@ -262,16 +262,16 @@ fn process_activity(activity: &Json, raw_json: &str, nom: &str, domaine: &str, d
                     storage::mark_following_accepted(&conn, nom, domaine, uri)?;
                 }
             }
-            storage::add_inbox_item(&conn, nom, domaine, &activity_id, &atype, actor_uri.as_deref(), None, raw_json)?;
+            storage::add_inbox_item(&conn, nom, domaine, &storage::Recu { activity_id: &activity_id, activity_type: &atype, sender: actor_uri.as_deref(), content: None, raw_json })?;
             Ok(())
         }
         "Create" => {
             let content = activity["object"]["content"].as_str().map(|s| s.to_string());
-            storage::add_inbox_item(&conn, nom, domaine, &activity_id, &atype, actor_uri.as_deref(), content.as_deref(), raw_json)?;
+            storage::add_inbox_item(&conn, nom, domaine, &storage::Recu { activity_id: &activity_id, activity_type: &atype, sender: actor_uri.as_deref(), content: content.as_deref(), raw_json })?;
             Ok(())
         }
         _ => {
-            storage::add_inbox_item(&conn, nom, domaine, &activity_id, &atype, actor_uri.as_deref(), None, raw_json)?;
+            storage::add_inbox_item(&conn, nom, domaine, &storage::Recu { activity_id: &activity_id, activity_type: &atype, sender: actor_uri.as_deref(), content: None, raw_json })?;
             Ok(())
         }
     }

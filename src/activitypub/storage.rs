@@ -166,11 +166,20 @@ pub fn list_following(conn: &Connexion, nom: &str, domaine: &str) -> Result<Vec<
     paires(conn, "SELECT acteur_uri, statut FROM suivis WHERE nom = ?1 AND domaine = ?2 ORDER BY ajoute_le", nom, domaine)
 }
 
-pub fn add_inbox_item(conn: &Connexion, nom: &str, domaine: &str, activity_id: &str, activity_type: &str, sender: Option<&str>, content: Option<&str>, raw_json: &str) -> Result<(), String> {
+/// Activité reçue, à ranger dans la boîte de réception.
+pub struct Recu<'a> {
+    pub activity_id: &'a str,
+    pub activity_type: &'a str,
+    pub sender: Option<&'a str>,
+    pub content: Option<&'a str>,
+    pub raw_json: &'a str,
+}
+
+pub fn add_inbox_item(conn: &Connexion, nom: &str, domaine: &str, r: &Recu) -> Result<(), String> {
     let now = chrono::Utc::now().to_rfc3339();
     conn.executer(
         "INSERT INTO boite_reception (nom, domaine, activite_id, type_activite, expediteur, contenu, json_brut, recu_le) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        vec![texte(nom), texte(domaine), texte(activity_id), texte(activity_type), texte_ou_nul(sender), texte_ou_nul(content), texte(raw_json), texte(&now)],
+        vec![texte(nom), texte(domaine), texte(r.activity_id), texte(r.activity_type), texte_ou_nul(r.sender), texte_ou_nul(r.content), texte(r.raw_json), texte(&now)],
     )?;
     Ok(())
 }

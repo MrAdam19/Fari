@@ -56,8 +56,8 @@ fn levenshtein(a: &str, b: &str) -> usize {
     if la == 0 { return lb; }
     if lb == 0 { return la; }
     let mut dp = vec![vec![0usize; lb + 1]; la + 1];
-    for i in 0..=la { dp[i][0] = i; }
-    for j in 0..=lb { dp[0][j] = j; }
+    for (i, ligne) in dp.iter_mut().enumerate() { ligne[0] = i; }
+    for (j, case) in dp[0].iter_mut().enumerate() { *case = j; }
     for i in 1..=la {
         for j in 1..=lb {
             let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };

@@ -39,6 +39,9 @@ use crate::error::{FariError, FariResult};
 use crate::value::{Value, FariList, FariDict};
 use super::io::json_to_value;
 
+/// Cookies posés par une réponse : `(requestId, [(nom, valeur)])`.
+type CookiesRecus = (String, Vec<(String, String)>);
+
 /// Session navigateur : le `Browser` maintient Chromium en vie ; on gère nous-
 /// mêmes la liste des onglets et l'onglet actif (base-1 côté Fari).
 struct Session {
@@ -64,7 +67,7 @@ struct Session {
     rid_url: Arc<Mutex<Vec<(String, String)>>>,
     /// Cookies de réponse `(requestId, [(nom, valeur)])` (event
     /// `Network.responseReceivedExtraInfo`, qui seul porte `Set-Cookie`).
-    set_cookie_log: Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>,
+    set_cookie_log: Arc<Mutex<Vec<CookiesRecus>>>,
     /// Minutages de réception `(requestId, requestTime, receiveHeadersEnd)` (s / ms).
     resp_timing: Arc<Mutex<Vec<(String, f64, f64)>>>,
     /// Adresse serveur + connexion `(requestId, ip, connectionId)` (`responseReceived`).
