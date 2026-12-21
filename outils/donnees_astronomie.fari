@@ -1,0 +1,798 @@
+# Produit src/science/astronomie/donnees.rs à partir de sources publiques
+# rangées dans un dossier :
+#   VSOP87D.mer … VSOP87D.nep   théorie VSOP87 (Bretagnon & Francou 1988),
+#                               https://ftp.imcce.fr/pub/ephem/planets/vsop87/
+#   moonposition.go, nutation.go, pluto.go
+#                               tables de Meeus, « Astronomical Algorithms » (2e éd.)
+#                               ch. 47, 22 et 37, transcrites par Sonia Keys
+#                               (github.com/soniakeys/meeus, licence MIT)
+#   bsc5_catalog.gz             Yale Bright Star Catalogue, 5e éd. (CDS V/50)
+#   IAU-CSN.txt                 noms propres d'étoiles de l'UAI (WGSN, E. Mamajek)
+#   vi42_data.dat               limites des constellations (Roman 1987, CDS VI/42)
+#   ngc2000.dat, ngc_names.dat  NGC 2000.0 (Sinnott 1988, CDS VII/118)
+#   cities15000.txt             villes de GeoNames (CC BY 4.0)
+#   eopc04.txt                  UT1−UTC de l'IERS (série EOP 20 C04, Observatoire de Paris)
+#
+# Usage : fari outils/donnees_astronomie.fari DOSSIER src/science/astronomie/donnees.rs
+
+a <- arguments()
+si longueur(a) != 3:
+    dire_err("Usage : fari outils/donnees_astronomie.fari DOSSIER_DES_SOURCES SORTIE.rs")
+    sortir(1)
+ci fine
+SRC <- a[2]
+SORTIE <- a[3]
+
+savir echec(message):
+    dire_err("donnees_astronomie : " + message)
+    sortir(1)
+ci fine
+
+# ─── Outils ──────────────────────────────────────────────────────────────
+
+# Les sources sont lues comme Python les lit en mode texte : fins de ligne
+# « \r\n » et « \r » ramenées à « \n ».
+savir normaliser(t):
+    rendre t.remplacer("\r\n", "\n").remplacer("\r", "\n")
+ci fine
+
+savir lire_texte(chemin, enc):
+    rendre normaliser(lire(chemin, enc))
+ci fine
+
+# Lignes d'un texte, sans leur « \n » (pas de ligne vide après le dernier).
+savir lignes(t):
+    quet l <- diviser(t, "\n")
+    si longueur(l) > 0 et l[longueur(l)] == "": l.depiler()
+    rendre l
+ci fine
+
+# Tranche s[a:b] de Python (indices à partir de 0, fin exclue).
+savir tr(s, debut, fin):
+    si fin <= debut: rendre ""
+    rendre sous_chaine(s, debut + 1, fin)
+ci fine
+
+# str.index de Python : position (à partir de 0) de x dans t, depuis i.
+savir position(t, x, i):
+    quet p <- tr(t, i, longueur(t)).trouver(x)
+    si p < 0: echec("« {x} » introuvable")
+    rendre i + p - 1
+ci fine
+
+# Nombres écrits comme Python les écrit (repr).
+savir repr(x):
+    rendre formater(reel(x), "")
+ci fine
+
+savir flottant(x):
+    quet r <- repr(x)
+    si "e" in r ou "E" in r: rendre r
+    rendre r si "." in r autrement r + ".0"
+ci fine
+
+savir f32(x):
+    si x != x: rendre "f32::NAN"
+    quet r <- repr(x)
+    rendre r si ("." in r ou "e" in r) autrement r + ".0"
+ci fine
+
+# round(x, n) de Python : arrondi exact de la valeur binaire.
+savir arrondi(x, n):
+    rendre reel(formater(reel(x), ".{n}f"))
+ci fine
+
+savir chaine(s):
+    rendre "\"" + s.remplacer("\\", "\\\\").remplacer("\"", "\\\"") + "\""
+ci fine
+
+savir champ_reel(l, debut, fin, defaut):
+    quet x <- tr(l, debut, fin).supprimer_espaces()
+    rendre reel(x) si x != "" autrement defaut
+ci fine
+
+savir champ_entier(l, debut, fin):
+    rendre entier(tr(l, debut, fin).supprimer_espaces())
+ci fine
+
+NAN <- reel("nan")
+
+# ─── VSOP87D ─────────────────────────────────────────────────────────────
+# Termes gardés : amplitude ≥ 3·10⁻⁷ (rad pour L et B, ua pour R). Erreur de
+# troncature mesurée sur 1800-2200 : moins de 0,7″.
+SEUIL <- 3e-7
+PLANETES <- [["mer", "MERCURE", 0.387], ["ven", "VENUS", 0.723], ["ear", "TERRE", 1.0],
+             ["mar", "MARS", 1.524], ["jup", "JUPITER", 5.203], ["sat", "SATURNE", 9.537],
+             ["ura", "URANUS", 19.19], ["nep", "NEPTUNE", 30.07]]
+
+# Séries « variable|puissance » → termes [A, B, C].
+savir lire_vsop(p):
+    quet series <- {}
+    quet cur <- nul
+    por cadhuna l in lignes(lire_texte("{SRC}/VSOP87D.{p}", "utf-8")):
+        si "VSOP87" in l:
+            quet m <- regex_groupes(r"VARIABLE (\d).*\*T\*\*(\d)", l)
+            cur <- m[1] + "|" + m[2]
+            series[cur] <- []
+        altresi:
+            quet f <- diviser(l)
+            quet n <- longueur(f)
+            series[cur].ajouter([reel(f[n - 2]), reel(f[n - 1]), reel(f[n])])
+        ci fine
+    ci fine
+    rendre series
+ci fine
+
+savir vsop_rs():
+    quet out <- []
+    quet total <- 0
+    por cadhuna pl in PLANETES:
+        quet s <- lire_vsop(pl[1])
+        quet variables <- []
+        por cadhuna v in [1, 2, 3]:
+            quet puissances <- []
+            quet k <- 0
+            in quant s.obtenir("{v}|{k}", nul) != nul:
+                quet termes <- []
+                por cadhuna x in s["{v}|{k}"]:
+                    si x[1] >= SEUIL:
+                        termes.ajouter("[" + flottant(x[1]) + ", " + flottant(x[2]) + ", " + flottant(x[3]) + "]")
+                    ci fine
+                ci fine
+                total <- total + longueur(termes)
+                puissances.ajouter("&[" + joindre(termes, ", ") + "]")
+                k <- k + 1
+            ci fine
+            variables.ajouter("&[\n        " + joindre(puissances, ",\n        ") + ",\n    ]")
+        ci fine
+        out.ajouter("pub static VSOP_" + pl[2] + ": Vsop = [\n    " + joindre(variables, ",\n    ") + ",\n];\n")
+    ci fine
+    quet tete <- "/// Séries VSOP87D tronquées : [L, B, R][puissance de τ][terme] = [A, B, C].\npub type Vsop = [&'static [&'static [[f64; 3]]]; 3];\n\n"
+    rendre [tete + joindre(out, "\n"), total]
+ci fine
+
+# ─── Meeus ───────────────────────────────────────────────────────────────
+
+# Nombre d'un tableau Go, au besoin une fraction (« 1/3 »).
+savir valeur_go(c):
+    si "/" in c:
+        quet p <- diviser(c, "/")
+        quet v <- reel(p[1].supprimer_espaces())
+        de k <- 2 jusques a longueur(p):
+            v <- v / reel(p[k].supprimer_espaces())
+        ci fine
+        rendre v
+    ci fine
+    rendre reel(c)
+ci fine
+
+savir tableau_go(fichier, nom):
+    quet t <- lire_texte("{SRC}/{fichier}", "utf-8")
+    quet i <- position(t, "var " + nom + " ", 0)
+    quet ligne <- tr(t, i, position(t, "\n", i))
+    quet debut <- 0
+    si "struct" in ligne:
+        debut <- position(t, "}{{", i) + 1
+    altresi:
+        debut <- position(t, "{{", i)
+    ci fine
+    quet j <- position(t, "\n}", debut)
+    quet out <- []
+    por cadhuna g in regex_groupes_tous(r"\{([^{}]*)\}", tr(t, debut + 1, j)):
+        quet champs <- []
+        por cadhuna x in diviser(g[1], ","):
+            si x.supprimer_espaces() != "": champs.ajouter(valeur_go(x.supprimer_espaces()))
+        ci fine
+        si longueur(champs) > 0: out.ajouter(champs)
+    ci fine
+    rendre out
+ci fine
+
+savir lignes_entieres(tab):
+    quet s <- ""
+    por cadhuna l in tab:
+        quet x <- []
+        por cadhuna v in l:
+            x.ajouter(texte(entier(v)))
+        ci fine
+        s <- s + "    [" + joindre(x, ", ") + "],\n"
+    ci fine
+    rendre s
+ci fine
+
+savir lignes_reelles(tab):
+    quet s <- ""
+    por cadhuna l in tab:
+        quet x <- []
+        por cadhuna v in l:
+            x.ajouter(flottant(v))
+        ci fine
+        s <- s + "    [" + joindre(x, ", ") + "],\n"
+    ci fine
+    rendre s
+ci fine
+
+savir meeus_rs():
+    quet ta <- tableau_go("moonposition.go", "ta")
+    quet tb <- tableau_go("moonposition.go", "tb")
+    quet nut <- tableau_go("nutation.go", "table22A")
+    quet plu <- tableau_go("pluto.go", "t37")
+    si longueur(ta) != 60 ou longueur(tb) != 60: echec("table 47 : {longueur(ta)} et {longueur(tb)} lignes au lieu de 60")
+    si longueur(nut) != 63: echec("table 22.A : {longueur(nut)} lignes au lieu de 63")
+    si longueur(plu) != 43: echec("table 37.A : {longueur(plu)} lignes au lieu de 43")
+    quet s <- "/// Lune, termes en longitude et distance (Meeus, table 47.A) :\n/// D, M, M′, F, Σl (10⁻⁶ °), Σr (10⁻³ km).\n"
+    s <- s + "pub static LUNE_LR: [[i32; 6]; 60] = [\n" + lignes_entieres(ta) + "];\n\n"
+    s <- s + "/// Lune, termes en latitude (Meeus, table 47.B) : D, M, M′, F, Σb (10⁻⁶ °).\n"
+    s <- s + "pub static LUNE_B: [[i32; 5]; 60] = [\n" + lignes_entieres(tb) + "];\n\n"
+    s <- s + "/// Nutation (UAI 1980, Meeus table 22.A) : D, M, M′, F, Ω, puis\n/// Δψ = (s0 + s1·T) sin, Δε = (c0 + c1·T) cos, en 0,0001″.\n"
+    s <- s + "pub static NUTATION: [[f64; 9]; 63] = [\n" + lignes_reelles(nut) + "];\n\n"
+    s <- s + "/// Pluton (Meeus, table 37.A) : i, j, k, puis l (A, B) en °, b (A, B)\n/// en °, r (A, B) en ua, écliptique et équinoxe J2000.\n"
+    s <- s + "pub static PLUTON: [[f64; 9]; 43] = [\n" + lignes_reelles(plu) + "];\n"
+    rendre s
+ci fine
+
+# ─── Constellations ──────────────────────────────────────────────────────
+
+CONSTELLATIONS <- [
+    ["And", "Andromeda", "Andromedae", "Andromède"],
+    ["Ant", "Antlia", "Antliae", "Machine pneumatique"],
+    ["Aps", "Apus", "Apodis", "Oiseau de paradis"],
+    ["Aqr", "Aquarius", "Aquarii", "Verseau"],
+    ["Aql", "Aquila", "Aquilae", "Aigle"],
+    ["Ara", "Ara", "Arae", "Autel"],
+    ["Ari", "Aries", "Arietis", "Bélier"],
+    ["Aur", "Auriga", "Aurigae", "Cocher"],
+    ["Boo", "Bootes", "Bootis", "Bouvier"],
+    ["Cae", "Caelum", "Caeli", "Burin"],
+    ["Cam", "Camelopardalis", "Camelopardalis", "Girafe"],
+    ["Cnc", "Cancer", "Cancri", "Cancer"],
+    ["CVn", "Canes Venatici", "Canum Venaticorum", "Chiens de chasse"],
+    ["CMa", "Canis Major", "Canis Majoris", "Grand Chien"],
+    ["CMi", "Canis Minor", "Canis Minoris", "Petit Chien"],
+    ["Cap", "Capricornus", "Capricorni", "Capricorne"],
+    ["Car", "Carina", "Carinae", "Carène"],
+    ["Cas", "Cassiopeia", "Cassiopeiae", "Cassiopée"],
+    ["Cen", "Centaurus", "Centauri", "Centaure"],
+    ["Cep", "Cepheus", "Cephei", "Céphée"],
+    ["Cet", "Cetus", "Ceti", "Baleine"],
+    ["Cha", "Chamaeleon", "Chamaeleontis", "Caméléon"],
+    ["Cir", "Circinus", "Circini", "Compas"],
+    ["Col", "Columba", "Columbae", "Colombe"],
+    ["Com", "Coma Berenices", "Comae Berenices", "Chevelure de Bérénice"],
+    ["CrA", "Corona Australis", "Coronae Australis", "Couronne australe"],
+    ["CrB", "Corona Borealis", "Coronae Borealis", "Couronne boréale"],
+    ["Crv", "Corvus", "Corvi", "Corbeau"],
+    ["Crt", "Crater", "Crateris", "Coupe"],
+    ["Cru", "Crux", "Crucis", "Croix du Sud"],
+    ["Cyg", "Cygnus", "Cygni", "Cygne"],
+    ["Del", "Delphinus", "Delphini", "Dauphin"],
+    ["Dor", "Dorado", "Doradus", "Dorade"],
+    ["Dra", "Draco", "Draconis", "Dragon"],
+    ["Equ", "Equuleus", "Equulei", "Petit Cheval"],
+    ["Eri", "Eridanus", "Eridani", "Éridan"],
+    ["For", "Fornax", "Fornacis", "Fourneau"],
+    ["Gem", "Gemini", "Geminorum", "Gémeaux"],
+    ["Gru", "Grus", "Gruis", "Grue"],
+    ["Her", "Hercules", "Herculis", "Hercule"],
+    ["Hor", "Horologium", "Horologii", "Horloge"],
+    ["Hya", "Hydra", "Hydrae", "Hydre"],
+    ["Hyi", "Hydrus", "Hydri", "Hydre mâle"],
+    ["Ind", "Indus", "Indi", "Indien"],
+    ["Lac", "Lacerta", "Lacertae", "Lézard"],
+    ["Leo", "Leo", "Leonis", "Lion"],
+    ["LMi", "Leo Minor", "Leonis Minoris", "Petit Lion"],
+    ["Lep", "Lepus", "Leporis", "Lièvre"],
+    ["Lib", "Libra", "Librae", "Balance"],
+    ["Lup", "Lupus", "Lupi", "Loup"],
+    ["Lyn", "Lynx", "Lyncis", "Lynx"],
+    ["Lyr", "Lyra", "Lyrae", "Lyre"],
+    ["Men", "Mensa", "Mensae", "Table"],
+    ["Mic", "Microscopium", "Microscopii", "Microscope"],
+    ["Mon", "Monoceros", "Monocerotis", "Licorne"],
+    ["Mus", "Musca", "Muscae", "Mouche"],
+    ["Nor", "Norma", "Normae", "Règle"],
+    ["Oct", "Octans", "Octantis", "Octant"],
+    ["Oph", "Ophiuchus", "Ophiuchi", "Ophiuchus"],
+    ["Ori", "Orion", "Orionis", "Orion"],
+    ["Pav", "Pavo", "Pavonis", "Paon"],
+    ["Peg", "Pegasus", "Pegasi", "Pégase"],
+    ["Per", "Perseus", "Persei", "Persée"],
+    ["Phe", "Phoenix", "Phoenicis", "Phénix"],
+    ["Pic", "Pictor", "Pictoris", "Peintre"],
+    ["Psc", "Pisces", "Piscium", "Poissons"],
+    ["PsA", "Piscis Austrinus", "Piscis Austrini", "Poisson austral"],
+    ["Pup", "Puppis", "Puppis", "Poupe"],
+    ["Pyx", "Pyxis", "Pyxidis", "Boussole"],
+    ["Ret", "Reticulum", "Reticuli", "Réticule"],
+    ["Sge", "Sagitta", "Sagittae", "Flèche"],
+    ["Sgr", "Sagittarius", "Sagittarii", "Sagittaire"],
+    ["Sco", "Scorpius", "Scorpii", "Scorpion"],
+    ["Scl", "Sculptor", "Sculptoris", "Sculpteur"],
+    ["Sct", "Scutum", "Scuti", "Écu de Sobieski"],
+    ["Ser", "Serpens", "Serpentis", "Serpent"],
+    ["Sex", "Sextans", "Sextantis", "Sextant"],
+    ["Tau", "Taurus", "Tauri", "Taureau"],
+    ["Tel", "Telescopium", "Telescopii", "Télescope"],
+    ["Tri", "Triangulum", "Trianguli", "Triangle"],
+    ["TrA", "Triangulum Australe", "Trianguli Australis", "Triangle austral"],
+    ["Tuc", "Tucana", "Tucanae", "Toucan"],
+    ["UMa", "Ursa Major", "Ursae Majoris", "Grande Ourse"],
+    ["UMi", "Ursa Minor", "Ursae Minoris", "Petite Ourse"],
+    ["Vel", "Vela", "Velorum", "Voiles"],
+    ["Vir", "Virgo", "Virginis", "Vierge"],
+    ["Vol", "Volans", "Volantis", "Poisson volant"],
+    ["Vul", "Vulpecula", "Vulpeculae", "Petit Renard"],
+]
+si longueur(CONSTELLATIONS) != 88: echec("il faut 88 constellations")
+IDX <- {}
+de k <- 1 jusques a longueur(CONSTELLATIONS):
+    IDX[minuscules(CONSTELLATIONS[k][1])] <- k - 1
+ci fine
+
+savir limites():
+    quet rows <- []
+    por cadhuna l in lignes(lire_texte("{SRC}/vi42_data.dat", "utf-8")):
+        si l.supprimer_espaces() != "":
+            rows.ajouter([champ_reel(l, 1, 8, NAN), champ_reel(l, 9, 16, NAN), champ_reel(l, 17, 25, NAN), IDX[minuscules(tr(l, 26, 29))]])
+        ci fine
+    ci fine
+    rendre rows
+ci fine
+
+# Précession rigoureuse (Meeus 21.2-21.4), utilisée pour ranger les étoiles
+# sans désignation dans leur constellation (limites de 1875).
+PI <- reel("3.141592653589793")
+DEG_RAD <- PI / 180.0
+RAD_DEG <- 180.0 / PI
+JD_1875 <- 2415020.3135 + (1875.0 - 1900.0) * 365.242198781
+
+savir precesser(ra, dec, jd0, jd):
+    quet T <- (jd0 - 2451545.0) / 36525
+    quet t <- (jd - jd0) / 36525
+    quet s <- 1 / 3600
+    quet zeta <- ((2306.2181 + 1.39656 * T - 0.000139 * T * T) * t + (0.30188 - 0.000344 * T) * t * t + 0.017998 * (t ^ 3.0)) * s
+    quet z <- ((2306.2181 + 1.39656 * T - 0.000139 * T * T) * t + (1.09468 + 0.000066 * T) * t * t + 0.018203 * (t ^ 3.0)) * s
+    quet th <- ((2004.3109 - 0.85330 * T - 0.000217 * T * T) * t - (0.42665 + 0.000217 * T) * t * t - 0.041833 * (t ^ 3.0)) * s
+    zeta <- zeta * DEG_RAD
+    z <- z * DEG_RAD
+    th <- th * DEG_RAD
+    quet al <- ra * DEG_RAD
+    quet de <- dec * DEG_RAD
+    quet A <- cos(de) * sin(al + zeta)
+    quet B <- cos(th) * cos(de) * cos(al + zeta) - sin(th) * sin(de)
+    quet C <- sin(th) * cos(de) * cos(al + zeta) + cos(th) * sin(de)
+    rendre [((atan2(A, B) + z) * RAD_DEG) % 360, asin(C) * RAD_DEG]
+ci fine
+
+savir constellation_de(ra, dec, lim):
+    quet p <- precesser(ra, dec, 2451545.0, JD_1875)
+    quet h <- p[1] / 15
+    por cadhuna r in lim:
+        si p[2] >= r[3] et r[1] <= h et h < r[2]: rendre r[4]
+    ci fine
+    echec("pas de constellation pour AD {ra}, déc. {dec}")
+ci fine
+
+# ─── Étoiles ─────────────────────────────────────────────────────────────
+
+GRECS <- {"Alp": "α", "Bet": "β", "Gam": "γ", "Del": "δ", "Eps": "ε", "Zet": "ζ", "Eta": "η", "The": "θ",
+         "Iot": "ι", "Kap": "κ", "Lam": "λ", "Mu": "μ", "Nu": "ν", "Xi": "ξ", "Omi": "ο", "Pi": "π",
+         "Rho": "ρ", "Sig": "σ", "Tau": "τ", "Ups": "υ", "Phi": "φ", "Chi": "χ", "Psi": "ψ", "Ome": "ω"}
+NOMS_FR <- {"Vega": "Véga", "Altair": "Altaïr", "Betelgeuse": "Bételgeuse", "Aldebaran": "Aldébaran",
+           "Antares": "Antarès", "Regulus": "Régulus", "Saiph": "Saïph", "Polaris": "Étoile polaire",
+           "Rigil Kentaurus": "Alpha du Centaure", "Algieba": "Algieba", "Fomalhaut": "Fomalhaut",
+           "Alpheratz": "Alphératz", "Denebola": "Dénébola", "Rasalhague": "Rasalhague",
+           "Menkalinan": "Menkalinan", "Alhena": "Alhéna", "Mira": "Mira", "Spica": "Spica"}
+ALIAS <- {"Polaris": ["Polaris", "Polaire"], "Rigil Kentaurus": ["Rigil Kentaurus", "Alpha Centauri", "Rigil Kent"],
+         "Spica": ["Épi", "Épi de la Vierge"], "Hadar": ["Agena"], "Toliman": ["Alpha du Centaure B"]}
+EXPOSANTS <- "⁰¹²³⁴⁵⁶⁷⁸⁹"
+MAG_MAX <- 5.5
+
+savir etoiles(lim):
+    quet noms <- {}
+    por cadhuna l in lignes(lire_texte("{SRC}/IAU-CSN.txt", "utf-8")):
+        si l.commence_par("#") ou l.supprimer_espaces() == "": avant
+        quet m <- regex_groupes(r"^(.{18})(.{18})(HR\s+\d+)", l)
+        si m != nul: noms[texte(entier(diviser(m[3])[2]))] <- m[2].supprimer_espaces()
+    ci fine
+    quet res <- []
+    quet brut <- normaliser(octets_vers_texte(decompresser_gzip(lire_octets("{SRC}/bsc5_catalog.gz")), "latin-1"))
+    por cadhuna l0 in lignes(brut):
+        quet l <- formater(l0, "<197")
+        si tr(l, 102, 107).supprimer_espaces() == "" ou tr(l, 75, 77).supprimer_espaces() == "": avant
+        quet hr <- champ_entier(l, 0, 4)
+        quet vmag <- champ_reel(l, 102, 107, NAN)
+        si vmag > MAG_MAX et non (texte(hr) in noms): avant
+        quet ra <- (champ_entier(l, 75, 77) + champ_entier(l, 77, 79) / 60 + champ_reel(l, 79, 83, NAN) / 3600) * 15
+        quet dec <- champ_entier(l, 84, 86) + champ_entier(l, 86, 88) / 60 + champ_entier(l, 88, 90) / 3600
+        si tr(l, 83, 84) == "-": dec <- -dec
+        quet flam <- tr(l, 4, 7).supprimer_espaces()
+        quet bayer <- tr(l, 7, 10).supprimer_espaces()
+        quet expo <- tr(l, 10, 11).supprimer_espaces()
+        quet con <- tr(l, 11, 14).supprimer_espaces()
+        quet ci <- 0
+        quet desig <- ""
+        si con != "":
+            ci <- IDX[minuscules(con)]
+            si bayer != "":
+                quet ex <- ""
+                si regex_teste(r"^[0-9]$", expo):
+                    ex <- EXPOSANTS[entier(expo) + 1..entier(expo) + 1]
+                ci fine
+                desig <- GRECS.obtenir(bayer, bayer) + ex + " " + CONSTELLATIONS[ci + 1][1]
+            altresi:
+                desig <- flam + " " + CONSTELLATIONS[ci + 1][1]
+            ci fine
+        altresi:
+            ci <- constellation_de(ra, dec, lim)
+        ci fine
+        quet bv <- champ_reel(l, 109, 114, NAN)
+        quet sp <- tr(l, 127, 147).supprimer_espaces()
+        quet pmra <- champ_reel(l, 148, 154, 0.0)
+        quet pmde <- champ_reel(l, 154, 160, 0.0)
+        quet par <- NAN
+        si tr(l, 161, 166).supprimer_espaces() != "" et tr(l, 160, 161) != "D": par <- champ_reel(l, 161, 166, NAN)
+        quet vr <- champ_reel(l, 166, 170, NAN)
+        quet iau <- noms.obtenir(texte(hr), "")
+        quet nom <- NOMS_FR.obtenir(iau, iau)
+        quet alias <- []
+        si iau != "" et iau != nom: alias.ajouter(iau)
+        por cadhuna x in ALIAS.obtenir(iau, []):
+            si non (x in alias) et x != nom: alias.ajouter(x)
+        ci fine
+        res.ajouter([hr, nom, joindre(alias, "|"), desig, ci, ra, dec, vmag, bv, sp, pmra, pmde, par, vr])
+    ci fine
+    rendre res
+ci fine
+
+# ─── Messier ─────────────────────────────────────────────────────────────
+
+MESSIER_NOMS <- {
+    "1": "Nébuleuse du Crabe", "6": "Amas du Papillon", "7": "Amas de Ptolémée", "8": "Nébuleuse de la Lagune",
+    "11": "Amas du Canard sauvage", "13": "Grand amas d'Hercule", "16": "Nébuleuse de l'Aigle",
+    "17": "Nébuleuse Oméga", "20": "Nébuleuse Trifide", "22": "Grand amas du Sagittaire",
+    "24": "Nuage stellaire du Sagittaire", "27": "Nébuleuse de l'Haltère", "31": "Galaxie d'Andromède",
+    "33": "Galaxie du Triangle", "40": "Winnecke 4", "42": "Grande nébuleuse d'Orion",
+    "43": "Nébuleuse de De Mairan", "44": "Amas de la Crèche", "45": "Pléiades", "51": "Galaxie du Tourbillon",
+    "57": "Nébuleuse de l'Anneau", "63": "Galaxie du Tournesol", "64": "Galaxie de l'Œil noir",
+    "76": "Petite nébuleuse de l'Haltère", "81": "Galaxie de Bode", "82": "Galaxie du Cigare",
+    "83": "Galaxie du Moulinet austral", "87": "Virgo A", "97": "Nébuleuse du Hibou",
+    "101": "Galaxie du Moulinet", "104": "Galaxie du Sombrero",
+}
+TYPES <- {"Gx": "galaxie", "OC": "amas ouvert", "Gb": "amas globulaire", "Nb": "nébuleuse",
+         "Pl": "nébuleuse planétaire", "C+N": "amas et nébuleuse", "Ast": "astérisme", "D*": "étoile double",
+         "*": "étoile"}
+MESSIER_HORS_NGC <- {
+    "24": ["", "Ast", [18, 16.9], [-1, 18, 29], "Sgr", 90.0, 4.6, "nuage stellaire"],
+    "40": ["", "D*", [12, 22.4], [1, 58, 5], "UMa", 0.8, 8.4, nul],
+    "45": ["", "OC", [3, 47.0], [1, 24, 7], "Tau", 110.0, 1.6, nul],
+}
+
+savir messier():
+    quet ngc <- {}
+    por cadhuna l0 in lignes(lire_texte("{SRC}/ngc2000.dat", "latin-1")):
+        quet l <- formater(l0, "<99")
+        ngc[tr(l, 0, 5).supprimer_espaces()] <- l
+    ci fine
+    quet corr <- {}
+    por cadhuna l in lignes(lire_texte("{SRC}/ngc_names.dat", "latin-1")):
+        quet m <- regex_groupes(r"^M\s+(\d+)\s*$", tr(l, 0, 35))
+        si m != nul:
+            quet ident <- tr(l, 36, 41).supprimer_espaces()
+            quet k <- texte(entier(m[1]))
+            si ident != "" et non (k in corr): corr[k] <- ident
+        ci fine
+    ci fine
+    corr["102"] <- "5866"
+    quet res <- []
+    de n <- 1 jusques a 110:
+        quet ident <- ""
+        quet typ_fr <- ""
+        quet ra <- 0.0
+        quet dec <- 0.0
+        quet con <- ""
+        quet taille <- NAN
+        quet mag <- NAN
+        quet hn <- MESSIER_HORS_NGC.obtenir(texte(n), nul)
+        si hn != nul:
+            ident <- hn[1]
+            ra <- (hn[3][1] + hn[3][2] / 60) * 15
+            dec <- hn[4][1] * (hn[4][2] + hn[4][3] / 60)
+            con <- hn[5]
+            taille <- hn[6]
+            mag <- hn[7]
+            typ_fr <- hn[8] si hn[8] != nul autrement TYPES[hn[2]]
+        altresi:
+            ident <- corr[texte(n)]
+            quet l <- ngc[ident]
+            quet typ <- tr(l, 6, 9).supprimer_espaces()
+            ra <- (champ_entier(l, 10, 12) + champ_reel(l, 13, 17, NAN) / 60) * 15
+            dec <- champ_entier(l, 20, 22) + champ_entier(l, 23, 25) / 60
+            si tr(l, 19, 20) == "-": dec <- -dec
+            con <- tr(l, 29, 32).supprimer_espaces()
+            taille <- champ_reel(l, 33, 38, NAN)
+            mag <- champ_reel(l, 40, 44, NAN)
+            typ_fr <- TYPES.obtenir(typ, typ)
+        ci fine
+        si ident != "":
+            ident <- ("IC " + tr(ident, 1, longueur(ident))) si ident.commence_par("I") autrement ("NGC " + ident)
+        ci fine
+        res.ajouter([n, ident, typ_fr, MESSIER_NOMS.obtenir(texte(n), ""), ra, dec, IDX[minuscules(con)], taille, mag])
+    ci fine
+    rendre res
+ci fine
+
+# ─── Villes et fuseaux ───────────────────────────────────────────────────
+# [nom français, nom GeoNames, pays]
+VILLES <- [
+    ["Paris", "Paris", "FR"], ["Marseille", "Marseille", "FR"], ["Lyon", "Lyon", "FR"],
+    ["Toulouse", "Toulouse", "FR"], ["Nice", "Nice", "FR"], ["Nantes", "Nantes", "FR"],
+    ["Montpellier", "Montpellier", "FR"], ["Strasbourg", "Strasbourg", "FR"], ["Bordeaux", "Bordeaux", "FR"],
+    ["Lille", "Lille", "FR"], ["Rennes", "Rennes", "FR"], ["Reims", "Reims", "FR"], ["Toulon", "Toulon", "FR"],
+    ["Saint-Étienne", "Saint-Etienne", "FR"], ["Le Havre", "Le Havre", "FR"], ["Grenoble", "Grenoble", "FR"],
+    ["Dijon", "Dijon", "FR"], ["Angers", "Angers", "FR"], ["Nîmes", "Nimes", "FR"],
+    ["Clermont-Ferrand", "Clermont-Ferrand", "FR"], ["Le Mans", "Le Mans", "FR"],
+    ["Aix-en-Provence", "Aix-en-Provence", "FR"], ["Brest", "Brest", "FR"], ["Tours", "Tours", "FR"],
+    ["Amiens", "Amiens", "FR"], ["Limoges", "Limoges", "FR"], ["Annecy", "Annecy", "FR"],
+    ["Perpignan", "Perpignan", "FR"], ["Metz", "Metz", "FR"], ["Besançon", "Besancon", "FR"],
+    ["Orléans", "Orleans", "FR"], ["Rouen", "Rouen", "FR"], ["Caen", "Caen", "FR"], ["Nancy", "Nancy", "FR"],
+    ["Avignon", "Avignon", "FR"], ["Poitiers", "Poitiers", "FR"], ["La Rochelle", "La Rochelle", "FR"],
+    ["Pau", "Pau", "FR"], ["Bayonne", "Bayonne", "FR"], ["Ajaccio", "Ajaccio", "FR"], ["Bastia", "Bastia", "FR"],
+    ["Saint-Denis de La Réunion", "Saint-Denis", "RE"], ["Fort-de-France", "Fort-de-France", "MQ"],
+    ["Pointe-à-Pitre", "Pointe-a-Pitre", "GP"], ["Cayenne", "Cayenne", "GF"], ["Mamoudzou", "Mamoudzou", "YT"],
+    ["Nouméa", "Noumea", "NC"], ["Papeete", "Papeete", "PF"],
+    ["Bruxelles", "Brussels", "BE"], ["Liège", "Liege", "BE"], ["Namur", "Namur", "BE"],
+    ["Charleroi", "Charleroi", "BE"], ["Anvers", "Antwerp", "BE"], ["Gand", "Gent", "BE"],
+    ["Genève", "Geneva", "CH"], ["Lausanne", "Lausanne", "CH"], ["Berne", "Bern", "CH"], ["Zurich", "Zuerich", "CH"],
+    ["Neuchâtel", "Neuchatel", "CH"], ["Fribourg", "Fribourg", "CH"], ["Sion", "Sitten", "CH"], ["Bâle", "Basel", "CH"],
+    ["Luxembourg", "Luxembourg", "LU"], ["Monaco", "Monaco", "MC"],
+    ["Montréal", "Montreal", "CA"], ["Québec", "Quebec", "CA"], ["Ottawa", "Ottawa", "CA"],
+    ["Gatineau", "Gatineau", "CA"], ["Sherbrooke", "Sherbrooke", "CA"], ["Toronto", "Toronto", "CA"],
+    ["Vancouver", "Vancouver", "CA"], ["Moncton", "Moncton", "CA"],
+    ["Dakar", "Dakar", "SN"], ["Abidjan", "Abidjan", "CI"], ["Alger", "Algiers", "DZ"], ["Oran", "Oran", "DZ"],
+    ["Tunis", "Tunis", "TN"], ["Rabat", "Rabat", "MA"], ["Casablanca", "Casablanca", "MA"],
+    ["Marrakech", "Marrakesh", "MA"], ["Kinshasa", "Kinshasa", "CD"], ["Brazzaville", "Brazzaville", "CG"],
+    ["Yaoundé", "Yaounde", "CM"], ["Douala", "Douala", "CM"], ["Libreville", "Libreville", "GA"],
+    ["Bamako", "Bamako", "ML"], ["Niamey", "Niamey", "NE"], ["Ouagadougou", "Ouagadougou", "BF"],
+    ["Antananarivo", "Antananarivo", "MG"], ["Lomé", "Lome", "TG"], ["Cotonou", "Cotonou", "BJ"],
+    ["Conakry", "Conakry", "GN"], ["Nouakchott", "Nouakchott", "MR"], ["N'Djaména", "N'Djamena", "TD"],
+    ["Bangui", "Bangui", "CF"], ["Djibouti", "Djibouti", "DJ"], ["Port-Louis", "Port Louis", "MU"],
+    ["Kigali", "Kigali", "RW"], ["Bujumbura", "Bujumbura", "BI"], ["Le Caire", "Cairo", "EG"],
+    ["Port-au-Prince", "Port-au-Prince", "HT"], ["New York", "New York City", "US"],
+    ["Los Angeles", "Los Angeles", "US"], ["Chicago", "Chicago", "US"], ["Washington", "Washington", "US"],
+    ["Mexico", "Mexico City", "MX"], ["Rio de Janeiro", "Rio de Janeiro", "BR"], ["São Paulo", "Sao Paulo", "BR"],
+    ["Buenos Aires", "Buenos Aires", "AR"], ["Lima", "Lima", "PE"], ["Bogota", "Bogota", "CO"],
+    ["Londres", "London", "GB"], ["Berlin", "Berlin", "DE"], ["Madrid", "Madrid", "ES"],
+    ["Barcelone", "Barcelona", "ES"], ["Lisbonne", "Lisbon", "PT"], ["Rome", "Rome", "IT"],
+    ["Amsterdam", "Amsterdam", "NL"], ["Vienne", "Vienna", "AT"], ["Prague", "Prague", "CZ"],
+    ["Varsovie", "Warsaw", "PL"], ["Athènes", "Athens", "GR"], ["Moscou", "Moscow", "RU"],
+    ["Stockholm", "Stockholm", "SE"], ["Oslo", "Oslo", "NO"], ["Copenhague", "Copenhagen", "DK"],
+    ["Helsinki", "Helsinki", "FI"], ["Dublin", "Dublin", "IE"], ["Reykjavik", "Reykjavik", "IS"],
+    ["Istanbul", "Istanbul", "TR"], ["Tokyo", "Tokyo", "JP"], ["Pékin", "Beijing", "CN"],
+    ["Shanghai", "Shanghai", "CN"], ["Hong Kong", "Hong Kong", "HK"], ["Séoul", "Seoul", "KR"],
+    ["Bombay", "Mumbai", "IN"], ["New Delhi", "New Delhi", "IN"], ["Bangkok", "Bangkok", "TH"],
+    ["Hanoï", "Hanoi", "VN"], ["Hô Chi Minh-Ville", "Ho Chi Minh City", "VN"], ["Phnom Penh", "Phnom Penh", "KH"],
+    ["Vientiane", "Vientiane", "LA"], ["Singapour", "Singapore", "SG"], ["Dubaï", "Dubai", "AE"],
+    ["Téhéran", "Tehran", "IR"], ["Sydney", "Sydney", "AU"], ["Melbourne", "Melbourne", "AU"],
+    ["Auckland", "Auckland", "NZ"],
+]
+
+# Fuseaux : décalage d'hiver (minutes) et règle d'heure d'été actuelle.
+FUSEAUX <- [
+    ["Europe/Paris", 60, "UE"], ["Europe/Brussels", 60, "UE"], ["Europe/Zurich", 60, "UE"],
+    ["Europe/Luxembourg", 60, "UE"], ["Europe/Monaco", 60, "UE"], ["Europe/Berlin", 60, "UE"],
+    ["Europe/Madrid", 60, "UE"], ["Europe/Rome", 60, "UE"], ["Europe/Amsterdam", 60, "UE"],
+    ["Europe/Vienna", 60, "UE"], ["Europe/Prague", 60, "UE"], ["Europe/Warsaw", 60, "UE"],
+    ["Europe/Stockholm", 60, "UE"], ["Europe/Oslo", 60, "UE"], ["Europe/Copenhagen", 60, "UE"],
+    ["Europe/Athens", 120, "UE"], ["Europe/Helsinki", 120, "UE"], ["Europe/London", 0, "UE"],
+    ["Europe/Dublin", 0, "UE"], ["Europe/Lisbon", 0, "UE"], ["Europe/Moscow", 180, "aucune"],
+    ["Europe/Istanbul", 180, "aucune"], ["Atlantic/Reykjavik", 0, "aucune"],
+    ["Indian/Reunion", 240, "aucune"], ["America/Martinique", -240, "aucune"],
+    ["America/Guadeloupe", -240, "aucune"], ["America/Cayenne", -180, "aucune"],
+    ["Indian/Mayotte", 180, "aucune"], ["Pacific/Noumea", 660, "aucune"], ["Pacific/Tahiti", -600, "aucune"],
+    ["America/Toronto", -300, "AmN"], ["America/Montreal", -300, "AmN"], ["America/Vancouver", -480, "AmN"],
+    ["America/Moncton", -240, "AmN"], ["America/New_York", -300, "AmN"], ["America/Chicago", -360, "AmN"],
+    ["America/Los_Angeles", -480, "AmN"], ["America/Port-au-Prince", -300, "AmN"],
+    ["America/Mexico_City", -360, "aucune"], ["America/Sao_Paulo", -180, "aucune"],
+    ["America/Argentina/Buenos_Aires", -180, "aucune"], ["America/Lima", -300, "aucune"],
+    ["America/Bogota", -300, "aucune"],
+    ["Africa/Dakar", 0, "aucune"], ["Africa/Abidjan", 0, "aucune"], ["Africa/Algiers", 60, "aucune"],
+    ["Africa/Tunis", 60, "aucune"], ["Africa/Casablanca", 60, "aucune"], ["Africa/Kinshasa", 60, "aucune"],
+    ["Africa/Brazzaville", 60, "aucune"], ["Africa/Douala", 60, "aucune"], ["Africa/Libreville", 60, "aucune"],
+    ["Africa/Bamako", 0, "aucune"], ["Africa/Niamey", 60, "aucune"], ["Africa/Ouagadougou", 0, "aucune"],
+    ["Indian/Antananarivo", 180, "aucune"], ["Africa/Lome", 0, "aucune"], ["Africa/Porto-Novo", 60, "aucune"],
+    ["Africa/Conakry", 0, "aucune"], ["Africa/Nouakchott", 0, "aucune"], ["Africa/Ndjamena", 60, "aucune"],
+    ["Africa/Bangui", 60, "aucune"], ["Africa/Djibouti", 180, "aucune"], ["Indian/Mauritius", 240, "aucune"],
+    ["Africa/Kigali", 120, "aucune"], ["Africa/Bujumbura", 120, "aucune"], ["Africa/Cairo", 120, "Egypte"],
+    ["Asia/Tokyo", 540, "aucune"], ["Asia/Shanghai", 480, "aucune"], ["Asia/Hong_Kong", 480, "aucune"],
+    ["Asia/Seoul", 540, "aucune"], ["Asia/Kolkata", 330, "aucune"], ["Asia/Bangkok", 420, "aucune"],
+    ["Asia/Ho_Chi_Minh", 420, "aucune"], ["Asia/Phnom_Penh", 420, "aucune"], ["Asia/Vientiane", 420, "aucune"],
+    ["Asia/Singapore", 480, "aucune"], ["Asia/Dubai", 240, "aucune"], ["Asia/Tehran", 210, "aucune"],
+    ["Australia/Sydney", 600, "AusSE"], ["Australia/Melbourne", 600, "AusSE"], ["Pacific/Auckland", 720, "NZ"],
+    ["UTC", 0, "aucune"],
+]
+REGLE_RS <- {"aucune": "Aucune", "UE": "Ue", "AmN": "AmN", "AusSE": "AusSe", "NZ": "Nz", "Egypte": "Egypte"}
+FUSEAU_CONNU <- {}
+por cadhuna f in FUSEAUX:
+    FUSEAU_CONNU[f[1]] <- vrai
+ci fine
+
+savir villes():
+    quet voulues <- {}
+    por cadhuna v in VILLES:
+        voulues[v[2] + "|" + v[3]] <- vrai
+    ci fine
+    quet cand <- {}
+    por cadhuna l in lignes(lire_texte("{SRC}/cities15000.txt", "utf-8")):
+        quet f <- diviser(l, "\t")
+        quet cle <- f[3] + "|" + f[9]
+        si non (cle in voulues): avant
+        quet pop <- 0
+        si f[15] != "": pop <- entier(f[15])
+        quet prendre <- vrai
+        quet ancien <- cand.obtenir(cle, nul)
+        si ancien != nul: prendre <- pop > ancien[1]
+        si prendre:
+            quet elev <- f[16] si f[16] != "" autrement f[17]
+            quet alt <- 0
+            si elev != "":
+                si entier(elev) > -100: alt <- entier(elev)
+            ci fine
+            cand[cle] <- [pop, reel(f[5]), reel(f[6]), alt, f[18]]
+        ci fine
+    ci fine
+    quet res <- []
+    por cadhuna v in VILLES:
+        quet c <- cand.obtenir(v[2] + "|" + v[3], nul)
+        si c == nul: echec("ville introuvable : {v[2]} ({v[3]})")
+        si non (c[5] in FUSEAU_CONNU): echec("fuseau non décrit : {c[5]} ({v[1]})")
+        res.ajouter([v[1], v[3], c[2], c[3], c[4], c[5]])
+    ci fine
+    rendre res
+ci fine
+
+# ─── ΔT ──────────────────────────────────────────────────────────────────
+
+SAUTS <- [[1972, 1, 10], [1972, 7, 11], [1973, 1, 12], [1974, 1, 13], [1975, 1, 14], [1976, 1, 15], [1977, 1, 16],
+         [1978, 1, 17], [1979, 1, 18], [1980, 1, 19], [1981, 7, 20], [1982, 7, 21], [1983, 7, 22], [1985, 7, 23],
+         [1988, 1, 24], [1990, 1, 25], [1991, 1, 26], [1992, 7, 27], [1993, 7, 28], [1994, 7, 29], [1996, 1, 30],
+         [1997, 7, 31], [1999, 1, 32], [2006, 1, 33], [2009, 1, 34], [2012, 7, 35], [2015, 7, 36], [2017, 1, 37]]
+
+savir tai_utc(an, mo):
+    quet v <- 10
+    por cadhuna s in SAUTS:
+        si an * 100 + mo >= s[1] * 100 + s[2]: v <- s[3]
+    ci fine
+    rendre v
+ci fine
+
+# → [[année, mois] du début, valeurs de ΔT].
+savir delta_t():
+    quet ut1 <- {}
+    quet cles <- []
+    por cadhuna l in lignes(lire_texte("{SRC}/eopc04.txt", "utf-8")):
+        si l.commence_par("#") ou l.supprimer_espaces() == "": avant
+        quet f <- diviser(l)
+        quet an <- entier(f[1])
+        quet mo <- entier(f[2])
+        si entier(f[3]) == 1 et an >= 1973:
+            quet k <- texte(an * 100 + mo)
+            si non (k in ut1): cles.ajouter([an, mo])
+            ut1[k] <- reel(f[8])
+        ci fine
+    ci fine
+    cles <- trier_par(cles, savir(c): c[1] * 100 + c[2])
+    si cles[1][1] != 1973 ou cles[1][2] != 1: echec("eopc04.txt doit commencer en janvier 1973")
+    quet valeurs <- []
+    por cadhuna c in cles:
+        valeurs.ajouter(32.184 + tai_utc(c[1], c[2]) - ut1[texte(c[1] * 100 + c[2])])
+    ci fine
+    rendre [cles[1], valeurs]
+ci fine
+
+# ─── Écriture ────────────────────────────────────────────────────────────
+
+savir g(x):
+    rendre "N" si x != x autrement f32(x)
+ci fine
+
+lim <- limites()
+vs <- vsop_rs()
+ets <- etoiles(lim)
+mes <- messier()
+vil <- villes()
+dtr <- delta_t()
+a0 <- dtr[1][1]
+m0 <- dtr[1][2]
+dt <- dtr[2]
+
+o <- []
+o.ajouter(joindre([
+    "//! Données d'astronomie, générées par `outils/donnees_astronomie.fari` :",
+    "//! ne pas modifier à la main. Sources : VSOP87D (Bretagnon & Francou 1988,",
+    "//! IMCCE), tables de Meeus (« Astronomical Algorithms », 2e éd., transcrites",
+    "//! par S. Keys, licence MIT), Yale Bright Star Catalogue 5e éd. (CDS V/50),",
+    "//! noms d'étoiles de l'UAI (WGSN), limites des constellations (Roman 1987,",
+    "//! CDS VI/42), NGC 2000.0 (CDS VII/118), GeoNames (CC BY 4.0), IERS EOP 20 C04.",
+    "//!",
+    "//! Tables de Meeus (LUNE_LR, LUNE_B, NUTATION, PLUTON) reprises de",
+    "//! https://github.com/soniakeys/meeus :",
+    "//!",
+    "//! Copyright 2018 Sonia Keys",
+    "//!",
+    "//! Permission is hereby granted, free of charge, to any person obtaining a copy",
+    "//! of this software and associated documentation files (the \"Software\"), to deal",
+    "//! in the Software without restriction, including without limitation the rights",
+    "//! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell",
+    "//! copies of the Software, and to permit persons to whom the Software is",
+    "//! furnished to do so, subject to the following conditions:",
+    "//!",
+    "//! The above copyright notice and this permission notice shall be included in all",
+    "//! copies or substantial portions of the Software.",
+    "//!",
+    "//! THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR",
+    "//! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,",
+    "//! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE",
+    "//! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER",
+    "//! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,",
+    "//! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE",
+    "//! SOFTWARE.",
+    "#![allow(clippy::approx_constant, clippy::excessive_precision, clippy::unreadable_literal)]",
+    ""], "\n"))
+o.ajouter(vs[1])
+o.ajouter(meeus_rs())
+o.ajouter("#[derive(Debug)]\npub struct Constellation {{\n    pub abr: &'static str,\n    pub latin: &'static str,\n    pub genitif: &'static str,\n    pub nom: &'static str,\n}\n\n")
+o.ajouter("pub static CONSTELLATIONS: [Constellation; 88] = [\n")
+por cadhuna c in CONSTELLATIONS:
+    o.ajouter("    Constellation {{ abr: " + chaine(c[1]) + ", latin: " + chaine(c[2]) + ", genitif: " + chaine(c[3]) + ", nom: " + chaine(c[4]) + " }},\n")
+ci fine
+o.ajouter("];\n\n")
+o.ajouter("/// Limites des constellations (équinoxe 1875) : AD min (h), AD max (h),\n/// déclinaison min (°), constellation. À parcourir dans l'ordre.\n")
+o.ajouter("pub static LIMITES: [(f32, f32, f32, u8); {longueur(lim)}] = [\n")
+por cadhuna r in lim:
+    o.ajouter("    (" + f32(r[1]) + ", " + f32(r[2]) + ", " + f32(r[3]) + ", " + texte(r[4]) + "),\n")
+ci fine
+o.ajouter("];\n\n")
+o.ajouter("#[derive(Debug)]\npub struct Etoile {{\n    pub hr: u16,\n    pub nom: &'static str,\n    /// Autres noms reconnus, séparés par « | ».\n    pub alias: &'static str,\n    pub designation: &'static str,\n    pub constellation: u8,\n    /// J2000, en degrés.\n    pub ad: f64,\n    pub dec: f64,\n    pub mag: f32,\n    pub bv: f32,\n    pub spectre: &'static str,\n    /// Mouvement propre (″/an ; en AD : μα·cos δ).\n    pub pm_ad: f32,\n    pub pm_dec: f32,\n    /// Parallaxe trigonométrique (″).\n    pub parallaxe: f32,\n    /// Vitesse radiale (km/s).\n    pub vr: f32,\n}\n\n")
+o.ajouter("#[allow(clippy::too_many_arguments)]\nconst fn e(hr: u16, nom: &'static str, alias: &'static str, designation: &'static str, constellation: u8, ad: f64, dec: f64, mag: f32, bv: f32, spectre: &'static str, pm_ad: f32, pm_dec: f32, parallaxe: f32, vr: f32) -> Etoile {{\n    Etoile {{ hr, nom, alias, designation, constellation, ad, dec, mag, bv, spectre, pm_ad, pm_dec, parallaxe, vr }\n}\nconst N: f32 = f32::NAN;\n\n")
+o.ajouter("/// Étoiles du Bright Star Catalogue jusqu'à la magnitude {MAG_MAX}, et toutes\n/// celles qui ont un nom propre : e(HR, nom, alias, désignation, constellation,\n/// AD (°), déc. (°), V, B−V, spectre, μα·cos δ (″/an), μδ (″/an), parallaxe (″), vr (km/s)).\npub static ETOILES: [Etoile; {longueur(ets)}] = [\n")
+quet nommees <- 0
+por cadhuna x in ets:
+    si x[2] != "": nommees <- nommees + 1
+    o.ajouter("    e(" + texte(x[1]) + ", " + chaine(x[2]) + ", " + chaine(x[3]) + ", " + chaine(x[4]) + ", " + texte(x[5]) + ", " + flottant(arrondi(x[6], 6)) + ", " + flottant(arrondi(x[7], 6)) + ", " + g(x[8]) + ", " + g(x[9]) + ", " + chaine(x[10]) + ", " + g(x[11]) + ", " + g(x[12]) + ", " + g(x[13]) + ", " + g(x[14]) + "),\n")
+ci fine
+o.ajouter("];\n\n")
+o.ajouter("#[derive(Debug)]\npub struct Messier {{\n    pub numero: u8,\n    pub ngc: &'static str,\n    pub sorte: &'static str,\n    pub nom: &'static str,\n    /// J2000, en degrés.\n    pub ad: f64,\n    pub dec: f64,\n    pub constellation: u8,\n    /// Plus grande dimension (′).\n    pub taille: f32,\n    pub mag: f32,\n}\n\n")
+o.ajouter("pub static MESSIER: [Messier; 110] = [\n")
+por cadhuna x in mes:
+    o.ajouter("    Messier {{ numero: " + texte(x[1]) + ", ngc: " + chaine(x[2]) + ", sorte: " + chaine(x[3]) + ", nom: " + chaine(x[4]) + ", ad: " + flottant(arrondi(x[5], 5)) + ", dec: " + flottant(arrondi(x[6], 5)) + ", constellation: " + texte(x[7]) + ", taille: " + f32(x[8]) + ", mag: " + f32(x[9]) + " }},\n")
+ci fine
+o.ajouter("];\n\n")
+o.ajouter("#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub enum Regle {{\n    Aucune,\n    /// Union européenne : dernier dimanche de mars → dernier dimanche d'octobre, à 1 h UTC.\n    Ue,\n    /// États-Unis, Canada, Haïti : 2e dimanche de mars → 1er dimanche de novembre, à 2 h locales.\n    AmN,\n    /// Sud-est de l'Australie : 1er dimanche d'octobre → 1er dimanche d'avril.\n    AusSe,\n    /// Nouvelle-Zélande : dernier dimanche de septembre → 1er dimanche d'avril.\n    Nz,\n    /// Égypte : dernier vendredi d'avril → dernier jeudi d'octobre.\n    Egypte,\n}\n\n")
+o.ajouter("#[derive(Debug, PartialEq)]\npub struct Fuseau {{\n    pub nom: &'static str,\n    /// Décalage d'heure d'hiver (minutes).\n    pub decalage: i32,\n    pub regle: Regle,\n}\n\n")
+o.ajouter("pub static FUSEAUX: [Fuseau; {longueur(FUSEAUX)}] = [\n")
+por cadhuna f in FUSEAUX:
+    o.ajouter("    Fuseau {{ nom: " + chaine(f[1]) + ", decalage: " + texte(f[2]) + ", regle: Regle::" + REGLE_RS[f[3]] + " }},\n")
+ci fine
+o.ajouter("];\n\n")
+o.ajouter("#[derive(Debug)]\npub struct Ville {{\n    pub nom: &'static str,\n    pub pays: &'static str,\n    pub latitude: f64,\n    pub longitude: f64,\n    pub altitude: f32,\n    pub fuseau: &'static str,\n}\n\n")
+o.ajouter("pub static VILLES: [Ville; {longueur(vil)}] = [\n")
+por cadhuna v in vil:
+    o.ajouter("    Ville {{ nom: " + chaine(v[1]) + ", pays: " + chaine(v[2]) + ", latitude: " + flottant(v[3]) + ", longitude: " + flottant(v[4]) + ", altitude: " + f32(v[5]) + ", fuseau: " + chaine(v[6]) + " }},\n")
+ci fine
+o.ajouter("];\n\n")
+o.ajouter("/// ΔT = TT − UT1 (s) au 1er de chaque mois depuis " + formater(a0, "04d") + "-" + formater(m0, "02d") + "\n/// (32,184 s + TAI−UTC − (UT1−UTC) de l'IERS).\npub const DELTA_T_DEBUT: (i32, u32) = ({a0}, {m0});\npub static DELTA_T: [f64; {longueur(dt)}] = [\n")
+quet i <- 1
+in quant i <= longueur(dt):
+    quet parts <- []
+    quet k <- i
+    in quant k <= longueur(dt) et k < i + 8:
+        parts.ajouter(formater(dt[k], ".4f"))
+        k <- k + 1
+    ci fine
+    o.ajouter("    " + joindre(parts, ", ") + ",\n")
+    i <- i + 8
+ci fine
+o.ajouter("];\n")
+ecrire(SORTIE, joindre(o, ""))
+dire "{vs[2]} termes VSOP87, {longueur(ets)} étoiles ({nommees} nommées), {longueur(mes)} Messier, {longueur(vil)} villes, {longueur(dt)} valeurs de ΔT"

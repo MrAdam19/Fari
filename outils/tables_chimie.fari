@@ -1,0 +1,647 @@
+# Produit src/science/chimie/tables.rs : demi-vies et modes de désintégration
+# (NUBASE2020), grandeurs thermochimiques standard (CODATA, NIST-JANAF,
+# NIST WebBook, Wikipédia), potentiels standard d'oxydoréduction
+# (Wikipédia, d'après le CRC), à partir de sources publiques rangées dans un
+# dossier :
+#   nubase.txt              https://www-nds.iaea.org/amdc/ame2020/nubase_4.mas20.txt
+#   key1.html               https://codata.info/resources/databases/key1.html
+#   janaf/<symbole>.txt     tables NIST-JANAF des métaux dans leur état de référence
+#                           https://janaf.nist.gov/tables/<symbole>-00N.txt
+#   webbook/<formule>.html  NIST Chemistry WebBook (cTG=on, cTC=on, Units=SI)
+#   e0.wiki                 Wikipédia, « Standard electrode potential (data page) » (action=raw)
+#
+# Usage : fari outils/tables_chimie.fari DOSSIER src/science/chimie/tables.rs
+
+a <- arguments()
+si longueur(a) != 3:
+    dire_err("Usage : fari outils/tables_chimie.fari DOSSIER_DES_SOURCES SORTIE.rs")
+    sortir(1)
+ci fine
+D <- a[2]
+SORTIE <- a[3]
+
+# ─── Outils ──────────────────────────────────────────────────────────────
+
+# Les sources sont lues comme Python les lit en mode texte : fins de ligne
+# « \r\n » et « \r » ramenées à « \n ».
+savir lire_texte(chemin):
+    rendre lire(chemin).remplacer("\r\n", "\n").remplacer("\r", "\n")
+ci fine
+
+# Tranche s[a:b] de Python (indices à partir de 0, fin exclue).
+savir tr(s, debut, fin):
+    si fin <= debut: rendre ""
+    rendre sous_chaine(s, debut + 1, fin)
+ci fine
+
+savir dernier(s):
+    rendre s[longueur(s)..longueur(s)] si longueur(s) > 0 autrement ""
+ci fine
+
+# Nombre écrit comme le fait Python (repr), infini et NaN à la manière de Rust.
+savir flt(x):
+    si x != x: rendre "f64::NAN"
+    # Comme math.isinf de Python : -inf s'écrit aussi f64::INFINITY.
+    si x == reel("inf") ou x == reel("-inf"): rendre "f64::INFINITY"
+    quet r <- formater(reel(x), "")
+    rendre r si ("." in r ou "e" in r) autrement r + ".0"
+ci fine
+
+savir opt(x):
+    rendre "None" si x == nul autrement "Some(({flt(x[1])}, {flt(x[2])}))"
+ci fine
+
+savir booleen(b):
+    rendre "true" si b autrement "false"
+ci fine
+
+# ─── Formules : mini-lecteur pour vérifier les équations ────────────────
+
+# « MnO4^- » → [{Mn: 1, O: 4}, -1] ; « e^- » → [{}, -1].
+savir lire_formule(t):
+    t <- t.supprimer_espaces()
+    quet charge <- 0
+    si "^" in t:
+        quet p <- diviser(t, "^", 1)
+        t <- p[1]
+        quet c <- p[2]
+        quet s <- -1 si dernier(c) == "-" autrement 1
+        quet n <- regex_remplacer(r"^[+-]+|[+-]+$", c, "")
+        charge <- s * (entier(n) si n != "" autrement 1)
+    ci fine
+    si t == "e": rendre [{}, -1]
+    quet pile <- [{}]
+    quet i <- 0
+    quet lt <- longueur(t)
+    in quant i < lt:
+        quet c <- t[i + 1..i + 1]
+        si c == "(" ou c == "[":
+            pile.ajouter({})
+            i <- i + 1
+        altresi si c == ")" ou c == "]":
+            si longueur(pile) < 2: lever "parenthèses : {t}"
+            quet g <- pile.depiler()
+            i <- i + 1
+            quet m <- regex_groupes(r"^\d+", tr(t, i, lt))
+            quet k <- entier(m[1]) si m != nul autrement 1
+            si m != nul: i <- i + longueur(m[1])
+            quet haut <- pile[longueur(pile)]
+            por cadhuna x in g.cles():
+                haut[x] <- haut.obtenir(x, 0) + g[x] * k
+            ci fine
+        altresi si regex_teste(r"^[A-Z]$", c):
+            quet sym <- regex_groupes(r"^[A-Z][a-z]?", tr(t, i, lt))[1]
+            i <- i + longueur(sym)
+            quet m <- regex_groupes(r"^\d+", tr(t, i, lt))
+            quet k <- entier(m[1]) si m != nul autrement 1
+            si m != nul: i <- i + longueur(m[1])
+            quet haut <- pile[longueur(pile)]
+            haut[sym] <- haut.obtenir(sym, 0) + k
+        altresi:
+            lever "formule illisible : {t}"
+        ci fine
+    ci fine
+    si longueur(pile) != 1: lever "parenthèses : {t}"
+    rendre [pile[1], charge]
+ci fine
+
+# [[coef, formule]] → [atomes, charge].
+savir bilan(cote):
+    quet at <- {}
+    quet q <- 0
+    por cadhuna kf in cote:
+        quet r <- lire_formule(regex_remplacer(r"\((s|l|g|aq)\)$", kf[2], ""))
+        por cadhuna s in r[1].cles():
+            at[s] <- at.obtenir(s, 0) + kf[1] * r[1][s]
+        ci fine
+        q <- q + kf[1] * r[2]
+    ci fine
+    rendre [at, q]
+ci fine
+
+# ─── NUBASE2020 ──────────────────────────────────────────────────────────
+
+AN <- 31556926.0  # NUBASE : 1 an = 365,2422 jours
+UNITES <- {"ys": 1e-24, "zs": 1e-21, "as": 1e-18, "fs": 1e-15, "ps": 1e-12, "ns": 1e-9, "us": 1e-6, "ms": 1e-3,
+           "s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0, "y": AN, "ky": 1e3 * AN, "My": 1e6 * AN, "Gy": 1e9 * AN,
+           "Ty": 1e12 * AN, "Py": 1e15 * AN, "Ey": 1e18 * AN, "Zy": 1e21 * AN, "Yy": 1e24 * AN}
+MODES_CONNUS <- ["A", "B-", "B+", "EC", "e+", "IT", "SF", "p", "2p", "n", "2n", "B-n", "B-2n", "B-3n", "B+p", "B+2p",
+                 "B+A", "B-A", "ECp", "EC2p", "ECA", "B+SF", "B-SF", "ECSF", "2B-", "2B+", "14C", "24Ne", "28Mg", "20Ne",
+                 "25Ne", "22Ne", "34Si", "20O", "23F", "26Ne", "3p", "B-d", "B-t", "B+3p", "ECF", "2EC", "B-p"]
+INCONNUE <- reel("nan")
+
+# → [secondes, incertitude, approchée, borne] ; secondes infinies si stable, NaN si inconnue.
+savir demi_vie(champ, unite, inc):
+    quet c <- champ.supprimer_espaces()
+    si c == "stbl": rendre [reel("inf"), 0.0, faux, ""]
+    si c == "" ou c.commence_par("p-unst") ou unite.supprimer_espaces() == "":
+        rendre [INCONNUE, 0.0, faux, ""]
+    ci fine
+    quet borne <- ""
+    quet approchee <- "#" in c ou "~" in c
+    si c[1..1] == "<" ou c[1..1] == ">":
+        borne <- c[1..1]
+        c <- tr(c, 1, longueur(c))
+    ci fine
+    c <- c.remplacer("#", "").remplacer("~", "").supprimer_espaces()
+    quet v <- 0.0
+    assaier:
+        v <- reel(c)
+    si damno e:
+        rendre [INCONNUE, 0.0, faux, ""]
+    ci fine
+    quet f <- UNITES[unite.supprimer_espaces()]
+    quet u <- 0.0
+    si regex_teste(r"^[0-9.eE+-]+#?$", inc.supprimer_espaces()):
+        assaier:
+            u <- reel(inc.remplacer("#", "").supprimer_espaces())
+        si damno e:
+            u <- 0.0
+        ci fine
+    ci fine
+    rendre [v * f, u * f, approchee, borne]
+ci fine
+
+savir modes(br):
+    quet out <- []
+    por cadhuna m in diviser(br, ";"):
+        m <- m.supprimer_espaces()
+        quet g <- regex_groupes(r"^([A-Za-z0-9+-]+?)\s*([=~<>]|$)\s*([0-9.eE+-]*)", m)
+        si g == nul: avant
+        quet code <- g[1]
+        si code == "IS" ou non (code in MODES_CONNUS): avant
+        quet p <- INCONNUE
+        si g[3] != "":
+            assaier:
+                p <- reel(g[3])
+            si damno e:
+                p <- INCONNUE
+            ci fine
+        ci fine
+        out.ajouter([code, p, g[2] si (g[2] == "" ou g[2] in "<>~") autrement ""])
+    ci fine
+    rendre out
+ci fine
+
+# Lignes du fichier telles que Python les donne : chacune garde son « \n ».
+savir lignes_python(t):
+    quet l <- diviser(t, "\n")
+    quet out <- []
+    de k <- 1 jusques a longueur(l):
+        si k < longueur(l): out.ajouter(l[k] + "\n")
+        altresi si l[k] != "": out.ajouter(l[k])
+    ci fine
+    rendre out
+ci fine
+
+nubase <- []
+isomeres <- []
+por cadhuna ligne in lignes_python(lire_texte("{D}/nubase.txt")):
+    si ligne.commence_par("#") ou longueur(ligne) < 90: avant
+    quet na <- entier(tr(ligne, 0, 3).supprimer_espaces())
+    quet z <- entier(tr(ligne, 4, 7).supprimer_espaces())
+    quet i <- entier(tr(ligne, 7, 8))
+    quet dv <- demi_vie(tr(ligne, 69, 78), tr(ligne, 78, 80), tr(ligne, 81, 88))
+    quet br <- tr(ligne, 119, 209).supprimer_espaces() si longueur(ligne) > 119 autrement ""
+    quet ms <- modes(br.remplacer("?", ""))
+    quet s <- dv[1]
+    quet lettre <- tr(ligne, 16, 17)
+    si i == 0:
+        nubase.ajouter([z, na, s, dv[2], dv[3], dv[4], ms])
+    altresi si (i == 1 ou i == 2) et (lettre == "m" ou lettre == "n") et s == s et s >= 1.0:
+        quet exc <- tr(ligne, 42, 54).remplacer("#", "").supprimer_espaces()
+        quet e <- 0.0
+        assaier:
+            e <- reel(exc)
+        si damno err:
+            avant
+        ci fine
+        isomeres.ajouter([z, na, lettre, e, s, dv[2], dv[3], dv[4], ms])
+    ci fine
+ci fine
+nubase <- trier_par(nubase, savir(n): n[1] * 1000 + n[2])
+isomeres <- trier_par(isomeres, savir(n): n[4])
+isomeres <- trier_par(isomeres, savir(n): (n[1] * 1000 + n[2]) * 2 + (1 si n[3] == "n" autrement 0))
+
+# ─── Thermochimie ────────────────────────────────────────────────────────
+
+savir nombre(txt):
+    txt <- txt.remplacer("−", "-").remplacer("&minus;", "-").remplacer(",", "").supprimer_espaces()
+    quet m <- regex_groupes(r"^(-?[0-9]+\.?[0-9]*)\s*(?:±\s*([0-9.]+))?", txt)
+    si m == nul: rendre nul
+    rendre [reel(m[1]), reel(m[2]) si m[2] != nul autrement 0.0]
+ci fine
+
+# 1. CODATA Key Values (Cox, Wagman, Medvedev 1989)
+thermo <- {}   # « formule|état » → [dh, s, source, note]
+ordre <- []    # [formule, état]
+
+savir ajouter(f, etat, dh, s, source, note):
+    quet cle <- f + "|" + etat
+    si cle in thermo: rendre nul
+    thermo[cle] <- [dh, s, source, note]
+    ordre.ajouter([f, etat])
+ci fine
+
+savir propre(c):
+    c <- regex_remplacer(r"(?si)<sub>\s*(.*?)\s*</sub>", c, "_${1}")
+    c <- regex_remplacer(r"(?si)<sup>\s*(.*?)\s*</sup>", c, "^${1}")
+    c <- regex_remplacer(r"<[^>]+>", c, " ")
+    rendre regex_remplacer(r"\s+", decoder_html(c), " ").supprimer_espaces()
+ci fine
+
+ETATS <- {"cr": "s", "l": "l", "g": "g", "aq": "aq"}
+NOTES <- {"undissoc.": "non dissocié", "graphite": "graphite", "rhombic": "rhomboédrique", "corundum": "corindon",
+          "alpha quartz": "quartz α", "tetragonal": "quadratique", "white": "blanc", "red": "rouge", "gamma": "γ"}
+
+t <- lire_texte("{D}/key1.html")
+por cadhuna rg in regex_groupes_tous(r"(?si)<tr[^>]*>(.*?)</tr>", t):
+    quet cells <- []
+    por cadhuna cg in regex_groupes_tous(r"(?si)<td[^>]*>(.*?)</td>", rg[1]):
+        cells.ajouter(propre(cg[1]))
+    ci fine
+    si longueur(cells) < 4 ou cells[2] == "" ou non regex_teste(r"^[a-z]", cells[2]): avant
+    quet f <- cells[1].remplacer(" ", "")
+    si "/" in f: avant       # CdSO4·8/3H2O : indice fractionnaire
+    # Al_2O_3 → Al2O3 ; Al^+3 → Al^3+ ; HS- → HS^-
+    quet m <- regex_groupes(r"^(.*?)\^?([+-])(\d*)$", f.remplacer("_", ""))
+    si m != nul et m[1] != "" et dernier(m[1]) != "^" et ("^" in f ou dernier(f) == "+" ou dernier(f) == "-"):
+        f <- (m[1] + "^" + m[3] + m[2]) si m[3] != "" autrement (m[1] + "^" + m[2])
+    altresi:
+        f <- f.remplacer("_", "")
+    ci fine
+    quet etat_txt <- cells[2]
+    quet etat <- ETATS[diviser(etat_txt, ",")[1]]
+    quet note <- diviser(etat_txt, ",", 1)[2].supprimer_espaces() si "," in etat_txt autrement ""
+    note <- NOTES.obtenir(note, note)
+    quet dh <- nombre(cells[3]) si (cells[3] != "" et cells[3] != "0") autrement [0.0, 0.0]
+    quet s <- nombre(cells[4])
+    lire_formule(f)
+    ajouter(f, etat, dh, s, "C", note)
+ci fine
+
+# 2. NIST-JANAF (Chase, 1998) : métaux dans leur état de référence (solide),
+#    absents des valeurs clés du CODATA.
+por cadhuna fichier in trier(lister_dossier("{D}/janaf")):
+    quet sym <- tr(fichier, 0, longueur(fichier) - 4)
+    por cadhuna l in diviser(lire_texte("{D}/janaf/{fichier}"), "\n"):
+        quet c <- diviser(l, "\t")
+        si c[1] == "298.15":
+            quet c5 <- c[6].supprimer_espaces()
+            si c5 == "0." ou c5 == "0":
+                ajouter(sym, "s", [0.0, 0.0], [reel(c[3].supprimer_espaces()), 0.0], "J", "")
+            ci fine
+        ci fine
+    ci fine
+ci fine
+
+# 3. NIST Chemistry WebBook : valeur de synthèse (« Review »), sinon moyenne
+#    du NIST (« AVG »), sinon la mesure publiée la plus récente.
+ECARTES_WEBBOOK <- ["C3H8O-2", "C-diamant", "C6H6O"]
+PHASES <- [["gas", "g"], ["liquid", "l"], ["solid", "s"]]
+
+savir choisir(lignes, motif):
+    quet rang <- []
+    por cadhuna c in lignes:
+        si regex_teste(motif, c[1]): rang.ajouter(c)
+    ci fine
+    si longueur(rang) == 0: rendre nul
+    por cadhuna meth in ["Review", "AVG"]:
+        por cadhuna c in rang:
+            si longueur(c) > 3 et c[4] == meth: rendre [nombre(c[2]), meth]
+        ci fine
+    ci fine
+    # Le WebBook range les mesures de la plus récente à la plus ancienne.
+    por cadhuna c in rang:
+        quet v <- nombre(c[2])
+        si v != nul: rendre [v, "récente"]
+    ci fine
+    rendre nul
+ci fine
+
+por cadhuna fichier in trier(lister_dossier("{D}/webbook")):
+    quet base <- tr(fichier, 0, longueur(fichier) - 5)
+    si base in ECARTES_WEBBOOK: avant
+    quet tw <- lire_texte("{D}/webbook/{fichier}")
+    quet tete <- tr(tw, 0, 3000)
+    si "Not Found" in tete ou "Search Results" in tete: avant
+    quet lignes <- []
+    por cadhuna rg in regex_groupes_tous(r"(?s)<tr[^>]*>(.*?)</tr>", tw):
+        quet c <- []
+        por cadhuna x in regex_groupes_tous(r"(?s)<t[dh][^>]*>(.*?)</t[dh]>", rg[1]):
+            c.ajouter(regex_remplacer(r"\s+", decoder_html(regex_remplacer(r"<[^>]+>", x[1], " ")), " ").supprimer_espaces())
+        ci fine
+        si longueur(c) > 0 et regex_teste(r"^(Δ f H°|S°) ", c[1]): lignes.ajouter(c)
+    ci fine
+    por cadhuna pe in PHASES:
+        quet dh <- choisir(lignes, "^Δ f H° " + pe[1] + "$")
+        si dh == nul: avant
+        quet s <- choisir(lignes, "^S° " + pe[1] + ",1 bar$")
+        si s == nul: s <- choisir(lignes, "^S° " + pe[1] + "$")
+        lire_formule(base)
+        ajouter(base, pe[2], dh[1], s[1] si s != nul autrement nul, "N", "")
+    ci fine
+ci fine
+
+# 4. Wikipédia (fiches des corps, d'après le CRC Handbook et les tables NBS)
+WIKI <- [  # [formule, état, ΔfH, S]
+    ["CaCO3", "s", -1207.0, 93.0], ["NaHCO3", "s", -950.8, 101.7], ["KNO3", "s", -494.00, nul],
+    ["HNO3", "l", -207.0, 146.0], ["H2SO4", "l", -814.0, 157.0], ["H2O2", "l", -187.80, nul],
+    ["MnO2", "s", -520.0, 53.1], ["C6H12O6", "s", -1271.0, 209.2], ["KMnO4", "s", -813.4, 171.7],
+    ["AgBr", "s", -100.0, 107.0], ["AgI", "s", -61.8, 115.5], ["BaSO4", "s", -1465.0, 132.0],
+    ["BaCO3", "s", -1219.0, 112.0], ["CaSO4", "s", -1433.0, 107.0], ["Cu(OH)2", "s", -450.0, 108.0],
+    ["PbCl2", "s", -359.41, 135.98], ["Ag2CrO4", "s", -731.7, 217.6], ["Ag2CO3", "s", -505.8, 167.4],
+    ["Ag2SO4", "s", -715.9, 200.4], ["Ag2O", "s", -31.0, 122.0], ["ZnS", "s", -204.6, nul],
+    ["CdS", "s", -162.0, 65.0], ["MgCO3", "s", -1113.0, 65.7], ["SrSO4", "s", -1453.1, 117.0],
+    ["Hg2Cl2", "s", -265.0, 196.0], ["C2H2O4", "s", nul, 109.8], ["C3H6O", "l", -248.4, 199.8],
+    ["CH2O2", "l", -425.0, 131.8], ["C2H4O2", "l", nul, 158.0], ["C6H8O7", "s", -1543.8, 252.1],
+    ["C7H6O2", "s", -385.2, 167.6], ["H3PO4", "s", -1271.7, 150.8], ["NaOH", "s", -425.8, 64.4],
+]
+por cadhuna w in WIKI:
+    si w[3] == nul: avant
+    lire_formule(w[1])
+    ajouter(w[1], w[2], [w[3], 0.0], [w[4], 0.0] si w[4] != nul autrement nul, "W", "")
+ci fine
+
+# État par défaut de chaque corps neutre (hors solution) : l'état de
+# référence d'un élément (ΔfH = 0), sinon le plus stable à 25 °C (ΔfH − T·S
+# le plus bas : les entropies des éléments sont les mêmes pour chaque état).
+defaut <- {}
+par_formule <- {}
+formules <- []
+por cadhuna fe in ordre:
+    si non (fe[1] in par_formule):
+        par_formule[fe[1]] <- []
+        formules.ajouter(fe[1])
+    ci fine
+    par_formule[fe[1]].ajouter(fe[2])
+ci fine
+
+savir g_libre(f, e):
+    quet x <- thermo[f + "|" + e]
+    si x[2] == nul: rendre x[1][1]
+    rendre x[1][1] - 298.15 * x[2][1] / 1000.0
+ci fine
+
+por cadhuna f in formules:
+    quet etats <- par_formule[f]
+    quet candidats <- []
+    por cadhuna e in etats:
+        si e != "aq": candidats.ajouter(e)
+    ci fine
+    si longueur(candidats) == 0: candidats <- etats
+    quet ref <- nul
+    por cadhuna e in candidats:
+        si ref == nul et thermo[f + "|" + e][1][1] == 0.0: ref <- e
+    ci fine
+    si ref != nul:
+        defaut[f + "|" + ref] <- vrai
+        avant
+    ci fine
+    quet meilleur <- candidats[1]
+    por cadhuna e in candidats:
+        si g_libre(f, e) < g_libre(f, meilleur): meilleur <- e
+    ci fine
+    defaut[f + "|" + meilleur] <- vrai
+ci fine
+
+# État réel à 25 °C sous 1 bar quand une entropie manque pour trancher (ou
+# que l'ébullition est proche de 25 °C) : températures d'ébullition connues.
+ETAT_25C <- [["C3H8", "g"], ["C4H10O", "l"], ["CCl4", "l"], ["CHCl3", "l"], ["H2O2", "l"], ["N2O4", "g"],
+             ["C2H4O", "g"], ["C3H8O3", "l"], ["C10H8", "s"], ["CH4N2O", "s"], ["SiC", "s"]]
+por cadhuna fe in ETAT_25C:
+    si (fe[1] + "|" + fe[2]) in thermo:
+        por cadhuna x in par_formule[fe[1]]:
+            defaut[fe[1] + "|" + x] <- faux
+        ci fine
+        defaut[fe[1] + "|" + fe[2]] <- vrai
+    ci fine
+ci fine
+
+# ─── Potentiels standard ─────────────────────────────────────────────────
+
+t <- lire_texte("{D}/e0.wiki")
+quet debut_table <- t.trouver("{{|class=\"sortable wikitable")
+t <- sous_chaine(t, debut_table, longueur(t))
+t <- tr(t, 0, t.trouver("\n|}") - 1)
+
+savir chem2(x):
+    quet p <- diviser(x, "|")
+    x <- p[longueur(p)]
+    x <- regex_remplacer(r"_\{(\d+)\}", x, "${1}")
+    x <- regex_remplacer(r"\((\d*)([+-])\)$", x, "^${1}${2}")
+    si non ("^" in x):
+        x <- regex_remplacer(r"^(.*?[A-Za-z0-9\])])([+-])$", x, "${1}^${2}")
+    ci fine
+    rendre x
+ci fine
+
+savir nettoyer(c):
+    c <- regex_remplacer(r"<ref[^>]*/>", c, "")
+    c <- regex_remplacer(r"(?s)<ref[^>]*>.*?</ref>", c, "")
+    c <- regex_remplacer(r"\{\{rp\|[^}]*\}\}", c, "")
+    c <- regex_remplacer(r"\[\[[^|\]]*\|([^\]]*)\]\]", c, "${1}")
+    c <- regex_remplacer(r"\[\[([^\]]*)\]\]", c, "${1}")
+    c <- c.remplacer("&nbsp;", " ").remplacer("–", "-").remplacer("−", "-").remplacer("&minus;", "-")
+    c <- regex_remplacer(r"\{\{H\+[^}]*\}\}", c, "H^+")
+    c <- regex_remplacer(r"\{\{OH-[^}]*\}\}", c, "OH^-")
+    c <- regex_remplacer(r"\{\{H2O-nl\}\}", c, "H2O")
+    c <- regex_remplacer(r"\{\{CO2\}\}", c, "CO2")
+    c <- regex_remplacer(r"e<sup>-</sup>", c, "e^-")
+    # {{chem2|…}} avec des accolades imbriquées (`ClO_{3}-`).
+    in quant "{{{{chem2|" in c:
+        quet i <- c.trouver("{{{{chem2|") - 1
+        quet j <- i + 2
+        quet prof <- 2
+        in quant j < longueur(c) et prof != 0:
+            quet ch <- c[j + 1..j + 1]
+            si ch == "{{": prof <- prof + 1
+            altresi si ch == "}": prof <- prof - 1
+            j <- j + 1
+        ci fine
+        c <- tr(c, 0, i) + chem2(tr(c, i + 8, j - 2)) + tr(c, j, longueur(c))
+    ci fine
+    c <- regex_remplacer(r"\{\{(\d*[+-])\}\}", c, "^${1}")
+    c <- regex_remplacer(r"<sub>(\d+)</sub>", c, "${1}")
+    c <- regex_remplacer(r"<sup>(\d*[+-])</sup>", c, "^${1}")
+    c <- regex_remplacer(r"'''|''", c, "")
+    rendre regex_remplacer(r"\s+", c, " ").supprimer_espaces()
+ci fine
+
+# Coefficient d'une demi-équation : entier, ou réel s'il est fractionnaire.
+savir termes(cote):
+    quet out <- []
+    por cadhuna p in regex_diviser(r"\s\+\s", cote):
+        p <- p.supprimer_espaces()
+        quet m <- regex_groupes(r"^(\d+(?:/\d+)?)\s+(.*)$", p)
+        quet k <- m[1] si m != nul autrement "1"
+        quet f <- m[2] si m != nul autrement p
+        quet coef <- 0
+        si "/" in k:
+            quet ab <- diviser(k, "/")
+            quet q <- entier(ab[1]) / entier(ab[2])
+            coef <- entier(q) si q == entier(q) autrement q
+        altresi:
+            coef <- entier(k)
+        ci fine
+        out.ajouter([coef, f.supprimer_espaces()])
+    ci fine
+    rendre out
+ci fine
+
+savir sans_zero(at):
+    quet d <- {}
+    por cadhuna k in at.cles():
+        si at[k] != 0: d[k] <- at[k]
+    ci fine
+    rendre d
+ci fine
+
+savir ecrire_cote(cote):
+    quet morceaux <- []
+    por cadhuna kf in cote:
+        quet k <- kf[1]
+        quet ks <- "" si k == 1 autrement formater(k, "") + " "
+        morceaux.ajouter(ks + kf[2])
+    ci fine
+    rendre joindre(morceaux, " + ")
+ci fine
+
+potentiels <- []
+ecartes <- 0
+quet blocs <- diviser(t, "\n|-")
+de b <- 2 jusques a longueur(blocs):
+    quet cellules <- []
+    por cadhuna l in diviser(blocs[b], "\n"):
+        si (non l.commence_par("|")) ou l.commence_par("|-") ou l.commence_par("|}"): avant
+        l <- tr(l, 1, longueur(l))
+        si regex_teste(r'^\s*class="[^"]*"\s*\|', l): l <- diviser(l, "|", 1)[2]
+        cellules.ajouter(l.supprimer_espaces())
+    ci fine
+    si longueur(cellules) < 6: avant
+    quet ox <- nettoyer(cellules[2])
+    quet red <- nettoyer(cellules[4])
+    quet e <- cellules[5].remplacer("−", "-").remplacer("–", "-").remplacer("&minus;", "-").remplacer(" ", "")
+    e <- regex_remplacer(r"<ref.*", e, "")
+    quet ev <- 0.0
+    quet n <- 0
+    assaier:
+        ev <- reel(regex_remplacer(r"'''", e, "").supprimer_espaces())
+        quet chiffres <- regex_remplacer(r"\D", cellules[6], "")
+        n <- entier(chiffres) si chiffres != "" autrement 0
+    si damno err:
+        ecartes <- ecartes + 1
+        avant
+    ci fine
+    si "(Hg)" in (ox + red) ou "Hg)" in (ox + red) ou n == 0:
+        ecartes <- ecartes + 1
+        avant
+    ci fine
+    quet g <- nul
+    quet d <- nul
+    quet bon <- vrai
+    assaier:
+        g <- termes(ox)
+        d <- termes(red)
+        por cadhuna kf in g + d:
+            si regex_teste(r"\([a-z]+\)$", kf[2]) et non regex_teste(r"\((s|l|g|aq)\)$", kf[2]):
+                lever kf[2]
+            ci fine
+        ci fine
+        quet b1 <- bilan(g)
+        quet b2 <- bilan(d)
+        quet ne <- 0
+        por cadhuna kf in g:
+            si kf[2] == "e^-": ne <- ne + kf[1]
+        ci fine
+        si sans_zero(b1[1]) != sans_zero(b2[1]) ou abs(b1[2] - b2[2]) > 1e-9 ou ne != n: bon <- faux
+    si damno err:
+        bon <- faux
+    ci fine
+    si non bon:
+        ecartes <- ecartes + 1
+        avant
+    ci fine
+    potentiels.ajouter([ecrire_cote(g) + " = " + ecrire_cote(d), ev])
+ci fine
+
+# ─── Écriture ────────────────────────────────────────────────────────────
+
+savir ecrire_modes(ms):
+    quet m <- []
+    por cadhuna x in ms:
+        m.ajouter("(\"" + x[1] + "\", " + flt(x[2]) + ", \"" + x[3] + "\")")
+    ci fine
+    rendre joindre(m, ", ")
+ci fine
+
+L <- []
+L.ajouter("//! Tables de la chimie. **Fichier produit par `outils/tables_chimie.fari`, ne pas le modifier à la main.**")
+L.ajouter("//!")
+L.ajouter("//! - Demi-vies et modes de désintégration : NUBASE2020 (F. G. Kondev et al., Chin. Phys. C 45, 030001,")
+L.ajouter("//!   2021) ; 1 an = 365,2422 jours.")
+L.ajouter("//! - Enthalpies de formation et entropies standard à 298,15 K, sous 1 bar : « CODATA Key Values for")
+L.ajouter("//!   Thermodynamics » (Cox, Wagman, Medvedev, 1989), source `C` ; sinon NIST Chemistry WebBook")
+L.ajouter("//!   (valeur de synthèse, le plus souvent les tables NIST-JANAF, Chase 1998), source `N` (`J` : tables NIST-JANAF")
+L.ajouter("//!   elles-mêmes, pour les métaux dans leur état de référence) ; sinon les")
+L.ajouter("//!   fiches de Wikipédia en anglais (d'après le CRC Handbook et les tables NBS), source `W`.")
+L.ajouter("//! - Potentiels standard d'oxydoréduction à 25 °C : Wikipédia, « Standard electrode potential (data page) »")
+L.ajouter("//!   (surtout CRC Handbook, 87e éd., et Bard, Parsons, Jordan) ; seules les demi-équations équilibrées")
+L.ajouter("//!   (atomes, charges et électrons) sont gardées.")
+L.ajouter("")
+L.ajouter("// Des demi-vies valent 0,318 s : ce ne sont pas 1/π.")
+L.ajouter("#![allow(clippy::approx_constant)]")
+L.ajouter("")
+L.ajouter("/// (Z, A, demi-vie (s ; infini : stable ; NaN : inconnue), incertitude (s), approchée, borne (`<`, `>` ou rien), modes)")
+L.ajouter("pub type DemiVie = (u8, u16, f64, f64, bool, &'static str, &'static [(&'static str, f64, &'static str)]);")
+L.ajouter("")
+L.ajouter("/// {longueur(nubase)} noyaux dans leur état fondamental, rangés par Z puis A.")
+L.ajouter("pub static DEMI_VIES: &[DemiVie] = &[")
+por cadhuna x in nubase:
+    si x[1] > 118 ou x[1] == 0: avant
+    L.ajouter("    ({x[1]}, {x[2]}, {flt(x[3])}, {flt(x[4])}, {booleen(x[5])}, \"{x[6]}\", &[{ecrire_modes(x[7])}]),")
+ci fine
+L.ajouter("];")
+L.ajouter("")
+L.ajouter("/// Isomères nucléaires de demi-vie d'au moins une seconde : (Z, A, lettre, énergie d'excitation (keV),")
+L.ajouter("/// demi-vie (s), incertitude (s), approchée, borne, modes).")
+L.ajouter("pub type Isomere = (u8, u16, char, f64, f64, f64, bool, &'static str, &'static [(&'static str, f64, &'static str)]);")
+L.ajouter("")
+L.ajouter("pub static ISOMERES: &[Isomere] = &[")
+por cadhuna x in isomeres:
+    si x[1] > 118 ou x[1] == 0: avant
+    L.ajouter("    ({x[1]}, {x[2]}, '{x[3]}', {flt(x[4])}, {flt(x[5])}, {flt(x[6])}, {booleen(x[7])}, \"{x[8]}\", &[{ecrire_modes(x[9])}]),")
+ci fine
+L.ajouter("];")
+L.ajouter("")
+L.ajouter("pub struct Thermo {{")
+L.ajouter("    pub formule: &'static str,")
+L.ajouter("    pub etat: &'static str,")
+L.ajouter("    /// Enthalpie standard de formation (kJ/mol) et son incertitude.")
+L.ajouter("    pub dh: (f64, f64),")
+L.ajouter("    /// Entropie molaire standard (J/(K·mol)) et son incertitude.")
+L.ajouter("    pub s: Option<(f64, f64)>,")
+L.ajouter("    /// `C` (CODATA), `J` (NIST-JANAF), `N` (NIST WebBook), `W` (Wikipédia).")
+L.ajouter("    pub source: char,")
+L.ajouter("    pub note: &'static str,")
+L.ajouter("    /// État retenu quand l'état n'est pas écrit.")
+L.ajouter("    pub defaut: bool,")
+L.ajouter("}")
+L.ajouter("")
+L.ajouter("/// {longueur(ordre)} corps.")
+L.ajouter("pub static THERMO: &[Thermo] = &[")
+por cadhuna fe in ordre:
+    quet x <- thermo[fe[1] + "|" + fe[2]]
+    quet par_def <- defaut.obtenir(fe[1] + "|" + fe[2], faux)
+    L.ajouter("    Thermo {{ formule: \"{fe[1]}\", etat: \"{fe[2]}\", dh: ({flt(x[1][1])}, {flt(x[1][2])}), s: {opt(x[2])}, source: '{x[3]}', note: \"{x[4]}\", defaut: {booleen(par_def)} }},")
+ci fine
+L.ajouter("];")
+L.ajouter("")
+L.ajouter("/// {longueur(potentiels)} demi-équations « oxydant + n e⁻ = réducteur » et leur potentiel standard (V).")
+L.ajouter("pub static POTENTIELS: &[(&str, f64)] = &[")
+por cadhuna p in potentiels:
+    L.ajouter("    (\"{p[1]}\", {flt(p[2])}),")
+ci fine
+L.ajouter("];")
+ecrire(SORTIE, joindre(L, "\n") + "\n")
+dire "{longueur(nubase)} noyaux, {longueur(isomeres)} isomères, {longueur(ordre)} corps (thermochimie), {longueur(potentiels)} potentiels ({ecartes} lignes écartées)"

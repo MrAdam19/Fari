@@ -33,9 +33,12 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 
 ### Outils
 
-- `outils/donnees_chimie.py` est réécrit en Fari
-  (`outils/donnees_chimie.fari`) : il produit exactement le même
-  `src/science/chimie/donnees.rs`.
+- **Plus de Python dans le dépôt** : les trois outils qui produisent les
+  données de la science sont réécrits en Fari
+  (`outils/donnees_chimie.fari`, `outils/tables_chimie.fari`,
+  `outils/donnees_astronomie.fari`). Ils produisent exactement les mêmes
+  fichiers que les anciens scripts Python (vérifié à l'octet près, sauf
+  la ligne qui nomme l'outil).
 
 ### Corrections
 
@@ -142,9 +145,8 @@ Deuxième volet : la chimie. Référence : [`CHIMIE.md`](CHIMIE.md), exemples :
   `nucleide("C-14")`, `isotopes`, `demi_vie`, `desintegration` (équation
   ᴬ_Z X et énergie libérée), `chaine_desintegration`, `energie_liaison`,
   `constante_radioactive`, `decroissance`, `activite`, `datation`.
-- Les tables sont produites par `outils/donnees_chimie.py` (aujourd'hui
-  `outils/donnees_chimie.fari`) et
-  `outils/tables_chimie.py`, sources citées dans `CHIMIE.md`.
+- Les tables sont produites par `outils/donnees_chimie.py` et
+  `outils/tables_chimie.py` (aujourd'hui en Fari), sources citées dans `CHIMIE.md`.
 - `pile`, `noyau` et `equation` gardent leur sens : `pile("Zn2+/Zn",
   "Cu2+/Cu")` est une pile électrochimique, `pile()` reste la structure de
   données.

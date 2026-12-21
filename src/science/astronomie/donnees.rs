@@ -1,4 +1,4 @@
-//! Données d'astronomie, générées par `outils/donnees_astronomie.py` :
+//! Données d'astronomie, générées par `outils/donnees_astronomie.fari` :
 //! ne pas modifier à la main. Sources : VSOP87D (Bretagnon & Francou 1988,
 //! IMCCE), tables de Meeus (« Astronomical Algorithms », 2e éd., transcrites
 //! par S. Keys, licence MIT), Yale Bright Star Catalogue 5e éd. (CDS V/50),

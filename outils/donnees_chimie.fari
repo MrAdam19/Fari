@@ -1,6 +1,5 @@
 # Produit src/science/chimie/donnees.rs : les 118 éléments et les nucléides,
-# à partir de sources publiques rangées dans un dossier (voir
-# outils/telecharger_sources.fari) :
+# à partir de sources publiques rangées dans un dossier :
 #   pubchem.csv        PubChem, tableau périodique
 #                      https://pubchem.ncbi.nlm.nih.gov/rest/pug/periodictable/CSV
 #   ciaaw_abrege.html  CIAAW (IUPAC), « Abridged Standard Atomic Weights »

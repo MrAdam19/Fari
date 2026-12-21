@@ -1,4 +1,4 @@
-//! Tables de la chimie. **Fichier produit par `outils/tables_chimie.py`, ne pas le modifier à la main.**
+//! Tables de la chimie. **Fichier produit par `outils/tables_chimie.fari`, ne pas le modifier à la main.**
 //!
 //! - Demi-vies et modes de désintégration : NUBASE2020 (F. G. Kondev et al., Chin. Phys. C 45, 030001,
 //!   2021) ; 1 an = 365,2422 jours.
