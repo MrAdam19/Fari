@@ -216,7 +216,17 @@ régression pour chaque fonctionnalité/correction (dans
   [`MUSIQUE.md`](MUSIQUE.md)
 - Science : `30 km/h`, `v en m/s`, `9.81 ± 0.02 m/s²`, `20 °C en K`,
   `constante("G")`, `incertitude_type_a(liste)`, `ecart_normalise(a, b)`,
-  `bilan_incertitudes(g)`. Référence : [`SCIENCE.md`](SCIENCE.md)
+  `bilan_incertitudes(g)`. Référence : [`SCIENCE.md`](SCIENCE.md) (chimie,
+  physique, biologie, astronomie, données, capteurs : pages à part)
+- Texte : `"…"` ou `'…'` ; `"{x}"`, `"{x:.2f}"` (formats de Python) ;
+  `\n`, `\t`, `\u{E9}` (une autre `\` reste telle quelle) ; brut `r"…"`
+  (ni échappement ni `{…}`) ; sur plusieurs lignes `"""…"""` (marge
+  commune retirée) ; positions à partir de 1, `t[i] <- "x"` refait le
+  texte ; toute fonction de texte est aussi une méthode (`t.majuscules()`,
+  `t.regex_teste(motif)`) ; regex du moteur `regex` de Rust (ni `\1` ni
+  `(?=…)`) ; `trier_alphabetique` pour l'ordre du dictionnaire ;
+  encodages UTF-8, latin-1, Windows-1252, UTF-16. Référence :
+  [`TEXTE.md`](TEXTE.md)
 
 ### Tout en Rust
 Hors système (libc, X11/Wayland, pilotes graphiques), Fari ne compile
@@ -235,7 +245,7 @@ WAL (lisible par SQLite), un `-wal` vide peut rester à côté, et
 `AUTOINCREMENT` ajoute une table interne `__turso_internal_seq_*` visible
 dans `sqlite_master`.
 
-### État langage : Fari 2.29.0
+### État langage : Fari 2.31.0 (2.32.0 en préparation)
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
@@ -245,8 +255,12 @@ persistants), Fari-Navigator complet, shell Fari (`fari --shell`,
 (2D, 3D, son, manettes, cinq styles d'écriture), son tout en Rust, jeux
 fluides sans carte graphique (rendu logiciel), mathématiques (nombres
 exacts, notation, calcul formel, équations et inéquations, matrices,
-probabilités, courbes). Historique complet et daté :
-[`CHANGELOG.md`](CHANGELOG.md).
+probabilités, courbes), musique (théorie, composition, instruments,
+partitions, fichiers, direct), science (grandeurs et incertitudes,
+chimie, physique, biologie, astronomie, données, capteurs), texte
+(formats, regex, Unicode, ordre alphabétique, encodages, textes bruts et
+sur plusieurs lignes). Outils du dépôt écrits en Fari (`outils/`).
+Historique complet et daté : [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Reste à faire (idées, ordre libre)
 - Bugs de design mineurs à préciser au fil de l'eau

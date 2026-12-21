@@ -8,6 +8,51 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 
 ### Texte
 
+Nouvelle référence : [`TEXTE.md`](TEXTE.md), dont chaque exemple est
+vérifié par `tests/texte.rs`.
+
+- **Textes sur plusieurs lignes `"""…"""`** (et `'''…'''`, brut avec
+  `r"""…"""`) : les fins de ligne sont gardées, la marge commune est
+  retirée, et une ligne vide juste après les guillemets ouvrants ou juste
+  avant les fermants ne compte pas ; échappements et `{…}` comme dans les
+  autres textes, `\` en fin de ligne joint deux lignes.
+- **Échappement `\u{E9}`** : un caractère par son code Unicode.
+- **Toute fonction de texte est une méthode** : `t.majuscules()`,
+  `t.aligner_droite(10)`, `t.lignes()`… ; pour les regex, dont le motif
+  vient en premier, `t.regex_teste(motif)`. Une méthode ou une fonction
+  inconnue est signalée avec le nom le plus proche (« Vouliez-vous dire
+  « majuscule » ? »), fonctions du programme comprises.
+- **`t[i] <- "x"`** sur un texte (comme `t[a..b] <- …`) : le texte est
+  refait et rangé dans la variable.
+- **Nouvelles fonctions** : `titre` (majuscule à chaque mot),
+  `supprimer_prefixe`, `supprimer_suffixe`, `chercher_dernier`,
+  `est_lettres`, `est_chiffres`, `est_alphanumerique`, `est_espaces`,
+  `est_majuscules`, `est_minuscules`, `est_ascii`, `graphemes` (les
+  caractères tels qu'on les voit), `largeur_affichage` (colonnes d'un
+  terminal), `unicode_caractere` (le caractère d'un nom Unicode),
+  `unicode_point` (`U+00E9`).
+- **Ordre alphabétique** : `trier_alphabetique(liste, langue="fr")` et
+  `comparer_textes(a, b, langue)` suivent les règles de la langue
+  (Unicode CLDR, par ICU) : `["eau", "été", "Zèbre"]` au lieu de l'ordre
+  des codes (`["Zèbre", "eau", "été"]`).
+- **Encodages** : `lire(chemin, enc)`, `ecrire(chemin, texte, enc)`,
+  `ajouter_fichier(chemin, texte, enc)`, `octets(texte, enc)` et
+  `octets_vers_texte(o, enc)` en UTF-8 (par défaut), latin-1,
+  Windows-1252 et UTF-16 (`"utf-16"`, `"utf-16le"`, `"utf-16be"`). Un
+  fichier qui n'est pas dans l'encodage annoncé donne une erreur claire
+  au lieu de caractères remplacés ; un caractère qui n'existe pas dans
+  l'encodage est une erreur qui le nomme ; la marque d'ordre des octets
+  (BOM) est retirée à la lecture.
+- **`unicode_nom`** donne le vrai nom du caractère (`LATIN SMALL LETTER E
+  WITH ACUTE`, Unicode 17 ; l'ancien résultat `U+00E9` est
+  `unicode_point`) et **`unicode_categorie`** la catégorie générale à deux
+  lettres (`Lu`, `Ll`, `Nd`, `Sc`…, au lieu de `L`, `N`, `Z`, `P`, `C`).
+- **`markdown_vers_html_simple`** produit du HTML correct : texte échappé,
+  listes dans `<ul>`/`<ol>`, paragraphes sur plusieurs lignes, blocs de
+  code, citations, `**gras**`, `*italique*`, `` `code` ``, liens (plus de
+  `<br/>` pour les lignes vides).
+- **`texte_envelopper_lignes`** rend la liste des lignes (avant : le même
+  texte que `envelopper_texte`).
 - **Textes bruts `r"…"` et `r'…'`** : ni échappement ni interpolation,
   pour écrire les motifs de regex sans doubler les `\` ni les `{`
   (`regex_teste(r"\d{3}", x)`).
@@ -24,9 +69,6 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 - **`decoder_html`** suit la norme HTML (les 2231 entités du WHATWG,
   formes sans `;`, références numériques) : `&nbsp;` donne maintenant
   U+00A0. La table est produite par `outils/entites_html.fari`.
-- **Latin-1** : `lire(chemin, "latin-1")`, `octets(texte, "latin-1")`,
-  `octets_vers_texte(o, "latin-1")`. Un fichier qui n'est pas en UTF-8
-  donne une erreur claire au lieu de caractères remplacés.
 - **`formater_nombre`** : le signe des négatifs (`-1 234.50`, plus
   `- 123`), `-0.00` devient `0.00`, séparateur vide ou de plusieurs
   caractères, grands entiers exacts.
@@ -42,6 +84,36 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 
 ### Corrections
 
+- **Texte** (trouvé en écrivant `TEXTE.md`) :
+  - `encoder_url` encode les octets UTF-8 (`é` → `%C3%A9` ; avant, `é`
+    restait tel quel et `€` devenait `%20AC`) et `decoder_url` les relit
+    en UTF-8 (`%C3%A9` donnait `Ã©`) ; `encoder_url(t, garder)` laisse
+    les caractères de `garder` (`"/"` pour un chemin).
+  - `chiffre_cesar` avec un décalage négatif arrêtait Fari ; il déchiffre
+    maintenant (et un décalage au-delà de 26 fait le tour).
+  - `aligner_droite`, `aligner_gauche`, `centrer` et `.rembourrer` avec
+    une largeur négative réclamaient une mémoire sans fin.
+  - `texte_dedenter` indentait au lieu de retirer la marge commune ;
+    `texte_indenter` laisse les lignes vides vides.
+  - `envelopper_texte` comptait les octets (un texte accentué était coupé
+    trop tôt) ; il garde aussi les paragraphes.
+  - `en_binaire(-5)` donnait 64 chiffres (complément à deux) : `-101` ;
+    `en_binaire`, `en_octal`, `en_hexadecimal`, `compter_bits` acceptent
+    les grands entiers ; `depuis_binaire`, `depuis_octal`,
+    `depuis_hexadecimal` acceptent un signe, le préfixe (`0b`, `0o`,
+    `0x`), des `_`, et rendent un grand entier au besoin.
+  - `remplacer(t, a, b, n)` remplaçait à nouveau dans ce qu'il venait de
+    mettre (`remplacer("aaa", "a", "aa", 2)`) ; `diviser(t, "")` donne les
+    caractères ; `diviser(t, nul, n)` coupe aux espaces.
+  - `tronquer(t, n)` ne dépasse plus `n` caractères quand `n` est plus
+    petit que la suite (`...`).
+  - `palindrome` et `anagramme` ignorent les accents (« Ésope reste ici
+    et se repose ») ; `sans_accents` retire tous les signes qui se
+    combinent, pas seulement ceux de U+0300 à U+036F.
+  - `.est_numerique()` refuse `inf` et `nan` ; `email_analyser` suit la
+    règle des formulaires HTML pour `valide` (avant : vrai dès qu'il y
+    avait un `@`) ; `formater_duree` accepte les réels (arrondis) et les
+    durées négatives.
 - **Exemple de l'instrument en direct** (`MUSIQUE.md`) : l'enregistrement
   est mesuré en temps réel, si bien que sur une machine très chargée sa
   durée passait de 0.8 s à 0.9 s et le test de la référence échouait.

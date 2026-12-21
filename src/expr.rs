@@ -130,6 +130,7 @@ impl<'t> Parser<'t> {
         match &tok.kind {
             Tok::Newline | Tok::Eof => msg.push_str(" — fin inattendue"),
             Tok::BadNumber(n) => msg = format!("Nombre invalide : '{n}'"),
+            Tok::Str(s) if !s.terminated && s.triple => msg = format!("Texte {q}{q}{q} non fermé : il manque les trois guillemets {q}{q}{q} qui le terminent", q = s.quote),
             Tok::Str(s) if !s.terminated => msg = format!("Chaîne non fermée : {}", tok.text(self.src)),
             Tok::Arrow => msg.push_str(" — « <- » affecte ; pour comparer à un négatif, écrire « x < -5 »"),
             _ => msg.push_str(&format!(" — « {} » inattendu", tok.text(self.src))),

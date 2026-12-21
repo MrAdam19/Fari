@@ -45,6 +45,12 @@ quick-xml  = "0.41"
 crossterm  = "0.27"
 toml       = "0.8"
 unicode-normalization = "0.1"
+# Texte : noms des caractères (Unicode 17), catégories générales et ordre
+# alphabétique selon la langue (ICU, déjà compilé pour la base de données).
+unicode_names2 = "4"
+icu_properties = "2"
+icu_collator = "2"
+icu_locale_core = "2"
 num-integer = "0.1"
 # Maths : entiers sans limite, fractions exactes, complexes (src/maths).
 num-bigint = "0.4"

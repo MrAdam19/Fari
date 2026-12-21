@@ -111,6 +111,8 @@ pub struct StrLit {
     pub quote: char,
     pub parts: Vec<StrPart>,
     pub terminated: bool,
+    /// `"""…"""` : texte sur plusieurs lignes.
+    pub triple: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -242,6 +244,10 @@ impl<'s> Lexer<'s> {
                 '\\' if self.at_explicit_continuation() => {
                     self.explicit_cont = true;
                     self.pos += 1;
+                }
+                '"' | '\'' if self.rest().as_bytes().starts_with(&[c as u8; 3]) => {
+                    let debut = self.pos;
+                    self.triple_string(debut, debut, c, false);
                 }
                 '"' | '\'' => self.string(c),
                 c if c.is_ascii_digit() => self.number(),
@@ -419,7 +425,11 @@ impl<'s> Lexer<'s> {
         // `r"…"`, `r'…'` : texte brut, sans échappement ni interpolation.
         if len == 1 && self.rest().starts_with('r') {
             if let Some(quote) = self.rest()[1..].chars().next().filter(|&c| c == '"' || c == '\'') {
-                self.raw_string(start, quote);
+                if self.rest()[1..].as_bytes().starts_with(&[quote as u8; 3]) {
+                    self.triple_string(start, start + 1, quote, true);
+                } else {
+                    self.raw_string(start, quote);
+                }
                 return;
             }
         }
@@ -657,7 +667,39 @@ impl<'s> Lexer<'s> {
         let texte = self.src[debut..if terminated { fin - 1 } else { fin }].to_string();
         self.pos = fin;
         let line = self.line;
-        self.push(Tok::Str(StrLit { quote, parts: vec![StrPart::Text(texte)], terminated }), start, line);
+        self.push(Tok::Str(StrLit { quote, parts: vec![StrPart::Text(texte)], terminated, triple: false }), start, line);
+    }
+
+    /// Texte sur plusieurs lignes `"""…"""` (ou `'''…'''`, brut avec `r"""…"""`) :
+    /// les fins de ligne sont gardées ; une première ligne vide après les
+    /// guillemets ouvrants et une dernière ligne vide avant les guillemets
+    /// fermants ne comptent pas, et la marge commune aux lignes est retirée.
+    /// `guillemets` : position des guillemets ouvrants (`start` est celle du
+    /// `r` d'un texte brut).
+    fn triple_string(&mut self, start: usize, guillemets: usize, quote: char, brut: bool) {
+        let b = &self.src.as_bytes()[..self.end];
+        let contenu = guillemets + 3;
+        let (fin_contenu, end, terminated) = match scan_triple(b, contenu, quote as u8, brut) {
+            Some(f) => (f, f + 3, true),
+            None => (self.end, self.end, false),
+        };
+        let (debut, fin, marge) = mise_en_page_triple(&self.src[contenu..fin_contenu]);
+        let (debut, fin) = (contenu + debut, contenu + fin);
+        let parts = if brut {
+            let mut texte = String::new();
+            for (k, l) in self.src[debut..fin].split('\n').enumerate() {
+                if k > 0 { texte.push('\n'); }
+                let l = l.strip_suffix('\r').unwrap_or(l);
+                texte.push_str(&l[marge_de(l, marge)..]);
+            }
+            vec![StrPart::Text(texte)]
+        } else {
+            self.string_parts_avec(debut + marge_de(&self.src[debut..fin], marge), fin, true, Some(marge))
+        };
+        let line = self.line;
+        self.line += self.src[start..end].matches('\n').count();
+        self.pos = end;
+        self.push(Tok::Str(StrLit { quote, parts, terminated, triple: true }), start, line);
     }
 
     fn string(&mut self, quote: char) {
@@ -686,10 +728,17 @@ impl<'s> Lexer<'s> {
         let line = self.line;
         self.line += self.src[start..end].matches('\n').count();
         self.pos = end;
-        self.push(Tok::Str(StrLit { quote, parts, terminated }), start, line);
+        self.push(Tok::Str(StrLit { quote, parts, terminated, triple: false }), start, line);
     }
 
     fn string_parts(&self, start: usize, end: usize, nested: bool) -> Vec<StrPart> {
+        self.string_parts_avec(start, end, nested, None)
+    }
+
+    /// `marge` : texte sur plusieurs lignes, dont les fins de ligne sont
+    /// gardées et la marge (en octets d'espaces ou de tabulations) retirée
+    /// au début de chaque ligne ; `\` en fin de ligne y joint deux lignes.
+    fn string_parts_avec(&self, start: usize, end: usize, nested: bool, marge: Option<usize>) -> Vec<StrPart> {
         let b = &self.src.as_bytes()[..end];
         let mut parts = Vec::new();
         let mut text = String::new();
@@ -697,6 +746,24 @@ impl<'s> Lexer<'s> {
         while let Some(c) = self.src[i..end].chars().next() {
             i += c.len_utf8();
             let next = self.src[i..end].chars().next();
+            if let Some(m) = marge {
+                // Fin de ligne gardée (« \r\n » compris), ou jointure par `\`.
+                let joint = match (c, next) {
+                    ('\r', Some('\n')) => Some(0),
+                    ('\n', _) => {
+                        text.push('\n');
+                        Some(0)
+                    }
+                    ('\\', Some('\n')) => Some(1),
+                    ('\\', Some('\r')) if self.src[i + 1..end].starts_with('\n') => Some(2),
+                    _ => None,
+                };
+                if let Some(n) = joint {
+                    i += n;
+                    if c != '\r' { i += marge_de(&self.src[i..end], m); }
+                    continue;
+                }
+            }
             match (c, next) {
                 // Fin de ligne dans une chaîne (précédée ou non de `\`).
                 ('\n', _) | ('\\', Some('\n')) => {
@@ -711,6 +778,14 @@ impl<'s> Lexer<'s> {
                         't' => text.push('\t'),
                         'r' => text.push('\r'),
                         '"' | '\'' | '\\' => text.push(n),
+                        // `\u{E9}` : le caractère de ce code (1 à 6 chiffres hexadécimaux).
+                        'u' => match echappement_unicode(&self.src[i..end]) {
+                            Some((c, lus)) => {
+                                text.push(c);
+                                i += lus;
+                            }
+                            None => text.push_str("\\u"),
+                        },
                         _ => { text.push('\\'); text.push(n); }
                     }
                 }
@@ -738,6 +813,63 @@ impl<'s> Lexer<'s> {
         if !text.is_empty() { parts.push(StrPart::Text(text)); }
         parts
     }
+}
+
+/// Début des guillemets fermants d'un texte `"""…"""` dont le contenu
+/// commence en `i`. Plus de trois guillemets à la suite : les derniers
+/// ferment, les premiers font partie du texte.
+fn scan_triple(b: &[u8], mut i: usize, q: u8, brut: bool) -> Option<usize> {
+    loop {
+        match *b.get(i)? {
+            c if c == q && b.get(i + 1) == Some(&q) && b.get(i + 2) == Some(&q) => {
+                while b.get(i + 3) == Some(&q) { i += 1; }
+                return Some(i);
+            }
+            b'\\' if !brut => i = skip_escape(b, i)?,
+            b'{' if !brut && b.get(i + 1) == Some(&b'{') => i += 2,
+            b'{' if !brut => i = scan_interp(b, i + 1, 0).unwrap_or(i + 1),
+            _ => i += 1,
+        }
+    }
+}
+
+/// Mise en page d'un texte `"""…"""` : (début, fin, marge) dans `c`, son
+/// contenu brut. Une première ligne vide (juste après les guillemets) et
+/// une dernière ligne vide (juste avant) sont retirées ; la marge est le
+/// début blanc (espaces, tabulations) commun aux lignes non vides.
+fn mise_en_page_triple(c: &str) -> (usize, usize, usize) {
+    let vide = |l: &str| l.trim_matches([' ', '\t', '\r']).is_empty();
+    let debut = match c.find('\n') {
+        Some(n) if vide(&c[..n]) => n + 1,
+        _ => 0,
+    };
+    let reste = &c[debut..];
+    let mut fin = match reste.rfind('\n') {
+        Some(n) if vide(&reste[n + 1..]) => debut + n,
+        None if debut > 0 && vide(reste) => debut,
+        _ => c.len(),
+    };
+    if fin > debut && c[..fin].ends_with('\r') { fin -= 1; }
+    let marge = c[debut..fin].split('\n').filter(|l| !vide(l))
+        .map(|l| &l[..l.len() - l.trim_start_matches([' ', '\t']).len()])
+        .reduce(|a, b| &a[..a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()])
+        .map_or(0, str::len);
+    (debut, fin, marge)
+}
+
+/// Octets de marge (espaces, tabulations) au début de `s`, au plus `m`.
+fn marge_de(s: &str, m: usize) -> usize {
+    s.bytes().take(m).take_while(|&c| c == b' ' || c == b'\t').count()
+}
+
+/// `{E9}` au début de `s` (après `\u`) : le caractère et les octets lus.
+fn echappement_unicode(s: &str) -> Option<(char, usize)> {
+    let fin = s.strip_prefix('{')?.find('}')? + 1;
+    let hexa = &s[1..fin];
+    if hexa.is_empty() || hexa.len() > 6 || !hexa.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((char::from_u32(u32::from_str_radix(hexa, 16).ok()?)?, fin + 1))
 }
 
 // ─── Classes de caractères ─────────────────────────────────────────────────
@@ -875,7 +1007,7 @@ mod tests {
 
     #[test]
     fn texte_brut() {
-        let brut = |t: &str| Tok::Str(StrLit { quote: '"', parts: vec![StrPart::Text(t.into())], terminated: true });
+        let brut = |t: &str| Tok::Str(StrLit { quote: '"', parts: vec![StrPart::Text(t.into())], terminated: true, triple: false });
         assert_eq!(kinds(r#"r"a\d{2}""#)[0], brut(r"a\d{2}"));
         assert_eq!(kinds(r#"r"""#)[0], brut(""));
         assert!(matches!(&kinds(r#"r"abc"#)[0], Tok::Str(s) if !s.terminated));
@@ -1075,6 +1207,9 @@ mod tests {
         assert_eq!(only_str(r#""a\n\t\r\"\'\\b""#).parts, text("a\n\t\r\"'\\b"));
         // Échappement inconnu : la barre est conservée, et `\{` n'interpole pas.
         assert_eq!(only_str(r#""\d \{x}""#).parts, text(r"\d \{x}"));
+        assert_eq!(only_str(r#""caf\u{E9} \u{1F600}""#).parts, text("café 😀"));
+        // Sans code entre accolades, `\u` reste tel quel.
+        assert_eq!(only_str(r#""\u""#).parts, text(r"\u"));
         assert_eq!(only_str("\"\\é\"").parts, text("\\é"));
     }
 

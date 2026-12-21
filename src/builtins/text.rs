@@ -37,32 +37,62 @@ pub fn joindre(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn diviser(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "diviser", line)?;
-    let sep = args.get(1).map(|v| v.to_display());
+    let sep = args.get(1).filter(|v| !matches!(v, Value::Null)).map(|v| v.to_display());
     let maxn = args.get(2).and_then(|v| v.to_int());
-    let parts: Vec<Value> = match (sep, maxn) {
-        (None, _) => s.split_whitespace().map(|p| Value::Str(p.to_string())).collect(),
-        (Some(ref d), None) => s.split(d.as_str()).map(|p| Value::Str(p.to_string())).collect(),
-        (Some(ref d), Some(n)) => s.splitn(n as usize + 1, d.as_str()).map(|p| Value::Str(p.to_string())).collect(),
-    };
-    Ok(Value::List(FariList(Arc::new(Mutex::new(parts)))))
+    Ok(liste(morceaux(&s, sep.as_deref(), maxn)))
 }
 
+/// `diviser(texte, séparateur, n)` : sans séparateur, les mots ; avec `""`,
+/// les caractères ; avec `n`, au plus `n` coupures.
+pub fn morceaux(s: &str, sep: Option<&str>, maxn: Option<i64>) -> Vec<Value> {
+    let texte = |p: &str| Value::Str(p.to_string());
+    match (sep, maxn) {
+        (None, None) => s.split_whitespace().map(texte).collect(),
+        (None, Some(n)) => {
+            // Comme Python : les n premiers mots, puis le reste tel quel.
+            let mut v = Vec::new();
+            let mut reste = s.trim_start();
+            while !reste.is_empty() && (v.len() as i64) < n.max(0) {
+                let fin = reste.find(char::is_whitespace).unwrap_or(reste.len());
+                v.push(texte(&reste[..fin]));
+                reste = reste[fin..].trim_start();
+            }
+            if !reste.is_empty() { v.push(texte(reste)); }
+            v
+        }
+        (Some(""), n) => {
+            let c: Vec<char> = s.chars().collect();
+            let n = n.map_or(c.len(), |n| (n.max(0) as usize).min(c.len()));
+            let mut v: Vec<Value> = c[..n].iter().map(|c| Value::Str(c.to_string())).collect();
+            if n < c.len() { v.push(Value::Str(c[n..].iter().collect())); }
+            v
+        }
+        (Some(d), None) => s.split(d).map(texte).collect(),
+        (Some(d), Some(n)) => s.splitn(n.max(0) as usize + 1, d).map(texte).collect(),
+    }
+}
+
+/// `remplacer(texte, ancien, nouveau, n)` : au plus `n` remplacements, de
+/// gauche à droite (le texte mis à la place n'est pas relu).
 pub fn remplacer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "remplacer", line)?;
     let old = str_arg(&args, 1, "remplacer", line)?;
     let new = str_arg(&args, 2, "remplacer", line)?;
-    let count = args.get(3).and_then(|v| v.to_int());
+    let count = args.get(3).filter(|v| !matches!(v, Value::Null)).and_then(|v| v.to_int());
     Ok(Value::Str(match count {
         None => s.replace(&old, &new),
-        Some(n) => {
-            let mut result = s.clone();
-            for _ in 0..n {
-                if let Some(pos) = result.find(&old) {
-                    result.replace_range(pos..pos + old.len(), &new);
-                } else { break; }
+        Some(n) if old.is_empty() => {
+            // Comme Python : le nouveau texte avant chacun des n premiers caractères.
+            let mut r = String::new();
+            let mut c = s.chars();
+            for _ in 0..n.max(0) {
+                r.push_str(&new);
+                match c.next() { Some(x) => r.push(x), None => break }
             }
-            result
+            r.push_str(c.as_str());
+            r
         }
+        Some(n) => s.replacen(&old, &new, n.max(0) as usize),
     }))
 }
 
@@ -120,10 +150,20 @@ pub fn chercher(args: Vec<Value>, line: usize) -> FariResult<Value> {
     }
     let s = str_arg(&args, 0, "chercher", line)?;
     let p = str_arg(&args, 1, "chercher", line)?;
-    Ok(match s.find(p.as_str()) {
-        Some(i) => Value::Int(s[..i].chars().count() as i64 + 1),
-        None => Value::Int(-1),
-    })
+    Ok(Value::Int(s.find(p.as_str()).map_or(-1, |i| s[..i].chars().count() as i64 + 1)))
+}
+/// `chercher_dernier(texte, motif)` : position (à partir de 1) de la
+/// dernière occurrence, -1 s'il n'y en a pas ; sur une liste, du dernier
+/// élément égal.
+pub fn chercher_dernier(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    if let Some(Value::List(l)) = args.first() {
+        let needle = args.get(1).cloned().unwrap_or(Value::Null);
+        let pos = l.0.verrou().iter().rposition(|x| x.compare_eq(&needle));
+        return Ok(Value::Int(pos.map_or(-1, |i| i as i64 + 1)));
+    }
+    let s = str_arg(&args, 0, "chercher_dernier", line)?;
+    let p = str_arg(&args, 1, "chercher_dernier", line)?;
+    Ok(Value::Int(s.rfind(p.as_str()).map_or(-1, |i| s[..i].chars().count() as i64 + 1)))
 }
 pub fn compter(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Sur une liste : nombre d'éléments égaux à la cible
@@ -145,42 +185,86 @@ pub fn compter_caracteres(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Int(s.chars().count() as i64))
 }
 
+/// `supprimer_prefixe(texte, début)` : le texte sans ce début s'il commence
+/// par lui, sinon le texte tel quel.
+pub fn supprimer_prefixe(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s = str_arg(&args, 0, "supprimer_prefixe", line)?;
+    let p = str_arg(&args, 1, "supprimer_prefixe", line)?;
+    Ok(Value::Str(s.strip_prefix(p.as_str()).map_or(s.clone(), str::to_string)))
+}
+/// `supprimer_suffixe(texte, fin)`.
+pub fn supprimer_suffixe(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s = str_arg(&args, 0, "supprimer_suffixe", line)?;
+    let p = str_arg(&args, 1, "supprimer_suffixe", line)?;
+    Ok(Value::Str(s.strip_suffix(p.as_str()).map_or(s.clone(), str::to_string)))
+}
+
+/// `est_lettres`, `est_chiffres`… : vrai si le texte n'est pas vide et que
+/// chacun de ses caractères est du genre demandé.
+pub fn est_genre(nom: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s = str_arg(&args, 0, nom, line)?;
+    let tous = |f: fn(char) -> bool| !s.is_empty() && s.chars().all(f);
+    let casse = |f: fn(char) -> bool| {
+        // Au moins une lettre qui a une casse, et toutes dans la bonne.
+        let lettres: Vec<char> = s.chars().filter(|c| c.is_uppercase() || c.is_lowercase()).collect();
+        !lettres.is_empty() && lettres.into_iter().all(f)
+    };
+    Ok(Value::Bool(match nom {
+        "est_lettres" => tous(char::is_alphabetic),
+        "est_chiffres" => tous(|c| c.is_ascii_digit()),
+        "est_alphanumerique" => tous(char::is_alphanumeric),
+        "est_espaces" => tous(char::is_whitespace),
+        "est_majuscules" => casse(char::is_uppercase),
+        "est_minuscules" => casse(char::is_lowercase),
+        "est_ascii" => s.is_ascii(),
+        _ => unreachable!("est_genre({nom})"),
+    }))
+}
+
 // ─── Alignement ───────────────────────────────────────────────────────────────
+
+/// Largeur demandée en `args[i]` : un nombre négatif compte pour 0.
+fn largeur(args: &[Value], i: usize, defaut: usize) -> usize {
+    args.get(i).and_then(|v| v.to_int()).map_or(defaut, |n| n.max(0) as usize)
+}
+
+/// Caractère de remplissage en `args[i]` (espace par défaut).
+fn remplissage(args: &[Value], i: usize) -> char {
+    args.get(i).and_then(|v| v.to_display().chars().next()).unwrap_or(' ')
+}
 
 pub fn aligner_droite(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "aligner_droite", line)?;
-    let n = args.get(1).and_then(|v| v.to_int()).unwrap_or(0) as usize;
-    let fill = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| " ".to_string());
-    let fc = fill.chars().next().unwrap_or(' ');
+    let (n, fc) = (largeur(&args, 1, 0), remplissage(&args, 2));
     let len = s.chars().count();
     Ok(Value::Str(if len >= n { s } else { std::iter::repeat_n(fc, n - len).collect::<String>() + &s }))
 }
 pub fn aligner_gauche(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "aligner_gauche", line)?;
-    let n = args.get(1).and_then(|v| v.to_int()).unwrap_or(0) as usize;
-    let fill = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| " ".to_string());
-    let fc = fill.chars().next().unwrap_or(' ');
+    let (n, fc) = (largeur(&args, 1, 0), remplissage(&args, 2));
     let len = s.chars().count();
-    Ok(Value::Str(if len >= n { s.clone() } else { s + &std::iter::repeat_n(fc, n - len).collect::<String>() }))
+    Ok(Value::Str(if len >= n { s } else { s + &std::iter::repeat_n(fc, n - len).collect::<String>() }))
 }
 pub fn centrer_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "centrer_texte", line)?;
-    let n = args.get(1).and_then(|v| v.to_int()).unwrap_or(0) as usize;
-    let fill = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| " ".to_string());
-    let fc = fill.chars().next().unwrap_or(' ');
+    let (n, fc) = (largeur(&args, 1, 0), remplissage(&args, 2));
     let len = s.chars().count();
     if len >= n { return Ok(Value::Str(s)); }
     let left = (n - len) / 2;
     let right = n - len - left;
     Ok(Value::Str(std::iter::repeat_n(fc, left).collect::<String>() + &s + &std::iter::repeat_n(fc, right).collect::<String>()))
 }
+/// `tronquer(texte, n=80, suite="...")` : au plus `n` caractères, `suite`
+/// comprise.
 pub fn tronquer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "tronquer", line)?;
-    let n = args.get(1).and_then(|v| v.to_int()).unwrap_or(80) as usize;
+    let n = largeur(&args, 1, 80);
     let suffix = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| "...".to_string());
     let chars: Vec<char> = s.chars().collect();
     if chars.len() <= n { return Ok(Value::Str(s)); }
-    let trunc: String = chars[..n.saturating_sub(suffix.chars().count())].iter().collect();
+    let place = suffix.chars().count();
+    if n <= place { return Ok(Value::Str(chars[..n].iter().collect())); }
+    let trunc: String = chars[..n - place].iter().collect();
     Ok(Value::Str(trunc + &suffix))
 }
 pub fn epurer(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -190,40 +274,49 @@ pub fn epurer(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 // ─── NLP simple ──────────────────────────────────────────────────────────────
 
-pub fn sans_accents(args: Vec<Value>, line: usize) -> FariResult<Value> {
+/// Le texte sans ses signes diacritiques : décomposé (NFD), sans les marques
+/// qui s'ajoutent à la lettre (catégorie Mn), puis recomposé.
+pub fn sans_diacritiques(s: &str) -> String {
+    use icu_properties::{CodePointMapData, props::GeneralCategory};
     use unicode_normalization::UnicodeNormalization;
-    let s = str_arg(&args, 0, "sans_accents", line)?;
-    let normalized: String = s.nfd().filter(|c| c.is_ascii() || c.is_alphabetic() && !is_combining(*c)).collect();
-    Ok(Value::Str(normalized))
-}
-fn is_combining(c: char) -> bool {
-    ('\u{0300}'..='\u{036f}').contains(&c)
+    let gc = CodePointMapData::<GeneralCategory>::new();
+    s.nfd().filter(|&c| gc.get(c) != GeneralCategory::NonspacingMark).nfc().collect()
 }
 
+pub fn sans_accents(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    Ok(Value::Str(sans_diacritiques(&str_arg(&args, 0, "sans_accents", line)?)))
+}
+
+/// `chiffre_cesar(texte, décalage=13)` : chaque lettre de A à Z décalée
+/// dans l'alphabet (un décalage négatif déchiffre).
 pub fn rot13_ou_cesar(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "rot13", line)?;
-    let shift = args.get(1).and_then(|v| v.to_int()).unwrap_or(13) as u8;
+    let s = str_arg(&args, 0, "chiffre_cesar", line)?;
+    let shift = args.get(1).and_then(|v| v.to_int()).unwrap_or(13).rem_euclid(26) as u8;
     let result: String = s.chars().map(|c| {
         if c.is_ascii_alphabetic() {
-            let base = if c.is_uppercase() { b'A' } else { b'a' };
-            (((c as u8 - base + shift) % 26) + base) as char
+            let base = if c.is_ascii_uppercase() { b'A' } else { b'a' };
+            ((c as u8 - base + shift) % 26 + base) as char
         } else { c }
     }).collect();
     Ok(Value::Str(result))
 }
 
+/// Lettres et chiffres d'un texte, en minuscules et sans accents : ce que
+/// comparent `palindrome` et `anagramme`.
+fn lettres_simples(s: &str, chiffres: bool) -> Vec<char> {
+    sans_diacritiques(&s.to_lowercase()).chars().filter(|c| c.is_alphabetic() || chiffres && c.is_numeric()).collect()
+}
+
 pub fn palindrome(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "palindrome", line)?.to_lowercase();
-    let clean: String = s.chars().filter(|c| c.is_alphanumeric()).collect();
-    let rev: String = clean.chars().rev().collect();
-    Ok(Value::Bool(clean == rev))
+    let clean = lettres_simples(&str_arg(&args, 0, "palindrome", line)?, true);
+    Ok(Value::Bool(clean.iter().eq(clean.iter().rev())))
 }
 
 pub fn anagramme(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let a: String = str_arg(&args, 0, "anagramme", line)?.to_lowercase().chars().filter(|c| c.is_alphabetic()).collect();
-    let b: String = str_arg(&args, 1, "anagramme", line)?.to_lowercase().chars().filter(|c| c.is_alphabetic()).collect();
-    let mut ca: Vec<char> = a.chars().collect(); ca.sort();
-    let mut cb: Vec<char> = b.chars().collect(); cb.sort();
+    let mut ca = lettres_simples(&str_arg(&args, 0, "anagramme", line)?, false);
+    let mut cb = lettres_simples(&str_arg(&args, 1, "anagramme", line)?, false);
+    ca.sort_unstable();
+    cb.sort_unstable();
     Ok(Value::Bool(ca == cb))
 }
 
@@ -268,132 +361,432 @@ pub fn similarite_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 // ─── HTML / URL ───────────────────────────────────────────────────────────────
 
+/// `&`, `<`, `>`, `"` et `'` remplacés par leurs entités.
+pub fn echapper_html(s: &str) -> String {
+    let mut r = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => r.push_str("&amp;"),
+            '<' => r.push_str("&lt;"),
+            '>' => r.push_str("&gt;"),
+            '"' => r.push_str("&quot;"),
+            '\'' => r.push_str("&#x27;"),
+            _ => r.push(c),
+        }
+    }
+    r
+}
+
 pub fn encoder_html(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "encoder_html", line)?;
-    Ok(Value::Str(s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-        .replace('"', "&quot;").replace('\'', "&#x27;")))
+    Ok(Value::Str(echapper_html(&str_arg(&args, 0, "encoder_html", line)?)))
 }
 pub fn decoder_html(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "decoder_html", line)?;
     Ok(Value::Str(super::html::decoder(&s)))
 }
+
+/// Encodage « pourcent » des adresses (RFC 3986) : les octets UTF-8 de tout
+/// caractère autre qu'une lettre ou un chiffre ASCII, `-`, `_`, `.`, `~` ou
+/// un caractère de `garder` deviennent `%XX`.
+pub fn pourcent(s: &str, garder: &str) -> String {
+    let mut r = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() || "-_.~".contains(c) || garder.contains(c) {
+            r.push(c);
+        } else {
+            let mut b = [0; 4];
+            for o in c.encode_utf8(&mut b).bytes() {
+                r.push_str(&format!("%{o:02X}"));
+            }
+        }
+    }
+    r
+}
+
+/// `encoder_url(texte, garder="")` : `encoder_url("a b/c", "/")` →
+/// `a%20b/c`.
 pub fn encoder_url(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "encoder_url", line)?;
-    Ok(Value::Str(s.chars().map(|c| {
-        if c.is_alphanumeric() || "-_.~".contains(c) { c.to_string() }
-        else { format!("%{:02X}", c as u32) }
-    }).collect()))
+    let garder = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+    Ok(Value::Str(pourcent(&s, &garder)))
 }
+
+/// `decoder_url(texte)` : `%XX` redonne l'octet, les octets sont lus en
+/// UTF-8, et `+` redevient une espace (formulaires).
 pub fn decoder_url(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "decoder_url", line)?;
-    let mut result = String::new();
-    let bytes = s.as_bytes();
+    let b = s.as_bytes();
+    let hexa = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let mut o = Vec::with_capacity(b.len());
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i+1..i+3]) {
-                if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                    result.push(byte as char);
-                    i += 3; continue;
-                }
+    while i < b.len() {
+        match (b[i], b.get(i + 1).copied().and_then(hexa), b.get(i + 2).copied().and_then(hexa)) {
+            (b'%', Some(h), Some(l)) => {
+                o.push(h * 16 + l);
+                i += 3;
             }
-        } else if bytes[i] == b'+' { result.push(' '); i += 1; continue; }
-        result.push(bytes[i] as char); i += 1;
+            (b'+', _, _) => {
+                o.push(b' ');
+                i += 1;
+            }
+            (c, _, _) => {
+                o.push(c);
+                i += 1;
+            }
+        }
     }
-    Ok(Value::Str(result))
+    Ok(Value::Str(String::from_utf8_lossy(&o).into_owned()))
 }
 
-// ─── Markdown basique ─────────────────────────────────────────────────────────
+// ─── Markdown ─────────────────────────────────────────────────────────────────
 
+/// `markdown_vers_html_simple(texte)` : titres (`#` à `######`), paragraphes,
+/// listes (`-`, `*`, `1.`), blocs de code (```), citations (`>`), lignes
+/// horizontales (`---`) ; dans le texte, `**gras**`, `*italique*`,
+/// `` `code` `` et `[lien](adresse)`. Le reste du texte est échappé.
 pub fn markdown_html(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "markdown_vers_html_simple", line)?;
-    let mut result = String::new();
-    for line in s.lines() {
-        let l = if line.starts_with("# ") { format!("<h1>{}</h1>", &line[2..]) }
-            else if line.starts_with("## ") { format!("<h2>{}</h2>", &line[3..]) }
-            else if line.starts_with("### ") { format!("<h3>{}</h3>", &line[4..]) }
-            else if line.starts_with("- ") { format!("<li>{}</li>", &line[2..]) }
-            else if line.is_empty() { "<br/>".to_string() }
-            else { format!("<p>{}</p>", line) };
-        result.push_str(&l); result.push('\n');
+    let mut html = String::new();
+    let mut paragraphe: Vec<&str> = Vec::new();
+    let mut liste: Option<&str> = None;
+    let mut code: Option<String> = None;
+    let fermer = |html: &mut String, paragraphe: &mut Vec<&str>, liste: &mut Option<&str>| {
+        if !paragraphe.is_empty() {
+            html.push_str(&format!("<p>{}</p>\n", markdown_ligne(&paragraphe.join(" "))));
+            paragraphe.clear();
+        }
+        if let Some(l) = liste.take() { html.push_str(&format!("</{l}>\n")); }
+    };
+    for l in s.lines() {
+        let t = l.trim();
+        if let Some(c) = &mut code {
+            if t.starts_with("```") {
+                html.push_str(&format!("<pre><code>{}</code></pre>\n", echapper_html(c)));
+                code = None;
+            } else {
+                c.push_str(l);
+                c.push('\n');
+            }
+            continue;
+        }
+        let titre = t.chars().take_while(|&c| c == '#').count();
+        let numero = t.split_once(". ").filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        if t.starts_with("```") {
+            fermer(&mut html, &mut paragraphe, &mut liste);
+            code = Some(String::new());
+        } else if t.is_empty() {
+            fermer(&mut html, &mut paragraphe, &mut liste);
+        } else if (1..=6).contains(&titre) && t[titre..].starts_with(' ') {
+            fermer(&mut html, &mut paragraphe, &mut liste);
+            html.push_str(&format!("<h{titre}>{}</h{titre}>\n", markdown_ligne(t[titre..].trim())));
+        } else if t.len() >= 3 && (t.chars().all(|c| c == '-') || t.chars().all(|c| c == '*')) {
+            fermer(&mut html, &mut paragraphe, &mut liste);
+            html.push_str("<hr>\n");
+        } else if let Some(c) = t.strip_prefix("> ").or((t == ">").then_some("")) {
+            fermer(&mut html, &mut paragraphe, &mut liste);
+            html.push_str(&format!("<blockquote>{}</blockquote>\n", markdown_ligne(c)));
+        } else if let Some((genre, element)) = t.strip_prefix("- ").or(t.strip_prefix("* ")).map(|e| ("ul", e))
+            .or(numero.map(|(_, e)| ("ol", e))) {
+            if !paragraphe.is_empty() || liste.is_some_and(|l| l != genre) {
+                fermer(&mut html, &mut paragraphe, &mut liste);
+            }
+            if liste.is_none() {
+                html.push_str(&format!("<{genre}>\n"));
+                liste = Some(genre);
+            }
+            html.push_str(&format!("<li>{}</li>\n", markdown_ligne(element)));
+        } else {
+            if liste.is_some() { fermer(&mut html, &mut paragraphe, &mut liste); }
+            paragraphe.push(t);
+        }
     }
-    Ok(Value::Str(result))
+    if let Some(c) = code { html.push_str(&format!("<pre><code>{}</code></pre>\n", echapper_html(&c))); }
+    fermer(&mut html, &mut paragraphe, &mut liste);
+    if html.ends_with('\n') { html.pop(); }
+    Ok(Value::Str(html))
 }
 
-// ─── Enveloppement ────────────────────────────────────────────────────────────
+/// Mise en forme dans une ligne de Markdown.
+fn markdown_ligne(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    let mut r = String::new();
+    let mut i = 0;
+    // Position de `motif` après `debut`, s'il y a du texte entre les deux.
+    let fin = |motif: &str, debut: usize| -> Option<usize> {
+        let m: Vec<char> = motif.chars().collect();
+        (debut + 1..=c.len().saturating_sub(m.len())).find(|&j| c[j..j + m.len()] == m[..])
+    };
+    // `*` ou `_` ouvrant (n fois) : suivi d'un caractère visible ; `_` pas
+    // au milieu d'un mot (`nom_de_variable`).
+    let ouvre = |i: usize, n: usize| {
+        c.get(i + n).is_some_and(|x| !x.is_whitespace())
+            && (c[i] == '*' || i == 0 || !c[i - 1].is_alphanumeric())
+    };
+    while i < c.len() {
+        let reste: String = c[i..i + 2.min(c.len() - i)].iter().collect();
+        if c[i] == '`' {
+            if let Some(j) = fin("`", i) {
+                r.push_str(&format!("<code>{}</code>", echapper_html(&c[i + 1..j].iter().collect::<String>())));
+                i = j + 1;
+                continue;
+            }
+        } else if (reste == "**" || reste == "__") && ouvre(i, 2) {
+            if let Some(j) = fin(&reste, i + 2) {
+                r.push_str(&format!("<strong>{}</strong>", markdown_ligne(&c[i + 2..j].iter().collect::<String>())));
+                i = j + 2;
+                continue;
+            }
+        } else if (c[i] == '*' || c[i] == '_') && ouvre(i, 1) {
+            if let Some(j) = fin(&c[i].to_string(), i + 1) {
+                r.push_str(&format!("<em>{}</em>", markdown_ligne(&c[i + 1..j].iter().collect::<String>())));
+                i = j + 1;
+                continue;
+            }
+        } else if c[i] == '[' {
+            if let Some(j) = fin("](", i) {
+                if let Some(k) = fin(")", j + 1) {
+                    let texte: String = c[i + 1..j].iter().collect();
+                    let adresse: String = c[j + 2..k].iter().collect();
+                    r.push_str(&format!("<a href=\"{}\">{}</a>", echapper_html(&adresse), markdown_ligne(&texte)));
+                    i = k + 1;
+                    continue;
+                }
+            }
+        }
+        r.push_str(&echapper_html(&c[i].to_string()));
+        i += 1;
+    }
+    r
+}
 
+// ─── Mise en page ─────────────────────────────────────────────────────────────
+
+/// Lignes d'au plus `largeur` caractères, coupées entre les mots (un mot
+/// plus long reste entier) ; une ligne vide sépare les paragraphes, qui sont
+/// gardés.
+fn lignes_enveloppees(s: &str, largeur: usize) -> Vec<String> {
+    let mut lignes = Vec::new();
+    let mut paragraphe_vide = true;
+    for (k, paragraphe) in s.split('\n').collect::<Vec<_>>().split(|l| l.trim().is_empty()).enumerate() {
+        if paragraphe.is_empty() { continue; }
+        if k > 0 && !paragraphe_vide { lignes.push(String::new()); }
+        let mut courante = String::new();
+        let mut n = 0;
+        for mot in paragraphe.iter().flat_map(|l| l.split_whitespace()) {
+            let m = mot.chars().count();
+            if n > 0 && n + 1 + m > largeur {
+                lignes.push(std::mem::take(&mut courante));
+                n = 0;
+            }
+            if n > 0 {
+                courante.push(' ');
+                n += 1;
+            }
+            courante.push_str(mot);
+            n += m;
+        }
+        if n > 0 {
+            lignes.push(courante);
+            paragraphe_vide = false;
+        }
+    }
+    lignes
+}
+
+/// `envelopper_texte(texte, largeur=80)` : le texte coupé en lignes.
 pub fn envelopper_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "envelopper_texte", line)?;
-    let width = args.get(1).and_then(|v| v.to_int()).unwrap_or(80) as usize;
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in s.split_whitespace() {
-        if current.is_empty() { current.push_str(word); }
-        else if current.len() + 1 + word.len() <= width { current.push(' '); current.push_str(word); }
-        else { lines.push(std::mem::take(&mut current)); current.push_str(word); }
-    }
-    if !current.is_empty() { lines.push(current); }
-    Ok(Value::Str(lines.join("\n")))
+    Ok(Value::Str(lignes_enveloppees(&s, largeur(&args, 1, 80)).join("\n")))
 }
 
+/// `texte_envelopper_lignes(texte, largeur=80)` : la liste des lignes.
+pub fn envelopper_lignes(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s = str_arg(&args, 0, "texte_envelopper_lignes", line)?;
+    Ok(liste(lignes_enveloppees(&s, largeur(&args, 1, 80)).into_iter().map(Value::Str).collect()))
+}
+
+/// `texte_indenter(texte, préfixe="    ")` : le préfixe au début de chaque
+/// ligne qui n'est pas vide.
 pub fn indenter(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "indenter", line)?;
+    let s = str_arg(&args, 0, "texte_indenter", line)?;
     let prefix = args.get(1).map(|v| v.to_display()).unwrap_or_else(|| "    ".to_string());
-    Ok(Value::Str(s.lines().map(|l| format!("{}{}", prefix, l)).collect::<Vec<_>>().join("\n")))
+    Ok(Value::Str(s.split('\n').map(|l| if l.trim().is_empty() { l.to_string() } else { format!("{prefix}{l}") })
+        .collect::<Vec<_>>().join("\n")))
+}
+
+/// Retire la marge commune à toutes les lignes qui ne sont pas vides (les
+/// lignes faites d'espaces deviennent vides).
+pub fn dedenter_texte(s: &str) -> String {
+    let marge = s.split('\n').filter(|l| !l.trim().is_empty())
+        .map(|l| &l[..l.len() - l.trim_start_matches([' ', '\t']).len()])
+        .reduce(|a, b| {
+            let n = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+            &a[..n]
+        })
+        .unwrap_or("");
+    s.split('\n').map(|l| if l.trim().is_empty() { "" } else { &l[marge.len()..] }).collect::<Vec<_>>().join("\n")
+}
+
+/// `texte_dedenter(texte)`.
+pub fn dedenter(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    Ok(Value::Str(dedenter_texte(&str_arg(&args, 0, "texte_dedenter", line)?)))
+}
+
+/// `titre(texte)` : une majuscule au début de chaque mot (après une espace
+/// ou un trait d'union), le reste en minuscules : « Jean-Pierre De L'isle ».
+pub fn titre(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let s = str_arg(&args, 0, "titre", line)?;
+    let mut r = String::with_capacity(s.len());
+    let mut debut = true;
+    for c in s.chars() {
+        if debut { r.extend(c.to_uppercase()); } else { r.extend(c.to_lowercase()); }
+        debut = c.is_whitespace() || c == '-' || (debut && !c.is_alphanumeric());
+    }
+    Ok(Value::Str(r))
 }
 
 // ─── Unicode ──────────────────────────────────────────────────────────────────
 
+/// Le seul caractère de `s`.
+fn un_caractere(s: &str, nom: &str, line: usize) -> FariResult<char> {
+    let mut c = s.chars();
+    match (c.next(), c.next()) {
+        (Some(x), None) => Ok(x),
+        (None, _) => Err(FariError::at(format!("{nom} : un caractère est attendu, pas un texte vide."), line)),
+        (Some(_), Some(_)) => {
+            use unicode_normalization::UnicodeNormalization;
+            let e = FariError::at(format!("{nom} : un seul caractère est attendu, pas « {s} » ({} caractères).", s.chars().count()), line);
+            Err(if s.nfc().count() == 1 {
+                e.with_hint("ce caractère est écrit en plusieurs morceaux : unicode_normaliser(c) le rassemble.")
+            } else {
+                e.with_hint("pour un texte : [unicode_nom(c) por cadhuna c in texte]")
+            })
+        }
+    }
+}
+
 pub fn unicode_normaliser(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use unicode_normalization::UnicodeNormalization;
     let s = str_arg(&args, 0, "unicode_normaliser", line)?;
-    let form = args.get(1).map(|v| v.to_display()).unwrap_or_else(|| "NFC".to_string());
-    let result = match form.as_str() {
-        "NFD" => s.nfd().collect::<String>(),
-        "NFKC" => s.nfkc().collect::<String>(),
-        "NFKD" => s.nfkd().collect::<String>(),
-        _ => s.nfc().collect::<String>(),
-    };
-    Ok(Value::Str(result))
+    let form = args.get(1).map(|v| v.to_display().to_uppercase()).unwrap_or_else(|| "NFC".to_string());
+    Ok(Value::Str(match form.as_str() {
+        "NFC" => s.nfc().collect(),
+        "NFD" => s.nfd().collect(),
+        "NFKC" => s.nfkc().collect(),
+        "NFKD" => s.nfkd().collect(),
+        _ => return Err(FariError::at(format!("unicode_normaliser : forme « {form} » inconnue (NFC, NFD, NFKC ou NFKD)."), line)),
+    }))
 }
 
+/// `unicode_nom("é")` → `LATIN SMALL LETTER E WITH ACUTE` (Unicode 17) ;
+/// `nul` pour un caractère sans nom (caractère de contrôle, non attribué).
 pub fn unicode_nom(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "unicode_nom", line)?;
-    let c = s.chars().next().unwrap_or('\0');
+    let c = un_caractere(&str_arg(&args, 0, "unicode_nom", line)?, "unicode_nom", line)?;
+    Ok(unicode_names2::name(c).map_or(Value::Null, |n| Value::Str(n.to_string())))
+}
+
+/// `unicode_caractere("snowman")` → `☃` : majuscules, espaces, `-` et `_`
+/// indifférents.
+pub fn unicode_caractere(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let nom = str_arg(&args, 0, "unicode_caractere", line)?;
+    unicode_names2::character(&nom).map(|c| Value::Str(c.to_string()))
+        .ok_or_else(|| FariError::at(format!("unicode_caractere : aucun caractère ne s'appelle « {nom} »."), line))
+}
+
+/// `unicode_point("é")` → `U+00E9`.
+pub fn unicode_point(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let c = un_caractere(&str_arg(&args, 0, "unicode_point", line)?, "unicode_point", line)?;
     Ok(Value::Str(format!("U+{:04X}", c as u32)))
 }
 
+/// `unicode_categorie("é")` → `Ll` : catégorie générale (Lu, Ll, Nd, Po,
+/// Zs, Sm…).
 pub fn unicode_categorie(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "unicode_categorie", line)?;
-    let c = s.chars().next().unwrap_or('\0');
-    let cat = if c.is_alphabetic() { "L" }
-        else if c.is_numeric() { "N" }
-        else if c.is_whitespace() { "Z" }
-        else if c.is_ascii_punctuation() { "P" }
-        else { "C" };
-    Ok(Value::Str(cat.to_string()))
+    use icu_properties::{CodePointMapData, PropertyNamesShort, props::GeneralCategory};
+    let c = un_caractere(&str_arg(&args, 0, "unicode_categorie", line)?, "unicode_categorie", line)?;
+    let gc = CodePointMapData::<GeneralCategory>::new().get(c);
+    Ok(Value::Str(PropertyNamesShort::<GeneralCategory>::new().get(gc).unwrap_or("Cn").to_string()))
 }
 
-// ─── Email parsing ────────────────────────────────────────────────────────────
+/// `graphemes(texte)` : les caractères tels qu'on les voit (une lettre et
+/// ses accents, un drapeau, une famille d'émojis…).
+pub fn graphemes(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let s = str_arg(&args, 0, "graphemes", line)?;
+    Ok(liste(s.graphemes(true).map(|g| Value::Str(g.to_string())).collect()))
+}
 
+/// `largeur_affichage(texte)` : colonnes occupées dans un terminal (2 pour
+/// un idéogramme ou un émoji, 0 pour un accent qui se combine).
+pub fn largeur_affichage(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    use unicode_width::UnicodeWidthStr;
+    Ok(Value::Int(str_arg(&args, 0, "largeur_affichage", line)?.width() as i64))
+}
+
+// ─── Ordre alphabétique ───────────────────────────────────────────────────────
+
+/// Comparateur ICU de la langue (`"fr"`, `"de"`, `"sv"`…), gardé en mémoire.
+fn collateur(langue: &str, line: usize) -> FariResult<std::sync::Arc<icu_collator::CollatorBorrowed<'static>>> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<Mutex<HashMap<String, std::sync::Arc<icu_collator::CollatorBorrowed<'static>>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(c) = cache.verrou().get(langue) { return Ok(c.clone()); }
+    let locale: icu_locale_core::Locale = langue.parse()
+        .map_err(|_| FariError::at(format!("ordre alphabétique : langue « {langue} » inconnue (\"fr\", \"en\", \"de\"…)."), line))?;
+    let c = icu_collator::Collator::try_new((&locale).into(), Default::default())
+        .map_err(|_| FariError::at(format!("ordre alphabétique : pas de règles pour « {langue} »."), line))?;
+    let c = std::sync::Arc::new(c);
+    cache.verrou().insert(langue.to_string(), c.clone());
+    Ok(c)
+}
+
+fn langue(args: &[Value], i: usize) -> String {
+    args.get(i).filter(|v| !matches!(v, Value::Null)).map_or_else(|| "fr".to_string(), |v| v.to_display())
+}
+
+/// `comparer_textes(a, b, langue="fr")` : -1, 0 ou 1 selon l'ordre du
+/// dictionnaire (accents et majuscules ne départagent qu'à égalité).
+pub fn comparer_textes(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let a = str_arg(&args, 0, "comparer_textes", line)?;
+    let b = str_arg(&args, 1, "comparer_textes", line)?;
+    Ok(Value::Int(collateur(&langue(&args, 2), line)?.compare(&a, &b) as i64))
+}
+
+/// `trier_alphabetique(liste, langue="fr")` : `["eau", "été", "Zèbre"]`
+/// plutôt que l'ordre des codes (`["Zèbre", "eau", "été"]`).
+pub fn trier_alphabetique(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let Some(Value::List(l)) = args.first() else {
+        return Err(FariError::at("trier_alphabetique(liste, langue) : une liste est attendue.", line));
+    };
+    let c = collateur(&langue(&args, 1), line)?;
+    let mut v: Vec<(String, Value)> = l.0.verrou().iter().map(|x| (x.to_display(), x.clone())).collect();
+    v.sort_by(|(a, _), (b, _)| c.compare(a, b));
+    Ok(liste(v.into_iter().map(|(_, x)| x).collect()))
+}
+
+// ─── Adresses électroniques ───────────────────────────────────────────────────
+
+/// Règle des formulaires HTML (WHATWG) pour une adresse valide.
+const ADRESSE_VALIDE: &str = r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$";
+
+/// `email_analyser(adresse)` : `{utilisateur, domaine, valide}`.
 pub fn email_analyser(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "email_analyser", line)?;
+    let s = s.trim();
     let mut m = IndexMap::new();
-    if let Some(at) = s.rfind('@') {
-        m.insert("utilisateur".to_string(), Value::Str(s[..at].to_string()));
-        m.insert("domaine".to_string(), Value::Str(s[at+1..].to_string()));
-        m.insert("valide".to_string(), Value::Bool(true));
-    } else {
-        m.insert("valide".to_string(), Value::Bool(false));
+    if let Some((u, d)) = s.rsplit_once('@') {
+        m.insert("utilisateur".to_string(), Value::Str(u.to_string()));
+        m.insert("domaine".to_string(), Value::Str(d.to_string()));
     }
+    m.insert("valide".to_string(), Value::Bool(motif("email_analyser", ADRESSE_VALIDE, line)?.is_match(s)));
     Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
 
 pub fn email_extraire_adresses(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "email_extraire_adresses", line)?;
-    let re = regex::Regex::new(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}").unwrap();
-    let addrs: Vec<Value> = re.find_iter(&s).map(|m| Value::Str(m.as_str().to_string())).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(addrs)))))
+    let re = motif("email_extraire_adresses", r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}", line)?;
+    Ok(liste(re.find_iter(&s).map(|m| Value::Str(m.as_str().to_string())).collect()))
 }
 
 pub fn valider_carte_bancaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -541,80 +934,56 @@ pub fn regex_groupes_nommes(args: Vec<Value>, line: usize) -> FariResult<Value> 
 
 // ─── Conversions octets ───────────────────────────────────────────────────────
 
-/// Encodage nommé dans `octets(texte, enc)` et `octets_vers_texte(o, enc)`.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Encodage { Utf8, Latin1 }
-
-pub fn encodage(v: Option<&Value>, nom: &str, line: usize) -> FariResult<Encodage> {
-    let Some(v) = v else { return Ok(Encodage::Utf8) };
-    let Value::Str(s) = v else {
-        return Err(FariError::at(format!("{nom} : l'encodage est un texte (\"utf-8\" ou \"latin-1\"), pas {}.", v.type_name()), line));
-    };
-    match s.to_lowercase().replace(['_', ' '], "-").as_str() {
-        "utf-8" | "utf8" => Ok(Encodage::Utf8),
-        "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1" => Ok(Encodage::Latin1),
-        _ => Err(FariError::at(format!("{nom} : encodage « {s} » inconnu (\"utf-8\" ou \"latin-1\")."), line)),
-    }
-}
-
-/// Octets → texte : UTF-8 (une suite invalide devient « � ») ou latin-1
-/// (chaque octet est le caractère de même code).
-pub fn decoder_octets(b: &[u8], enc: Encodage) -> String {
-    match enc {
-        Encodage::Utf8 => String::from_utf8_lossy(b).into_owned(),
-        Encodage::Latin1 => b.iter().map(|&o| o as char).collect(),
-    }
-}
-
+/// `octets(texte, encodage="utf-8")`.
 pub fn vers_octets(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, "octets", line)?;
-    match encodage(args.get(1), "octets", line)? {
-        Encodage::Utf8 => Ok(Value::Bytes(s.into_bytes())),
-        Encodage::Latin1 => s.chars().map(|c| u8::try_from(c as u32).map_err(|_| {
-            FariError::at(format!("octets : « {c} » n'existe pas en latin-1."), line)
-        })).collect::<FariResult<Vec<u8>>>().map(Value::Bytes),
-    }
+    let enc = super::encodage::encodage(args.get(1), "octets", line)?;
+    super::encodage::encoder(&s, enc).map(Value::Bytes)
+        .map_err(|c| super::encodage::erreur_caractere("octets", c, enc, line))
 }
+
+/// `octets_vers_texte(octets, encodage="utf-8")` : un octet qui n'a pas de
+/// sens dans l'encodage devient « � ».
 pub fn octets_vers_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let enc = encodage(args.get(1), "octets_vers_texte", line)?;
+    let enc = super::encodage::encodage(args.get(1), "octets_vers_texte", line)?;
     match args.first() {
-        Some(Value::Bytes(b)) => Ok(Value::Str(decoder_octets(b, enc))),
+        Some(Value::Bytes(b)) => Ok(Value::Str(super::encodage::decoder(b, enc, false).unwrap_or_default())),
         _ => Err(FariError::at("octets_vers_texte(octets, encodage) : octets requis.", line)),
     }
 }
 
 // ─── Format numérique ─────────────────────────────────────────────────────────
 
-pub fn en_binaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.first().and_then(|v| v.to_int())
-        .ok_or_else(|| FariError::at("en_binaire(): entier requis.", line))?;
-    Ok(Value::Str(format!("{:b}", n)))
+/// `en_binaire(n)`, `en_octal(n)`, `en_hexadecimal(n)` : chiffres de
+/// l'entier dans la base, `-` devant s'il est négatif, sans limite de taille.
+fn en_base(args: &[Value], nom: &str, base: u32, line: usize) -> FariResult<Value> {
+    let n = args.first().and_then(crate::maths::nombre::grand)
+        .ok_or_else(|| FariError::at(format!("{nom}(n) : un entier est attendu."), line))?;
+    Ok(Value::Str(n.to_str_radix(base)))
 }
-pub fn en_hexadecimal(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.first().and_then(|v| v.to_int())
-        .ok_or_else(|| FariError::at("en_hexadecimal(): entier requis.", line))?;
-    Ok(Value::Str(format!("{:x}", n)))
+pub fn en_binaire(args: Vec<Value>, line: usize) -> FariResult<Value> { en_base(&args, "en_binaire", 2, line) }
+pub fn en_hexadecimal(args: Vec<Value>, line: usize) -> FariResult<Value> { en_base(&args, "en_hexadecimal", 16, line) }
+pub fn en_octal(args: Vec<Value>, line: usize) -> FariResult<Value> { en_base(&args, "en_octal", 8, line) }
+
+/// `depuis_binaire("-0b1010")`… : espaces autour, signe, préfixe (`0b`,
+/// `0o`, `0x`) et `_` entre les chiffres admis ; entier sans limite.
+fn depuis_base(args: &[Value], nom: &str, base: u32, prefixe: &str, line: usize) -> FariResult<Value> {
+    let s = str_arg(args, 0, nom, line)?;
+    let t = s.trim();
+    let (negatif, t) = match t.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, t.strip_prefix('+').unwrap_or(t)),
+    };
+    let t = if t.get(..2).is_some_and(|p| p.eq_ignore_ascii_case(prefixe)) { &t[2..] } else { t };
+    let chiffres: String = t.chars().filter(|&c| c != '_').collect();
+    let n = (!chiffres.is_empty() && chiffres.chars().all(|c| c.is_digit(base)) && !t.starts_with('_') && !t.ends_with('_'))
+        .then(|| num_bigint::BigInt::parse_bytes(chiffres.as_bytes(), base)).flatten()
+        .ok_or_else(|| FariError::at(format!("{nom} : « {s} » n'est pas un nombre en base {base}."), line))?;
+    Ok(crate::maths::nombre::entier(if negatif { -n } else { n }))
 }
-pub fn en_octal(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.first().and_then(|v| v.to_int())
-        .ok_or_else(|| FariError::at("en_octal(): entier requis.", line))?;
-    Ok(Value::Str(format!("{:o}", n)))
-}
-pub fn depuis_binaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "depuis_binaire", line)?;
-    i64::from_str_radix(s.trim(), 2).map(Value::Int)
-        .map_err(|_| FariError::at(format!("depuis_binaire(): '{}' invalide.", s), line))
-}
-pub fn depuis_hexadecimal(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "depuis_hexadecimal", line)?.trim_start_matches("0x").to_string();
-    i64::from_str_radix(&s, 16).map(Value::Int)
-        .map_err(|_| FariError::at(format!("depuis_hexadecimal(): '{}' invalide.", s), line))
-}
-pub fn depuis_octal(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = str_arg(&args, 0, "depuis_octal", line)?;
-    i64::from_str_radix(s.trim(), 8).map(Value::Int)
-        .map_err(|_| FariError::at(format!("depuis_octal(): '{}' invalide.", s), line))
-}
+pub fn depuis_binaire(args: Vec<Value>, line: usize) -> FariResult<Value> { depuis_base(&args, "depuis_binaire", 2, "0b", line) }
+pub fn depuis_hexadecimal(args: Vec<Value>, line: usize) -> FariResult<Value> { depuis_base(&args, "depuis_hexadecimal", 16, "0x", line) }
+pub fn depuis_octal(args: Vec<Value>, line: usize) -> FariResult<Value> { depuis_base(&args, "depuis_octal", 8, "0o", line) }
 
 /// `formater_nombre(n, décimales=2, séparateur=" ", virgule=".")` :
 /// `formater_nombre(1234567.891, 2, " ", ",")` → `1 234 567,89`.
@@ -659,20 +1028,27 @@ pub fn formater_nombre(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Str(s))
 }
 
-pub fn formater_duree(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    let secs = args.first().and_then(|v| v.to_int()).unwrap_or(0);
-    let h = secs / 3600;
-    let m = (secs % 3600) / 60;
-    let s = secs % 60;
-    Ok(Value::Str(if h > 0 { format!("{}h {:02}m {:02}s", h, m, s) }
-        else if m > 0 { format!("{}m {:02}s", m, s) }
-        else { format!("{}s", s) }))
+/// `formater_duree(secondes)` : `3725` → `1h 02m 05s` (secondes arrondies).
+pub fn formater_duree(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let x = match args.first() {
+        Some(Value::Int(n)) => *n as f64,
+        Some(v) => v.to_number().filter(|x| x.is_finite())
+            .ok_or_else(|| FariError::at(format!("formater_duree(secondes) : un nombre est attendu, pas {}.", v.type_name()), line))?,
+        None => return Err(FariError::at("formater_duree(secondes) : nombre de secondes manquant.", line)),
+    };
+    let signe = if x.round() < 0.0 { "-" } else { "" };
+    let secs = x.abs().round() as u64;
+    let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    Ok(Value::Str(if h > 0 { format!("{signe}{h}h {m:02}m {s:02}s") }
+        else if m > 0 { format!("{signe}{m}m {s:02}s") }
+        else { format!("{signe}{s}s") }))
 }
 
+/// `compter_bits(n)` : nombre de bits à 1 dans l'écriture binaire de |n|.
 pub fn compter_bits(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let n = args.first().and_then(|v| v.to_int())
-        .ok_or_else(|| FariError::at("compter_bits(): entier requis.", line))?;
-    Ok(Value::Int(n.count_ones() as i64))
+    let n = args.first().and_then(crate::maths::nombre::grand)
+        .ok_or_else(|| FariError::at("compter_bits(n) : un entier est attendu.", line))?;
+    Ok(Value::Int(n.magnitude().count_ones() as i64))
 }
 
 #[cfg(test)]

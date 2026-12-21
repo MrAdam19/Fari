@@ -21,6 +21,11 @@ ci fine
   (`assaier`/`si damno`), compréhensions, slicing, modules (`querre`)
 - ~400 fonctions natives : algorithmes, texte, maths, structures de
   données, E/S, réseau (TCP/UDP)
+- **Texte** — interpolation et formats (`"{x:.2f}"`), textes sur
+  plusieurs lignes (`"""…"""`) et bruts (`r"…"`), expressions régulières,
+  Unicode (noms, catégories, graphèmes), ordre alphabétique de chaque
+  langue, encodages (UTF-8, latin-1, Windows-1252, UTF-16), HTML, URL,
+  Markdown — voir [`TEXTE.md`](TEXTE.md)
 - **ActivityPub** — fédération sociale façon Mastodon
 - **GUI** — boîtes de dialogue et fenêtres interactives (egui) pilotées
   depuis Fari
@@ -188,6 +193,8 @@ cargo test --release
 
 - [`Fari.md`](Fari.md) — référence détaillée du langage et journal de
   développement
+- [`TEXTE.md`](TEXTE.md) — texte : écriture, méthodes, formats, expressions
+  régulières, Unicode, ordre alphabétique, encodages, HTML et URL
 - [`JEUX.md`](JEUX.md) — jeux vidéo : dessin, son, entrées, 3D, styles
 - [`MATHS.md`](MATHS.md) — mathématiques : nombres exacts, notation, calcul
   formel, équations, matrices, probabilités, courbes

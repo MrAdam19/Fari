@@ -1,6 +1,7 @@
 use crate::value::Verrou as _;
 pub mod math;
 pub mod text;
+pub mod encodage;
 pub mod format;
 pub mod html;
 mod entites_html;
@@ -315,6 +316,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "finit_par" => text::finit_par(args, line),
         "sous_chaine" => text::sous_chaine(args, line),
         "chercher" | "index_de" => text::chercher(args, line),
+        "chercher_dernier" => text::chercher_dernier(args, line),
         "compter" => text::compter(args, line),
         "compter_mots" => text::compter_mots(args, line),
         "compter_caracteres" => text::compter_caracteres(args, line),
@@ -334,10 +336,23 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "encoder_url" => text::encoder_url(args, line),
         "decoder_url" => text::decoder_url(args, line),
         "markdown_vers_html_simple" => text::markdown_html(args, line),
-        "texte_envelopper" | "envelopper_texte" | "texte_envelopper_lignes" => text::envelopper_texte(args, line),
-        "texte_indenter" | "texte_dedenter" => text::indenter(args, line),
+        "texte_envelopper" | "envelopper_texte" => text::envelopper_texte(args, line),
+        "texte_envelopper_lignes" | "envelopper_lignes" => text::envelopper_lignes(args, line),
+        "texte_indenter" | "indenter_texte" => text::indenter(args, line),
+        "texte_dedenter" | "dedenter_texte" | "dedenter" => text::dedenter(args, line),
+        "titre" | "casse_titre" => text::titre(args, line),
+        "supprimer_prefixe" => text::supprimer_prefixe(args, line),
+        "supprimer_suffixe" => text::supprimer_suffixe(args, line),
+        "est_lettres" | "est_chiffres" | "est_alphanumerique" | "est_espaces" | "est_majuscules" | "est_minuscules" |
+        "est_ascii" => text::est_genre(name, args, line),
+        "graphemes" => text::graphemes(args, line),
+        "largeur_affichage" => text::largeur_affichage(args, line),
+        "comparer_textes" => text::comparer_textes(args, line),
+        "trier_alphabetique" => text::trier_alphabetique(args, line),
         "unicode_normaliser" => text::unicode_normaliser(args, line),
         "unicode_nom" => text::unicode_nom(args, line),
+        "unicode_caractere" => text::unicode_caractere(args, line),
+        "unicode_point" => text::unicode_point(args, line),
         "unicode_categorie" => text::unicode_categorie(args, line),
         "email_analyser" => text::email_analyser(args, line),
         "email_extraire_adresses" => text::email_extraire_adresses(args, line),
@@ -351,7 +366,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "regex_diviser" | "regex_split" => text::regex_diviser(args, line),
         "regex_remplacer" | "regex_sub" => text::regex_remplacer(interp, args, line),
         "regex_teste" | "correspond_motif" => text::regex_teste(args, line),
-        "chercher_groupes_nommes" => text::regex_groupes_nommes(args, line),
+        "regex_groupes_nommes" | "chercher_groupes_nommes" => text::regex_groupes_nommes(args, line),
 
         // ── COLLECTIONS ───────────────────────────────────────────────
         "intervalle" | "portee" => algo::intervalle(args, line),
@@ -827,7 +842,16 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         n if crate::jeu::est_fonction(n) => crate::jeu::appeler(interp, n, args, line),
 
         // ── INCONNU ───────────────────────────────────────────────────
-        _ => Err(FariError::at(format!("Fonction '{}' inconnue.", name), line)),
+        _ => {
+            let e = FariError::at(format!("Fonction '{}' inconnue.", name), line);
+            let siennes: Vec<String> = interp.env.all_vars().into_iter()
+                .filter(|(_, v)| matches!(v, Value::Func(_))).map(|(k, _)| k).collect();
+            let candidats = noms().iter().copied().chain(siennes.iter().map(String::as_str));
+            Err(match crate::error::suggest(name, candidats) {
+                Some(h) => e.with_hint(h),
+                None => e,
+            })
+        }
     }
 }
 

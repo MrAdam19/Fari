@@ -23,32 +23,48 @@ pub fn builtin_entree(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     Ok(Value::Str(line.trim_end_matches('\n').trim_end_matches('\r').to_string()))
 }
 
+/// Ce qu'écrivent `ecrire` et `ajouter_fichier` : le texte dans l'encodage
+/// demandé (3e argument, UTF-8 par défaut), ou des octets tels quels.
+fn contenu(args: &[Value], nom: &str, line: usize) -> FariResult<Vec<u8>> {
+    let enc = super::encodage::encodage(args.get(2), nom, line)?;
+    match args.get(1) {
+        Some(Value::Bytes(b)) => Ok(b.clone()),
+        v => {
+            let texte = v.map(|v| v.to_display()).unwrap_or_default();
+            super::encodage::encoder(&texte, enc).map_err(|c| super::encodage::erreur_caractere(nom, c, enc, line))
+        }
+    }
+}
+
 pub fn builtin_ecrire(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "ecrire", line)?;
-    let content = args.get(1).map(|v| v.to_display()).unwrap_or_default();
-    std::fs::write(&path, content).map_err(|e| FariError::at(format!("ecrire '{}': {}", path, e), line))?;
+    let octets = contenu(&args, "ecrire", line)?;
+    std::fs::write(&path, octets).map_err(|e| FariError::at(format!("ecrire '{}': {}", path, e), line))?;
     Ok(Value::Null)
 }
 
+/// `lire(chemin, encodage="utf-8")` : un octet qui n'a pas de sens dans
+/// l'encodage est une erreur (rien n'est remplacé en silence).
 pub fn builtin_lire_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "lire", line)?;
-    let enc = super::text::encodage(args.get(1), "lire", line)?;
+    let enc = super::encodage::encodage(args.get(1), "lire", line)?;
     let octets = std::fs::read(&path).map_err(|e| FariError::at(format!("lire '{}': {}", path, e), line))?;
-    if enc == super::text::Encodage::Latin1 {
-        return Ok(Value::Str(super::text::decoder_octets(&octets, enc)));
-    }
-    String::from_utf8(octets).map(Value::Str).map_err(|e| {
-        FariError::at(format!("lire '{path}' : le fichier n'est pas en UTF-8 (octet {} invalide).", e.utf8_error().valid_up_to() + 1), line)
-            .with_hint("lire(chemin, \"latin-1\") pour un fichier en latin-1, ou octets_vers_texte(lire_octets(chemin)) pour remplacer les octets invalides par « � ».")
+    super::encodage::decoder(&octets, enc, true).map(Value::Str).map_err(|position| {
+        let e = FariError::at(format!("lire '{path}' : le fichier n'est pas en {} (octet {position} invalide).", enc.nom().to_uppercase()), line);
+        if enc == super::encodage::Encodage::Utf8 {
+            e.with_hint("lire(chemin, \"windows-1252\") ou lire(chemin, \"latin-1\") pour un fichier écrit sous Windows ou en latin-1, ou octets_vers_texte(lire_octets(chemin)) pour remplacer les octets invalides par « � ».")
+        } else {
+            e
+        }
     })
 }
 
 pub fn builtin_ajouter_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "ajouter_fichier", line)?;
-    let content = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+    let octets = contenu(&args, "ajouter_fichier", line)?;
     let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&path)
         .map_err(|e| FariError::at(e.to_string(), line))?;
-    write!(f, "{}", content).map_err(|e| FariError::at(e.to_string(), line))?;
+    f.write_all(&octets).map_err(|e| FariError::at(e.to_string(), line))?;
     Ok(Value::Null)
 }
 

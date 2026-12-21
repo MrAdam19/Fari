@@ -171,6 +171,61 @@ pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
 
 // ─── Méthodes sur Str ─────────────────────────────────────────────────────────
 
+/// Méthodes de texte qui sont des fonctions prédéfinies : `t.methode(a, b)`
+/// appelle `fonction(t, a, b)`, ou `fonction(a, t, b)` pour les regex, dont
+/// le motif vient d'abord (`t.regex_teste(r"\d+")` = `regex_teste(r"\d+", t)`).
+const METHODES_FONCTIONS: &[(&str, &str)] = &[
+    ("majuscules", "majuscules"), ("minuscules", "minuscules"), ("titre", "titre"),
+    ("remplacer", "remplacer"), ("replace", "remplacer"), ("diviser", "diviser"), ("split", "diviser"),
+    ("lignes", "lignes"), ("chercher", "chercher"), ("chercher_dernier", "chercher_dernier"),
+    ("compter_mots", "compter_mots"), ("compter_caracteres", "compter_caracteres"),
+    ("aligner_droite", "aligner_droite"), ("aligner_gauche", "aligner_gauche"),
+    ("centrer", "centrer_texte"), ("centrer_texte", "centrer_texte"), ("tronquer", "tronquer"), ("epurer", "epurer"),
+    ("sans_accents", "sans_accents"), ("chiffre_cesar", "chiffre_cesar"), ("rot13", "rot13"),
+    ("palindrome", "palindrome"), ("anagramme", "anagramme"),
+    ("distance_levenshtein", "distance_levenshtein"), ("similarite_texte", "similarite_texte"),
+    ("comparer_textes", "comparer_textes"),
+    ("encoder_html", "encoder_html"), ("decoder_html", "decoder_html"),
+    ("encoder_url", "encoder_url"), ("decoder_url", "decoder_url"),
+    ("markdown_vers_html_simple", "markdown_vers_html_simple"),
+    ("envelopper", "envelopper_texte"), ("envelopper_texte", "envelopper_texte"), ("envelopper_lignes", "envelopper_lignes"),
+    ("indenter", "texte_indenter"), ("dedenter", "texte_dedenter"),
+    ("supprimer_prefixe", "supprimer_prefixe"), ("supprimer_suffixe", "supprimer_suffixe"),
+    ("est_lettres", "est_lettres"), ("est_chiffres", "est_chiffres"), ("est_alphanumerique", "est_alphanumerique"),
+    ("est_espaces", "est_espaces"), ("est_majuscules", "est_majuscules"), ("est_minuscules", "est_minuscules"),
+    ("est_ascii", "est_ascii"),
+    ("graphemes", "graphemes"), ("largeur_affichage", "largeur_affichage"),
+    ("unicode_normaliser", "unicode_normaliser"), ("normaliser", "unicode_normaliser"),
+    ("octets", "octets"), ("formater", "formater"),
+    ("email_analyser", "email_analyser"),
+];
+
+/// Méthodes regex : le motif est le premier argument de la fonction.
+const METHODES_REGEX: &[(&str, &str)] = &[
+    ("regex_teste", "regex_teste"), ("correspond_motif", "regex_teste"),
+    ("regex_chercher", "regex_chercher"), ("regex_trouver_tout", "regex_trouver_tout"),
+    ("regex_groupes", "regex_groupes"), ("regex_groupes_tous", "regex_groupes_tous"),
+    ("regex_groupes_nommes", "regex_groupes_nommes"),
+    ("regex_diviser", "regex_diviser"), ("regex_remplacer", "regex_remplacer"),
+];
+
+/// Méthodes propres au texte (voir `str_method`), pour les suggestions.
+const METHODES_TEXTE: &[&str] = &[
+    "majuscule", "upper", "minuscule", "lower", "capitaliser", "capitalize", "commence_par", "starts_with",
+    "finit_par", "ends_with", "contient", "contains", "supprimer_espaces", "strip", "trim",
+    "supprimer_espaces_debut", "lstrip", "supprimer_espaces_fin", "rstrip", "longueur", "len",
+    "trouver", "find", "index", "compter", "count", "repeter", "repeat", "rembourrer", "pad_left", "zfill",
+    "sous_chaine", "substring", "slice", "est_numerique", "is_numeric", "est_vide", "is_empty",
+    "inverser", "reverse",
+];
+
+/// `Some((fonction, motif_d_abord))` si `t.methode(…)` est une fonction
+/// prédéfinie appelée avec le texte.
+pub fn fonction_de_methode_texte(methode: &str) -> Option<(&'static str, bool)> {
+    METHODES_FONCTIONS.iter().find(|(m, _)| *m == methode).map(|(_, f)| (*f, false))
+        .or_else(|| METHODES_REGEX.iter().find(|(m, _)| *m == methode).map(|(_, f)| (*f, true)))
+}
+
 pub fn str_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
     if let Value::Str(s) = obj {
         match method {
@@ -182,19 +237,6 @@ pub fn str_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
                     None => String::new(),
                     Some(f) => f.to_uppercase().to_string() + c.as_str(),
                 }))
-            }
-            "remplacer" | "replace" => {
-                let old = args.first().map(|v| v.to_display()).unwrap_or_default();
-                let new = args.get(1).map(|v| v.to_display()).unwrap_or_default();
-                Ok(Value::Str(s.replace(&old, &new)))
-            }
-            "diviser" | "split" => {
-                let sep = args.first().map(|v| v.to_display());
-                let parts: Vec<Value> = match sep {
-                    None => s.split_whitespace().map(|p| Value::Str(p.to_string())).collect(),
-                    Some(ref d) => s.split(d.as_str()).map(|p| Value::Str(p.to_string())).collect(),
-                };
-                Ok(Value::List(FariList(Arc::new(Mutex::new(parts)))))
             }
             "commence_par" | "starts_with" => {
                 let p = args.first().map(|v| v.to_display()).unwrap_or_default();
@@ -228,7 +270,7 @@ pub fn str_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
                 Ok(Value::Str(s.repeat(n.max(0) as usize)))
             }
             "rembourrer" | "pad_left" | "zfill" => {
-                let n = args.first().and_then(|v| v.to_int()).unwrap_or(0) as usize;
+                let n = args.first().and_then(|v| v.to_int()).unwrap_or(0).max(0) as usize;
                 let c = args.get(1).map(|v| v.to_display()).unwrap_or_else(|| " ".to_string());
                 let pad_char = c.chars().next().unwrap_or(' ');
                 let len = s.chars().count();
@@ -245,17 +287,22 @@ pub fn str_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
                 let end = b.min(chars.len()).max(start);
                 Ok(Value::Str(chars[start..end].iter().collect()))
             }
-            "est_numerique" | "is_numeric" => Ok(Value::Bool(s.trim().parse::<f64>().is_ok())),
+            // Un nombre écrit en chiffres (« 12 », « -3.5 », « 1e3 ») ; pas
+            // « inf » ni « NaN », que `parse` accepterait.
+            "est_numerique" | "is_numeric" => {
+                let t = s.trim();
+                Ok(Value::Bool(t.parse::<f64>().is_ok() && !t.chars().any(|c| c.is_alphabetic() && c != 'e' && c != 'E')))
+            }
             "est_vide" | "is_empty" => Ok(Value::Bool(s.trim().is_empty())),
             "inverser" | "reverse" => Ok(Value::Str(s.chars().rev().collect())),
-            "encoder_url" => Ok(Value::Str(
-                s.chars().map(|c| if c.is_alphanumeric() || "-_.~".contains(c) {
-                    c.to_string()
-                } else {
-                    format!("%{:02X}", c as u32)
-                }).collect()
-            )),
-            _ => Err(FariError::new(format!("Méthode '{}' inconnue sur texte.", method))),
+            _ => {
+                let e = FariError::new(format!("Méthode '{}' inconnue sur texte.", method));
+                let noms = METHODES_TEXTE.iter().chain(METHODES_FONCTIONS.iter().chain(METHODES_REGEX).map(|(m, _)| m));
+                Err(match crate::error::suggest(method, noms.copied()) {
+                    Some(h) => e.with_hint(h),
+                    None => e,
+                })
+            }
         }
     } else {
         Err(FariError::new("str_method: pas un texte."))

@@ -527,6 +527,22 @@ impl Interpreter {
                 // donc `index_set` mute la donnée partagée et la mutation
                 // remonte jusqu'à la variable/attribut d'origine.
                 let container = self.eval_expr(obj)?;
+                if let Value::Str(s) = &container {
+                    // Texte immuable : `t[i] <- "x"` reconstruit le texte (le
+                    // caractère i remplacé par tout le texte donné) et le
+                    // réaffecte, comme l'affectation de tranche.
+                    let mut c: Vec<char> = s.chars().collect();
+                    let n = idx.to_int().ok_or_else(|| FariError::at("Index doit être un entier", line))?;
+                    let i = if n < 0 { c.len() as i64 + n } else { n - 1 };
+                    if i < 0 || i >= c.len() as i64 {
+                        return Err(FariError::at(format!("Index {n} hors bornes (longueur {}).", c.len()), line));
+                    }
+                    let i = i as usize;
+                    c.splice(i..=i, self.display_value(&val).chars());
+                    let cible = Self::expr_to_assign_target(obj).ok_or_else(|| FariError::at(
+                        "Affectation dans un texte : cible non réassignable (variable, index ou attribut attendu).", line))?;
+                    return self.do_assign(&cible, Value::Str(c.into_iter().collect()), line);
+                }
                 container.index_set(&idx, val).map_err(|mut e| {
                     if e.line.is_none() { e.line = Some(line); }
                     e
@@ -1267,7 +1283,20 @@ impl Interpreter {
             Value::Instance(_) => self.call_instance_method(obj, method, args, line),
             Value::List(_) => builtins::list_method(obj, method, args),
             Value::Dict(_) => builtins::dict_method(obj, method, args),
-            Value::Str(_) => builtins::str_method(obj, method, args),
+            Value::Str(_) => match builtins::methods::fonction_de_methode_texte(method) {
+                // `t.majuscules()` = `majuscules(t)` ; `t.regex_teste(m)` = `regex_teste(m, t)`.
+                Some((fonction, motif_d_abord)) => {
+                    let mut a = Vec::with_capacity(args.len() + 1);
+                    let mut args = args.into_iter();
+                    if motif_d_abord {
+                        a.extend(args.next());
+                    }
+                    a.push(obj);
+                    a.extend(args);
+                    builtins::call(self, fonction, a, line)
+                }
+                None => builtins::str_method(obj, method, args),
+            },
             Value::Set(_) => builtins::set_method(obj, method, args),
             Value::Queue(_) => builtins::queue_method(obj, method, args),
             Value::Stack(_) => builtins::stack_method(obj, method, args),
