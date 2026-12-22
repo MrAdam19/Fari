@@ -50,7 +50,7 @@ jobs:
       - name: Build (debug, plus rapide pour la CI)
         run: cargo build --verbose
 
-      - name: Tests (Fari et ses crates : runtime, IR, générateur de code)
+      - name: Tests (Fari, sa runtime, son IR et son générateur de code)
         run: cargo test --workspace --verbose
 
       - name: Espace disque restant
