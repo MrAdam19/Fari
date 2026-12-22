@@ -21,12 +21,30 @@ const DERNIERE: &str = "https://api.github.com/repos/MrAdam19/Fari/releases/late
 /// Une archive de Fari fait une vingtaine de Mo ; au-delà, c'est une erreur.
 const TAILLE_MAX: u64 = 512 * 1024 * 1024;
 
+/// Systèmes (« système-processeur ») pour lesquels une release joint un
+/// programme prêt.
+pub const CIBLES: &[&str] = &["linux-x86_64", "linux-aarch64", "windows-x86_64", "macos-aarch64", "macos-x86_64"];
+
+/// Le système de cette machine, écrit comme dans `CIBLES`.
+pub fn cible_ici() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Archive d'une release pour `cible` : `.zip` pour Windows, `.tar.gz`
+/// ailleurs.
+pub fn nom_archive_pour(cible: &str) -> String {
+    if cible.starts_with("windows") { format!("fari-{cible}.zip") } else { format!("fari-{cible}.tar.gz") }
+}
+
+/// Nom du programme dans l'archive.
+pub fn nom_programme(cible: &str) -> &'static str {
+    if cible.starts_with("windows") { "fari.exe" } else { "fari" }
+}
+
 /// Fichier joint aux releases pour cette machine, s'il y en a un.
 pub fn nom_archive() -> Option<String> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", arch @ ("x86_64" | "aarch64")) => Some(format!("fari-linux-{arch}.tar.gz")),
-        _ => None,
-    }
+    let ici = cible_ici();
+    CIBLES.contains(&ici.as_str()).then(|| nom_archive_pour(&ici))
 }
 
 /// « 2.30.2 » ou « v2.30.2 » → [2, 30, 2] ; `None` pour une préversion.
@@ -104,7 +122,7 @@ fn mettre_a_jour() -> Result<(), String> {
         return Err("l'archive téléchargée ne correspond pas à son empreinte SHA-256 : rien n'a été changé".into());
     }
     println!("Empreinte vérifiée.");
-    let binaire = extraire(&archive, "fari")?;
+    let binaire = extraire_programme(&archive, &nom, nom_programme(&cible_ici()))?;
     installer(&programme, &binaire, nouvelle)?;
     println!("Fari {nouvelle} est installé : {}", programme.display());
     if let Some(page) = release["html_url"].as_str() {
@@ -132,9 +150,33 @@ fn lire_json(url: &str) -> Result<serde_json::Value, String> {
     crate::web::json(r).map_err(|e| format!("réponse illisible de {url} ({e})"))
 }
 
-fn telecharger(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn telecharger(url: &str) -> Result<Vec<u8>, String> {
     let r = crate::web::delai(crate::web::get(url), Duration::from_secs(30 * 60)).call().map_err(|e| erreur_reseau(url, e))?;
     r.into_body().with_config().limit(TAILLE_MAX).read_to_vec().map_err(|e| format!("téléchargement interrompu ({e})"))
+}
+
+/// Télécharge l'archive `url` et son empreinte `url.sha256`, vérifie
+/// l'empreinte et rend l'archive.
+pub(crate) fn telecharger_verifie(url: &str) -> Result<Vec<u8>, String> {
+    let archive = telecharger(url)?;
+    let attendue = String::from_utf8_lossy(&telecharger(&format!("{url}.sha256"))?).split_whitespace().next().unwrap_or("").to_lowercase();
+    let obtenue: String = Sha256::digest(&archive).iter().map(|o| format!("{o:02x}")).collect();
+    if attendue.len() != 64 || attendue != obtenue {
+        return Err(format!("l'archive téléchargée ({url}) ne correspond pas à son empreinte SHA-256"));
+    }
+    Ok(archive)
+}
+
+/// Le programme `nom` d'une archive de release (`.zip` ou `.tar.gz`).
+pub(crate) fn extraire_programme(archive: &[u8], nom_archive: &str, nom: &str) -> Result<Vec<u8>, String> {
+    if !nom_archive.ends_with(".zip") {
+        return extraire(archive, nom);
+    }
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(|e| format!("archive illisible ({e})"))?;
+    let mut f = zip.by_name(nom).map_err(|_| format!("l'archive ne contient pas « {nom} »"))?;
+    let mut o = Vec::new();
+    (&mut f).take(TAILLE_MAX).read_to_end(&mut o).map_err(|e| format!("archive illisible ({e})"))?;
+    Ok(o)
 }
 
 /// Contenu du fichier `nom` d'une archive .tar.gz.

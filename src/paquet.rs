@@ -19,6 +19,12 @@
 //! Paquet : pour chaque entrée, son genre (u8 : 0 script principal,
 //! 1 module, 2 fichier), son chemin (u32 + UTF-8) puis son contenu (u64 +
 //! octets) ; la première entrée est le script principal.
+//!
+//! Pour un autre système (`--cible linux-aarch64`, `windows-x86_64`…), la
+//! copie de `fari` est celle de la release de la même version, téléchargée
+//! depuis GitHub (empreinte vérifiée) et gardée dans le cache
+//! (`~/.cache/fari/bases/<version>/<cible>/`) ; `--base` donne un `fari`
+//! déjà là. Le paquet est le même pour tous les systèmes.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -166,11 +172,21 @@ impl Paquet {
     }
 }
 
-/// `$XDG_CACHE_HOME/fari/paquets`, sinon `~/.cache/fari/paquets`.
+/// Cache de Fari : `$XDG_CACHE_HOME/fari` (sinon `~/.cache/fari`) ;
+/// `%LOCALAPPDATA%\fari` sous Windows, `~/Library/Caches/fari` sous macOS.
+fn cache_fari() -> Option<PathBuf> {
+    let absolu = |v: &str| std::env::var_os(v).map(PathBuf::from).filter(|p| p.is_absolute());
+    let base = match std::env::consts::OS {
+        "windows" => absolu("LOCALAPPDATA")?,
+        "macos" => absolu("XDG_CACHE_HOME").or_else(|| absolu("HOME").map(|h| h.join("Library").join("Caches")))?,
+        _ => absolu("XDG_CACHE_HOME").or_else(|| absolu("HOME").map(|h| h.join(".cache")))?,
+    };
+    Some(base.join("fari"))
+}
+
+/// Dossier où les programmes autonomes extraient leurs fichiers.
 fn dossier_cache() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
-    Some(base.join("fari").join("paquets"))
+    cache_fari().map(|c| c.join("paquets"))
 }
 
 /// Chemin relatif ramené à sa forme simple (`./a//b` → `a/b`) ; `None`
@@ -349,26 +365,108 @@ fn fichiers_avec(chemins: &[String]) -> Result<Vec<Entree>, String> {
     Ok(out)
 }
 
-/// `fari --empaqueter script.fari [-o programme] [--avec chemin]…`.
+/// Système d'un exécutable d'après son en-tête (ELF, PE ou Mach-O), écrit
+/// comme `mise_a_jour::CIBLES` ; `None` si ce n'en est pas un connu.
+fn cible_de(o: &[u8]) -> Option<&'static str> {
+    let u16le = |i: usize| o.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32le = |i: usize| o.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if o.starts_with(b"\x7fELF") {
+        return match (*o.get(5)?, u16le(18)?) {
+            (1, 0x3E) => Some("linux-x86_64"),
+            (1, 0xB7) => Some("linux-aarch64"),
+            _ => None,
+        };
+    }
+    if o.starts_with(b"MZ") {
+        let pe = u32le(0x3C)? as usize;
+        return match (o.get(pe..pe + 4)?, u16le(pe + 4)?) {
+            (b"PE\0\0", 0x8664) => Some("windows-x86_64"),
+            _ => None,
+        };
+    }
+    match (u32le(0)?, u32le(4)?) {
+        (0xFEED_FACF, 0x0100_0007) => Some("macos-x86_64"),
+        (0xFEED_FACF, 0x0100_000C) => Some("macos-aarch64"),
+        _ => None,
+    }
+}
+
+/// Vérifie qu'un exécutable donné comme base est un `fari` pour `cible`
+/// qui sait porter un paquet.
+fn verifier_base(o: &[u8], cible: &str, nom: &str) -> Result<(), String> {
+    match cible_de(o) {
+        None => Err(format!("« {nom} » n'est pas un programme pour l'un des systèmes connus ({})", crate::mise_a_jour::CIBLES.join(", "))),
+        Some(c) if c != cible => Err(format!("« {nom} » est un programme pour {c}, pas pour {cible}")),
+        Some(_) if !o.windows(SIGNATURE.len()).any(|w| w == SIGNATURE) => {
+            Err(format!("« {nom} » n'est pas un fari qui sait porter un programme (Fari 2.31.1 ou plus récent)"))
+        }
+        Some(_) => Ok(()),
+    }
+}
+
+/// Le `fari` de la release de cette version pour `cible` : pris dans le
+/// cache, sinon téléchargé (empreinte vérifiée) puis gardé.
+fn base_telechargee(cible: &str) -> Result<PathBuf, String> {
+    use crate::mise_a_jour as maj;
+    let version = env!("CARGO_PKG_VERSION");
+    let programme = maj::nom_programme(cible);
+    let dossier = cache_fari().ok_or("dossier de cache introuvable")?.join("bases").join(version).join(cible);
+    let chemin = dossier.join(programme);
+    if let Ok(o) = std::fs::read(&chemin) {
+        if verifier_base(&o, cible, &chemin.to_string_lossy()).is_ok() {
+            return Ok(chemin);
+        }
+    }
+    // Pour les tests : une autre adresse que les releases de GitHub.
+    let source = std::env::var("FARI_EMPAQUETER_SOURCE").unwrap_or_else(|_| "https://github.com/MrAdam19/Fari/releases/download".into());
+    let archive = maj::nom_archive_pour(cible);
+    let url = format!("{}/v{version}/{archive}", source.trim_end_matches('/'));
+    println!("Téléchargement de Fari {version} pour {cible} ({archive})…");
+    let conseil = format!("\n  Sans réseau, ou si cette version n'est pas publiée : --base chemin/vers/un/fari/pour/{cible}");
+    let octets = maj::telecharger_verifie(&url).map_err(|e| format!("pas de Fari {version} prêt pour {cible} : {e}{conseil}"))?;
+    let o = maj::extraire_programme(&octets, &archive, programme)?;
+    verifier_base(&o, cible, &url)?;
+    std::fs::create_dir_all(&dossier).map_err(|e| format!("cache {} ({e})", dossier.display()))?;
+    let partiel = dossier.join(format!("{programme}.{}.partiel", std::process::id()));
+    std::fs::write(&partiel, &o).and_then(|()| std::fs::rename(&partiel, &chemin)).map_err(|e| {
+        let _ = std::fs::remove_file(&partiel);
+        format!("cache {} ({e})", dossier.display())
+    })?;
+    Ok(chemin)
+}
+
+/// Début d'un fichier (pour lire son en-tête).
+fn debut(chemin: &str) -> Result<Vec<u8>, String> {
+    let mut o = Vec::new();
+    std::fs::File::open(chemin).and_then(|f| f.take(4096).read_to_end(&mut o)).map_err(|e| format!("impossible de lire « {chemin} » ({e})"))?;
+    Ok(o)
+}
+
+/// `fari --empaqueter script.fari [-o programme] [--avec chemin]…
+/// [--cible système] [--base fari]`.
 pub fn empaqueter(args: &[String]) -> i32 {
-    const USAGE: &str = "Usage : fari --empaqueter script.fari [-o programme] [--avec fichier_ou_dossier]…";
+    const USAGE: &str = "Usage : fari --empaqueter script.fari [-o programme] [--avec fichier_ou_dossier]… [--cible système] [--base fari]";
     let mut script = None;
     let mut sortie = None;
     let mut avec = Vec::new();
+    let mut cible = None;
+    let mut base = None;
+    let ici = crate::mise_a_jour::cible_ici();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            o @ ("-o" | "--sortie" | "--avec" | "-a") => match args.get(i + 1) {
-                Some(s) if o == "--avec" || o == "-a" => {
-                    avec.push(s.clone());
-                    i += 1;
-                }
+            o @ ("-o" | "--sortie" | "--avec" | "-a" | "--cible" | "-c" | "--base") => match args.get(i + 1) {
                 Some(s) => {
-                    sortie = Some(s.clone());
+                    match o {
+                        "--avec" | "-a" => avec.push(s.clone()),
+                        "--cible" | "-c" => cible = Some(s.clone()),
+                        "--base" => base = Some(s.clone()),
+                        _ => sortie = Some(s.clone()),
+                    }
                     i += 1;
                 }
                 None => {
-                    eprintln!("fari --empaqueter : {o} attend un chemin\n{USAGE}");
+                    eprintln!("fari --empaqueter : {o} attend une valeur\n{USAGE}");
                     return 2;
                 }
             },
@@ -376,11 +474,15 @@ pub fn empaqueter(args: &[String]) -> i32 {
                 println!("{USAGE}");
                 println!();
                 println!("Fait de script.fari un programme qui se lance seul, sans Fari installé :");
-                println!("une copie de ce fari avec le script, les modules qu'il charge (querre) et");
+                println!("une copie de fari avec le script, les modules qu'il charge (querre) et");
                 println!("les fichiers donnés avec --avec (images, sons, données ; un dossier entier).");
                 println!("Le script lit ces fichiers sous le même chemin qu'avant (« images/heros.png »).");
-                println!("Le programme marche sur le même système (et le même processeur) que ce fari.");
-                println!("Par défaut, il porte le nom du script sans « .fari ».");
+                println!("Par défaut, il porte le nom du script sans « .fari » (« .exe » pour Windows).");
+                println!();
+                println!("Le programme marche sur un système : celui de ce fari ({ici}), ou celui de");
+                println!("--cible ({}) : le fari de ce", crate::mise_a_jour::CIBLES.join(", "));
+                println!("système est alors téléchargé depuis la release de Fari {} (une fois,", env!("CARGO_PKG_VERSION"));
+                println!("empreinte vérifiée). --base prend un fari déjà là à la place.");
                 return 0;
             }
             a if a.starts_with('-') && a.len() > 1 => {
@@ -399,21 +501,48 @@ pub fn empaqueter(args: &[String]) -> i32 {
         eprintln!("{USAGE}");
         return 2;
     };
+    if let Some(c) = &cible {
+        if *c != ici && !crate::mise_a_jour::CIBLES.contains(&c.as_str()) {
+            eprintln!("fari --empaqueter : système inconnu « {c} » (connus : {})", crate::mise_a_jour::CIBLES.join(", "));
+            return 2;
+        }
+    }
+    // Le système visé : celui de --base, sinon --cible, sinon celui-ci.
+    let cible = match &base {
+        Some(b) => match debut(b).map(|o| cible_de(&o)) {
+            Ok(Some(c)) if cible.as_deref().is_none_or(|v| v == c) => c.to_string(),
+            Ok(Some(c)) => {
+                eprintln!("✦ fari --empaqueter : « {b} » est un programme pour {c}, pas pour {}", cible.unwrap_or_default());
+                return 1;
+            }
+            Ok(None) => {
+                eprintln!("✦ fari --empaqueter : « {b} » n'est pas un programme pour l'un des systèmes connus ({})", crate::mise_a_jour::CIBLES.join(", "));
+                return 1;
+            }
+            Err(e) => {
+                eprintln!("✦ fari --empaqueter : {e}");
+                return 1;
+            }
+        },
+        None => cible.unwrap_or_else(|| ici.clone()),
+    };
     let sortie = sortie.unwrap_or_else(|| {
         let p = Path::new(&script);
-        match p.extension() {
+        let nom = match p.extension() {
             Some(e) if e == "fari" => p.with_extension("").to_string_lossy().into_owned(),
             _ => format!("{script}.programme"),
-        }
+        };
+        if cible.starts_with("windows") { format!("{nom}.exe") } else { nom }
     });
-    match produire(&script, &sortie, &avec) {
+    match produire(&script, &sortie, &avec, &cible, base.as_deref()) {
         Ok((modules, fichiers, taille)) => {
             let compte = |n: usize, un: &str, plusieurs: &str| match n {
                 0 => String::new(),
                 1 => format!(", 1 {un}"),
                 n => format!(", {n} {plusieurs}"),
             };
-            println!("✦ {sortie} : programme autonome ({script}{}{}, {:.1} Mo)",
+            let pour = if cible == ici { String::new() } else { format!(" pour {cible}") };
+            println!("✦ {sortie} : programme autonome{pour} ({script}{}{}, {:.1} Mo)",
                 compte(modules, "module", "modules"), compte(fichiers, "fichier", "fichiers"), taille as f64 / 1e6);
             0
         }
@@ -424,22 +553,32 @@ pub fn empaqueter(args: &[String]) -> i32 {
     }
 }
 
-/// Écrit le programme ; rend le nombre de modules, de fichiers et la taille.
-fn produire(script: &str, sortie: &str, avec: &[String]) -> Result<(usize, usize, u64), String> {
+/// Écrit le programme pour `cible` ; rend le nombre de modules, de
+/// fichiers et la taille.
+fn produire(script: &str, sortie: &str, avec: &[String], cible: &str, base: Option<&str>) -> Result<(usize, usize, u64), String> {
+    // Tout est vérifié avant de télécharger quoi que ce soit.
     let mut entrees = rassembler(script)?;
     let modules = entrees.len() - 1;
     let fichiers = fichiers_avec(avec)?;
     let nb_fichiers = fichiers.len();
     entrees.extend(fichiers);
     let paquet = Paquet::nouveau(entrees);
-    let exe = std::env::current_exe().map_err(|e| format!("emplacement de fari introuvable ({e})"))?;
+    let ce_fari = std::env::current_exe().map_err(|e| format!("emplacement de fari introuvable ({e})"))?;
     let meme = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y);
-    if meme(Path::new(sortie), &exe) {
-        return Err(format!("« {sortie} » est fari lui-même : choisir un autre nom avec -o"));
+    for (autre, quoi) in [(Some(ce_fari.as_path()), "fari lui-même"), (base.map(Path::new), "la base (--base)"), (Some(Path::new(script)), "le script lui-même")] {
+        if autre.is_some_and(|a| meme(Path::new(sortie), a)) {
+            return Err(format!("« {sortie} » est {quoi} : choisir un autre nom avec -o"));
+        }
     }
-    if meme(Path::new(sortie), Path::new(script)) {
-        return Err(format!("« {sortie} » est le script lui-même : choisir un autre nom avec -o"));
-    }
+    let exe = match base {
+        Some(b) => {
+            let o = std::fs::read(b).map_err(|e| format!("impossible de lire « {b} » ({e})"))?;
+            verifier_base(&o, cible, b)?;
+            PathBuf::from(b)
+        }
+        None if cible == crate::mise_a_jour::cible_ici() => ce_fari,
+        None => base_telechargee(cible)?,
+    };
     // Un fari lui-même empaqueté ne garde que son exécutable.
     let (_, taille_exe) = lire_avec_taille(&exe).map_err(|e| format!("lecture de {} impossible ({e})", exe.display()))?;
     let donnees = paquet.encoder();
@@ -506,6 +645,33 @@ mod tests {
         assert_eq!(normaliser("../a"), None);
         assert_eq!(normaliser("a/../b"), None);
         assert_eq!(normaliser("."), None);
+    }
+
+    #[test]
+    fn systemes_reconnus() {
+        let mut elf = vec![0u8; 64];
+        elf[..4].copy_from_slice(b"\x7fELF");
+        elf[5] = 1;
+        elf[18] = 0xB7;
+        assert_eq!(cible_de(&elf), Some("linux-aarch64"));
+        elf[18] = 0x3E;
+        assert_eq!(cible_de(&elf), Some("linux-x86_64"));
+        let mut pe = vec![0u8; 256];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3C] = 0x80;
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        pe[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+        assert_eq!(cible_de(&pe), Some("windows-x86_64"));
+        let mut macho = 0xFEED_FACFu32.to_le_bytes().to_vec();
+        macho.extend_from_slice(&0x0100_000Cu32.to_le_bytes());
+        assert_eq!(cible_de(&macho), Some("macos-aarch64"));
+        assert_eq!(cible_de(b"#!/bin/sh\n"), None);
+        assert_eq!(cible_de(b"MZ"), None);
+        // Le fari en cours est reconnu, pour ce système.
+        let ici = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        assert_eq!(cible_de(&ici), Some(crate::mise_a_jour::cible_ici().as_str()).filter(|c| crate::mise_a_jour::CIBLES.contains(c)));
+        assert!(verifier_base(&elf, "linux-x86_64", "x").unwrap_err().contains("sait porter"));
+        assert!(verifier_base(&elf, "linux-aarch64", "x").unwrap_err().contains("pas pour linux-aarch64"));
     }
 
     #[test]

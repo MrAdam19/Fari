@@ -71,7 +71,10 @@ régression pour chaque fonctionnalité/correction (dans
   (`--avec`) + fin de 24 octets (taille, signature) ; `querre` lit d'abord
   dans le paquet ; fichiers extraits au premier besoin dans
   `~/.cache/fari/paquets/<empreinte>/`, et `paquet::chemin` y renvoie les
-  lectures (io, images, sons, 3D, musique, données, biologie)
+  lectures (io, images, sons, 3D, musique, données, biologie) ;
+  `--cible <système>` : base = `fari` de la release de la même version
+  (cache `bases/<version>/<système>/`, empreinte vérifiée), `--base` : un
+  `fari` donné ; système lu dans l'en-tête ELF/PE/Mach-O (`cible_de`)
 - `mise_a_jour.rs` — `fari --mettre-a-jour` : dernière release GitHub,
   archive de la machine, empreinte SHA-256, essai du nouveau programme,
   remplacement par renommage ; refuse un programme de `cargo build`

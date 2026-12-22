@@ -32,6 +32,22 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   tourne interprété **et** compilé, et la sortie, les erreurs et le code de
   retour doivent être identiques.
 
+### Programmes autonomes pour un autre système
+
+- **`fari --empaqueter jeu.fari --cible linux-aarch64`** produit le
+  programme pour un autre système. Le `fari` de ce système est pris dans
+  la release de la même version de Fari : téléchargé une fois, avec son
+  empreinte SHA-256 vérifiée, puis gardé dans le cache
+  (`~/.cache/fari/bases/<version>/<système>/`). **`--base chemin/fari`**
+  prend à la place un `fari` déjà là. Son système est lu dans son en-tête
+  (ELF, PE ou Mach-O) et vérifié. Tout est contrôlé avant le moindre
+  téléchargement : syntaxe, modules, fichiers, système connu.
+- Les releases joignent aujourd'hui Fari pour `linux-x86_64` et
+  `linux-aarch64`. Les noms `windows-x86_64`, `macos-aarch64` et
+  `macos-x86_64` sont déjà reconnus ; leurs programmes arriveront avec
+  les releases pour ces systèmes. `fari --mettre-a-jour` sait déjà lire
+  leurs archives (`.zip` pour Windows).
+
 ### Sous-ensemble typé (interpréteur et compilation)
 
 - **`quet x: entier <- 5`** : variable typée, vérifiée à la déclaration

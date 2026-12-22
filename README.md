@@ -156,8 +156,10 @@ Le binaire est produit dans `target/release/fari`. Pour mettre à jour :
 Le programme empaqueté contient Fari, le script, les modules qu'il
 charge (`querre`) et les fichiers ou dossiers donnés avec `--avec`, que
 le script lit sous le même chemin qu'avant. Il marche sur le même système
-(et le même processeur) que le `fari` qui l'a produit. Tous ses arguments
-vont au script (`arguments()`).
+(et le même processeur) que le `fari` qui l'a produit, ou sur celui de
+`--cible` (`--cible linux-aarch64` : le `fari` de ce système est
+téléchargé depuis la release de la même version ; `--base` en prend un
+déjà là). Tous ses arguments vont au script (`arguments()`).
 
 Dans le shell comme dans un script :
 
