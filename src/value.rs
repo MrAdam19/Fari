@@ -76,6 +76,8 @@ pub struct FariFunc {
     pub defaults: IndexMap<String, Expr>,
     pub body: Vec<Stmt>,
     pub captured: IndexMap<String, Value>, // closure environment
+    /// Type du résultat (`savir f() rend entier`), vérifié par l'interpréteur.
+    pub ret_type: Option<String>,
 }
 
 /// Poignée d'un thread lancé par `fil(...)` : `JoinHandle` récupérable une fois

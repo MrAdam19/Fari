@@ -40,6 +40,9 @@ jobs:
 
       - name: Installer Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          # Le socle de `fari compiler` est un exécutable statique (musl).
+          targets: x86_64-unknown-linux-musl
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -47,8 +50,8 @@ jobs:
       - name: Build (debug, plus rapide pour la CI)
         run: cargo build --verbose
 
-      - name: Tests
-        run: cargo test --verbose
+      - name: Tests (Fari et ses crates : runtime, IR, générateur de code)
+        run: cargo test --workspace --verbose
 
       - name: Espace disque restant
         if: always()

@@ -166,6 +166,7 @@ fn main() {
             println!("  fari --shell <script> [args]  Exécute un script du shell (lignes aiguillées)");
             println!("  fari --terminal, -t           Terminal graphique (onglets ; « fari -t --help »)");
             println!("  fari --empaqueter <script>    Fait du script un programme autonome (« fari --empaqueter -h »)");
+            println!("  fari compiler <script> -o <x> Compile le script en exécutable natif, sans interpréteur");
             println!("  fari --mettre-a-jour          Installe la dernière version publiée sur GitHub");
             println!("  fari --version, -V            Affiche la version");
             println!("  fari --help, -h               Affiche cette aide");
@@ -175,6 +176,7 @@ fn main() {
         Some("--terminal" | "-t") => fari::terminal::lancer(&args[2..]),
         Some("--mettre-a-jour" | "--update") => fari::mise_a_jour::lancer(&args[2..]),
         Some("--empaqueter") => fari::paquet::empaqueter(&args[2..]),
+        Some("compiler" | "--compiler") => fari::compilateur::lancer(&args[2..]),
         Some(option) if option.starts_with('-') && option.len() > 1 => {
             eprintln!("fari : option inconnue « {option} » (voir fari --help)");
             2

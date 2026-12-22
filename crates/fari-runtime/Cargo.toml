@@ -1,0 +1,27 @@
+[package]
+name = "fari-runtime"
+version = "2.31.1"
+edition = "2021"
+description = "Fari — runtime liée aux programmes compilés (valeurs dynamiques, affichage, erreurs)"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/MrAdam19/fari"
+publish = false
+
+# La runtime doit rester petite, pour pouvoir un jour être réduite ou
+# supprimée (niveau 4). Seule dépendance : les entiers sans limite, les mêmes
+# que ceux de l'interpréteur (affichage, division, comparaisons identiques).
+[dependencies]
+fari-abi = { path = "../fari-abi" }
+num-bigint = { version = "0.4", default-features = false, features = ["std"] }
+num-integer = { version = "0.1", default-features = false }
+num-traits = { version = "0.2", default-features = false, features = ["std"] }
+
+[lib]
+path = "src/lib.rs"
+
+# Le socle : la runtime précompilée (statique, musl) dans laquelle
+# `fari compiler` insère le code du programme.
+[[bin]]
+name = "fari-socle"
+path = "src/bin/fari-socle.rs"
+test = false

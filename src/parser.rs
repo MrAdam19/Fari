@@ -14,7 +14,10 @@ use crate::lexer::{is_command, lex, Tok, Token};
 /// Analyse une source complète.
 pub fn parse(src: &str) -> FariResult<Vec<Stmt>> {
     let toks = lex(src);
-    Parser::new(src, &toks, 1, 0).program()
+    let mut programme = Parser::new(src, &toks, 1, 0).program()?;
+    // Entiers typés : opérations sur 64 bits (voir `typage`).
+    crate::typage::annoter(&mut programme);
+    Ok(programme)
 }
 
 /// La source s'arrête-t-elle au milieu d'un bloc (`ci fine` manquant) ? Pour le
@@ -281,7 +284,7 @@ impl<'t> Parser<'t> {
         Ok(if names.len() > 1 {
             Stmt::Unpack { names, value, line }
         } else {
-            Stmt::VarDecl { name: names.swap_remove(0), value: Some(value), line }
+            Stmt::VarDecl { name: names.swap_remove(0), type_ann: None, value: Some(value), line }
         })
     }
 
@@ -298,30 +301,40 @@ impl<'t> Parser<'t> {
         if !self.at_block_lambda() { return Ok(self.expr()?.0); }
         self.pos += 1;
         let params = self.params()?;
+        let ret_type = self.ret_type()?.map(Box::new);
         let body = self.closed_body()?;
-        Ok(Expr::Lambda { params, body })
+        Ok(Expr::Lambda { params, ret_type, body })
     }
 
     fn at_block_lambda(&self) -> bool {
         self.lambda_colon().is_some_and(|c| matches!(self.toks[c + 1].kind, Tok::Newline | Tok::Eof))
     }
 
-    /// `quet x <- v`, `quet x`, `quet a, b <- v`
+    /// `quet x <- v`, `quet x`, `quet a, b <- v`, `quet x: type <- v`
     fn declaration(&mut self) -> FariResult<Stmt> {
         const SYNTAX: &str = "Syntaxe : quet <nom>[, <nom>...] <- <valeur>";
+        const SYNTAX_TYPE: &str = "Syntaxe : quet <nom>: <type> <- <valeur> (une variable typée a une valeur de départ)";
         let line = self.line;
         self.pos += 1;
         let mut names = vec![self.name(SYNTAX)?];
+        if self.eat(&Tok::Colon) {
+            let type_ann = self.type_text().map_err(|_| self.err(SYNTAX_TYPE))?;
+            if type_ann.is_empty() || !self.eat(&Tok::Arrow) || self.at_line_end() {
+                return Err(self.err(SYNTAX_TYPE));
+            }
+            let value = self.value()?;
+            return Ok(Stmt::VarDecl { name: names.swap_remove(0), type_ann: Some(type_ann), value: Some(value), line });
+        }
         while self.eat(&Tok::Comma) { names.push(self.name(SYNTAX)?); }
         if !self.eat(&Tok::Arrow) {
             if names.len() > 1 || !self.at_line_end() { return Err(self.err(SYNTAX)); }
-            return Ok(Stmt::VarDecl { name: names.swap_remove(0), value: None, line });
+            return Ok(Stmt::VarDecl { name: names.swap_remove(0), type_ann: None, value: None, line });
         }
         let value = self.value()?;
         Ok(if names.len() > 1 {
             Stmt::Unpack { names, value, line }
         } else {
-            Stmt::VarDecl { name: names.swap_remove(0), value: Some(value), line }
+            Stmt::VarDecl { name: names.swap_remove(0), type_ann: None, value: Some(value), line }
         })
     }
 
@@ -450,6 +463,7 @@ impl<'t> Parser<'t> {
         let name = self.name("Syntaxe savir invalide")?;
         if *self.peek() != Tok::LParen { return Err(self.err("Syntaxe savir invalide")); }
         let params = self.params()?;
+        let ret_type = self.ret_type()?;
         let (mut body, inline) = self.body(Stop::Nothing)?;
         if !inline {
             self.close();
@@ -458,7 +472,18 @@ impl<'t> Parser<'t> {
                 body.push(Stmt::Return { value: Some(expr), line });
             }
         }
-        Ok(Stmt::FuncDef { name, params, body, line })
+        Ok(Stmt::FuncDef { name, params, ret_type, body, line })
+    }
+
+    /// `rend <type>` après les paramètres : type du résultat d'une fonction.
+    pub(crate) fn ret_type(&mut self) -> FariResult<Option<String>> {
+        if !self.is_word("rend") { return Ok(None); }
+        let Tok::Ident(t) = &self.at(1).kind else {
+            return Err(self.err("Syntaxe : savir <nom>(<paramètres>) rend <type>:"));
+        };
+        let t = t.clone();
+        self.pos += 2;
+        Ok(Some(t))
     }
 
     /// `(nom[: type][= défaut], …)`, parenthèses comprises.
@@ -499,7 +524,7 @@ impl<'t> Parser<'t> {
         if !self.at_line_end() { return Err(self.unexpected()); }
         let methods = self.block(Stop::Nothing)?.into_iter()
             .filter_map(|s| match s {
-                Stmt::FuncDef { name, params, body, .. } => Some(MethodDef { name, params, body }),
+                Stmt::FuncDef { name, params, ret_type, body, .. } => Some(MethodDef { name, params, ret_type, body }),
                 _ => None,
             })
             .collect();
@@ -821,8 +846,10 @@ mod tests {
         let all = |b: &[Stmt]| b.iter().map(show).collect::<Vec<_>>().join(" ");
         match s {
             Stmt::Print { .. } => "dist".into(),
+            Stmt::VarDecl { name, type_ann: Some(t), .. } => format!("quet {name}:{t}"),
             Stmt::VarDecl { name, value, .. } => match value {
-                Some(Expr::Lambda { body, .. }) => format!("quet {name} λ[{}]", all(body)),
+                Some(Expr::Lambda { body, ret_type, .. }) => format!("quet {name} λ{}[{}]",
+                    ret_type.as_deref().map(|t| format!("→{t}")).unwrap_or_default(), all(body)),
                 Some(_) => format!("quet {name}"),
                 None => format!("quet {name} _"),
             },
@@ -846,11 +873,13 @@ mod tests {
             Stmt::ForEach { vars, body, .. } => format!("por {}[{}]", vars.join(","), all(body)),
             Stmt::ForRange { var, step, body, .. } =>
                 format!("de {var}{}[{}]", if step.is_some() { " pas" } else { "" }, all(body)),
-            Stmt::FuncDef { name, params, body, .. } => format!("savir {name}({})[{}]",
+            Stmt::FuncDef { name, params, ret_type, body, .. } => format!("savir {name}({}){}[{}]",
                 params.iter().map(|p| p.name.clone() + p.type_ann.as_deref().map(|t| format!(":{t}")).as_deref().unwrap_or("")
-                    + if p.default.is_some() { "=" } else { "" }).collect::<Vec<_>>().join(","), all(body)),
+                    + if p.default.is_some() { "=" } else { "" }).collect::<Vec<_>>().join(","),
+                ret_type.as_deref().map(|t| format!("→{t}")).unwrap_or_default(), all(body)),
             Stmt::ClassDef { name, methods, .. } => format!("archet {name}[{}]",
-                methods.iter().map(|m| format!("{}[{}]", m.name, all(&m.body))).collect::<Vec<_>>().join(" ")),
+                methods.iter().map(|m| format!("{}{}[{}]", m.name,
+                    m.ret_type.as_deref().map(|t| format!("→{t}")).unwrap_or_default(), all(&m.body))).collect::<Vec<_>>().join(" ")),
             Stmt::Return { value, .. } => if value.is_some() { "rendre".into() } else { "rendre _".into() },
             Stmt::Break { .. } => "cessar".into(),
             Stmt::Continue { .. } => "avant".into(),
@@ -919,6 +948,13 @@ mod tests {
         shape("quet f <- savir(x):\n dist x\n returnar x\nci fine\no.f <- savir():\n dist 1\nci fine",
               "quet f λ[dist rendre] .f<-λ[dist]");
         shape("savir f():\n returnar savir(x):\n  dist x\n ci fine\nci fine", "savir f()[rendre]");
+        // Type du résultat : `rend <type>` (fonctions, méthodes, lambdas).
+        shape("savir f(n: entier) rend entier:\n returnar n\nci fine", "savir f(n:entier)→entier[rendre]");
+        shape("savir f(x) rend reel: x / 2\ndist 1", "savir f(x)→reel[rendre] dist");
+        shape("archet A:\n savir m(soi) rend texte: \"a\"\nci fine", "archet A[m→texte[rendre]]");
+        shape("quet f <- savir(x) rend entier:\n returnar x\nci fine", "quet f λ→entier[rendre]");
+        shape("quet g <- savir(x) rend entier: x + 1", "quet g λ→entier[rendre]");
+        refuse("savir f() rend:\nci fine", "rend <type>");
         refuse("savir f(1):\nci fine", "Paramètre invalide : '1'");
         refuse("savir f:\nci fine", "Syntaxe savir invalide");
         refuse("archet A(B):\nci fine", "inattendu");
@@ -950,7 +986,12 @@ mod tests {
         shape("quet x <- 1\nque y\nsoit a, b <- [1, 2]", "quet x quet y _ quet a,b");
         shape("x <- 1\nl[1] <- 2\no.a.b <- 3\nl[1..2] <- [3]\nx **<- 2\no.n +<- nouveau A()", "x<- []<- .b<- [..]<- x<-Pow .n<-Add");
         shape("pas <- 2\nsi <- 3\nde <- 4\ndist <- 5\nselon +<- 1", "pas<- si<- de<- dist<- selon<-Add");
-        refuse("quet x: entier <- 5", "Syntaxe : quet");
+        // Variables typées : une seule, avec une valeur de départ.
+        shape("quet x: entier <- 5\nquet t: texte <- \"a\"\nquet n: nombre <- 1.5", "quet x:entier quet t:texte quet n:nombre");
+        refuse("quet x: entier", "Syntaxe : quet <nom>: <type> <- <valeur>");
+        refuse("quet x: entier <-", "Syntaxe : quet <nom>: <type> <- <valeur>");
+        refuse("quet x: <- 5", "Syntaxe : quet <nom>: <type> <- <valeur>");
+        refuse("quet x: entier, y <- 5", "Syntaxe : quet <nom>: <type> <- <valeur>");
         refuse("f(x) <- 3", "Cible d'affectation invalide");
         refuse("x <- 1 2", "« 2 » inattendu");
     }

@@ -3,13 +3,17 @@
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Print { expr: Expr, line: usize },
-    VarDecl { name: String, value: Option<Expr>, line: usize },
+    /// `quet x <- v`, `quet x`, ou `quet x: type <- v` (variable typée : sa
+    /// valeur est vérifiée à chaque affectation, voir `typage`).
+    VarDecl { name: String, type_ann: Option<String>, value: Option<Expr>, line: usize },
     Assign { target: AssignTarget, value: Expr, line: usize },
     If { branches: Vec<(Expr, Vec<Stmt>)>, else_body: Option<Vec<Stmt>>, line: usize },
     While { cond: Expr, body: Vec<Stmt>, line: usize },
     ForEach { vars: Vec<String>, iter_expr: Expr, body: Vec<Stmt>, line: usize },
     ForRange { var: String, start: Expr, end: Expr, step: Option<Expr>, body: Vec<Stmt>, line: usize },
-    FuncDef { name: String, params: Vec<Param>, body: Vec<Stmt>, line: usize },
+    /// `savir nom(params) [rend type]:` — `ret_type` : type du résultat,
+    /// vérifié à chaque `rendre` (et à la fin du corps).
+    FuncDef { name: String, params: Vec<Param>, ret_type: Option<String>, body: Vec<Stmt>, line: usize },
     ClassDef { name: String, methods: Vec<MethodDef>, line: usize },
     Return { value: Option<Expr>, line: usize },
     Break { line: usize },
@@ -75,6 +79,7 @@ pub enum AssignTarget {
 pub struct MethodDef {
     pub name: String,
     pub params: Vec<Param>,
+    pub ret_type: Option<String>,
     pub body: Vec<Stmt>,
 }
 
@@ -116,7 +121,10 @@ pub enum Expr {
     MethodCall { obj: Box<Expr>, method: String, args: Vec<Expr>, line: usize },
     Index { obj: Box<Expr>, index: Box<Expr> },
     Attr { obj: Box<Expr>, attr: String },
-    Lambda { params: Vec<Param>, body: Vec<Stmt> },
+    /// `ret_type` (`savir(x) rend entier:`) en boîte fine (8 octets ; `Box<str>`
+    /// en ferait 16) : `Expr` reste à 64 octets, ce que paie chaque cadre du
+    /// parseur récursif (test `taille_des_expressions`).
+    Lambda { params: Vec<Param>, ret_type: Option<Box<String>>, body: Vec<Stmt> },
     Ternary { cond: Box<Expr>, then_val: Box<Expr>, else_val: Box<Expr> },
     Slice { obj: Box<Expr>, start: Option<Box<Expr>>, end: Option<Box<Expr>>, step: Option<Box<Expr>> },
     ListComp { expr: Box<Expr>, var: String, iter: Box<Expr>, cond: Option<Box<Expr>> },
@@ -125,6 +133,12 @@ pub enum Expr {
     Capture { cmd: String, line: usize },
     /// `"{x:.2f}"` : valeur mise en forme (mêmes formats que `formater`).
     Format { expr: Box<Expr>, spec: String },
+    /// Opération entre entiers typés (`+ - * // % **`) : sur 64 bits, un
+    /// dépassement est une erreur. Placée par `typage::annoter`, jamais écrite
+    /// par le parseur.
+    EntierBin { op: BinOp, left: Box<Expr>, right: Box<Expr> },
+    /// `-x` sur un entier typé (même règle).
+    EntierNeg(Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -141,4 +155,14 @@ pub enum BinOp {
 pub enum UnOp {
     Neg,
     Not,
+}
+
+#[cfg(test)]
+mod tests {
+    /// Le parseur des expressions est récursif : chaque octet de `Expr` se
+    /// paie dans tous ses cadres de pile (« entrées énormes » des tests).
+    #[test]
+    fn taille_des_expressions() {
+        assert!(std::mem::size_of::<super::Expr>() <= 64, "Expr fait {} octets", std::mem::size_of::<super::Expr>());
+    }
 }

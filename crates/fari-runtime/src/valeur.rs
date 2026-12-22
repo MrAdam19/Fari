@@ -1,0 +1,142 @@
+//! Lecture des valeurs dynamiques, affichage, vérité.
+
+use fari_abi::{etiquette, Valeur};
+use num_bigint::BigInt;
+use num_traits::ToPrimitive;
+
+use crate::objets;
+
+/// Vue d'une valeur (empruntée).
+#[derive(Clone, Copy, Debug)]
+pub enum V<'a> {
+    Nul,
+    Bool(bool),
+    Entier(i64),
+    Reel(f64),
+    Texte(&'a str),
+    Grand(&'a BigInt),
+}
+
+/// # Safety
+/// `v` doit être une valeur valide, vivante pendant `'a`.
+pub unsafe fn vue<'a>(v: Valeur) -> V<'a> {
+    match v.etiquette {
+        etiquette::BOOL => V::Bool(v.charge != 0),
+        etiquette::ENTIER => V::Entier(v.charge as i64),
+        etiquette::REEL => V::Reel(f64::from_bits(v.charge)),
+        etiquette::TEXTE => V::Texte(objets::lire_texte(v.charge)),
+        etiquette::GRAND => V::Grand(objets::lire_grand(v.charge)),
+        _ => V::Nul,
+    }
+}
+
+pub const NUL: Valeur = Valeur { etiquette: etiquette::NUL, charge: 0 };
+
+pub fn booleen(b: bool) -> Valeur {
+    Valeur { etiquette: etiquette::BOOL, charge: b as u64 }
+}
+
+pub fn entier(n: i64) -> Valeur {
+    Valeur { etiquette: etiquette::ENTIER, charge: n as u64 }
+}
+
+pub fn reel(x: f64) -> Valeur {
+    Valeur { etiquette: etiquette::REEL, charge: x.to_bits() }
+}
+
+impl V<'_> {
+    /// Nom du type, comme `type()` dans l'interpréteur.
+    pub fn type_nom(&self) -> &'static str {
+        match self {
+            V::Nul => "noient",
+            V::Bool(_) => "bool",
+            V::Entier(_) | V::Grand(_) => "entier",
+            V::Reel(_) => "reel",
+            V::Texte(_) => "texte",
+        }
+    }
+
+    /// Texte affiché (`Value::to_display`).
+    pub fn afficher(&self) -> String {
+        match self {
+            V::Nul => "nul".to_string(),
+            V::Bool(true) => "vrai".to_string(),
+            V::Bool(false) => "faux".to_string(),
+            V::Entier(n) => n.to_string(),
+            V::Reel(f) => afficher_reel(*f),
+            V::Texte(s) => s.to_string(),
+            V::Grand(n) => n.to_string(),
+        }
+    }
+
+    /// Valeur de vérité (`Value::is_truthy`).
+    pub fn vrai(&self) -> bool {
+        match self {
+            V::Nul => false,
+            V::Bool(b) => *b,
+            V::Entier(n) => *n != 0,
+            V::Reel(f) => *f != 0.0,
+            V::Texte(s) => !s.is_empty(),
+            V::Grand(_) => true,
+        }
+    }
+
+    /// `Value::to_number`.
+    pub fn en_nombre(&self) -> Option<f64> {
+        match self {
+            V::Entier(n) => Some(*n as f64),
+            V::Reel(f) => Some(*f),
+            V::Texte(s) => s.trim().parse::<f64>().ok(),
+            V::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+            V::Grand(n) => Some(grand_vers_reel(n)),
+            V::Nul => None,
+        }
+    }
+}
+
+/// `nombre::grand_vers_f64`.
+pub fn grand_vers_reel(n: &BigInt) -> f64 {
+    n.to_f64().unwrap_or(if n.sign() == num_bigint::Sign::Minus { f64::NEG_INFINITY } else { f64::INFINITY })
+}
+
+/// Affichage d'un réel, identique à l'interpréteur (`Value::to_display`).
+pub fn afficher_reel(f: f64) -> String {
+    if f.is_infinite() {
+        return if f > 0.0 { "∞".to_string() } else { "-∞".to_string() };
+    }
+    if !f.is_finite() {
+        return format!("{}", f);
+    }
+    if f.fract() == 0.0 {
+        return format!("{:.1}", f);
+    }
+    let s = format!("{:.10}", f);
+    let s = s.trim_end_matches('0');
+    let s = s.trim_end_matches('.');
+    let court = format!("{}", f);
+    let s = if !court.contains(['e', 'E']) && court.len() < s.len() { court.as_str() } else { s };
+    if s.is_empty() || s == "-" || s == "-0" {
+        "0.0".to_string()
+    } else if s.contains('.') {
+        s.to_string()
+    } else {
+        format!("{s}.0")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reels() {
+        for (x, t) in [
+            (2.0, "2.0"), (3.5, "3.5"), (0.1 + 0.2, "0.3"), (1.0 / 3.0, "0.3333333333"),
+            (-0.5, "-0.5"), (1e20, "100000000000000000000.0"), (f64::INFINITY, "∞"),
+            (f64::NEG_INFINITY, "-∞"), (f64::NAN, "NaN"), (2461222.9166666665, "2461222.9166666665"),
+            (1e-12, "0.0"), (-1e-12, "0.0"), (2.99999999999, "3.0"),
+        ] {
+            assert_eq!(afficher_reel(x), t, "{x:?}");
+        }
+    }
+}

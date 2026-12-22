@@ -92,7 +92,7 @@ fn commande_finissant_par_une_barre() {
 
 #[test]
 fn erreurs_expliquees() {
-    erreur("quet x: entier <- 5\n", "Syntaxe : quet");
+    erreur("quet x: entier\n", "Syntaxe : quet");
     erreur("f(1) <- 2\n", "Cible d'affectation invalide");
     erreur("archet A(B):\nci fine\n", "inattendu");
     erreur("selon 1:\n  dist 1\nci fine\n", "« cas »");

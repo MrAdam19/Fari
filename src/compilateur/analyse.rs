@@ -1,0 +1,331 @@
+//! Analyse d'un programme avant sa compilation.
+//!
+//! Elle vérifie que le programme relève du sous-ensemble compilable et que la
+//! portée **dynamique** de l'interpréteur ne peut pas s'y observer : le
+//! programme compilé, à portée lexicale, se comporte alors exactement comme
+//! l'interpréteur.
+//!
+//! Règles (voir COMPILATION.md) :
+//! - les fonctions sont définies au niveau principal, une fois chacune, sans
+//!   valeur par défaut, et aucune variable ne porte leur nom ;
+//! - une fonction n'est appelée qu'après sa définition (dans l'ordre du
+//!   niveau principal, appels indirects compris) ;
+//! - une fonction ne lit, hors de ses paramètres et de ses variables, que des
+//!   variables définies avant elle au niveau principal (elle en reçoit une
+//!   copie, comme dans l'interpréteur) ;
+//! - une fonction n'affecte un nom qu'elle n'a pas lié que si ce nom n'est lié
+//!   nulle part ailleurs et qu'elle n'est pas récursive.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::{AssignTarget, BinOp, Expr, Param, Stmt};
+
+/// Erreur de compilation : le programme sort du sous-ensemble compilable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Erreur {
+    /// 0 : sans ligne.
+    pub ligne: usize,
+    pub message: String,
+}
+
+impl Erreur {
+    pub fn nouvelle(ligne: usize, message: impl Into<String>) -> Erreur {
+        Erreur { ligne, message: message.into() }
+    }
+}
+
+/// Construction pas encore compilable.
+pub fn non_pris(ligne: usize, quoi: &str) -> Erreur {
+    Erreur::nouvelle(
+        ligne,
+        format!("{quoi} : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »)."),
+    )
+}
+
+/// Fonctions prédéfinies d'affichage (`dist("a", 1)`) : leurs arguments,
+/// séparés par une espace, puis un saut de ligne.
+pub fn est_affichage(nom: &str) -> bool {
+    matches!(nom, "dist" | "dire" | "afficher" | "imprimer" | "ecrire_ecran")
+}
+
+/// Fonction du programme.
+pub struct Fonction<'p> {
+    pub nom: &'p str,
+    /// Position de sa définition parmi les instructions du niveau principal.
+    pub indice: usize,
+    pub params: &'p [Param],
+    pub ret_type: Option<&'p str>,
+    pub corps: &'p [Stmt],
+    pub ligne: usize,
+    /// Peut-elle s'appeler elle-même (directement ou non) ?
+    pub recursive: bool,
+    /// Noms liés au niveau principal avant sa définition : elle en reçoit une
+    /// copie à chaque appel.
+    pub liees_avant: HashSet<&'p str>,
+}
+
+pub struct Analyse<'p> {
+    /// Dans l'ordre de définition.
+    pub fonctions: Vec<Fonction<'p>>,
+    pub index: HashMap<&'p str, usize>,
+    /// Pour chaque nom : où il est lié (`None` : niveau principal, `Some(f)` :
+    /// dans la fonction `f`).
+    liaisons: HashMap<&'p str, HashSet<Option<usize>>>,
+}
+
+impl Analyse<'_> {
+    /// La fonction `f` peut-elle affecter `nom` sans l'avoir lié (la variable
+    /// est alors créée dans son bloc) ?
+    pub fn ecriture_libre_permise(&self, f: usize, nom: &str) -> bool {
+        !self.fonctions[f].recursive && self.liaisons.get(nom).is_none_or(|ou| ou.iter().all(|x| *x == Some(f)))
+    }
+}
+
+/// D'où vient un appel : une fonction ou une instruction du niveau principal.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Appelant {
+    Fonction(usize),
+    Principal(usize),
+}
+
+struct Analyseur<'p> {
+    index: HashMap<&'p str, usize>,
+    liaisons: HashMap<&'p str, HashSet<Option<usize>>>,
+    appels: HashMap<Appelant, Vec<(usize, usize)>>,
+}
+
+pub fn analyser(programme: &[Stmt]) -> Result<Analyse<'_>, Erreur> {
+    // Fonctions du niveau principal.
+    let mut fonctions = Vec::new();
+    let mut index = HashMap::new();
+    for (i, s) in programme.iter().enumerate() {
+        if let Stmt::FuncDef { name, params, ret_type, body, line } = s {
+            if let Some(&j) = index.get(name.as_str()) {
+                let autre: &Fonction = &fonctions[j];
+                return Err(Erreur::nouvelle(*line, format!(
+                    "la fonction « {name} » est déjà définie (ligne {}) : la compilation demande un seul « savir {name} ».",
+                    autre.ligne)));
+            }
+            let mut vus = HashSet::new();
+            for p in params {
+                if p.default.is_some() {
+                    return Err(non_pris(*line, &format!("la valeur par défaut du paramètre « {} »", p.name)));
+                }
+                if !vus.insert(p.name.as_str()) {
+                    return Err(Erreur::nouvelle(*line, format!("le paramètre « {} » apparaît deux fois.", p.name)));
+                }
+            }
+            index.insert(name.as_str(), fonctions.len());
+            fonctions.push(Fonction {
+                nom: name,
+                indice: i,
+                params,
+                ret_type: ret_type.as_deref(),
+                corps: body,
+                ligne: *line,
+                recursive: false,
+                liees_avant: HashSet::new(),
+            });
+        }
+    }
+
+    let mut a = Analyseur { index, liaisons: HashMap::new(), appels: HashMap::new() };
+    for (i, s) in programme.iter().enumerate() {
+        match s {
+            Stmt::FuncDef { body, params, .. } => {
+                let f = a.index[s_nom(s)];
+                for p in params {
+                    a.lier(&p.name, Some(f), s.line())?;
+                }
+                for x in body {
+                    a.stmt(x, Some(f), Appelant::Fonction(f))?;
+                }
+            }
+            _ => a.stmt(s, None, Appelant::Principal(i))?,
+        }
+    }
+
+    // Appels : fermeture, récursion, appel avant définition.
+    let fermeture = |depart: &[(usize, usize)]| -> HashSet<usize> {
+        let mut vus = HashSet::new();
+        let mut pile: Vec<usize> = depart.iter().map(|(f, _)| *f).collect();
+        while let Some(f) = pile.pop() {
+            if vus.insert(f) {
+                if let Some(suivants) = a.appels.get(&Appelant::Fonction(f)) {
+                    pile.extend(suivants.iter().map(|(g, _)| *g));
+                }
+            }
+        }
+        vus
+    };
+    for (f, fonction) in fonctions.iter_mut().enumerate() {
+        let directs = a.appels.get(&Appelant::Fonction(f)).cloned().unwrap_or_default();
+        fonction.recursive = fermeture(&directs).contains(&f);
+    }
+    for (i, s) in programme.iter().enumerate() {
+        let Some(directs) = a.appels.get(&Appelant::Principal(i)) else { continue };
+        for (f, ligne) in directs {
+            for g in fermeture(&[(*f, *ligne)]) {
+                if fonctions[g].indice > i {
+                    let par = if g == *f { String::new() } else { format!(" (par « {} »)", fonctions[*f].nom) };
+                    return Err(Erreur::nouvelle(
+                        if *ligne > 0 { *ligne } else { s.line() },
+                        format!("« {} » est appelée{par} avant sa définition (ligne {}) : la compilation demande de définir une fonction avant de l'appeler.",
+                            fonctions[g].nom, fonctions[g].ligne)));
+                }
+            }
+        }
+    }
+
+    // Noms liés au niveau principal avant chaque fonction.
+    let mut liees: HashSet<&str> = HashSet::new();
+    let mut prochaine = 0;
+    for (i, s) in programme.iter().enumerate() {
+        while prochaine < fonctions.len() && fonctions[prochaine].indice == i {
+            fonctions[prochaine].liees_avant = liees.clone();
+            prochaine += 1;
+        }
+        match s {
+            Stmt::VarDecl { name, .. } | Stmt::Assign { target: AssignTarget::Variable(name), .. } => {
+                liees.insert(name);
+            }
+            _ => {}
+        }
+    }
+
+    Ok(Analyse { fonctions, index: a.index, liaisons: a.liaisons })
+}
+
+fn s_nom(s: &Stmt) -> &str {
+    match s {
+        Stmt::FuncDef { name, .. } => name,
+        _ => "",
+    }
+}
+
+impl<'p> Analyseur<'p> {
+    fn lier(&mut self, nom: &'p str, ou: Option<usize>, ligne: usize) -> Result<(), Erreur> {
+        if self.index.contains_key(nom) {
+            return Err(Erreur::nouvelle(ligne, format!(
+                "« {nom} » est le nom d'une fonction : la compilation demande un autre nom pour la variable.")));
+        }
+        self.liaisons.entry(nom).or_default().insert(ou);
+        Ok(())
+    }
+
+    fn bloc(&mut self, b: &'p [Stmt], ou: Option<usize>, appelant: Appelant) -> Result<(), Erreur> {
+        for s in b {
+            self.stmt(s, ou, appelant)?;
+        }
+        Ok(())
+    }
+
+    fn stmt(&mut self, s: &'p Stmt, ou: Option<usize>, appelant: Appelant) -> Result<(), Erreur> {
+        let ligne = s.line();
+        match s {
+            Stmt::Print { expr, .. } | Stmt::Raise { expr, .. } | Stmt::Expr { expr, .. } => self.expr(expr, ligne, appelant),
+            Stmt::VarDecl { name, value, .. } => {
+                if let Some(v) = value {
+                    self.expr(v, ligne, appelant)?;
+                }
+                self.lier(name, ou, ligne)
+            }
+            Stmt::Assign { target, value, .. } => {
+                self.expr(value, ligne, appelant)?;
+                match target {
+                    AssignTarget::Variable(n) => self.lier(n, ou, ligne),
+                    _ => Err(non_pris(ligne, "l'affectation à un élément, une tranche ou un attribut")),
+                }
+            }
+            Stmt::If { branches, else_body, .. } => {
+                for (c, b) in branches {
+                    self.expr(c, ligne, appelant)?;
+                    self.bloc(b, ou, appelant)?;
+                }
+                if let Some(b) = else_body {
+                    self.bloc(b, ou, appelant)?;
+                }
+                Ok(())
+            }
+            Stmt::While { cond, body, .. } => {
+                self.expr(cond, ligne, appelant)?;
+                self.bloc(body, ou, appelant)
+            }
+            Stmt::ForRange { var, start, end, step, body, .. } => {
+                self.expr(start, ligne, appelant)?;
+                self.expr(end, ligne, appelant)?;
+                if let Some(p) = step {
+                    self.expr(p, ligne, appelant)?;
+                }
+                self.lier(var, ou, ligne)?;
+                self.bloc(body, ou, appelant)
+            }
+            Stmt::FuncDef { name, .. } => Err(Erreur::nouvelle(ligne, format!(
+                "la fonction « {name} » est définie dans un bloc ou une fonction : la compilation demande de la définir au niveau principal."))),
+            Stmt::Return { value, .. } => match value {
+                Some(v) => self.expr(v, ligne, appelant),
+                None => Ok(()),
+            },
+            Stmt::Break { .. } | Stmt::Continue { .. } => Ok(()),
+            Stmt::ForEach { .. } => Err(non_pris(ligne, "« por cadhuna »")),
+            Stmt::Try { .. } => Err(non_pris(ligne, "« assaier »")),
+            Stmt::Import { .. } => Err(non_pris(ligne, "« querre »")),
+            Stmt::ClassDef { .. } => Err(non_pris(ligne, "« archet »")),
+            Stmt::Unpack { .. } => Err(non_pris(ligne, "la déclaration de plusieurs variables à la fois")),
+            Stmt::Global { .. } => Err(non_pris(ligne, "« global »")),
+            Stmt::Shell { .. } => Err(non_pris(ligne, "une commande du shell (« $ … »)")),
+        }
+    }
+
+    fn expr(&mut self, e: &'p Expr, ligne: usize, appelant: Appelant) -> Result<(), Erreur> {
+        match e {
+            Expr::Null | Expr::Bool(_) | Expr::Int(_) | Expr::Float(_) | Expr::Str(_) => Ok(()),
+            Expr::Exact(n) if n.contains('/') => Err(non_pris(ligne, "une fraction exacte")),
+            Expr::Exact(_) => Ok(()),
+            Expr::Ident(n) => {
+                if self.index.contains_key(n.as_str()) {
+                    return Err(non_pris(ligne, &format!("la fonction « {n} » employée comme valeur")));
+                }
+                Ok(())
+            }
+            Expr::BinOp { left, op, right } | Expr::EntierBin { left, op, right } => {
+                match op {
+                    BinOp::In | BinOp::NotIn => return Err(non_pris(ligne, "« in »")),
+                    BinOp::Croix => return Err(non_pris(ligne, "« × »")),
+                    _ => {}
+                }
+                self.expr(left, ligne, appelant)?;
+                self.expr(right, ligne, appelant)
+            }
+            Expr::UnaryOp { expr, .. } | Expr::EntierNeg(expr) => self.expr(expr, ligne, appelant),
+            Expr::Ternary { cond, then_val, else_val } => {
+                self.expr(cond, ligne, appelant)?;
+                self.expr(then_val, ligne, appelant)?;
+                self.expr(else_val, ligne, appelant)
+            }
+            Expr::Call { name, args, line } => {
+                let ligne_appel = if *line > 0 { *line } else { ligne };
+                match self.index.get(name.as_str()) {
+                    Some(&f) => self.appels.entry(appelant).or_default().push((f, ligne_appel)),
+                    None if est_affichage(name) => {}
+                    None => return Err(non_pris(ligne_appel, &format!("la fonction « {name} » (prédéfinie ou inconnue)"))),
+                }
+                for a in args {
+                    self.expr(a, ligne, appelant)?;
+                }
+                Ok(())
+            }
+            Expr::List(_) => Err(non_pris(ligne, "les listes")),
+            Expr::Dict(_) => Err(non_pris(ligne, "les dictionnaires")),
+            Expr::CallExpr { .. } => Err(non_pris(ligne, "l'appel d'une valeur")),
+            Expr::New { .. } => Err(non_pris(ligne, "« nouveau »")),
+            Expr::MethodCall { method, .. } => Err(non_pris(ligne, &format!("la méthode « .{method}() »"))),
+            Expr::Index { .. } | Expr::Slice { .. } => Err(non_pris(ligne, "l'indexation « x[…] »")),
+            Expr::Attr { attr, .. } => Err(non_pris(ligne, &format!("l'attribut « .{attr} »"))),
+            Expr::Lambda { .. } => Err(non_pris(ligne, "les fonctions anonymes")),
+            Expr::ListComp { .. } | Expr::DictComp { .. } => Err(non_pris(ligne, "les compréhensions")),
+            Expr::Capture { .. } => Err(non_pris(ligne, "« $(…) »")),
+            Expr::Format { spec, .. } => Err(non_pris(ligne, &format!("la mise en forme « {{…:{spec}}} »"))),
+        }
+    }
+}

@@ -1,0 +1,640 @@
+//! FIR : représentation intermédiaire de `fari compiler`.
+//!
+//! Elle se situe entre l'arbre du programme (front-end : analyse, types) et
+//! un générateur de code (Cranelift aujourd'hui) : elle ne dépend d'aucun des
+//! deux, si bien qu'on peut remplacer le générateur sans toucher ni à elle ni
+//! au front-end.
+//!
+//! # Modèle
+//!
+//! - Un [`Module`] contient des fonctions, des textes constants et un nombre de
+//!   variables globales.
+//! - Une [`Fonction`] a des variables locales typées ([`Type`]) : ses
+//!   paramètres sont les premières. Son corps est une suite de blocs ; chaque
+//!   bloc est une suite d'instructions suivie d'une [`Fin`].
+//! - Les valeurs typées (`Entier` 64 bits, `Reel`, `Bool`) se calculent sans
+//!   runtime. Les valeurs `Dyn` (texte, entier sans limite, valeur de type
+//!   inconnu…) passent par les services de la runtime.
+//! - Une variable `Dyn` possède sa valeur : y écrire libère l'ancienne, et
+//!   toutes sont libérées à la sortie de la fonction. Le générateur s'en
+//!   charge ; l'IR n'a pas d'instruction de libération.
+//! - Une instruction qui peut échouer porte un [`SiEchec`] : la ligne du
+//!   programme à laquelle rattacher l'erreur et, éventuellement, le bloc où
+//!   continuer. Sans bloc, la fonction s'arrête et l'erreur remonte à
+//!   l'appelante : un appel peut donc échouer lui aussi.
+
+use std::fmt;
+
+/// Type d'une variable locale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Type {
+    /// Entier de 64 bits signé.
+    Entier,
+    /// Réel IEEE 754 de 64 bits.
+    Reel,
+    Bool,
+    /// Valeur dynamique (voir `fari-abi`).
+    Dyn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Local(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Bloc(pub u32);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FonctionId(pub u32);
+
+/// Texte constant du module.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Texte(pub u32);
+
+#[derive(Clone, Debug, Default)]
+pub struct Module {
+    pub fonctions: Vec<Fonction>,
+    pub textes: Vec<String>,
+    /// Nombre de variables globales (`Dyn`, nul au départ).
+    pub globales: u32,
+    /// Nom du fichier source, pour les messages d'erreur.
+    pub fichier: Texte,
+    /// Point d'entrée : sans paramètre ni résultat.
+    pub principale: FonctionId,
+}
+
+impl Module {
+    /// Ajoute un texte constant (ou retrouve le même).
+    pub fn texte(&mut self, s: &str) -> Texte {
+        if let Some(i) = self.textes.iter().position(|t| t == s) {
+            return Texte(i as u32);
+        }
+        self.textes.push(s.to_string());
+        Texte(self.textes.len() as u32 - 1)
+    }
+
+    pub fn fonction(&self, f: FonctionId) -> &Fonction {
+        &self.fonctions[f.0 as usize]
+    }
+
+    pub fn ajouter(&mut self, f: Fonction) -> FonctionId {
+        self.fonctions.push(f);
+        FonctionId(self.fonctions.len() as u32 - 1)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Fonction {
+    /// Nom donné au symbole (unique dans le module).
+    pub nom: String,
+    /// Nombre de paramètres : ce sont les premiers locaux.
+    pub nb_params: u32,
+    /// Type du résultat ; `None` : la fonction ne rend rien.
+    pub retour: Option<Type>,
+    pub locaux: Vec<Type>,
+    /// Le premier bloc est l'entrée.
+    pub blocs: Vec<CorpsBloc>,
+}
+
+impl Fonction {
+    pub fn nouvelle(nom: impl Into<String>, params: &[Type], retour: Option<Type>) -> Fonction {
+        Fonction {
+            nom: nom.into(),
+            nb_params: params.len() as u32,
+            retour,
+            locaux: params.to_vec(),
+            blocs: vec![CorpsBloc::default()],
+        }
+    }
+
+    pub fn local(&mut self, t: Type) -> Local {
+        self.locaux.push(t);
+        Local(self.locaux.len() as u32 - 1)
+    }
+
+    pub fn bloc(&mut self) -> Bloc {
+        self.blocs.push(CorpsBloc::default());
+        Bloc(self.blocs.len() as u32 - 1)
+    }
+
+    pub fn type_de(&self, l: Local) -> Type {
+        self.locaux[l.0 as usize]
+    }
+
+    pub fn params(&self) -> &[Type] {
+        &self.locaux[..self.nb_params as usize]
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CorpsBloc {
+    pub instrs: Vec<Instr>,
+    pub fin: Fin,
+}
+
+impl Default for CorpsBloc {
+    fn default() -> Self {
+        CorpsBloc { instrs: Vec::new(), fin: Fin::Inaccessible }
+    }
+}
+
+/// Que faire si une instruction échoue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SiEchec {
+    /// Ligne du programme, notée sur l'erreur si elle n'en a pas encore.
+    pub ligne: u32,
+    /// Bloc où continuer (l'erreur reste dans le contexte) ; `None` : la
+    /// fonction s'arrête et l'erreur remonte.
+    pub vers: Option<Bloc>,
+}
+
+impl SiEchec {
+    pub fn remonter(ligne: u32) -> SiEchec {
+        SiEchec { ligne, vers: None }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Constante {
+    Entier(i64),
+    Reel(f64),
+    Bool(bool),
+    /// `nul` (local `Dyn`).
+    Nul,
+    /// Texte constant (local `Dyn`).
+    Texte(Texte),
+}
+
+/// Opérations sur des entiers 64 bits : un dépassement est une erreur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpEntier {
+    Ajouter,
+    Soustraire,
+    Multiplier,
+    /// Division plancher (`//`) ; par zéro : erreur.
+    DiviserPlancher,
+    /// Reste plancher (`%`, du signe du diviseur) ; par zéro : erreur.
+    Modulo,
+    /// `a ** b` ; `b < 0` : erreur.
+    Puissance,
+}
+
+/// Opérations sur des réels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpReel {
+    Ajouter,
+    Soustraire,
+    Multiplier,
+    /// Par zéro : erreur (pas d'infini).
+    Diviser,
+}
+
+/// Opérations dynamiques (les règles complètes de Fari, dans la runtime).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpDyn {
+    Ajouter,
+    Soustraire,
+    Multiplier,
+    Diviser,
+    DiviserPlancher,
+    Modulo,
+    Puissance,
+}
+
+/// Comparaisons, avec le sens qu'elles ont en Fari : `a > b` est `b < a`,
+/// `a <= b` est « non (b < a) », `a >= b` est « non (a < b) » (ce qui
+/// compte pour les réels NaN).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmp {
+    Egal,
+    Different,
+    Inferieur,
+    Superieur,
+    InferieurEgal,
+    SuperieurEgal,
+}
+
+/// Type attendu par une vérification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Attendu {
+    Entier,
+    Reel,
+    Bool,
+    Texte,
+    /// Autre annotation écrite dans le programme (« nombre », « quelconque »,
+    /// un nom de type…), vérifiée par la runtime.
+    Annotation(Texte),
+}
+
+/// Où se fait une vérification de type, pour le message d'erreur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lieu {
+    Parametre { fonction: Texte, parametre: Texte },
+    Variable { nom: Texte },
+    Retour { fonction: Texte },
+}
+
+/// Erreurs levées directement par le programme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Erreur {
+    CessarHorsBoucle,
+    AvantHorsBoucle,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Instr {
+    Constante { dst: Local, val: Constante },
+    /// Entier sans limite écrit en décimal (local `Dyn`).
+    GrandLitteral { dst: Local, texte: Texte },
+    /// Copie entre deux locaux du même type.
+    Copier { dst: Local, src: Local },
+    /// Valeur typée → `Dyn`.
+    Emballer { dst: Local, src: Local },
+    /// `Dyn` → valeur typée (`dst` : `Entier`, `Reel` ou `Bool`), ou
+    /// vérification d'un texte (`dst` : `Dyn`, attendu `Texte`). Un entier
+    /// trop grand pour 64 bits est une erreur.
+    Deballer { dst: Local, src: Local, attendu: Attendu, lieu: Lieu, echec: SiEchec },
+    /// Vérifie qu'un `Dyn` correspond à une annotation.
+    Verifier { src: Local, attendu: Attendu, lieu: Lieu, echec: SiEchec },
+    /// `Entier` → `Reel`.
+    EntierVersReel { dst: Local, src: Local },
+    OpEntier { dst: Local, op: OpEntier, a: Local, b: Local, echec: SiEchec },
+    /// `-a` ; dépassement (le plus petit entier) : erreur.
+    NegEntier { dst: Local, src: Local, echec: SiEchec },
+    /// `a / b` entre entiers : un réel ; par zéro : erreur.
+    DivEntiers { dst: Local, a: Local, b: Local, echec: SiEchec },
+    OpReel { dst: Local, op: OpReel, a: Local, b: Local, echec: SiEchec },
+    NegReel { dst: Local, src: Local },
+    /// Comparaison de deux locaux du même type typé (`dst` : `Bool`).
+    Comparer { dst: Local, op: Cmp, a: Local, b: Local },
+    Non { dst: Local, src: Local },
+    /// Valeur de vérité d'un `Dyn`.
+    Verite { dst: Local, src: Local },
+    OpDyn { dst: Local, op: OpDyn, a: Local, b: Local, echec: SiEchec },
+    ComparerDyn { dst: Local, op: Cmp, a: Local, b: Local, echec: SiEchec },
+    NegDyn { dst: Local, src: Local, echec: SiEchec },
+    /// Texte affiché d'un `Dyn`.
+    EnTexte { dst: Local, src: Local },
+    /// `dist` d'un `Dyn`.
+    Afficher { src: Local, echec: SiEchec },
+    /// Appel d'une fonction du module. Les arguments ont les types des
+    /// paramètres ; `dst` celui du résultat.
+    Appel { dst: Option<Local>, fonction: FonctionId, args: Vec<Local>, echec: SiEchec },
+    LireGlobale { dst: Local, globale: u32 },
+    EcrireGlobale { globale: u32, src: Local },
+    /// Lève une erreur ; le bloc se termine ensuite par [`Fin::Inaccessible`].
+    Lever { erreur: Erreur, echec: SiEchec },
+    /// `lever v` : erreur dont le message est le texte de la valeur.
+    LeverValeur { src: Local, echec: SiEchec },
+    /// `dst = a + b` sur 64 bits, et `deborde` (Bool) : vrai si la somme ne
+    /// tient pas (`dst` est alors sans valeur utile). Sans erreur : sert aux
+    /// boucles `de … jusques a`, qui s'arrêtent sur un débordement.
+    AjouterVerifie { dst: Local, deborde: Local, a: Local, b: Local },
+    /// Borne d'une boucle `de … jusques a` en entier (`Value::to_int` de
+    /// l'interpréteur : réel tronqué, texte lu, booléen 0 ou 1) ; une valeur
+    /// qui ne s'y prête pas est une erreur propre à la borne.
+    BorneDe { dst: Local, src: Local, borne: Borne, echec: SiEchec },
+}
+
+/// Quelle borne d'une boucle `de … jusques a`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Borne {
+    Debut,
+    Fin,
+    Pas,
+}
+
+impl Instr {
+    /// Local écrit par l'instruction.
+    pub fn destination(&self) -> Option<Local> {
+        use Instr::*;
+        match self {
+            Constante { dst, .. } | GrandLitteral { dst, .. } | Copier { dst, .. } | Emballer { dst, .. }
+            | Deballer { dst, .. } | EntierVersReel { dst, .. } | OpEntier { dst, .. } | NegEntier { dst, .. }
+            | DivEntiers { dst, .. } | OpReel { dst, .. } | NegReel { dst, .. } | Comparer { dst, .. }
+            | Non { dst, .. } | Verite { dst, .. } | OpDyn { dst, .. } | ComparerDyn { dst, .. }
+            | NegDyn { dst, .. } | EnTexte { dst, .. } | LireGlobale { dst, .. } | AjouterVerifie { dst, .. }
+            | BorneDe { dst, .. } => Some(*dst),
+            Appel { dst, .. } => *dst,
+            Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } => None,
+        }
+    }
+
+    /// Que faire en cas d'échec ; `None` si l'instruction ne peut pas échouer.
+    pub fn echec(&self) -> Option<SiEchec> {
+        use Instr::*;
+        match self {
+            Deballer { echec, .. } | Verifier { echec, .. } | OpEntier { echec, .. } | NegEntier { echec, .. }
+            | DivEntiers { echec, .. } | OpReel { echec, .. } | OpDyn { echec, .. } | ComparerDyn { echec, .. }
+            | NegDyn { echec, .. } | Afficher { echec, .. } | Appel { echec, .. } | Lever { echec, .. }
+            | LeverValeur { echec, .. } | BorneDe { echec, .. } => Some(*echec),
+            _ => None,
+        }
+    }
+
+    /// L'instruction a-t-elle besoin de la runtime (valeurs dynamiques) ?
+    /// Une fonction dont aucune instruction n'en a besoin pourra, au niveau 4,
+    /// être produite sans runtime.
+    pub fn dynamique(&self) -> bool {
+        use Instr::*;
+        match self {
+            Constante { val, .. } => matches!(val, self::Constante::Nul | self::Constante::Texte(_)),
+            GrandLitteral { .. } | Emballer { .. } | Deballer { .. } | Verifier { .. } | Verite { .. }
+            | OpDyn { .. } | ComparerDyn { .. } | NegDyn { .. } | EnTexte { .. } | Afficher { .. }
+            | LireGlobale { .. } | EcrireGlobale { .. } | LeverValeur { .. } | BorneDe { .. } => true,
+            // Copier un Dyn compte une référence ; les erreurs passent par la runtime.
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fin {
+    Saut(Bloc),
+    Si { cond: Local, alors: Bloc, sinon: Bloc },
+    /// Rend le local (du type du résultat), ou rien.
+    Rendre(Option<Local>),
+    /// Après une erreur levée : on n'arrive jamais ici.
+    Inaccessible,
+}
+
+// ─── Vérification ─────────────────────────────────────────────────────────
+
+/// Vérifie la cohérence d'un module : types des opérandes, blocs et locaux
+/// existants. Une erreur ici est une faute du front-end, pas du programme.
+pub fn verifier(m: &Module) -> Result<(), String> {
+    if m.fonctions.is_empty() {
+        return Err("module sans fonction".into());
+    }
+    let principale = m.fonctions.get(m.principale.0 as usize).ok_or("fonction principale absente")?;
+    if principale.nb_params != 0 || principale.retour.is_some() {
+        return Err("la fonction principale ne prend ni ne rend rien".into());
+    }
+    if m.fichier.0 as usize >= m.textes.len() {
+        return Err("nom de fichier absent des textes".into());
+    }
+    for f in &m.fonctions {
+        verifier_fonction(m, f).map_err(|e| format!("{} : {e}", f.nom))?;
+    }
+    Ok(())
+}
+
+fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
+    use Type::*;
+    if f.blocs.is_empty() {
+        return Err("aucun bloc".into());
+    }
+    let local = |l: Local| f.locaux.get(l.0 as usize).copied().ok_or_else(|| format!("local {} inconnu", l.0));
+    let bloc = |b: Bloc| if (b.0 as usize) < f.blocs.len() { Ok(()) } else { Err(format!("bloc {} inconnu", b.0)) };
+    let texte = |t: Texte| if (t.0 as usize) < m.textes.len() { Ok(()) } else { Err(format!("texte {} inconnu", t.0)) };
+    let est = |l: Local, t: Type, quoi: &str| -> Result<(), String> {
+        let lt = local(l)?;
+        if lt == t { Ok(()) } else { Err(format!("{quoi} : local {} de type {lt:?}, {t:?} attendu", l.0)) }
+    };
+    let attendu = |a: Attendu| match a {
+        Attendu::Annotation(t) => texte(t),
+        _ => Ok(()),
+    };
+    let lieu = |l: Lieu| match l {
+        Lieu::Parametre { fonction, parametre } => texte(fonction).and(texte(parametre)),
+        Lieu::Variable { nom } => texte(nom),
+        Lieu::Retour { fonction } => texte(fonction),
+    };
+    for (n, b) in f.blocs.iter().enumerate() {
+        let ctx = |e: String| format!("bloc {n} : {e}");
+        for i in &b.instrs {
+            if let Some(SiEchec { vers: Some(v), .. }) = i.echec() {
+                bloc(v).map_err(ctx)?;
+            }
+            let r: Result<(), String> = (|| {
+                match i {
+                    Instr::Constante { dst, val } => {
+                        let t = match val {
+                            Constante::Entier(_) => Entier,
+                            Constante::Reel(_) => Reel,
+                            Constante::Bool(_) => Bool,
+                            Constante::Nul => Dyn,
+                            Constante::Texte(t) => { texte(*t)?; Dyn }
+                        };
+                        est(*dst, t, "constante")
+                    }
+                    Instr::GrandLitteral { dst, texte: t } => { texte(*t)?; est(*dst, Dyn, "grand littéral") }
+                    Instr::Copier { dst, src } => {
+                        if local(*dst)? != local(*src)? { return Err("copie entre types différents".into()); }
+                        Ok(())
+                    }
+                    Instr::Emballer { dst, src } => {
+                        est(*dst, Dyn, "emballer")?;
+                        if local(*src)? == Dyn { return Err("emballer un Dyn".into()); }
+                        Ok(())
+                    }
+                    Instr::Deballer { dst, src, attendu: a, lieu: l, .. } => {
+                        est(*src, Dyn, "déballer")?;
+                        attendu(*a)?;
+                        lieu(*l)?;
+                        let t = match a {
+                            Attendu::Entier => Entier,
+                            Attendu::Reel => Reel,
+                            Attendu::Bool => Bool,
+                            Attendu::Texte => Dyn,
+                            Attendu::Annotation(_) => return Err("déballer vers une annotation : utiliser Verifier".into()),
+                        };
+                        est(*dst, t, "déballer")
+                    }
+                    Instr::Verifier { src, attendu: a, lieu: l, .. } => { est(*src, Dyn, "vérifier")?; attendu(*a)?; lieu(*l) }
+                    Instr::EntierVersReel { dst, src } => { est(*src, Entier, "conversion")?; est(*dst, Reel, "conversion") }
+                    Instr::OpEntier { dst, a, b, .. } => { est(*a, Entier, "op entière")?; est(*b, Entier, "op entière")?; est(*dst, Entier, "op entière") }
+                    Instr::NegEntier { dst, src, .. } => { est(*src, Entier, "négation")?; est(*dst, Entier, "négation") }
+                    Instr::DivEntiers { dst, a, b, .. } => { est(*a, Entier, "division")?; est(*b, Entier, "division")?; est(*dst, Reel, "division") }
+                    Instr::OpReel { dst, a, b, .. } => { est(*a, Reel, "op réelle")?; est(*b, Reel, "op réelle")?; est(*dst, Reel, "op réelle") }
+                    Instr::NegReel { dst, src } => { est(*src, Reel, "négation")?; est(*dst, Reel, "négation") }
+                    Instr::Comparer { dst, a, b, .. } => {
+                        let (ta, tb) = (local(*a)?, local(*b)?);
+                        if ta != tb || ta == Dyn { return Err(format!("comparaison {ta:?} / {tb:?}")); }
+                        est(*dst, Bool, "comparaison")
+                    }
+                    Instr::Non { dst, src } => { est(*src, Bool, "non")?; est(*dst, Bool, "non") }
+                    Instr::Verite { dst, src } => { est(*src, Dyn, "vérité")?; est(*dst, Bool, "vérité") }
+                    Instr::OpDyn { dst, a, b, .. } => { est(*a, Dyn, "op dyn")?; est(*b, Dyn, "op dyn")?; est(*dst, Dyn, "op dyn") }
+                    Instr::ComparerDyn { dst, a, b, .. } => { est(*a, Dyn, "cmp dyn")?; est(*b, Dyn, "cmp dyn")?; est(*dst, Bool, "cmp dyn") }
+                    Instr::NegDyn { dst, src, .. } => { est(*src, Dyn, "nég dyn")?; est(*dst, Dyn, "nég dyn") }
+                    Instr::EnTexte { dst, src } => { est(*src, Dyn, "en texte")?; est(*dst, Dyn, "en texte") }
+                    Instr::Afficher { src, .. } => est(*src, Dyn, "afficher"),
+                    Instr::Appel { dst, fonction, args, .. } => {
+                        let g = m.fonctions.get(fonction.0 as usize).ok_or("fonction appelée inconnue")?;
+                        if args.len() != g.nb_params as usize { return Err(format!("appel de {} : nombre d'arguments", g.nom)); }
+                        for (a, t) in args.iter().zip(g.params()) { est(*a, *t, "argument")?; }
+                        match (dst, g.retour) {
+                            (Some(d), Some(t)) => est(*d, t, "résultat"),
+                            (None, _) => Ok(()),
+                            (Some(_), None) => Err(format!("{} ne rend rien", g.nom)),
+                        }
+                    }
+                    Instr::LireGlobale { dst, globale } | Instr::EcrireGlobale { src: dst, globale } => {
+                        if *globale >= m.globales { return Err(format!("globale {globale} inconnue")); }
+                        est(*dst, Dyn, "globale")
+                    }
+                    Instr::Lever { .. } => Ok(()),
+                    Instr::LeverValeur { src, .. } => est(*src, Dyn, "lever"),
+                    Instr::AjouterVerifie { dst, deborde, a, b } => {
+                        est(*a, Entier, "addition vérifiée")?;
+                        est(*b, Entier, "addition vérifiée")?;
+                        est(*dst, Entier, "addition vérifiée")?;
+                        est(*deborde, Bool, "addition vérifiée")
+                    }
+                    Instr::BorneDe { dst, src, .. } => { est(*src, Dyn, "borne")?; est(*dst, Entier, "borne") }
+                }
+            })();
+            r.map_err(ctx)?;
+        }
+        match b.fin {
+            Fin::Saut(c) => bloc(c).map_err(ctx)?,
+            Fin::Si { cond, alors, sinon } => {
+                est(cond, Bool, "condition").map_err(ctx)?;
+                bloc(alors).map_err(ctx)?;
+                bloc(sinon).map_err(ctx)?;
+            }
+            Fin::Rendre(v) => match (v, f.retour) {
+                (Some(l), Some(t)) => est(l, t, "rendre").map_err(ctx)?,
+                (None, None) => {}
+                _ => return Err(ctx("rendre : ne correspond pas au type du résultat".into())),
+            },
+            Fin::Inaccessible => {}
+        }
+    }
+    Ok(())
+}
+
+// ─── Affichage (fari compiler --ir) ───────────────────────────────────────
+
+impl fmt::Display for Module {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "; fichier : {:?}, {} globale(s)", self.textes[self.fichier.0 as usize], self.globales)?;
+        for (i, t) in self.textes.iter().enumerate() {
+            writeln!(f, "t{i} = {t:?}")?;
+        }
+        for (i, g) in self.fonctions.iter().enumerate() {
+            writeln!(f)?;
+            let params: Vec<String> = g.params().iter().enumerate().map(|(n, t)| format!("v{n}: {t:?}")).collect();
+            let retour = g.retour.map_or(String::new(), |t| format!(" -> {t:?}"));
+            let marque = if FonctionId(i as u32) == self.principale { " ; entrée" } else { "" };
+            writeln!(f, "f{i} {}({}){retour}{marque}", g.nom, params.join(", "))?;
+            for (n, t) in g.locaux.iter().enumerate().skip(g.nb_params as usize) {
+                writeln!(f, "  v{n}: {t:?}")?;
+            }
+            for (n, b) in g.blocs.iter().enumerate() {
+                writeln!(f, " b{n}:")?;
+                for instr in &b.instrs {
+                    writeln!(f, "    {}", AffInstr(instr))?;
+                }
+                match b.fin {
+                    Fin::Saut(c) => writeln!(f, "    saut b{}", c.0)?,
+                    Fin::Si { cond, alors, sinon } => writeln!(f, "    si v{} b{} sinon b{}", cond.0, alors.0, sinon.0)?,
+                    Fin::Rendre(Some(l)) => writeln!(f, "    rendre v{}", l.0)?,
+                    Fin::Rendre(None) => writeln!(f, "    rendre")?,
+                    Fin::Inaccessible => writeln!(f, "    inaccessible")?,
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+struct AffInstr<'a>(&'a Instr);
+
+impl fmt::Display for AffInstr<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let v = |l: &Local| format!("v{}", l.0);
+        let e = |s: &SiEchec| match s.vers {
+            Some(b) => format!(" [ligne {} → b{}]", s.ligne, b.0),
+            None => format!(" [ligne {}]", s.ligne),
+        };
+        match self.0 {
+            Instr::Constante { dst, val } => write!(f, "{} = {val:?}", v(dst)),
+            Instr::GrandLitteral { dst, texte } => write!(f, "{} = grand t{}", v(dst), texte.0),
+            Instr::Copier { dst, src } => write!(f, "{} = {}", v(dst), v(src)),
+            Instr::Emballer { dst, src } => write!(f, "{} = emballer {}", v(dst), v(src)),
+            Instr::Deballer { dst, src, attendu, lieu, echec } => write!(f, "{} = déballer {} {attendu:?} {lieu:?}{}", v(dst), v(src), e(echec)),
+            Instr::Verifier { src, attendu, lieu, echec } => write!(f, "vérifier {} {attendu:?} {lieu:?}{}", v(src), e(echec)),
+            Instr::EntierVersReel { dst, src } => write!(f, "{} = reel {}", v(dst), v(src)),
+            Instr::OpEntier { dst, op, a, b, echec } => write!(f, "{} = {op:?}.e {} {}{}", v(dst), v(a), v(b), e(echec)),
+            Instr::NegEntier { dst, src, echec } => write!(f, "{} = -.e {}{}", v(dst), v(src), e(echec)),
+            Instr::DivEntiers { dst, a, b, echec } => write!(f, "{} = {} /.e {}{}", v(dst), v(a), v(b), e(echec)),
+            Instr::OpReel { dst, op, a, b, echec } => write!(f, "{} = {op:?}.r {} {}{}", v(dst), v(a), v(b), e(echec)),
+            Instr::NegReel { dst, src } => write!(f, "{} = -.r {}", v(dst), v(src)),
+            Instr::Comparer { dst, op, a, b } => write!(f, "{} = {op:?} {} {}", v(dst), v(a), v(b)),
+            Instr::Non { dst, src } => write!(f, "{} = non {}", v(dst), v(src)),
+            Instr::Verite { dst, src } => write!(f, "{} = vérité {}", v(dst), v(src)),
+            Instr::OpDyn { dst, op, a, b, echec } => write!(f, "{} = {op:?}.dyn {} {}{}", v(dst), v(a), v(b), e(echec)),
+            Instr::ComparerDyn { dst, op, a, b, echec } => write!(f, "{} = {op:?}.dyn {} {}{}", v(dst), v(a), v(b), e(echec)),
+            Instr::NegDyn { dst, src, echec } => write!(f, "{} = -.dyn {}{}", v(dst), v(src), e(echec)),
+            Instr::EnTexte { dst, src } => write!(f, "{} = texte {}", v(dst), v(src)),
+            Instr::Afficher { src, echec } => write!(f, "afficher {}{}", v(src), e(echec)),
+            Instr::Appel { dst, fonction, args, echec } => {
+                let args: Vec<String> = args.iter().map(v).collect();
+                match dst {
+                    Some(d) => write!(f, "{} = f{}({}){}", v(d), fonction.0, args.join(", "), e(echec)),
+                    None => write!(f, "f{}({}){}", fonction.0, args.join(", "), e(echec)),
+                }
+            }
+            Instr::LireGlobale { dst, globale } => write!(f, "{} = g{globale}", v(dst)),
+            Instr::EcrireGlobale { globale, src } => write!(f, "g{globale} = {}", v(src)),
+            Instr::Lever { erreur, echec } => write!(f, "lever {erreur:?}{}", e(echec)),
+            Instr::LeverValeur { src, echec } => write!(f, "lever {}{}", v(src), e(echec)),
+            Instr::AjouterVerifie { dst, deborde, a, b } => write!(f, "{}, {} = {} +? {}", v(dst), v(deborde), v(a), v(b)),
+            Instr::BorneDe { dst, src, borne, echec } => write!(f, "{} = borne {borne:?} {}{}", v(dst), v(src), e(echec)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn module_simple() -> Module {
+        let mut m = Module::default();
+        m.fichier = m.texte("essai.fari");
+        let mut f = Fonction::nouvelle("principal", &[], None);
+        let a = f.local(Type::Entier);
+        let b = f.local(Type::Entier);
+        let c = f.local(Type::Entier);
+        let d = f.local(Type::Dyn);
+        f.blocs[0].instrs = vec![
+            Instr::Constante { dst: a, val: Constante::Entier(2) },
+            Instr::Constante { dst: b, val: Constante::Entier(3) },
+            Instr::OpEntier { dst: c, op: OpEntier::Multiplier, a, b, echec: SiEchec::remonter(1) },
+            Instr::Emballer { dst: d, src: c },
+            Instr::Afficher { src: d, echec: SiEchec::remonter(1) },
+        ];
+        f.blocs[0].fin = Fin::Rendre(None);
+        m.principale = m.ajouter(f);
+        m
+    }
+
+    #[test]
+    fn module_valide() {
+        let m = module_simple();
+        verifier(&m).unwrap();
+        let texte = m.to_string();
+        assert!(texte.contains("Multiplier.e v0 v1 [ligne 1]"), "{texte}");
+    }
+
+    #[test]
+    fn types_verifies() {
+        let mut m = module_simple();
+        m.fonctions[0].blocs[0].instrs.push(Instr::Afficher { src: Local(0), echec: SiEchec::remonter(2) });
+        let e = verifier(&m).unwrap_err();
+        assert!(e.contains("afficher"), "{e}");
+        let mut m = module_simple();
+        m.fonctions[0].blocs[0].fin = Fin::Saut(Bloc(7));
+        assert!(verifier(&m).unwrap_err().contains("bloc 7"));
+    }
+
+    #[test]
+    fn textes_partages() {
+        let mut m = Module::default();
+        let a = m.texte("x");
+        let b = m.texte("y");
+        assert_eq!(m.texte("x"), a);
+        assert_ne!(a, b);
+    }
+}

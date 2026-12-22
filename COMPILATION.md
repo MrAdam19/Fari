@@ -1,0 +1,205 @@
+# Compilation native — `fari compiler`
+
+`fari compiler` fait d'un programme Fari un **exécutable natif autonome** :
+le programme tourne sans interpréteur, sans Fari installé, sans aucune
+bibliothèque du système (exécutable statique). L'interpréteur reste le mode
+normal de Fari : la compilation accepte un **sous-ensemble** du langage, qui
+s'agrandira, et refuse clairement le reste.
+
+```sh
+fari compiler bonjor.fari -o bonjor     # produit ./bonjor
+./bonjor
+fari compiler bonjor.fari --ir          # montre la représentation intermédiaire
+```
+
+Options :
+
+| Option | Effet |
+|---|---|
+| `-o fichier` | nom de l'exécutable (par défaut : le nom du programme sans `.fari`) |
+| `--ir` | affiche l'IR au lieu de produire l'exécutable |
+| `--cible système` | système visé (aujourd'hui : `linux-x86_64`) |
+| `--socle fichier` | socle à utiliser (voir plus bas) |
+
+## Ce qui se compile
+
+- **Valeurs** : entiers (sans limite, comme dans l'interpréteur : `2 ** 200`
+  est exact), réels, textes, booléens, `nul`.
+- **Opérations** : `+ - * / // % **`, moins unaire, comparaisons
+  (`= != < > <= >=`, et `≤ ≥ ≠`), `et`, `ou`, `non`, `a si c autrement b`,
+  textes interpolés `"n = {n}"`.
+- **Instructions** : `dist`, `quet x <- …`, `x <- …`, `si … altresi si …
+  altresi … ci fine`, `in quant`, `de i <- a jusques a b [pas p]`, `cessar`,
+  `avant`, `rendre`, `lever`.
+- **Fonctions** : `savir f(a, b): … ci fine`, récursives ou non, avec ou sans
+  annotations de type.
+
+Les messages d'erreur sont **les mêmes** que ceux de l'interpréteur, avec
+le même fichier et la même ligne :
+
+```
+✦ Sagrament rompu — [calcul.fari] Ligne 3 — Division par zéro.
+```
+
+Le code de sortie aussi : 0 en cas de succès, 1 après une erreur, 141 si
+la sortie est un tuyau fermé (`./programme | head`).
+
+### Pas encore pris en charge
+
+Listes, dictionnaires, `por cadhuna`, `assaier`, `archet`, `querre`, les
+fonctions prédéfinies (`longor`, `lire`…), les fonctions anonymes, les
+fonctions définies dans un bloc, les valeurs par défaut des paramètres, les
+fractions exactes, la mise en forme `{x:.2f}`, le shell. Le compilateur le
+dit, avec la ligne :
+
+```
+✦ Compilation impossible — [prog.fari] Ligne 1 — les listes : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »).
+```
+
+## Le sous-ensemble typé
+
+Une variable ou un paramètre annoté `entier`, `reel`, `bool` ou `texte` est
+**typé** : sa valeur est vérifiée à la déclaration (ou à l'appel) **et à
+chaque affectation**. Une fonction peut annoncer le type de son résultat :
+
+```
+savir fib(n: entier) rend entier:
+    si n < 2:
+        rendre n
+    ci fine
+    rendre fib(n - 1) + fib(n - 2)
+ci fine
+
+quet total: entier <- 0
+```
+
+Un `entier` typé tient sur **64 bits**. Un calcul typé qui en sort est une
+erreur claire, dans les deux modes (interprété et compilé) :
+
+```
+✦ Sagrament rompu — [prog.fari] Ligne 3 — Dépassement : 9223372036854775807 + 1 ne tient pas dans un entier de 64 bits (entier typé).
+```
+
+Un calcul est typé quand ses deux opérandes sont des entiers typés (ou un
+entier typé et un nombre entier écrit en chiffres). Sans annotation, rien ne
+change : les entiers grandissent sans limite comme avant.
+
+Dans le programme compilé, les valeurs typées vivent dans les registres du
+processeur et leurs calculs sont des instructions machine directes (avec un
+test de dépassement), sans passer par la runtime.
+
+## Ce que la compilation vérifie en plus
+
+L'interpréteur a une **portée dynamique** : une fonction qui lit un nom
+qu'elle n'a pas défini le cherche chez ses appelants. Le programme compilé a
+une portée lexicale. Pour que les deux se comportent **exactement** pareil,
+le compilateur refuse les programmes où la différence pourrait se voir, et
+explique quoi changer :
+
+- une fonction ne lit, en plus de ses paramètres et de ses variables, que
+  des variables **définies avant elle au niveau principal**. Elle en reçoit
+  une copie, prise au moment de sa définition, comme dans l'interpréteur ;
+- une fonction qui affecte un nom qu'elle n'a pas déclaré
+  (`z <- 1` sans `quet z`) n'est acceptée que si ce nom n'existe nulle part
+  ailleurs et que la fonction n'est pas récursive. Sinon, l'interpréteur
+  pourrait modifier la variable d'un appelant : il faut écrire `quet z <- 1` ;
+- une fonction est appelée **après sa définition**, appels indirects compris ;
+- une fonction est définie une seule fois, au niveau principal, et aucune
+  variable ne porte son nom ;
+- la condition d'un `in quant` ne lit pas une variable déclarée dans la
+  boucle. L'interpréteur la verrait au tour suivant.
+
+## Comment ça marche
+
+```
+programme.fari
+   │  parser (le même que l'interpréteur) + typage (src/typage.rs)
+   ▼
+AST annoté ── analyse (src/compilateur/analyse.rs) : sous-ensemble, portées
+   │  abaissement (src/compilateur/abaisser.rs)
+   ▼
+IR de Fari (crates/fari-ir) ── vérifiée
+   │  générateur de code (crates/fari-gen-cranelift, Cranelift)
+   ▼
+fichier objet ELF
+   │  éditeur de liens de Fari (src/compilateur/lieur.rs)
+   ▼
+socle (runtime fari-runtime en exécutable statique) + code du programme
+   = exécutable autonome
+```
+
+- **La runtime** (`crates/fari-runtime`) est petite et séparée de
+  l'interpréteur : environ 1 500 lignes, et pour seules dépendances
+  `num-bigint`, `num-integer`, `num-traits` (entiers sans limite). Elle
+  donne au code compilé les valeurs dynamiques (comptées par références),
+  l'affichage, les opérations entre valeurs de types variés et les messages
+  d'erreur.
+- **Le contrat** entre le code compilé et la runtime (`crates/fari-abi`)
+  fixe la représentation des valeurs (deux mots : étiquette et contenu) et
+  une table de services appelés par le code.
+- **Le socle** est la runtime compilée une fois pour toutes en exécutable
+  statique (musl), avec une place réservée (section `.fari_socle`) pour
+  l'adresse du programme. `fari compiler` y ajoute le code du programme
+  dans de nouveaux segments et applique les relocations lui-même :
+  pas besoin de compilateur C, de `ld` ni de Rust sur la machine.
+- **L'IR** ne connaît pas Cranelift : un autre générateur de code
+  (LLVM, ou un générateur maison) peut le remplacer sans toucher à l'IR ni
+  au front-end.
+
+### Vers un programme sans runtime
+
+Le travail prépare un futur « niveau 4 », où un programme compilé n'aurait
+plus de runtime du tout :
+
+- la runtime est isolée dans son crate, sans dépendance inutile ;
+- l'IR sait dire quelles instructions ont besoin de la runtime
+  (`Instr::dynamique`). Un programme entièrement typé (entiers, réels,
+  booléens) n'en contient presque pas : il ne reste que l'affichage et les
+  erreurs ;
+- le sous-ensemble typé est le même dans les deux modes : un programme qui
+  en relève se comporte pareil interprété et compilé.
+
+## Le socle
+
+`fari compiler` cherche le socle dans cet ordre :
+
+1. l'option `--socle fichier` ;
+2. la variable d'environnement `FARI_SOCLE` ;
+3. le fichier `fari-socle-<cible>` à côté de l'exécutable `fari` ;
+4. dans l'arbre de compilation de Fari
+   (`target/x86_64-unknown-linux-musl/socle/fari-socle`).
+
+Pour le construire depuis les sources :
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-unknown-linux-musl
+```
+
+## Tests
+
+`tests/compilation.rs` exécute chaque programme de son corpus **deux fois**,
+interprété puis compilé. Il compare la sortie, les erreurs et le code de
+retour, qui doivent être identiques. Il vérifie aussi que l'exécutable
+n'a besoin de rien : il le lance dans un conteneur dont la racine est vide
+(bubblewrap, ou Docker `FROM scratch`).
+
+## Seule différence voulue : la profondeur de récursion
+
+Le programme compilé tourne avec une pile de 256 Mo (réservée, occupée
+seulement au besoin). Une récursion très profonde, qui épuiserait la pile
+de l'interpréteur, aboutit donc compilée : `f(100000)` marche, là où
+l'interpréteur s'arrête bien avant. Une récursion sans fin épuise les deux
+de la même façon, avec le même message (`thread 'main' has overflowed its
+stack`) et le même arrêt.
+
+## Limites actuelles
+
+- Une seule cible : Linux x86-64. L'éditeur de liens et le socle pour
+  aarch64, Windows et macOS restent à faire.
+- Le socle n'est pas encore téléchargé automatiquement : il faut l'avoir
+  à côté de `fari` ou le construire.
+- Dans le REPL, chaque entrée est typée séparément. Le contrôle des
+  64 bits d'un calcul typé ne vaut donc que dans l'entrée qui a déclaré la
+  variable : sur une ligne suivante, `a + 1` est calculé sans limite. Les
+  vérifications des affectations (`a <- "texte"` refusé), elles, restent.

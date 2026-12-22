@@ -1,0 +1,11 @@
+[package]
+name = "fari-ir"
+version = "2.31.1"
+edition = "2021"
+description = "Fari — représentation intermédiaire du compilateur, indépendante du générateur de code"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/MrAdam19/fari"
+publish = false
+
+# Aucune dépendance : l'IR ne connaît ni Cranelift ni la runtime.
+[dependencies]

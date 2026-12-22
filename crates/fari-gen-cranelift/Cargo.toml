@@ -1,0 +1,18 @@
+[package]
+name = "fari-gen-cranelift"
+version = "2.31.1"
+edition = "2021"
+description = "Fari — générateur de code Cranelift : IR de Fari → fichier objet"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/MrAdam19/fari"
+publish = false
+
+[dependencies]
+fari-ir = { path = "../fari-ir" }
+fari-abi = { path = "../fari-abi" }
+# Versions publiées depuis plus d'un mois (0.139 date du 21/12/2026).
+cranelift-codegen = { version = "0.138", default-features = false, features = ["std", "x86", "arm64"] }
+cranelift-frontend = "0.138"
+cranelift-module = "0.138"
+cranelift-object = "0.138"
+target-lexicon = "0.13"

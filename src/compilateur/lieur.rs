@@ -1,0 +1,616 @@
+//! Éditeur de liens de `fari compiler`.
+//!
+//! Il insère le code d'un programme (fichier objet relogeable ELF produit
+//! par le générateur de code) dans le socle (la runtime compilée en
+//! exécutable statique) :
+//!
+//! 1. les sections du fichier objet sont rangées dans de nouveaux segments
+//!    chargés (`PT_LOAD`) placés après ceux du socle, un par droit d'accès
+//!    (lecture ; lecture et exécution ; lecture et écriture) ;
+//! 2. les relocations du fichier objet sont appliquées : elles sont toutes
+//!    relatives au compteur ordinal, donc l'adresse de chargement du socle
+//!    n'a pas à être connue (exécutable indépendant de la position) ;
+//! 3. la table des en-têtes de programme, qui doit grandir, est recopiée au
+//!    début du premier nouveau segment ;
+//! 4. l'adresse du point d'entrée, relative à la structure `InfoSocle` du
+//!    socle, y est écrite ;
+//! 5. des en-têtes de section sont ajoutés pour les nouvelles sections
+//!    (utile pour `objdump`, sans effet à l'exécution).
+//!
+//! Seul le format ELF 64 bits petit-boutiste est lu, et seules les
+//! relocations x86-64 sont appliquées pour l'instant.
+
+use fari_abi::{InfoSocle, INFO_SOCLE_ENTREE, MAGIQUE_SOCLE, SECTION_SOCLE, VERSION};
+
+const ET_REL: u16 = 1;
+const ET_EXEC: u16 = 2;
+const ET_DYN: u16 = 3;
+const EM_X86_64: u16 = 62;
+
+const PT_LOAD: u32 = 1;
+const PT_PHDR: u32 = 6;
+const PF_X: u32 = 1;
+const PF_W: u32 = 2;
+const PF_R: u32 = 4;
+
+const SHT_PROGBITS: u32 = 1;
+const SHT_SYMTAB: u32 = 2;
+const SHT_STRTAB: u32 = 3;
+const SHT_RELA: u32 = 4;
+const SHT_NOBITS: u32 = 8;
+const SHT_REL: u32 = 9;
+const SHF_WRITE: u64 = 1;
+const SHF_ALLOC: u64 = 2;
+const SHF_EXECINSTR: u64 = 4;
+const SHF_TLS: u64 = 0x400;
+
+const SHN_UNDEF: u16 = 0;
+const SHN_LORESERVE: u16 = 0xff00;
+const SHN_ABS: u16 = 0xfff1;
+
+const R_X86_64_NONE: u32 = 0;
+const R_X86_64_PC32: u32 = 2;
+const R_X86_64_PLT32: u32 = 4;
+const R_X86_64_PC64: u32 = 24;
+
+const TAILLE_PHDR: usize = 56;
+const TAILLE_SHDR: usize = 64;
+
+// ─── Lecture ──────────────────────────────────────────────────────────────
+
+/// Fichier ELF 64 bits petit-boutiste, lu avec vérification des bornes.
+struct Elf<'a> {
+    o: &'a [u8],
+    quoi: &'static str,
+}
+
+impl<'a> Elf<'a> {
+    fn nouveau(o: &'a [u8], quoi: &'static str) -> Result<Elf<'a>, String> {
+        if o.len() < 64 || &o[..4] != b"\x7fELF" {
+            return Err(format!("{quoi} : ce n'est pas un fichier ELF"));
+        }
+        if o[4] != 2 || o[5] != 1 {
+            return Err(format!("{quoi} : seul le format ELF 64 bits petit-boutiste est pris en charge"));
+        }
+        Ok(Elf { o, quoi })
+    }
+
+    fn octets(&self, debut: u64, taille: u64) -> Result<&'a [u8], String> {
+        let fin = debut.checked_add(taille).filter(|f| *f <= self.o.len() as u64);
+        match fin {
+            Some(fin) => Ok(&self.o[debut as usize..fin as usize]),
+            None => Err(format!("{} : fichier tronqué ou abîmé", self.quoi)),
+        }
+    }
+
+    fn u16(&self, a: u64) -> Result<u16, String> {
+        Ok(u16::from_le_bytes(self.octets(a, 2)?.try_into().unwrap()))
+    }
+
+    fn u32(&self, a: u64) -> Result<u32, String> {
+        Ok(u32::from_le_bytes(self.octets(a, 4)?.try_into().unwrap()))
+    }
+
+    fn u64(&self, a: u64) -> Result<u64, String> {
+        Ok(u64::from_le_bytes(self.octets(a, 8)?.try_into().unwrap()))
+    }
+
+    fn type_(&self) -> Result<u16, String> {
+        self.u16(16)
+    }
+
+    fn machine(&self) -> Result<u16, String> {
+        self.u16(18)
+    }
+
+    fn segments(&self) -> Result<Vec<Segment>, String> {
+        let (debut, taille, nombre) = (self.u64(32)?, self.u16(54)? as u64, self.u16(56)? as u64);
+        if nombre == 0xffff {
+            return Err(format!("{} : trop d'en-têtes de programme", self.quoi));
+        }
+        if nombre > 0 && taille != TAILLE_PHDR as u64 {
+            return Err(format!("{} : en-têtes de programme de taille inattendue", self.quoi));
+        }
+        (0..nombre)
+            .map(|i| {
+                let a = debut + i * taille;
+                Ok(Segment {
+                    type_: self.u32(a)?,
+                    drapeaux: self.u32(a + 4)?,
+                    decalage: self.u64(a + 8)?,
+                    adresse: self.u64(a + 16)?,
+                    physique: self.u64(a + 24)?,
+                    taille_fichier: self.u64(a + 32)?,
+                    taille_memoire: self.u64(a + 40)?,
+                    alignement: self.u64(a + 48)?,
+                })
+            })
+            .collect()
+    }
+
+    fn sections(&self) -> Result<Vec<Section>, String> {
+        let (debut, taille, nombre) = (self.u64(40)?, self.u16(58)? as u64, self.u16(60)? as u64);
+        if nombre == 0 {
+            return Ok(Vec::new());
+        }
+        if taille != TAILLE_SHDR as u64 {
+            return Err(format!("{} : en-têtes de section de taille inattendue", self.quoi));
+        }
+        (0..nombre)
+            .map(|i| {
+                let a = debut + i * taille;
+                Ok(Section {
+                    nom: self.u32(a)?,
+                    type_: self.u32(a + 4)?,
+                    drapeaux: self.u64(a + 8)?,
+                    adresse: self.u64(a + 16)?,
+                    decalage: self.u64(a + 24)?,
+                    taille: self.u64(a + 32)?,
+                    lien: self.u32(a + 40)?,
+                    info: self.u32(a + 44)?,
+                    alignement: self.u64(a + 48)?,
+                    taille_entree: self.u64(a + 56)?,
+                })
+            })
+            .collect()
+    }
+
+    fn indice_noms_sections(&self) -> Result<usize, String> {
+        Ok(self.u16(62)? as usize)
+    }
+
+    /// Chaîne terminée par un zéro dans une table de chaînes.
+    fn chaine(&self, table: &Section, decalage: u32) -> Result<&'a str, String> {
+        let t = self.octets(table.decalage, table.taille)?;
+        let reste = t.get(decalage as usize..).ok_or_else(|| format!("{} : nom hors de sa table", self.quoi))?;
+        let fin = reste.iter().position(|c| *c == 0).unwrap_or(reste.len());
+        std::str::from_utf8(&reste[..fin]).map_err(|_| format!("{} : nom illisible", self.quoi))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Segment {
+    type_: u32,
+    drapeaux: u32,
+    decalage: u64,
+    adresse: u64,
+    physique: u64,
+    taille_fichier: u64,
+    taille_memoire: u64,
+    alignement: u64,
+}
+
+impl Segment {
+    fn ecrire(&self, sortie: &mut Vec<u8>) {
+        sortie.extend_from_slice(&self.type_.to_le_bytes());
+        sortie.extend_from_slice(&self.drapeaux.to_le_bytes());
+        for v in [self.decalage, self.adresse, self.physique, self.taille_fichier, self.taille_memoire, self.alignement] {
+            sortie.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Section {
+    nom: u32,
+    type_: u32,
+    drapeaux: u64,
+    adresse: u64,
+    decalage: u64,
+    taille: u64,
+    lien: u32,
+    info: u32,
+    alignement: u64,
+    taille_entree: u64,
+}
+
+impl Section {
+    fn ecrire(&self, sortie: &mut Vec<u8>) {
+        sortie.extend_from_slice(&self.nom.to_le_bytes());
+        sortie.extend_from_slice(&self.type_.to_le_bytes());
+        for v in [self.drapeaux, self.adresse, self.decalage, self.taille] {
+            sortie.extend_from_slice(&v.to_le_bytes());
+        }
+        sortie.extend_from_slice(&self.lien.to_le_bytes());
+        sortie.extend_from_slice(&self.info.to_le_bytes());
+        sortie.extend_from_slice(&self.alignement.to_le_bytes());
+        sortie.extend_from_slice(&self.taille_entree.to_le_bytes());
+    }
+}
+
+fn aligner(v: u64, a: u64) -> u64 {
+    let a = a.max(1);
+    v.div_ceil(a) * a
+}
+
+// ─── Édition des liens ────────────────────────────────────────────────────
+
+/// Droits d'un nouveau segment.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Droits {
+    Lecture,
+    Execution,
+    Ecriture,
+}
+
+impl Droits {
+    fn drapeaux(self) -> u32 {
+        match self {
+            Droits::Lecture => PF_R,
+            Droits::Execution => PF_R | PF_X,
+            Droits::Ecriture => PF_R | PF_W,
+        }
+    }
+
+    fn nom(self) -> &'static str {
+        match self {
+            Droits::Lecture => ".fari.rodata",
+            Droits::Execution => ".fari.text",
+            Droits::Ecriture => ".fari.data",
+        }
+    }
+}
+
+/// Section du fichier objet placée dans l'exécutable.
+struct Placee {
+    indice: usize,
+    droits: Droits,
+    sans_octets: bool,
+    /// Adresse dans l'exécutable (relative à l'adresse de chargement).
+    adresse: u64,
+    /// Position dans le fichier produit.
+    decalage: u64,
+    taille: u64,
+}
+
+/// Insère le fichier objet `objet` dans le socle `socle` et rend
+/// l'exécutable, dont le point d'entrée est le symbole `entree`.
+pub fn lier(socle: &[u8], objet: &[u8], entree: &str) -> Result<Vec<u8>, String> {
+    let s = Elf::nouveau(socle, "socle")?;
+    let o = Elf::nouveau(objet, "code du programme")?;
+    if !matches!(s.type_()?, ET_EXEC | ET_DYN) {
+        return Err("socle : ce n'est pas un exécutable".into());
+    }
+    if o.type_()? != ET_REL {
+        return Err("code du programme : fichier objet relogeable attendu".into());
+    }
+    if s.machine()? != o.machine()? {
+        return Err(format!(
+            "le socle (processeur n° {}) et le code (processeur n° {}) ne visent pas le même processeur",
+            s.machine()?,
+            o.machine()?
+        ));
+    }
+    if o.machine()? != EM_X86_64 {
+        return Err(format!("processeur n° {} : seul x86-64 est pris en charge pour l'instant", o.machine()?));
+    }
+
+    // Socle : segments chargés, structure `InfoSocle`.
+    let segments = s.segments()?;
+    let charges: Vec<&Segment> = segments.iter().filter(|p| p.type_ == PT_LOAD).collect();
+    let premier = *charges.first().ok_or("socle : aucun segment chargé")?;
+    let page = charges.iter().map(|p| p.alignement).max().unwrap_or(0x1000).max(0x1000);
+    if !page.is_power_of_two() {
+        return Err("socle : alignement des segments invalide".into());
+    }
+    // Les anciens noyaux placent la table des en-têtes en mémoire à
+    // « adresse − position » du premier segment : on garde ce décalage.
+    let ecart = premier.adresse.wrapping_sub(premier.decalage);
+    let fin_memoire = charges.iter().map(|p| p.adresse + p.taille_memoire).max().unwrap_or(0);
+    let info = trouver_info_socle(&s, &segments)?;
+
+    // Objet : sections chargées, symboles.
+    let sections = o.sections()?;
+    let mut placees: Vec<Placee> = Vec::new();
+    for (i, sec) in sections.iter().enumerate() {
+        if sec.drapeaux & SHF_ALLOC == 0 || sec.taille == 0 {
+            continue;
+        }
+        if sec.drapeaux & SHF_TLS != 0 {
+            return Err("code du programme : variables locales aux fils non prises en charge".into());
+        }
+        if !matches!(sec.type_, SHT_PROGBITS | SHT_NOBITS) {
+            return Err(format!("code du programme : section de type {} non prise en charge", sec.type_));
+        }
+        let droits = if sec.drapeaux & SHF_EXECINSTR != 0 {
+            Droits::Execution
+        } else if sec.drapeaux & SHF_WRITE != 0 {
+            Droits::Ecriture
+        } else {
+            Droits::Lecture
+        };
+        placees.push(Placee { indice: i, droits, sans_octets: sec.type_ == SHT_NOBITS, adresse: 0, decalage: 0, taille: sec.taille });
+    }
+    // Dans chaque segment : les sections avec octets, puis les autres.
+    placees.sort_by_key(|p| (p.droits, p.sans_octets, p.indice));
+    let mut droits_presents: Vec<Droits> = placees.iter().map(|p| p.droits).collect();
+    droits_presents.dedup();
+    if !droits_presents.contains(&Droits::Lecture) {
+        // Le premier nouveau segment porte la table des en-têtes.
+        droits_presents.insert(0, Droits::Lecture);
+    }
+    let nb_en_tetes = segments.len() + droits_presents.len();
+
+    // Disposition : à partir d'une page libre, en mémoire comme dans le fichier.
+    let debut = aligner((socle.len() as u64).max(fin_memoire.wrapping_sub(ecart)), page);
+    let mut curseur = debut;
+    let mut nouveaux: Vec<Segment> = Vec::new();
+    let mut bornes_segments = Vec::new();
+    for droits in &droits_presents {
+        curseur = aligner(curseur, page);
+        let debut_segment = curseur;
+        if *droits == Droits::Lecture {
+            curseur += (nb_en_tetes * TAILLE_PHDR) as u64;
+        }
+        let mut fin_fichier = curseur;
+        for p in placees.iter_mut().filter(|p| p.droits == *droits) {
+            curseur = aligner(curseur, sections[p.indice].alignement);
+            p.decalage = curseur;
+            p.adresse = curseur.wrapping_add(ecart);
+            curseur += p.taille;
+            if !p.sans_octets {
+                fin_fichier = curseur;
+            }
+        }
+        nouveaux.push(Segment {
+            type_: PT_LOAD,
+            drapeaux: droits.drapeaux(),
+            decalage: debut_segment,
+            adresse: debut_segment.wrapping_add(ecart),
+            physique: debut_segment.wrapping_add(ecart),
+            taille_fichier: fin_fichier - debut_segment,
+            taille_memoire: curseur - debut_segment,
+            alignement: page,
+        });
+        bornes_segments.push((debut_segment, fin_fichier));
+    }
+
+    // Contenu des nouveaux segments.
+    let taille_fichier = bornes_segments.last().map(|b| b.1).unwrap_or(debut);
+    let mut sortie = socle.to_vec();
+    sortie.resize(taille_fichier as usize, 0);
+    for p in placees.iter().filter(|p| !p.sans_octets) {
+        let sec = &sections[p.indice];
+        let contenu = o.octets(sec.decalage, sec.taille)?;
+        sortie[p.decalage as usize..(p.decalage + p.taille) as usize].copy_from_slice(contenu);
+    }
+
+    // Symboles et relocations.
+    let adresse_section = |i: usize| placees.iter().find(|p| p.indice == i).map(|p| (p.adresse, p.decalage));
+    let table_symboles = sections.iter().position(|s| s.type_ == SHT_SYMTAB);
+    let symboles = match table_symboles {
+        Some(i) => lire_symboles(&o, &sections, i)?,
+        None => Vec::new(),
+    };
+    let adresse_symbole = |n: usize| -> Result<u64, String> {
+        let sym = symboles.get(n).ok_or("code du programme : symbole inconnu")?;
+        match sym.section {
+            SHN_UNDEF => Err(format!("code du programme : le symbole « {} » n'est défini nulle part", sym.nom)),
+            SHN_ABS => Ok(sym.valeur),
+            i if i < SHN_LORESERVE => adresse_section(i as usize)
+                .map(|(a, _)| a.wrapping_add(sym.valeur))
+                .ok_or_else(|| format!("code du programme : le symbole « {} » n'est pas chargé", sym.nom)),
+            _ => Err(format!("code du programme : symbole « {} » non pris en charge", sym.nom)),
+        }
+    };
+    for sec in &sections {
+        if sec.type_ == SHT_REL {
+            return Err("code du programme : relocations sans addende non prises en charge".into());
+        }
+        if sec.type_ != SHT_RELA {
+            continue;
+        }
+        let Some((base, base_fichier)) = adresse_section(sec.info as usize) else {
+            continue; // section non chargée (informations de débogage…)
+        };
+        if Some(sec.lien as usize) != table_symboles {
+            return Err("code du programme : relocations liées à une autre table de symboles".into());
+        }
+        let cible = &sections[sec.info as usize];
+        for k in 0..sec.taille / 24 {
+            let a = sec.decalage + k * 24;
+            let (decalage, info, addende) = (o.u64(a)?, o.u64(a + 8)?, o.u64(a + 16)? as i64);
+            let (n, type_) = ((info >> 32) as usize, info as u32);
+            if type_ == R_X86_64_NONE {
+                continue;
+            }
+            let largeur = if type_ == R_X86_64_PC64 { 8 } else { 4 };
+            if decalage.checked_add(largeur).is_none_or(|f| f > cible.taille) {
+                return Err("code du programme : relocation hors de sa section".into());
+            }
+            let p = base.wrapping_add(decalage);
+            let s = adresse_symbole(n)?;
+            let valeur = (s.wrapping_add(addende as u64)).wrapping_sub(p) as i64;
+            let ou = (base_fichier + decalage) as usize;
+            match type_ {
+                R_X86_64_PC32 | R_X86_64_PLT32 => {
+                    let v = i32::try_from(valeur).map_err(|_| "code du programme : saut trop lointain".to_string())?;
+                    sortie[ou..ou + 4].copy_from_slice(&v.to_le_bytes());
+                }
+                R_X86_64_PC64 => sortie[ou..ou + 8].copy_from_slice(&valeur.to_le_bytes()),
+                autre => {
+                    return Err(format!(
+                        "code du programme : relocation x86-64 de type {autre} non prise en charge \
+                         (le code doit être indépendant de la position)"
+                    ))
+                }
+            }
+        }
+    }
+
+    // Point d'entrée, relatif à `InfoSocle`.
+    let n = symboles
+        .iter()
+        .position(|sym| sym.nom == entree && sym.section != SHN_UNDEF)
+        .ok_or_else(|| format!("code du programme : point d'entrée « {entree} » absent"))?;
+    let adresse_entree = adresse_symbole(n)?;
+    let relatif = adresse_entree.wrapping_sub(info.adresse) as i64;
+    let ou = (info.decalage + INFO_SOCLE_ENTREE as u64) as usize;
+    sortie[ou..ou + 8].copy_from_slice(&relatif.to_le_bytes());
+
+    // Table des en-têtes de programme : au début du premier nouveau segment.
+    let table = nouveaux[0].decalage;
+    let mut en_tetes = Vec::with_capacity(nb_en_tetes * TAILLE_PHDR);
+    let dernier_charge = segments.iter().rposition(|p| p.type_ == PT_LOAD).unwrap();
+    for (i, seg) in segments.iter().enumerate() {
+        let mut seg = *seg;
+        if seg.type_ == PT_PHDR {
+            seg.decalage = table;
+            seg.adresse = table.wrapping_add(ecart);
+            seg.physique = seg.adresse;
+            seg.taille_fichier = (nb_en_tetes * TAILLE_PHDR) as u64;
+            seg.taille_memoire = seg.taille_fichier;
+        }
+        seg.ecrire(&mut en_tetes);
+        if i == dernier_charge {
+            for n in &nouveaux {
+                n.ecrire(&mut en_tetes);
+            }
+        }
+    }
+    sortie[table as usize..table as usize + en_tetes.len()].copy_from_slice(&en_tetes);
+    sortie[32..40].copy_from_slice(&table.to_le_bytes());
+    sortie[56..58].copy_from_slice(&(nb_en_tetes as u16).to_le_bytes());
+
+    ajouter_sections(&s, &mut sortie, &droits_presents, &placees)?;
+    Ok(sortie)
+}
+
+/// Adresse et position de la structure `InfoSocle` du socle.
+struct PlaceInfo {
+    adresse: u64,
+    decalage: u64,
+}
+
+fn trouver_info_socle(s: &Elf, segments: &[Segment]) -> Result<PlaceInfo, String> {
+    // Par la section du même nom, sinon par sa signature.
+    let sections = s.sections()?;
+    let mut decalage = None;
+    if let Some(noms) = sections.get(s.indice_noms_sections()?) {
+        for sec in &sections {
+            if s.chaine(noms, sec.nom)? == SECTION_SOCLE {
+                decalage = Some(sec.decalage);
+            }
+        }
+    }
+    let decalage = match decalage {
+        Some(d) => d,
+        None => s
+            .o
+            .windows(MAGIQUE_SOCLE.len())
+            .position(|w| w == MAGIQUE_SOCLE)
+            .map(|p| p as u64)
+            .ok_or("ce fichier n'est pas un socle Fari (structure InfoSocle introuvable)")?,
+    };
+    let octets = s.octets(decalage, std::mem::size_of::<InfoSocle>() as u64)?;
+    if octets[..16] != MAGIQUE_SOCLE {
+        return Err("ce fichier n'est pas un socle Fari (signature absente)".into());
+    }
+    let version = u32::from_le_bytes(octets[16..20].try_into().unwrap());
+    if version != VERSION {
+        return Err(format!(
+            "socle de version {version}, ce Fari attend la version {VERSION} : prenez le socle livré avec ce Fari"
+        ));
+    }
+    let deja = i64::from_le_bytes(octets[INFO_SOCLE_ENTREE..INFO_SOCLE_ENTREE + 8].try_into().unwrap());
+    if deja != 0 {
+        return Err("ce socle contient déjà un programme : prenez un socle neuf".into());
+    }
+    let seg = segments
+        .iter()
+        .find(|p| p.type_ == PT_LOAD && p.decalage <= decalage && decalage + 32 <= p.decalage + p.taille_fichier)
+        .ok_or("socle : structure InfoSocle hors des segments chargés")?;
+    Ok(PlaceInfo { adresse: seg.adresse + (decalage - seg.decalage), decalage })
+}
+
+struct Symbole<'a> {
+    nom: &'a str,
+    section: u16,
+    valeur: u64,
+}
+
+fn lire_symboles<'a>(o: &Elf<'a>, sections: &[Section], i: usize) -> Result<Vec<Symbole<'a>>, String> {
+    let table = &sections[i];
+    let noms = sections.get(table.lien as usize).filter(|s| s.type_ == SHT_STRTAB).ok_or("code du programme : noms des symboles absents")?;
+    (0..table.taille / 24)
+        .map(|k| {
+            let a = table.decalage + k * 24;
+            Ok(Symbole { nom: o.chaine(noms, o.u32(a)?)?, section: o.u16(a + 6)?, valeur: o.u64(a + 8)? })
+        })
+        .collect()
+}
+
+/// Ajoute les en-têtes des nouvelles sections (et leurs noms) à la fin du
+/// fichier. Sans en-têtes de section dans le socle, rien n'est ajouté.
+fn ajouter_sections(s: &Elf, sortie: &mut Vec<u8>, droits: &[Droits], placees: &[Placee]) -> Result<(), String> {
+    let mut sections = s.sections()?;
+    let indice_noms = s.indice_noms_sections()?;
+    if sections.is_empty() || indice_noms >= sections.len() {
+        return Ok(());
+    }
+    let noms = sections[indice_noms];
+    let mut table_noms = s.octets(noms.decalage, noms.taille)?.to_vec();
+    for d in droits {
+        let contenu: Vec<&Placee> = placees.iter().filter(|p| p.droits == *d).collect();
+        let (debut, fin) = match (contenu.first(), contenu.last()) {
+            (Some(a), Some(b)) => (a, b.decalage + b.taille),
+            _ => continue, // segment ne portant que la table des en-têtes
+        };
+        let nom = table_noms.len() as u32;
+        table_noms.extend_from_slice(d.nom().as_bytes());
+        table_noms.push(0);
+        let sans_octets = contenu.iter().all(|p| p.sans_octets);
+        let mut drapeaux = SHF_ALLOC;
+        if *d == Droits::Execution {
+            drapeaux |= SHF_EXECINSTR;
+        }
+        if *d == Droits::Ecriture {
+            drapeaux |= SHF_WRITE;
+        }
+        sections.push(Section {
+            nom,
+            type_: if sans_octets { SHT_NOBITS } else { SHT_PROGBITS },
+            drapeaux,
+            adresse: debut.adresse,
+            decalage: debut.decalage,
+            taille: fin - debut.decalage,
+            lien: 0,
+            info: 0,
+            alignement: 16,
+            taille_entree: 0,
+        });
+    }
+    if sections.len() >= SHN_LORESERVE as usize {
+        return Ok(());
+    }
+    let position_noms = sortie.len() as u64;
+    sortie.extend_from_slice(&table_noms);
+    sections[indice_noms].decalage = position_noms;
+    sections[indice_noms].taille = table_noms.len() as u64;
+    sortie.resize(aligner(sortie.len() as u64, 8) as usize, 0);
+    let position_table = sortie.len() as u64;
+    for sec in &sections {
+        sec.ecrire(sortie);
+    }
+    sortie[40..48].copy_from_slice(&position_table.to_le_bytes());
+    sortie[60..62].copy_from_slice(&(sections.len() as u16).to_le_bytes());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuse_ce_qui_n_est_pas_elf() {
+        assert!(lier(b"pas un elf", b"", "x").unwrap_err().contains("ELF"));
+    }
+
+    #[test]
+    fn alignements() {
+        assert_eq!(aligner(0, 0x1000), 0);
+        assert_eq!(aligner(1, 0x1000), 0x1000);
+        assert_eq!(aligner(0x1000, 0x1000), 0x1000);
+        assert_eq!(aligner(7, 0), 7);
+    }
+}

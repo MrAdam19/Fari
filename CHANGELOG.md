@@ -4,6 +4,46 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## Non publié — Compilation native
+
+### `fari compiler` : un exécutable sans interpréteur
+
+- **`fari compiler programme.fari -o programme`** compile un programme en
+  exécutable natif **autonome et statique** : ni interpréteur, ni Fari, ni
+  bibliothèque du système. Il marche même dans un conteneur vide.
+  Le sous-ensemble compilé comprend l'arithmétique (entiers sans limite,
+  réels), les textes, les booléens, les variables, les conditions, les
+  boucles `in quant` et `de … jusques a`, les fonctions, récursives
+  comprises, `dist` et `lever`. Les messages d'erreur, les lignes et les
+  codes de sortie sont ceux de l'interpréteur. Les constructions pas encore
+  prises en charge sont refusées avec la ligne et la raison. Voir
+  [`COMPILATION.md`](COMPILATION.md).
+- Chaîne de compilation en crates séparés :
+  - `fari-ir`, une représentation intermédiaire indépendante du générateur
+    de code ;
+  - `fari-gen-cranelift`, le code machine, généré par Cranelift ;
+  - `fari-runtime`, une petite runtime séparée de l'interpréteur ;
+  - `fari-abi`, le contrat binaire entre le code et la runtime.
+
+  Un éditeur de liens écrit pour Fari insère le code dans le « socle »
+  (la runtime en exécutable statique) : pas besoin de `ld` ni de
+  compilateur C.
+- Tests différentiels (`tests/compilation.rs`) : chaque programme du corpus
+  tourne interprété **et** compilé, et la sortie, les erreurs et le code de
+  retour doivent être identiques.
+
+### Sous-ensemble typé (interpréteur et compilation)
+
+- **`quet x: entier <- 5`** : variable typée, vérifiée à la déclaration
+  et à chaque affectation (`entier`, `reel`, `bool`, `texte`).
+- **`savir f(n: entier) rend entier:`** : type du résultat, vérifié à
+  chaque `rendre` (et à la fin d'une fonction sans `rendre`). Il vaut
+  aussi pour les fonctions anonymes et les méthodes.
+- Un **`entier` typé tient sur 64 bits** : un calcul entre entiers typés
+  qui en sort est une erreur claire (« Dépassement : … ne tient pas dans
+  un entier de 64 bits (entier typé). »), dans les deux modes. Sans
+  annotation, rien ne change.
+
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 
 ### Programmes autonomes

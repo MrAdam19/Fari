@@ -55,6 +55,17 @@ régression pour chaque fonctionnalité/correction (dans
 - `main.rs` — REPL, chargement de fichier, `--shell`, `--terminal`,
   `--mettre-a-jour`, `--empaqueter` ; un programme empaqueté exécute
   directement son script
+- `typage.rs` — sous-ensemble typé, commun aux deux modes : types
+  statiques des expressions, marquage des calculs entre `entier` typés
+  (`Expr::EntierBin`/`EntierNeg`, 64 bits, dépassement = erreur), appelé
+  par `parser::parse`
+- `compilateur/` — `fari compiler` : `analyse.rs` (sous-ensemble,
+  portées : refuse ce où la portée dynamique se verrait), `abaisser.rs`
+  (AST → IR), `lieur.rs` (éditeur de liens ELF maison : code → socle),
+  `mod.rs` (commande, recherche du socle). Crates : `crates/fari-ir`
+  (IR sans backend), `crates/fari-gen-cranelift` (IR → objet),
+  `crates/fari-runtime` (runtime + binaire `fari-socle`, profil `socle`,
+  cible musl), `crates/fari-abi` (contrat). Voir `COMPILATION.md`
 - `paquet.rs` — programmes autonomes : copie de l'exécutable + script,
   modules (`querre`, cherchés dans les blocs imbriqués) et fichiers
   (`--avec`) + fin de 24 octets (taille, signature) ; `querre` lit d'abord
@@ -186,6 +197,10 @@ régression pour chaque fonctionnalité/correction (dans
   `si cond: body`)
 - Types optionnels sur paramètres : `savir carre(x: entier): x * x`
   (opt-in, vérifié à l'appel)
+- Sous-ensemble typé : `quet n: entier <- 0` (vérifié à chaque
+  affectation ; aussi `reel`, `bool`, `texte`), `savir f(n: entier) rend
+  entier:` (résultat vérifié) ; un calcul entre `entier` typés tient sur
+  64 bits, sinon erreur « Dépassement »
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
 - Commandes : `$ ls -la | grep x` (instruction ; suite sur plusieurs lignes
@@ -270,6 +285,10 @@ chimie, physique, biologie, astronomie, données, capteurs), texte
 (formats, regex, Unicode, ordre alphabétique, encodages, textes bruts et
 sur plusieurs lignes). Outils du dépôt écrits en Fari (`outils/`), dont
 `telecharger_sources.fari` qui rapatrie toutes les sources des tables.
+Compilation native (`fari compiler`, non publiée) : sous-ensemble
+(arithmétique, variables, conditions, boucles, fonctions) en exécutable
+statique sans interpréteur ; sous-ensemble typé (`quet x: entier`,
+`rend entier`, entiers typés 64 bits) commun aux deux modes.
 Historique complet et daté : [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Reste à faire (idées, ordre libre)

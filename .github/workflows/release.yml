@@ -61,6 +61,8 @@ jobs:
 
       - name: Installer Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-musl
 
       - name: Compiler (optimisé)
         run: cargo build --release --locked
@@ -80,9 +82,23 @@ jobs:
           ls -l "$NOM"
           cat "$NOM.sha256"
 
+      # Socle de `fari compiler` (runtime en exécutable statique). Seul x86_64
+      # est une cible de compilation pour l'instant.
+      - name: Construire le socle de compilation
+        if: matrix.arch == 'x86_64'
+        run: |
+          cargo build --locked -p fari-runtime --bin fari-socle --profile socle --target x86_64-unknown-linux-musl
+          SOCLE=fari-socle-linux-x86_64
+          cp target/x86_64-unknown-linux-musl/socle/fari-socle "$SOCLE"
+          sha256sum "$SOCLE" > "$SOCLE.sha256"
+          ls -l "$SOCLE"
+
       - name: Joindre à la release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOM=fari-linux-${{ matrix.arch }}.tar.gz
           gh release upload "$TAG" "$NOM" "$NOM.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+          if [ -f fari-socle-linux-x86_64 ]; then
+            gh release upload "$TAG" fari-socle-linux-x86_64 fari-socle-linux-x86_64.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          fi

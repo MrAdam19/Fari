@@ -805,23 +805,39 @@ impl<'t> Parser<'t> {
     /// Indice du `:` de la lambda qui commence ici.
     pub(crate) fn lambda_colon(&self) -> Option<usize> {
         if !self.is_word("savir") || self.at(1).kind != Tok::LParen { return None; }
-        let colon = self.closing_paren(self.pos + 1)? + 1;
-        (self.toks[colon].kind == Tok::Colon).then_some(colon)
+        let mut colon = self.closing_paren(self.pos + 1)? + 1;
+        // `savir(x) rend entier:` : type du résultat.
+        if self.toks[colon].is_word("rend") && matches!(self.toks.get(colon + 1).map(|t| &t.kind), Some(Tok::Ident(_))) {
+            colon += 2;
+        }
+        (self.toks.get(colon).map(|t| &t.kind) == Some(&Tok::Colon)).then_some(colon)
+    }
+
+    /// En-tête d'une lambda : paramètres et type du résultat. À part, pour
+    /// que les valeurs temporaires de son analyse n'alourdissent pas le cadre
+    /// de `lambda`, sur le chemin récursif des expressions imbriquées. Le type
+    /// est rendu déjà en boîte, comme le garde `Expr::Lambda` (voir `ast.rs`).
+    #[inline(never)]
+    #[allow(clippy::box_collection)]
+    fn lambda_entete(&mut self) -> FariResult<(Vec<Param>, Option<Box<String>>)> {
+        self.pos += 1;
+        let params = self.params()?;
+        let ret_type = self.ret_type()?.map(Box::new);
+        self.expect(&Tok::Colon)?;
+        Ok((params, ret_type))
     }
 
     fn lambda(&mut self) -> FariResult<Node> {
-        self.pos += 1;
-        let params = self.params()?;
-        self.expect(&Tok::Colon)?;
+        let (params, ret_type) = self.lambda_entete()?;
         let line = self.line;
         let (stmt, h) = match self.peek() {
-            _ if self.at_item_end() => return self.node(Expr::Lambda { params, body: vec![] }, 1),
+            _ if self.at_item_end() => return self.node(Expr::Lambda { params, ret_type, body: vec![] }, 1),
             Tok::Ident(w) => self.lambda_statement(w)?,
             _ => None,
         }.map_or_else(|| {
             self.expr().map(|(value, h)| (Stmt::Return { value: Some(value), line }, h))
         }, Ok)?;
-        self.node(Expr::Lambda { params, body: vec![stmt] }, h)
+        self.node(Expr::Lambda { params, ret_type, body: vec![stmt] }, h)
     }
 
     /// Corps de lambda qui est une instruction : `returnar x`, `dist(x)`,
@@ -967,6 +983,12 @@ fn is_arithmetic(e: &Expr) -> bool {
     }
 }
 
+/// Forme compacte d'une expression, pour les tests (`typage`).
+#[cfg(test)]
+pub(crate) fn tests_montrer(e: &Expr) -> String {
+    tests::show(e)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -974,7 +996,7 @@ mod tests {
     fn p(src: &str) -> FariResult<Expr> { parse(src, 1, 0) }
 
     /// Forme préfixée lisible, pour vérifier l'arbre obtenu.
-    fn show(e: &Expr) -> String {
+    pub(super) fn show(e: &Expr) -> String {
         let list = |v: &[Expr]| v.iter().map(show).collect::<Vec<_>>().join(" ");
         let opt = |v: &Option<Box<Expr>>| v.as_ref().map_or("_".into(), |e| show(e));
         match e {
@@ -996,7 +1018,7 @@ mod tests {
             Expr::MethodCall { obj, method, args, .. } => format!("{}.{method}({})", show(obj), list(args)),
             Expr::Index { obj, index } => format!("{}[{}]", show(obj), show(index)),
             Expr::Attr { obj, attr } => format!("{}.{attr}", show(obj)),
-            Expr::Lambda { params, body } => format!("λ{}:{}",
+            Expr::Lambda { params, body, .. } => format!("λ{}:{}",
                 params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(","),
                 body.iter().map(|s| match s {
                     Stmt::Return { value: Some(e), .. } => show(e),
@@ -1012,6 +1034,8 @@ mod tests {
                 format!("{{{}:{} | {var} {} {}}}", show(key), show(val), show(iter), opt(cond)),
             Expr::Capture { cmd, .. } => format!("$({cmd})"),
             Expr::Format { expr, spec } => format!("{{{}:{spec}}}", show(expr)),
+            Expr::EntierBin { left, op, right } => format!("(entier {op:?} {} {})", show(left), show(right)),
+            Expr::EntierNeg(e) => format!("(entier Neg {})", show(e)),
         }
     }
 

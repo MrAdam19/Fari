@@ -13,11 +13,19 @@ use crate::ast::{Stmt, Expr, BinOp, UnOp, AssignTarget, MethodDef};
 use crate::error::{FariError, FariResult, Signal};
 use crate::value::{Value, FariList, FariDict, FariInstance, FariFunc};
 use crate::builtins;
+use fari_runtime::messages::{self, Lieu};
 
 // ─── Environment ──────────────────────────────────────────────────────────────
 
 pub struct Env {
     scopes: Vec<Scope>,
+    /// Types déclarés (`quet x: entier <- …`, paramètre `n: entier`), parallèle
+    /// à `scopes` : la valeur d'une variable typée est vérifiée à chaque
+    /// affectation. Une nouvelle liaison (`set_local`) efface le type.
+    types: Vec<FxHashMap<String, String>>,
+    /// Une variable typée a-t-elle déjà été déclarée ? Sinon les affectations
+    /// ne cherchent aucun type.
+    types_utilises: bool,
     // Noms déclarés `global` — parallèle à `scopes`, un set par cadre
     global_marks: Vec<FxHashSet<String>>,
     // Index de cadre où commence chaque appel de fonction — les marques `global`
@@ -41,6 +49,8 @@ impl Env {
     pub fn new() -> Self {
         Env {
             scopes: vec![Scope::default()],
+            types: vec![FxHashMap::default()],
+            types_utilises: false,
             global_marks: vec![FxHashSet::default()],
             fn_barriers: vec![],
             globals: Scope::default(),
@@ -50,10 +60,12 @@ impl Env {
 
     pub fn push(&mut self) {
         self.scopes.push(Scope::default());
+        self.types.push(FxHashMap::default());
         self.global_marks.push(FxHashSet::default());
     }
     pub fn pop(&mut self) {
         self.scopes.pop();
+        self.types.pop();
         self.global_marks.pop();
     }
 
@@ -62,6 +74,7 @@ impl Env {
     /// (au lieu d'allouer/libérer une `HashMap` par tour).
     pub fn clear_top(&mut self) {
         if let Some(s) = self.scopes.last_mut() { s.clear(); }
+        if let Some(t) = self.types.last_mut() { if !t.is_empty() { t.clear(); } }
         if let Some(m) = self.global_marks.last_mut() { m.clear(); }
     }
 
@@ -72,6 +85,7 @@ impl Env {
         // Retire toute copie locale (ex. capturée par closure) qui masquerait la globale
         if self.scopes.len() > 1 {
             self.scopes.last_mut().unwrap().remove(name);
+            self.types.last_mut().unwrap().remove(name);
         }
     }
 
@@ -113,11 +127,28 @@ impl Env {
     }
 
     pub fn set_local(&mut self, name: &str, val: Value) {
+        let i = if self.is_marked_global(name) { 0 } else { self.scopes.len() - 1 };
+        Self::assign(&mut self.scopes[i], name, val);
+        // Nouvelle liaison : sans type tant que `typer` n'en donne pas.
+        let types = &mut self.types[i];
+        if !types.is_empty() { types.remove(name); }
+    }
+
+    /// Donne le type `t` à la variable que `set_local` vient de lier.
+    pub fn typer(&mut self, name: &str, t: &str) {
+        let i = if self.is_marked_global(name) { 0 } else { self.scopes.len() - 1 };
+        self.types[i].insert(name.to_string(), t.to_string());
+        self.types_utilises = true;
+    }
+
+    /// Type déclaré de la variable que `set` modifierait (la plus proche).
+    pub fn type_de(&self, name: &str) -> Option<&str> {
+        if !self.types_utilises { return None; }
         if self.is_marked_global(name) {
-            Self::assign(&mut self.scopes[0], name, val);
-        } else {
-            Self::assign(self.scopes.last_mut().unwrap(), name, val);
+            return self.types[0].get(name).map(String::as_str);
         }
+        let i = self.scopes.iter().rposition(|s| s.contains_key(name))?;
+        self.types[i].get(name).map(String::as_str)
     }
 
     /// Écrit sans réallouer la clé si elle existe déjà.
@@ -184,6 +215,9 @@ pub fn ecrire_ligne(s: &str) -> FariResult<()> {
 
 pub struct Interpreter {
     pub env: Env,
+    /// Fonctions en cours : nom et type du résultat (`rend …`) de chacune,
+    /// pour vérifier les `rendre`.
+    retours: Vec<Option<(String, String)>>,
     pub db_connections: HashMap<i64, crate::bd::Connexion>,
     /// Compteur d'identifiants partagé entre toutes les ressources à poignée
     /// (connexions SQL, sockets TCP/UDP…) — chaque catégorie a sa propre table,
@@ -207,6 +241,7 @@ impl Interpreter {
     pub fn new() -> Self {
         Interpreter {
             env: Env::new(),
+            retours: Vec::new(),
             db_connections: HashMap::new(),
             handle_next_id: 1,
             tcp_streams: HashMap::new(),
@@ -254,12 +289,18 @@ impl Interpreter {
                 Ok(None)
             }
 
-            Stmt::VarDecl { name, value, .. } => {
+            Stmt::VarDecl { name, type_ann, value, .. } => {
                 let val = match value {
                     Some(expr) => self.eval_expr(expr)?,
                     None => Value::Null,
                 };
+                if let Some(t) = type_ann {
+                    self.verifier_type(Lieu::Variable { nom: name }, t, &val)?;
+                }
                 self.env.set_local(name, val);
+                if let Some(t) = type_ann.as_deref().filter(|t| crate::typage::est_statique(t)) {
+                    self.env.typer(name, t);
+                }
                 Ok(None)
             }
 
@@ -376,7 +417,7 @@ impl Interpreter {
                 outcome
             }
 
-            Stmt::FuncDef { name, params, body, .. } => {
+            Stmt::FuncDef { name, params, ret_type, body, .. } => {
                 let mut defaults = IndexMap::new();
                 let mut param_types = Vec::new();
                 let param_names: Vec<String> = params.iter().map(|p| {
@@ -394,6 +435,7 @@ impl Interpreter {
                     defaults,
                     body: body.clone(),
                     captured,
+                    ret_type: ret_type.clone(),
                 }));
                 self.env.set_local(name, func);
                 Ok(None)
@@ -410,6 +452,9 @@ impl Interpreter {
                     Some(expr) => self.eval_expr(expr)?,
                     None => Value::Null,
                 };
+                if let Some(Some((f, t))) = self.retours.last() {
+                    self.verifier_type(Lieu::Retour { fonction: f }, t, &val)?;
+                }
                 Ok(Some(Signal::Return(val)))
             }
 
@@ -532,6 +577,9 @@ impl Interpreter {
     fn do_assign(&mut self, target: &AssignTarget, val: Value, line: usize) -> FariResult<()> {
         match target {
             AssignTarget::Variable(name) => {
+                if let Some(t) = self.env.type_de(name) {
+                    self.verifier_type(Lieu::Variable { nom: name }, t, &val)?;
+                }
                 self.env.set(name, val);
             }
             AssignTarget::Index { obj, index } => {
@@ -893,7 +941,7 @@ impl Interpreter {
                 Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
             }
 
-            Expr::Lambda { params, body } => {
+            Expr::Lambda { params, ret_type, body } => {
                 let mut defaults = IndexMap::new();
                 let mut param_types = Vec::new();
                 let param_names: Vec<String> = params.iter().map(|p| {
@@ -909,7 +957,37 @@ impl Interpreter {
                     defaults,
                     body: body.clone(),
                     captured,
+                    ret_type: ret_type.as_deref().cloned(),
                 })))
+            }
+
+            Expr::EntierBin { op, left, right } => {
+                let l = self.eval_expr(left)?;
+                let r = self.eval_expr(right)?;
+                match (&l, &r, crate::typage::op_entier(op)) {
+                    (Value::Int(a), Value::Int(b), Some(o)) => fari_runtime::entiers::operer(o, *a, *b)
+                        .map(Value::Int)
+                        .map_err(|e| FariError::new(e.message())),
+                    // Ne devrait pas arriver (`typage` ne marque que des
+                    // entiers typés) : règle ordinaire.
+                    _ => match op {
+                        BinOp::Add => l.add(&r),
+                        BinOp::Sub => l.sub(&r),
+                        BinOp::Mul => l.mul(&r),
+                        BinOp::FloorDiv => l.floor_div(&r),
+                        BinOp::Mod => l.modulo(&r),
+                        BinOp::Pow => l.pow(&r),
+                        _ => Err(FariError::new(format!("opération entière typée inconnue : {op:?}"))),
+                    },
+                }
+            }
+
+            Expr::EntierNeg(e) => {
+                let v = self.eval_expr(e)?;
+                match v {
+                    Value::Int(a) => fari_runtime::entiers::oppose(a).map(Value::Int).map_err(|e| FariError::new(e.message())),
+                    autre => autre.neg(),
+                }
             }
         }
     }
@@ -1092,11 +1170,47 @@ impl Interpreter {
     }
 
     fn check_arg_type(&self, func_name: &str, param: &str, expected: &str, val: &Value, line: usize) -> FariResult<()> {
-        if self.type_matches(expected, val) { return Ok(()); }
-        Err(Self::err_at(format!(
-            "'{}' : argument '{}' — type '{}' attendu, reçu '{}' (valeur : {}).",
-            func_name, param, expected, val.type_name(), val.to_display()
-        ), line))
+        self.verifier_type(Lieu::Parametre { fonction: func_name, parametre: param }, expected, val)
+            .map_err(|e| e.with_line(line))
+    }
+
+    /// La valeur a-t-elle le type annoté ? Un `entier` typé tient sur 64 bits :
+    /// un entier sans limite y est refusé (mêmes messages que les programmes
+    /// compilés, voir `fari_runtime::messages`).
+    fn verifier_type(&self, lieu: Lieu, attendu: &str, val: &Value) -> FariResult<()> {
+        if attendu == "entier" {
+            if let Value::Grand(_) = val {
+                return Err(FariError::new(messages::entier_trop_grand(lieu, &val.to_display())));
+            }
+        }
+        if self.type_matches(attendu, val) { return Ok(()); }
+        Err(FariError::new(messages::mauvais_type(lieu, attendu, val.type_name(), &val.to_display())))
+    }
+
+    /// Lie un paramètre dans le cadre de la fonction ; typé s'il est annoté
+    /// d'un type statique (`entier`, `reel`, `bool`, `texte`).
+    fn lier_parametre(&mut self, param: &str, t: Option<&str>, val: Value) {
+        self.env.set_local(param, val);
+        if let Some(t) = t.filter(|t| crate::typage::est_statique(t)) {
+            self.env.typer(param, t);
+        }
+    }
+
+    /// Exécute le corps d'une fonction (cadre et paramètres déjà en place) et
+    /// rend son résultat, vérifié s'il est typé (`rend …`). Sans `rendre`, le
+    /// résultat est nul ; l'erreur éventuelle n'a pas de ligne : c'est celle
+    /// de l'appel qui sera notée.
+    fn executer_corps(&mut self, func: &FariFunc) -> FariResult<Value> {
+        self.retours.push(func.ret_type.as_ref().map(|t| (func.name.clone(), t.clone())));
+        let resultat = self.exec_block(&func.body);
+        self.retours.pop();
+        if let Some(Signal::Return(v)) = resultat? {
+            return Ok(v);
+        }
+        if let Some(t) = &func.ret_type {
+            self.verifier_type(Lieu::Retour { fonction: &func.name }, t, &Value::Null)?;
+        }
+        Ok(Value::Null)
     }
 
     pub fn call_user_func(&mut self, func: &Arc<FariFunc>, args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -1141,16 +1255,13 @@ impl Interpreter {
                         func.name, param, func.params.len(), args.len()), line
                 ));
             };
-            self.env.set_local(param, val);
+            let t = func.param_types.get(i).and_then(|t| t.as_deref());
+            self.lier_parametre(param, t, val);
         }
 
-        let result = self.exec_block(&func.body.clone());
+        let result = self.executer_corps(func);
         self.env.pop_fn();
-
-        match result? {
-            Some(Signal::Return(v)) => Ok(v),
-            _ => Ok(Value::Null),
-        }
+        result
     }
 
     /// Appelle une fonction d'un **module** (`querre … comme M`) en rendant tout le
@@ -1192,12 +1303,12 @@ impl Interpreter {
                     self.env.pop_fn();
                     return Err(Self::err_at(format!("'{}' : paramètre '{}' manquant.", func.name, param), line));
                 };
-            self.env.set_local(param, val);
+            let t = func.param_types.get(i).and_then(|t| t.as_deref());
+            self.lier_parametre(param, t, val);
         }
-        let body = func.body.clone();
-        let result = self.exec_block(&body);
+        let result = self.executer_corps(func);
         self.env.pop_fn();
-        match result? { Some(Signal::Return(v)) => Ok(v), _ => Ok(Value::Null) }
+        result
     }
 
     // ─── Concurrence (vrais threads) ────────────────────────────────────────────
@@ -1353,18 +1464,13 @@ impl Interpreter {
                     } else {
                         Value::Null
                     };
-                    self.env.set_local(param, val);
+                    self.lier_parametre(param, ptype.as_deref(), val);
                 }
 
-                let body = func.body.clone();
-                let result = self.exec_block(&body);
+                let result = self.executer_corps(&func);
                 // Attrs are shared via Rc — no sync needed
                 self.env.pop_fn();
-
-                return match result? {
-                    Some(Signal::Return(v)) => Ok(v),
-                    _ => Ok(Value::Null),
-                };
+                return result;
             }
 
             // Pas de méthode : repli sur un attribut. S'il est appelable, l'invoquer
@@ -1441,6 +1547,7 @@ impl Interpreter {
                     return Some(FariFunc {
                         name: m.name.clone(), params, param_types, defaults,
                         body: m.body.clone(), captured: IndexMap::new(),
+                        ret_type: m.ret_type.clone(),
                     });
                 }
             }

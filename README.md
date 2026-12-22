@@ -43,6 +43,10 @@ ci fine
 - **Programmes autonomes** (`fari --empaqueter jeu.fari --avec images`) —
   un script, ses modules et ses fichiers deviennent un programme qui se
   lance sans Fari installé
+- **Compilation native** (`fari compiler prog.fari -o prog`) — un
+  exécutable statique, sans interpréteur, pour un sous-ensemble du langage
+  (arithmétique, variables, conditions, boucles, fonctions, types
+  `entier` 64 bits) — voir [`COMPILATION.md`](COMPILATION.md)
 - **Jeux vidéo** — 2D, 3D, son, clavier, souris et manettes ; cinq façons
   d'écrire un jeu (boucle, rappels, objets et scènes, déclaratif, ECS) —
   voir [`JEUX.md`](JEUX.md)
@@ -144,6 +148,9 @@ Le binaire est produit dans `target/release/fari`. Pour mettre à jour :
 
 # Programme autonome : ./jeu se lance sans Fari installé
 ./target/release/fari --empaqueter jeu.fari --avec images --avec sons -o jeu
+
+# Compilation native (sous-ensemble du langage) : ./calcul sans interpréteur
+./target/release/fari compiler calcul.fari -o calcul
 ```
 
 Le programme empaqueté contient Fari, le script, les modules qu'il

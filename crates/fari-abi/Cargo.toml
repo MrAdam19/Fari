@@ -1,0 +1,12 @@
+[package]
+name = "fari-abi"
+version = "2.31.1"
+edition = "2021"
+description = "Fari — contrat binaire entre le code compilé et sa runtime"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/MrAdam19/fari"
+publish = false
+
+# Aucune dépendance : ce crate ne fait que décrire des dispositions mémoire et
+# la liste des services de la runtime.
+[dependencies]

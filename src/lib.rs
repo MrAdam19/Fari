@@ -22,6 +22,8 @@ pub mod interruption;
 pub mod shell;
 pub mod terminal;
 pub mod tui;
+pub mod typage;
+pub mod compilateur;
 pub mod web;
 
 use interpreter::Interpreter;

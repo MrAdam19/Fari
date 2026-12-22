@@ -6,6 +6,13 @@ description = "Fari — Langage de script (syntaxe IXe siècle, Serments de Stra
 license = "GPL-3.0-or-later"
 repository = "https://github.com/MrAdam19/fari"
 
+# Compilation native (`fari compiler`) : contrat code généré ↔ runtime,
+# représentation intermédiaire, runtime liée aux programmes, générateur
+# Cranelift. Voir COMPILATION.md.
+[workspace]
+members = ["crates/*"]
+exclude = ["fuzz"]
+
 [lib]
 name = "fari"
 path = "src/lib.rs"
@@ -15,6 +22,13 @@ name = "fari"
 path = "src/main.rs"
 
 [dependencies]
+# Compilation native (`fari compiler`, voir COMPILATION.md) : contrat avec la
+# runtime, IR, runtime (dont l'interpréteur emprunte les règles des entiers
+# typés et les messages), générateur de code.
+fari-abi           = { path = "crates/fari-abi" }
+fari-ir            = { path = "crates/fari-ir" }
+fari-runtime       = { path = "crates/fari-runtime" }
+fari-gen-cranelift = { path = "crates/fari-gen-cranelift" }
 rustyline  = { version = "14", features = ["buffer-redux"] }
 regex      = "1"
 serde      = { version = "1", features = ["derive"] }
@@ -112,3 +126,11 @@ opt-level = 3
 opt-level     = 3
 lto           = true
 codegen-units = 1
+
+# Socle des programmes compilés (`fari-socle`, la runtime seule, statique) :
+# petit, sans déroulement de pile.
+[profile.socle]
+inherits = "release"
+opt-level = "s"
+panic = "abort"
+strip = true

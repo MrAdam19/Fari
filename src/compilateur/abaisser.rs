@@ -1,0 +1,922 @@
+//! Abaissement : programme Fari (AST annoté, analysé) → IR (`fari-ir`).
+//!
+//! Chaque construction reproduit l'interpréteur : ordre d'évaluation,
+//! erreurs (message et ligne), règles des valeurs. Les variables typées
+//! (`entier`, `reel`, `bool`) vivent en registres ; les autres sont des
+//! valeurs dynamiques gérées par la runtime.
+
+use std::collections::HashMap;
+
+use fari_ir as fir;
+use fir::{Constante, Fin, Instr, Lieu, SiEchec, Type};
+
+use super::analyse::{Analyse, Erreur};
+use crate::ast::{AssignTarget, BinOp, Expr, Stmt, UnOp};
+use crate::typage::{est_statique, statique_de, Statique};
+
+/// Ce qu'une valeur doit être à un endroit annoté.
+#[derive(Clone, Copy)]
+enum Cible<'a> {
+    /// `entier`, `reel`, `bool`, `texte` : vérifié et représenté selon le type.
+    Statique(Statique),
+    /// Autre annotation (`nombre`, `quelconque`…) : vérifiée, dynamique.
+    Annotation(&'a str),
+    /// Sans annotation.
+    Libre,
+}
+
+fn cible_de(annotation: Option<&str>) -> Cible<'_> {
+    match annotation {
+        Some(t) if est_statique(t) => Cible::Statique(statique_de(Some(t))),
+        Some(t) => Cible::Annotation(t),
+        None => Cible::Libre,
+    }
+}
+
+/// Type IR d'une valeur selon sa cible.
+fn type_de_cible(c: Cible) -> Type {
+    match c {
+        Cible::Statique(Statique::Entier) => Type::Entier,
+        Cible::Statique(Statique::Reel) => Type::Reel,
+        Cible::Statique(Statique::Bool) => Type::Bool,
+        _ => Type::Dyn,
+    }
+}
+
+/// Résultat d'une expression.
+#[derive(Clone, Copy)]
+struct Val {
+    local: fir::Local,
+    /// Local neuf (pas celui d'une variable) : peut devenir une variable.
+    temporaire: bool,
+    /// Entier écrit en chiffres, connu.
+    entier: Option<i64>,
+}
+
+impl Val {
+    fn temp(local: fir::Local) -> Val {
+        Val { local, temporaire: true, entier: None }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Var {
+    local: fir::Local,
+    /// Type statique déclaré : chaque affectation est vérifiée.
+    typee: Option<Statique>,
+}
+
+struct Boucle {
+    continuer: fir::Bloc,
+    sortie: fir::Bloc,
+}
+
+/// Ce qui est commun à toutes les fonctions.
+struct Partage<'a, 'p> {
+    m: fir::Module,
+    analyse: &'a Analyse<'p>,
+    ids: Vec<fir::FonctionId>,
+    /// Par fonction : les variables du niveau principal qu'elle copie, et la
+    /// variable globale où le programme les dépose à sa définition.
+    captures: Vec<Vec<(String, u32)>>,
+}
+
+pub fn abaisser(programme: &[Stmt], analyse: &Analyse, fichier: &str) -> Result<fir::Module, Erreur> {
+    let mut s = Partage { m: fir::Module::default(), analyse, ids: Vec::new(), captures: vec![Vec::new(); analyse.fonctions.len()] };
+    s.m.fichier = s.m.texte(fichier);
+    // Fonctions : d'abord leurs signatures (pour les appels), puis leurs corps.
+    for f in &analyse.fonctions {
+        let params: Vec<Type> = f.params.iter().map(|p| type_de_cible(cible_de(p.type_ann.as_deref()))).collect();
+        let retour = type_de_cible(cible_de(f.ret_type));
+        let id = s.m.ajouter(fir::Fonction::nouvelle(f.nom, &params, Some(retour)));
+        s.ids.push(id);
+    }
+    for i in 0..analyse.fonctions.len() {
+        let corps = Corps::fonction(&mut s, i)?;
+        let id = s.ids[i];
+        s.m.fonctions[id.0 as usize] = corps;
+    }
+    let principale = Corps::principale(&mut s, programme)?;
+    s.m.principale = s.m.ajouter(principale);
+    Ok(s.m)
+}
+
+struct Corps<'s, 'a, 'p> {
+    s: &'s mut Partage<'a, 'p>,
+    f: fir::Fonction,
+    bloc: fir::Bloc,
+    portees: Vec<HashMap<String, Var>>,
+    boucles: Vec<Boucle>,
+    /// Fonction en cours (`None` : niveau principal).
+    fonction: Option<usize>,
+    /// Fin du corps sans `rendre` (et `cessar`/`avant` hors boucle).
+    fin_implicite: Option<fir::Bloc>,
+    /// Lectures des copies du niveau principal, placées en tête de la fonction.
+    prologue: Vec<Instr>,
+    /// Ligne de l'instruction en cours (celle des erreurs).
+    ligne: usize,
+}
+
+impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
+    fn fonction(s: &'s mut Partage<'a, 'p>, i: usize) -> Result<fir::Fonction, Erreur> {
+        let info = &s.analyse.fonctions[i];
+        let f = s.m.fonctions[s.ids[i].0 as usize].clone();
+        let mut params = HashMap::new();
+        for (n, p) in info.params.iter().enumerate() {
+            let typee = p.type_ann.as_deref().filter(|t| est_statique(t)).map(|t| statique_de(Some(t)));
+            params.insert(p.name.clone(), Var { local: fir::Local(n as u32), typee });
+        }
+        let corps_ast = info.corps;
+        let mut c = Corps {
+            s,
+            f,
+            bloc: fir::Bloc(0),
+            portees: vec![params],
+            boucles: Vec::new(),
+            fonction: Some(i),
+            fin_implicite: None,
+            prologue: Vec::new(),
+            ligne: info.ligne,
+        };
+        let fin = c.f.bloc();
+        c.fin_implicite = Some(fin);
+        c.bloc_ast(corps_ast)?;
+        c.terminer(Fin::Saut(fin));
+        // Fin sans `rendre` : nul, vérifié si la fonction est typée (erreur
+        // sans ligne : celle de l'appel sera notée).
+        c.aller(fin);
+        c.ligne = 0;
+        let nul = c.constante(Constante::Nul, Type::Dyn);
+        let r = c.retour(nul)?;
+        c.terminer(Fin::Rendre(Some(r.local)));
+        let mut f = c.f;
+        let prologue = std::mem::take(&mut c.prologue);
+        f.blocs[0].instrs.splice(0..0, prologue);
+        Ok(f)
+    }
+
+    fn principale(s: &'s mut Partage<'a, 'p>, programme: &[Stmt]) -> Result<fir::Fonction, Erreur> {
+        let mut c = Corps {
+            s,
+            f: fir::Fonction::nouvelle("principale", &[], None),
+            bloc: fir::Bloc(0),
+            portees: vec![HashMap::new()],
+            boucles: Vec::new(),
+            fonction: None,
+            fin_implicite: None,
+            prologue: Vec::new(),
+            ligne: 0,
+        };
+        for st in programme {
+            if let Stmt::FuncDef { name, line, .. } = st {
+                // Définition : les variables que la fonction copie sont
+                // déposées dans ses variables globales.
+                c.ligne = *line;
+                let f = c.s.analyse.index[name.as_str()];
+                for (nom, g) in c.s.captures[f].clone() {
+                    let var = c.lexical(&nom).ok_or_else(|| Erreur::nouvelle(*line, format!(
+                        "incohérence interne : « {nom} », copiée par « {name} », est introuvable")))?;
+                    let d = c.en_dyn(Val { local: var.local, temporaire: false, entier: None });
+                    c.emettre(Instr::EcrireGlobale { globale: g, src: d.local });
+                }
+            } else {
+                c.stmt(st)?;
+            }
+        }
+        c.terminer(Fin::Rendre(None));
+        Ok(c.f)
+    }
+
+    // ─── Blocs et instructions IR ─────────────────────────────────────────
+
+    fn emettre(&mut self, i: Instr) {
+        self.f.blocs[self.bloc.0 as usize].instrs.push(i);
+    }
+
+    /// Termine le bloc courant ; la suite (inaccessible) va dans un bloc neuf.
+    fn terminer(&mut self, fin: Fin) {
+        self.f.blocs[self.bloc.0 as usize].fin = fin;
+        self.bloc = self.f.bloc();
+    }
+
+    fn aller(&mut self, b: fir::Bloc) {
+        self.bloc = b;
+    }
+
+    fn echec(&self) -> SiEchec {
+        SiEchec::remonter(self.ligne as u32)
+    }
+
+    fn type_de(&self, l: fir::Local) -> Type {
+        self.f.type_de(l)
+    }
+
+    fn constante(&mut self, c: Constante, t: Type) -> Val {
+        let l = self.f.local(t);
+        let entier = if let Constante::Entier(n) = c { Some(n) } else { None };
+        self.emettre(Instr::Constante { dst: l, val: c });
+        Val { local: l, temporaire: true, entier }
+    }
+
+    /// Valeur de type `t` placée après une erreur certaine (jamais lue).
+    fn valeur_morte(&mut self, t: Type) -> Val {
+        let c = match t {
+            Type::Entier => Constante::Entier(0),
+            Type::Reel => Constante::Reel(0.0),
+            Type::Bool => Constante::Bool(false),
+            Type::Dyn => Constante::Nul,
+        };
+        self.constante(c, t)
+    }
+
+    fn texte(&mut self, s: &str) -> fir::Texte {
+        self.s.m.texte(s)
+    }
+
+    /// Erreur dont le message est connu à la compilation.
+    fn lever_message(&mut self, message: &str, echec: SiEchec) {
+        let t = self.texte(message);
+        let v = self.constante(Constante::Texte(t), Type::Dyn);
+        self.emettre(Instr::LeverValeur { src: v.local, echec });
+        self.terminer(Fin::Inaccessible);
+    }
+
+    fn en_dyn(&mut self, v: Val) -> Val {
+        if self.type_de(v.local) == Type::Dyn {
+            return v;
+        }
+        let d = self.f.local(Type::Dyn);
+        self.emettre(Instr::Emballer { dst: d, src: v.local });
+        Val::temp(d)
+    }
+
+    fn en_reel(&mut self, v: Val) -> Val {
+        match (self.type_de(v.local), v.entier) {
+            (Type::Reel, _) => v,
+            (Type::Entier, Some(n)) => self.constante(Constante::Reel(n as f64), Type::Reel),
+            _ => {
+                let r = self.f.local(Type::Reel);
+                self.emettre(Instr::EntierVersReel { dst: r, src: v.local });
+                Val::temp(r)
+            }
+        }
+    }
+
+    /// Valeur de vérité (`si`, `in quant`, `et`, `ou`, `non`).
+    fn verite(&mut self, v: Val) -> Val {
+        if self.type_de(v.local) == Type::Bool {
+            return v;
+        }
+        let d = self.en_dyn(v);
+        let b = self.f.local(Type::Bool);
+        self.emettre(Instr::Verite { dst: b, src: d.local });
+        Val::temp(b)
+    }
+
+    /// Met une valeur au type demandé par une annotation (avec vérification).
+    fn convertir(&mut self, v: Val, cible: Cible, lieu: Lieu, echec: SiEchec) -> Val {
+        let attendu = match cible {
+            Cible::Libre => return self.en_dyn(v),
+            Cible::Annotation(a) => {
+                let d = self.en_dyn(v);
+                let a = self.texte(a);
+                self.emettre(Instr::Verifier { src: d.local, attendu: fir::Attendu::Annotation(a), lieu, echec });
+                return d;
+            }
+            Cible::Statique(Statique::Entier) => fir::Attendu::Entier,
+            Cible::Statique(Statique::Reel) => fir::Attendu::Reel,
+            Cible::Statique(Statique::Bool) => fir::Attendu::Bool,
+            Cible::Statique(_) => fir::Attendu::Texte,
+        };
+        let t = type_de_cible(cible);
+        if t != Type::Dyn && self.type_de(v.local) == t {
+            return v;
+        }
+        let d = self.en_dyn(v);
+        let dst = self.f.local(t);
+        self.emettre(Instr::Deballer { dst, src: d.local, attendu, lieu, echec });
+        Val::temp(dst)
+    }
+
+    /// Résultat rendu par la fonction en cours, vérifié selon `rend …`.
+    fn retour(&mut self, v: Val) -> Result<Val, Erreur> {
+        let info = &self.s.analyse.fonctions[self.fonction.expect("fonction")];
+        let (nom, ret) = (info.nom, info.ret_type);
+        let lieu = Lieu::Retour { fonction: self.texte(nom) };
+        let echec = self.echec();
+        Ok(self.convertir(v, cible_de(ret), lieu, echec))
+    }
+
+    // ─── Portées ──────────────────────────────────────────────────────────
+
+    fn lexical(&self, nom: &str) -> Option<Var> {
+        self.portees.iter().rev().find_map(|p| p.get(nom).copied())
+    }
+
+    /// Variable lue ou affectée : liée dans la fonction, ou copie d'une
+    /// variable du niveau principal définie avant la fonction.
+    fn chercher(&mut self, nom: &str) -> Option<Var> {
+        if let Some(v) = self.lexical(nom) {
+            return Some(v);
+        }
+        let f = self.fonction?;
+        if !self.s.analyse.fonctions[f].liees_avant.contains(nom) {
+            return None;
+        }
+        let g = self.s.m.globales;
+        self.s.m.globales += 1;
+        self.s.captures[f].push((nom.to_string(), g));
+        let local = self.f.local(Type::Dyn);
+        self.prologue.push(Instr::LireGlobale { dst: local, globale: g });
+        let var = Var { local, typee: None };
+        self.portees[0].insert(nom.to_string(), var);
+        Some(var)
+    }
+
+    fn lier(&mut self, nom: &str, var: Var) {
+        self.portees.last_mut().expect("portée").insert(nom.to_string(), var);
+    }
+
+    /// Local d'une nouvelle variable initialisée par `v`.
+    fn local_variable(&mut self, v: Val) -> fir::Local {
+        if v.temporaire {
+            return v.local;
+        }
+        let l = self.f.local(self.type_de(v.local));
+        self.emettre(Instr::Copier { dst: l, src: v.local });
+        l
+    }
+
+    fn sous_bloc(&mut self, b: &[Stmt]) -> Result<(), Erreur> {
+        self.portees.push(HashMap::new());
+        let r = self.bloc_ast(b);
+        self.portees.pop();
+        r
+    }
+
+    fn bloc_ast(&mut self, b: &[Stmt]) -> Result<(), Erreur> {
+        for s in b {
+            self.stmt(s)?;
+        }
+        Ok(())
+    }
+
+    // ─── Instructions ─────────────────────────────────────────────────────
+
+    fn stmt(&mut self, s: &Stmt) -> Result<(), Erreur> {
+        self.ligne = s.line();
+        match s {
+            Stmt::Print { expr, .. } => {
+                let v = self.expr(expr)?;
+                let d = self.en_dyn(v);
+                let echec = self.echec();
+                self.emettre(Instr::Afficher { src: d.local, echec });
+            }
+            Stmt::Expr { expr, .. } => {
+                self.expr(expr)?;
+            }
+            Stmt::Raise { expr, .. } => {
+                let v = self.expr(expr)?;
+                let d = self.en_dyn(v);
+                let echec = self.echec();
+                self.emettre(Instr::LeverValeur { src: d.local, echec });
+                self.terminer(Fin::Inaccessible);
+            }
+            Stmt::VarDecl { name, type_ann, value, .. } => {
+                let v = match value {
+                    Some(e) => self.expr(e)?,
+                    None => self.constante(Constante::Nul, Type::Dyn),
+                };
+                let cible = cible_de(type_ann.as_deref());
+                let lieu = Lieu::Variable { nom: self.texte(name) };
+                let echec = self.echec();
+                let v = self.convertir(v, cible, lieu, echec);
+                let local = self.local_variable(v);
+                let typee = match cible {
+                    Cible::Statique(t) => Some(t),
+                    _ => None,
+                };
+                self.lier(name, Var { local, typee });
+            }
+            Stmt::Assign { target: AssignTarget::Variable(name), value, .. } => {
+                let v = self.expr(value)?;
+                self.affecter(name, v)?;
+            }
+            Stmt::If { branches, else_body, line } => {
+                let fin = self.f.bloc();
+                for (cond, corps) in branches {
+                    self.ligne = *line;
+                    let c = self.expr(cond)?;
+                    let c = self.verite(c);
+                    let (alors, sinon) = (self.f.bloc(), self.f.bloc());
+                    self.terminer(Fin::Si { cond: c.local, alors, sinon });
+                    self.aller(alors);
+                    self.sous_bloc(corps)?;
+                    self.terminer(Fin::Saut(fin));
+                    self.aller(sinon);
+                }
+                if let Some(corps) = else_body {
+                    self.sous_bloc(corps)?;
+                }
+                self.terminer(Fin::Saut(fin));
+                self.aller(fin);
+            }
+            Stmt::While { cond, body, line } => {
+                self.verifier_condition(cond, body, *line)?;
+                let (test, corps, sortie) = (self.f.bloc(), self.f.bloc(), self.f.bloc());
+                self.terminer(Fin::Saut(test));
+                self.aller(test);
+                let c = self.expr(cond)?;
+                let c = self.verite(c);
+                self.terminer(Fin::Si { cond: c.local, alors: corps, sinon: sortie });
+                self.aller(corps);
+                self.boucles.push(Boucle { continuer: test, sortie });
+                let r = self.sous_bloc(body);
+                self.boucles.pop();
+                r?;
+                self.terminer(Fin::Saut(test));
+                self.aller(sortie);
+            }
+            Stmt::ForRange { var, start, end, step, body, line } => self.de(var, start, end, step.as_ref(), body, *line)?,
+            Stmt::Return { value, .. } => {
+                let v = match value {
+                    Some(e) => Some(self.expr(e)?),
+                    None => None,
+                };
+                if self.fonction.is_none() {
+                    // `rendre` au niveau principal : fin du programme.
+                    self.terminer(Fin::Rendre(None));
+                } else {
+                    let v = match v {
+                        Some(v) => v,
+                        None => self.constante(Constante::Nul, Type::Dyn),
+                    };
+                    let r = self.retour(v)?;
+                    self.terminer(Fin::Rendre(Some(r.local)));
+                }
+            }
+            Stmt::Break { .. } | Stmt::Continue { .. } => {
+                let cessar = matches!(s, Stmt::Break { .. });
+                match (self.boucles.last(), self.fin_implicite) {
+                    (Some(b), _) => {
+                        let vers = if cessar { b.sortie } else { b.continuer };
+                        self.terminer(Fin::Saut(vers));
+                    }
+                    // Hors boucle, dans une fonction : elle rend nul.
+                    (None, Some(fin)) => self.terminer(Fin::Saut(fin)),
+                    // Au niveau principal : erreur (sans ligne, comme l'interpréteur).
+                    (None, None) => {
+                        let erreur = if cessar { fir::Erreur::CessarHorsBoucle } else { fir::Erreur::AvantHorsBoucle };
+                        self.emettre(Instr::Lever { erreur, echec: SiEchec::remonter(0) });
+                        self.terminer(Fin::Inaccessible);
+                    }
+                }
+            }
+            autre => {
+                return Err(Erreur::nouvelle(autre.line(), "incohérence interne : instruction non vérifiée par l'analyse"));
+            }
+        }
+        Ok(())
+    }
+
+    /// `x <- v`.
+    fn affecter(&mut self, nom: &str, v: Val) -> Result<(), Erreur> {
+        match self.chercher(nom) {
+            Some(var) => {
+                let v = match var.typee {
+                    Some(t) => {
+                        let lieu = Lieu::Variable { nom: self.texte(nom) };
+                        let echec = self.echec();
+                        self.convertir(v, Cible::Statique(t), lieu, echec)
+                    }
+                    None if self.type_de(var.local) == Type::Dyn => self.en_dyn(v),
+                    None => v,
+                };
+                self.emettre(Instr::Copier { dst: var.local, src: v.local });
+            }
+            None => {
+                // Nom inconnu : nouvelle variable dans le bloc courant.
+                if let Some(f) = self.fonction {
+                    if !self.s.analyse.ecriture_libre_permise(f, nom) {
+                        let fonction = self.s.analyse.fonctions[f].nom;
+                        return Err(Erreur::nouvelle(self.ligne, format!(
+                            "« {fonction} » affecte « {nom} » sans l'avoir déclarée : dans l'interpréteur, cela peut modifier \
+                             la variable d'une fonction appelante. Déclarez-la dans la fonction (« quet {nom} <- … »).")));
+                    }
+                }
+                let d = self.en_dyn(v);
+                let local = self.local_variable(d);
+                self.lier(nom, Var { local, typee: None });
+            }
+        }
+        Ok(())
+    }
+
+    /// La condition d'un `in quant` est évaluée avant que la portée de la
+    /// boucle ne soit vidée : elle ne doit pas lire un nom que le corps lie.
+    fn verifier_condition(&mut self, cond: &Expr, corps: &[Stmt], ligne: usize) -> Result<(), Erreur> {
+        let mut lus = Vec::new();
+        noms_lus(cond, &mut lus);
+        for s in corps {
+            let nom = match s {
+                Stmt::VarDecl { name, .. } => name,
+                Stmt::Assign { target: AssignTarget::Variable(n), .. } if self.lexical(n).is_none() => n,
+                _ => continue,
+            };
+            if lus.contains(&nom.as_str()) {
+                return Err(Erreur::nouvelle(ligne, format!(
+                    "« {nom} » est lue par la condition de « in quant » et déclarée dans la boucle : au tour suivant, la \
+                     condition verrait la variable de la boucle. Déclarez « {nom} » avant la boucle et affectez-la dedans.")));
+            }
+        }
+        Ok(())
+    }
+
+    /// `de var <- debut jusques a fin [pas p]`.
+    fn de(&mut self, var: &str, debut: &Expr, fin: &Expr, pas: Option<&Expr>, corps: &[Stmt], ligne: usize) -> Result<(), Erreur> {
+        let d = self.borne(debut, fir::Borne::Debut, ligne)?;
+        let f = self.borne(fin, fir::Borne::Fin, ligne)?;
+        let p = match pas {
+            Some(e) => self.borne(e, fir::Borne::Pas, ligne)?,
+            None => self.constante(Constante::Entier(1), Type::Entier),
+        };
+        self.ligne = ligne;
+        let zero = self.constante(Constante::Entier(0), Type::Entier);
+        let nul = self.f.local(Type::Bool);
+        self.emettre(Instr::Comparer { dst: nul, op: fir::Cmp::Egal, a: p.local, b: zero.local });
+        let (erreur, depart) = (self.f.bloc(), self.f.bloc());
+        self.terminer(Fin::Si { cond: nul, alors: erreur, sinon: depart });
+        self.aller(erreur);
+        let echec = self.echec();
+        self.lever_message("Le pas ne peut pas être zéro.", echec);
+        self.aller(depart);
+
+        let i = self.f.local(Type::Entier);
+        self.emettre(Instr::Copier { dst: i, src: d.local });
+        let (test, montant, descendant, corps_b, suivant, avance, sortie) =
+            (self.f.bloc(), self.f.bloc(), self.f.bloc(), self.f.bloc(), self.f.bloc(), self.f.bloc(), self.f.bloc());
+        self.terminer(Fin::Saut(test));
+        // Arrêt quand `i` dépasse la fin, dans le sens du pas.
+        self.aller(test);
+        let positif = self.f.local(Type::Bool);
+        self.emettre(Instr::Comparer { dst: positif, op: fir::Cmp::Superieur, a: p.local, b: zero.local });
+        self.terminer(Fin::Si { cond: positif, alors: montant, sinon: descendant });
+        for (bloc, op) in [(montant, fir::Cmp::Superieur), (descendant, fir::Cmp::Inferieur)] {
+            self.aller(bloc);
+            let fini = self.f.local(Type::Bool);
+            self.emettre(Instr::Comparer { dst: fini, op, a: i, b: f.local });
+            self.terminer(Fin::Si { cond: fini, alors: sortie, sinon: corps_b });
+        }
+        // Corps : la variable est un entier ordinaire (sans type), neuve à chaque tour.
+        self.aller(corps_b);
+        self.portees.push(HashMap::new());
+        let v = self.f.local(Type::Dyn);
+        self.emettre(Instr::Emballer { dst: v, src: i });
+        self.lier(var, Var { local: v, typee: None });
+        self.boucles.push(Boucle { continuer: suivant, sortie });
+        let r = self.bloc_ast(corps);
+        self.boucles.pop();
+        self.portees.pop();
+        r?;
+        self.terminer(Fin::Saut(suivant));
+        // Pas suivant ; un dépassement de 64 bits arrête la boucle.
+        self.aller(suivant);
+        let (somme, deborde) = (self.f.local(Type::Entier), self.f.local(Type::Bool));
+        self.emettre(Instr::AjouterVerifie { dst: somme, deborde, a: i, b: p.local });
+        self.terminer(Fin::Si { cond: deborde, alors: sortie, sinon: avance });
+        self.aller(avance);
+        self.emettre(Instr::Copier { dst: i, src: somme });
+        self.terminer(Fin::Saut(test));
+        self.aller(sortie);
+        Ok(())
+    }
+
+    /// Borne de boucle en entier.
+    fn borne(&mut self, e: &Expr, borne: fir::Borne, ligne: usize) -> Result<Val, Erreur> {
+        self.ligne = ligne;
+        let v = self.expr(e)?;
+        if self.type_de(v.local) == Type::Entier {
+            return Ok(v);
+        }
+        let d = self.en_dyn(v);
+        let dst = self.f.local(Type::Entier);
+        let echec = SiEchec::remonter(ligne as u32);
+        self.emettre(Instr::BorneDe { dst, src: d.local, borne, echec });
+        Ok(Val::temp(dst))
+    }
+
+    // ─── Expressions ──────────────────────────────────────────────────────
+
+    fn expr(&mut self, e: &Expr) -> Result<Val, Erreur> {
+        Ok(match e {
+            Expr::Null => self.constante(Constante::Nul, Type::Dyn),
+            Expr::Bool(b) => self.constante(Constante::Bool(*b), Type::Bool),
+            Expr::Int(n) => self.constante(Constante::Entier(*n), Type::Entier),
+            Expr::Float(x) => self.constante(Constante::Reel(*x), Type::Reel),
+            Expr::Str(s) => {
+                let t = self.texte(s);
+                self.constante(Constante::Texte(t), Type::Dyn)
+            }
+            Expr::Exact(n) => {
+                let texte = self.texte(n);
+                let dst = self.f.local(Type::Dyn);
+                self.emettre(Instr::GrandLitteral { dst, texte });
+                Val::temp(dst)
+            }
+            Expr::Ident(nom) => match self.chercher(nom) {
+                Some(var) => Val { local: var.local, temporaire: false, entier: None },
+                None => return Err(self.nom_inconnu(nom)),
+            },
+            Expr::EntierBin { op, left, right } => {
+                let a = self.expr(left)?;
+                let b = self.expr(right)?;
+                if self.type_de(a.local) != Type::Entier || self.type_de(b.local) != Type::Entier {
+                    return Err(self.incoherence());
+                }
+                let op = match op {
+                    BinOp::Add => fir::OpEntier::Ajouter,
+                    BinOp::Sub => fir::OpEntier::Soustraire,
+                    BinOp::Mul => fir::OpEntier::Multiplier,
+                    BinOp::FloorDiv => fir::OpEntier::DiviserPlancher,
+                    BinOp::Mod => fir::OpEntier::Modulo,
+                    BinOp::Pow => fir::OpEntier::Puissance,
+                    _ => return Err(self.incoherence()),
+                };
+                let dst = self.f.local(Type::Entier);
+                let echec = self.echec();
+                self.emettre(Instr::OpEntier { dst, op, a: a.local, b: b.local, echec });
+                Val::temp(dst)
+            }
+            Expr::EntierNeg(x) => {
+                let v = self.expr(x)?;
+                if self.type_de(v.local) != Type::Entier {
+                    return Err(self.incoherence());
+                }
+                let dst = self.f.local(Type::Entier);
+                let echec = self.echec();
+                self.emettre(Instr::NegEntier { dst, src: v.local, echec });
+                Val::temp(dst)
+            }
+            Expr::BinOp { left, op: op @ (BinOp::And | BinOp::Or), right } => self.et_ou(*op == BinOp::And, left, right)?,
+            Expr::BinOp { left, op, right } => {
+                let a = self.expr(left)?;
+                let b = self.expr(right)?;
+                self.binop(op, a, b)?
+            }
+            Expr::UnaryOp { op: UnOp::Not, expr } => {
+                let v = self.expr(expr)?;
+                let b = self.verite(v);
+                let dst = self.f.local(Type::Bool);
+                self.emettre(Instr::Non { dst, src: b.local });
+                Val::temp(dst)
+            }
+            Expr::UnaryOp { op: UnOp::Neg, expr } => {
+                let v = self.expr(expr)?;
+                match (self.type_de(v.local), v.entier) {
+                    (Type::Entier, Some(n)) if n != i64::MIN => self.constante(Constante::Entier(-n), Type::Entier),
+                    (Type::Reel, _) => {
+                        let dst = self.f.local(Type::Reel);
+                        self.emettre(Instr::NegReel { dst, src: v.local });
+                        Val::temp(dst)
+                    }
+                    _ => {
+                        let d = self.en_dyn(v);
+                        let dst = self.f.local(Type::Dyn);
+                        let echec = self.echec();
+                        self.emettre(Instr::NegDyn { dst, src: d.local, echec });
+                        Val::temp(dst)
+                    }
+                }
+            }
+            Expr::Ternary { cond, then_val, else_val } => self.ternaire(cond, then_val, else_val)?,
+            Expr::Call { name, args, line } => {
+                let ligne_appel = if *line > 0 { *line } else { self.ligne };
+                self.appel(name, args, ligne_appel)?
+            }
+            _ => return Err(Erreur::nouvelle(self.ligne, "incohérence interne : expression non vérifiée par l'analyse")),
+        })
+    }
+
+    fn incoherence(&self) -> Erreur {
+        Erreur::nouvelle(self.ligne, "incohérence interne du typage (opération entière typée sur une valeur dynamique) : \
+                                      merci de signaler ce programme.")
+    }
+
+    fn nom_inconnu(&self, nom: &str) -> Erreur {
+        match self.fonction {
+            Some(f) => {
+                let fonction = self.s.analyse.fonctions[f].nom;
+                Erreur::nouvelle(self.ligne, format!(
+                    "« {fonction} » lit « {nom} », qui n'est ni un de ses paramètres, ni une de ses variables, ni une variable \
+                     définie avant elle au niveau principal : dans l'interpréteur, elle prendrait celle d'une fonction \
+                     appelante. Passez « {nom} » en paramètre."))
+            }
+            None => Erreur::nouvelle(self.ligne, format!("« {nom} » n'est pas définie à cet endroit.")),
+        }
+    }
+
+    fn binop(&mut self, op: &BinOp, a: Val, b: Val) -> Result<Val, Erreur> {
+        let (ta, tb) = (self.type_de(a.local), self.type_de(b.local));
+        let numerique = |t: Type| matches!(t, Type::Entier | Type::Reel);
+        let cmp = match op {
+            BinOp::Eq => Some(fir::Cmp::Egal),
+            BinOp::Ne => Some(fir::Cmp::Different),
+            BinOp::Lt => Some(fir::Cmp::Inferieur),
+            BinOp::Gt => Some(fir::Cmp::Superieur),
+            BinOp::Le => Some(fir::Cmp::InferieurEgal),
+            BinOp::Ge => Some(fir::Cmp::SuperieurEgal),
+            _ => None,
+        };
+        if let Some(cmp) = cmp {
+            let dst = self.f.local(Type::Bool);
+            if (ta == Type::Entier && tb == Type::Entier) || (ta == Type::Bool && tb == Type::Bool) {
+                self.emettre(Instr::Comparer { dst, op: cmp, a: a.local, b: b.local });
+            } else if numerique(ta) && numerique(tb) {
+                let (x, y) = (self.en_reel(a), self.en_reel(b));
+                self.emettre(Instr::Comparer { dst, op: cmp, a: x.local, b: y.local });
+            } else {
+                let (x, y) = (self.en_dyn(a), self.en_dyn(b));
+                let echec = self.echec();
+                self.emettre(Instr::ComparerDyn { dst, op: cmp, a: x.local, b: y.local, echec });
+            }
+            return Ok(Val::temp(dst));
+        }
+        let reel = match op {
+            BinOp::Add => Some(fir::OpReel::Ajouter),
+            BinOp::Sub => Some(fir::OpReel::Soustraire),
+            BinOp::Mul => Some(fir::OpReel::Multiplier),
+            BinOp::Div => Some(fir::OpReel::Diviser),
+            _ => None,
+        };
+        if let Some(r) = reel.filter(|_| numerique(ta) && numerique(tb) && (ta == Type::Reel || tb == Type::Reel)) {
+            // Réel et nombre : même calcul que la règle dynamique.
+            let (x, y) = (self.en_reel(a), self.en_reel(b));
+            let dst = self.f.local(Type::Reel);
+            let echec = self.echec();
+            self.emettre(Instr::OpReel { dst, op: r, a: x.local, b: y.local, echec });
+            return Ok(Val::temp(dst));
+        }
+        if *op == BinOp::Div && ta == Type::Entier && tb == Type::Entier {
+            let dst = self.f.local(Type::Reel);
+            let echec = self.echec();
+            self.emettre(Instr::DivEntiers { dst, a: a.local, b: b.local, echec });
+            return Ok(Val::temp(dst));
+        }
+        let dyn_op = match op {
+            BinOp::Add => fir::OpDyn::Ajouter,
+            BinOp::Sub => fir::OpDyn::Soustraire,
+            BinOp::Mul => fir::OpDyn::Multiplier,
+            BinOp::Div => fir::OpDyn::Diviser,
+            BinOp::FloorDiv => fir::OpDyn::DiviserPlancher,
+            BinOp::Mod => fir::OpDyn::Modulo,
+            BinOp::Pow => fir::OpDyn::Puissance,
+            _ => return Err(Erreur::nouvelle(self.ligne, "incohérence interne : opérateur non vérifié par l'analyse")),
+        };
+        let (x, y) = (self.en_dyn(a), self.en_dyn(b));
+        let dst = self.f.local(Type::Dyn);
+        let echec = self.echec();
+        self.emettre(Instr::OpDyn { dst, op: dyn_op, a: x.local, b: y.local, echec });
+        Ok(Val::temp(dst))
+    }
+
+    /// `a et b`, `a ou b` : court-circuit, résultat booléen.
+    fn et_ou(&mut self, et: bool, gauche: &Expr, droite: &Expr) -> Result<Val, Erreur> {
+        let dst = self.f.local(Type::Bool);
+        let a = self.expr(gauche)?;
+        let a = self.verite(a);
+        let (evaluer, court, fin) = (self.f.bloc(), self.f.bloc(), self.f.bloc());
+        let (alors, sinon) = if et { (evaluer, court) } else { (court, evaluer) };
+        self.terminer(Fin::Si { cond: a.local, alors, sinon });
+        self.aller(court);
+        self.emettre(Instr::Constante { dst, val: Constante::Bool(!et) });
+        self.terminer(Fin::Saut(fin));
+        self.aller(evaluer);
+        let b = self.expr(droite)?;
+        let b = self.verite(b);
+        self.emettre(Instr::Copier { dst, src: b.local });
+        self.terminer(Fin::Saut(fin));
+        self.aller(fin);
+        Ok(Val::temp(dst))
+    }
+
+    /// `c ? a : b` (`a si c autrement b`).
+    fn ternaire(&mut self, cond: &Expr, a: &Expr, b: &Expr) -> Result<Val, Erreur> {
+        let c = self.expr(cond)?;
+        let c = self.verite(c);
+        let (ba, bb, fin) = (self.f.bloc(), self.f.bloc(), self.f.bloc());
+        self.terminer(Fin::Si { cond: c.local, alors: ba, sinon: bb });
+        self.aller(ba);
+        let va = self.expr(a)?;
+        let fin_a = self.bloc;
+        self.aller(bb);
+        let vb = self.expr(b)?;
+        let fin_b = self.bloc;
+        // Même type des deux côtés : gardé ; sinon valeur dynamique.
+        let (ta, tb) = (self.type_de(va.local), self.type_de(vb.local));
+        let t = if ta == tb { ta } else { Type::Dyn };
+        let dst = self.f.local(t);
+        for (bloc, v) in [(fin_a, va), (fin_b, vb)] {
+            self.aller(bloc);
+            let v = if t == Type::Dyn { self.en_dyn(v) } else { v };
+            self.emettre(Instr::Copier { dst, src: v.local });
+            self.terminer(Fin::Saut(fin));
+        }
+        self.aller(fin);
+        Ok(Val::temp(dst))
+    }
+
+    /// `dist(a, b…)` (et ses synonymes) : les textes des valeurs séparés par
+    /// une espace, puis un saut de ligne ; rend nul.
+    fn affichage(&mut self, args: &[Expr]) -> Result<Val, Erreur> {
+        let mut valeurs = Vec::with_capacity(args.len());
+        for a in args {
+            let v = self.expr(a)?;
+            valeurs.push(self.en_dyn(v));
+        }
+        let ligne = match valeurs.len() {
+            0 => {
+                let t = self.texte("");
+                self.constante(Constante::Texte(t), Type::Dyn)
+            }
+            1 => valeurs[0],
+            _ => {
+                let espace = self.texte(" ");
+                let espace = self.constante(Constante::Texte(espace), Type::Dyn);
+                let mut texte: Option<Val> = None;
+                for v in valeurs {
+                    let t = self.f.local(Type::Dyn);
+                    self.emettre(Instr::EnTexte { dst: t, src: v.local });
+                    texte = Some(match texte {
+                        None => Val::temp(t),
+                        Some(avant) => {
+                            let echec = self.echec();
+                            let avec = self.f.local(Type::Dyn);
+                            self.emettre(Instr::OpDyn { dst: avec, op: fir::OpDyn::Ajouter, a: avant.local, b: espace.local, echec });
+                            let suite = self.f.local(Type::Dyn);
+                            self.emettre(Instr::OpDyn { dst: suite, op: fir::OpDyn::Ajouter, a: avec, b: t, echec });
+                            Val::temp(suite)
+                        }
+                    });
+                }
+                texte.expect("au moins deux valeurs")
+            }
+        };
+        let echec = self.echec();
+        self.emettre(Instr::Afficher { src: ligne.local, echec });
+        Ok(self.constante(Constante::Nul, Type::Dyn))
+    }
+
+    /// Appel d'une fonction du programme.
+    fn appel(&mut self, nom: &str, args: &[Expr], ligne_appel: usize) -> Result<Val, Erreur> {
+        let Some(&f) = self.s.analyse.index.get(nom) else {
+            return self.affichage(args);
+        };
+        let mut valeurs = Vec::with_capacity(args.len());
+        for a in args {
+            valeurs.push(self.expr(a)?);
+        }
+        let info = &self.s.analyse.fonctions[f];
+        let params: Vec<(String, Option<String>)> = info.params.iter().map(|p| (p.name.clone(), p.type_ann.clone())).collect();
+        let retour = type_de_cible(cible_de(info.ret_type));
+        let (n, m) = (params.len(), valeurs.len());
+        let echec_appel = SiEchec::remonter(ligne_appel as u32);
+        if m > n {
+            self.lever_message(&format!("'{nom}' : trop d'arguments (attendu {n}, reçu {m})."), echec_appel);
+            return Ok(self.valeur_morte(retour));
+        }
+        let mut arguments = Vec::with_capacity(n);
+        let fonction = self.texte(nom);
+        for (i, (p, annotation)) in params.iter().enumerate() {
+            if i >= m {
+                self.lever_message(&format!("'{nom}' : paramètre '{p}' manquant (attendu {n}, reçu {m})."), echec_appel);
+                return Ok(self.valeur_morte(retour));
+            }
+            let lieu = Lieu::Parametre { fonction, parametre: self.texte(p) };
+            let v = self.convertir(valeurs[i], cible_de(annotation.as_deref()), lieu, echec_appel);
+            arguments.push(v.local);
+        }
+        let dst = self.f.local(retour);
+        let echec = self.echec();
+        self.emettre(Instr::Appel { dst: Some(dst), fonction: self.s.ids[f], args: arguments, echec });
+        Ok(Val::temp(dst))
+    }
+}
+
+/// Noms lus par une expression.
+fn noms_lus<'e>(e: &'e Expr, sortie: &mut Vec<&'e str>) {
+    match e {
+        Expr::Ident(n) => sortie.push(n),
+        Expr::BinOp { left, right, .. } | Expr::EntierBin { left, right, .. } => {
+            noms_lus(left, sortie);
+            noms_lus(right, sortie);
+        }
+        Expr::UnaryOp { expr, .. } | Expr::EntierNeg(expr) => noms_lus(expr, sortie),
+        Expr::Ternary { cond, then_val, else_val } => {
+            noms_lus(cond, sortie);
+            noms_lus(then_val, sortie);
+            noms_lus(else_val, sortie);
+        }
+        Expr::Call { args, .. } => args.iter().for_each(|a| noms_lus(a, sortie)),
+        _ => {}
+    }
+}

@@ -1,0 +1,373 @@
+//! Services appelés par le code généré (table dans l'ordre de
+//! `fari_abi::Service`). Les valeurs arrivent en deux mots (étiquette,
+//! charge) ; une erreur est rangée dans le contexte.
+
+use std::io::Write;
+use std::sync::OnceLock;
+
+use fari_abi::{erreur as code_erreur, verification, Contexte, Valeur};
+
+use crate::entiers;
+use crate::messages::{self, Lieu};
+use crate::objets;
+use crate::operations;
+use crate::valeur::{self, vue, V};
+
+/// Erreur en cours d'un programme.
+#[derive(Debug)]
+pub struct Erreur {
+    pub message: String,
+    pub ligne: Option<u64>,
+}
+
+static FICHIER: OnceLock<String> = OnceLock::new();
+
+/// Nom du fichier source du programme (donné par `initialiser`).
+pub fn fichier() -> Option<&'static str> {
+    FICHIER.get().map(String::as_str)
+}
+
+fn val(etiquette: u64, charge: u64) -> Valeur {
+    Valeur { etiquette, charge }
+}
+
+/// Range une erreur dans le contexte.
+///
+/// # Safety
+/// `ctx` doit être le contexte du programme.
+pub unsafe fn lever(ctx: *mut Contexte, message: String) {
+    let ancienne = (*ctx).erreur;
+    if ancienne != 0 {
+        drop(Box::from_raw(ancienne as *mut Erreur));
+    }
+    (*ctx).erreur = Box::into_raw(Box::new(Erreur { message, ligne: None })) as usize;
+}
+
+/// Retire l'erreur en cours du contexte.
+///
+/// # Safety
+/// `ctx` doit être le contexte du programme.
+pub unsafe fn prendre_erreur(ctx: *mut Contexte) -> Option<Erreur> {
+    let e = (*ctx).erreur;
+    if e == 0 {
+        return None;
+    }
+    (*ctx).erreur = 0;
+    Some(*Box::from_raw(e as *mut Erreur))
+}
+
+unsafe fn texte_constant<'a>(adresse: u64) -> &'a str {
+    objets::lire_texte(adresse)
+}
+
+/// Rend le résultat d'une opération : la valeur, ou nul et l'erreur.
+unsafe fn rendre(ctx: *mut Contexte, r: Result<Valeur, String>) -> Valeur {
+    match r {
+        Ok(v) => v,
+        Err(m) => {
+            lever(ctx, m);
+            valeur::NUL
+        }
+    }
+}
+
+// ─── Services ─────────────────────────────────────────────────────────────
+
+unsafe extern "C" fn retenir(e: u64, c: u64) {
+    objets::retenir(val(e, c));
+}
+
+unsafe extern "C" fn relacher(e: u64, c: u64) {
+    objets::relacher(val(e, c));
+}
+
+/// `ecrire_ligne` de l'interpréteur : un tuyau fermé est une erreur.
+unsafe extern "C" fn afficher(ctx: *mut Contexte, e: u64, c: u64) {
+    let s = vue(val(e, c)).afficher();
+    let mut sortie = std::io::stdout().lock();
+    if let Err(err) = writeln!(sortie, "{s}") {
+        if err.kind() == std::io::ErrorKind::BrokenPipe {
+            lever(ctx, messages::SORTIE_FERMEE.to_string());
+        }
+    }
+}
+
+unsafe extern "C" fn en_texte(_ctx: *mut Contexte, e: u64, c: u64) -> Valeur {
+    match vue(val(e, c)) {
+        V::Texte(_) => {
+            let v = val(e, c);
+            objets::retenir(v);
+            v
+        }
+        autre => objets::texte(&autre.afficher()),
+    }
+}
+
+unsafe extern "C" fn operation(ctx: *mut Contexte, op: u64, ae: u64, ac: u64, be: u64, bc: u64) -> Valeur {
+    let r = match operations::Op::depuis_code(op) {
+        Some(op) => operations::operer(op, vue(val(ae, ac)), vue(val(be, bc))),
+        None => Err(format!("opération inconnue ({op})")),
+    };
+    rendre(ctx, r)
+}
+
+unsafe extern "C" fn comparer(ctx: *mut Contexte, op: u64, ae: u64, ac: u64, be: u64, bc: u64) -> u64 {
+    match operations::comparer(op, vue(val(ae, ac)), vue(val(be, bc))) {
+        Ok(b) => b as u64,
+        Err(m) => {
+            lever(ctx, m);
+            0
+        }
+    }
+}
+
+unsafe extern "C" fn oppose(ctx: *mut Contexte, e: u64, c: u64) -> Valeur {
+    rendre(ctx, operations::oppose(vue(val(e, c))))
+}
+
+unsafe extern "C" fn verite(e: u64, c: u64) -> u64 {
+    vue(val(e, c)).vrai() as u64
+}
+
+unsafe extern "C" fn grand_litteral(ctx: *mut Contexte, texte: u64) -> Valeur {
+    let s = texte_constant(texte);
+    match s.parse::<num_bigint::BigInt>() {
+        Ok(n) => objets::grand(n),
+        Err(_) => {
+            lever(ctx, format!("Nombre invalide : « {s} »"));
+            valeur::NUL
+        }
+    }
+}
+
+/// Noms d'une vérification : « nom1\0nom2 ».
+unsafe fn lieu<'a>(code: u64, noms: u64) -> Lieu<'a> {
+    let noms = texte_constant(noms);
+    let (a, b) = noms.split_once('\0').unwrap_or((noms, ""));
+    match code & !0xff {
+        verification::PARAMETRE => Lieu::Parametre { fonction: a, parametre: b },
+        verification::RETOUR => Lieu::Retour { fonction: a },
+        _ => Lieu::Variable { nom: a },
+    }
+}
+
+fn nom_attendu(attendu: u64) -> &'static str {
+    match attendu {
+        verification::ATTENDU_BOOL => "bool",
+        verification::ATTENDU_ENTIER => "entier",
+        verification::ATTENDU_REEL => "reel",
+        _ => "texte",
+    }
+}
+
+unsafe extern "C" fn deballer(ctx: *mut Contexte, code: u64, noms: u64, e: u64, c: u64) -> u64 {
+    let attendu = code & 0xff;
+    let v = vue(val(e, c));
+    match (attendu, v) {
+        (verification::ATTENDU_ENTIER, V::Entier(n)) => return n as u64,
+        (verification::ATTENDU_REEL, V::Reel(x)) => return x.to_bits(),
+        (verification::ATTENDU_BOOL, V::Bool(b)) => return b as u64,
+        (verification::ATTENDU_TEXTE, V::Texte(_)) => return 0,
+        (verification::ATTENDU_ENTIER, V::Grand(_)) => {
+            lever(ctx, messages::entier_trop_grand(lieu(code, noms), &v.afficher()));
+        }
+        _ => lever(ctx, messages::mauvais_type(lieu(code, noms), nom_attendu(attendu), v.type_nom(), &v.afficher())),
+    }
+    0
+}
+
+/// `Interpreter::type_matches` pour les valeurs d'un programme compilé.
+fn correspond(annotation: &str, v: V) -> bool {
+    match annotation {
+        "quelconque" | "any" => true,
+        "nombre" => matches!(v, V::Entier(_) | V::Reel(_) | V::Grand(_)),
+        _ => v.type_nom() == annotation,
+    }
+}
+
+unsafe extern "C" fn verifier(ctx: *mut Contexte, code: u64, noms: u64, annotation: u64, e: u64, c: u64) {
+    let annotation = texte_constant(annotation);
+    let v = vue(val(e, c));
+    if !correspond(annotation, v) {
+        lever(ctx, messages::mauvais_type(lieu(code, noms), annotation, v.type_nom(), &v.afficher()));
+    }
+}
+
+unsafe extern "C" fn lever_code(ctx: *mut Contexte, code: u64, a: u64, b: u64) {
+    let (a, b) = (a as i64, b as i64);
+    let detail = code >> 8;
+    let message = match code & 0xff {
+        code_erreur::DEPASSEMENT if detail == code_erreur::NEGATION => entiers::Erreur::DepassementNegation(a).message(),
+        code_erreur::DEPASSEMENT => match entiers::Op::depuis_code(detail) {
+            Some(op) => entiers::Erreur::Depassement(op, a, b).message(),
+            None => format!("dépassement ({detail})"),
+        },
+        code_erreur::DIVISION_PAR_ZERO => entiers::Erreur::DivisionParZero.message(),
+        code_erreur::DIVISION_ENTIERE_PAR_ZERO => entiers::Erreur::DivisionEntiereParZero.message(),
+        code_erreur::MODULO_PAR_ZERO => entiers::Erreur::ModuloParZero.message(),
+        code_erreur::EXPOSANT_NEGATIF => entiers::Erreur::ExposantNegatif(a).message(),
+        code_erreur::CESSAR_HORS_BOUCLE => messages::CESSAR_HORS_BOUCLE.to_string(),
+        code_erreur::AVANT_HORS_BOUCLE => messages::AVANT_HORS_BOUCLE.to_string(),
+        autre => format!("erreur inconnue ({autre})"),
+    };
+    lever(ctx, message);
+}
+
+unsafe extern "C" fn lever_valeur(ctx: *mut Contexte, e: u64, c: u64) {
+    lever(ctx, vue(val(e, c)).afficher());
+}
+
+unsafe extern "C" fn ligne_erreur(ctx: *mut Contexte, ligne: u64) {
+    let e = (*ctx).erreur as *mut Erreur;
+    if !e.is_null() && (*e).ligne.is_none() && ligne > 0 {
+        (*e).ligne = Some(ligne);
+    }
+}
+
+unsafe extern "C" fn puissance_entiere(ctx: *mut Contexte, a: u64, b: u64) -> u64 {
+    match entiers::puissance(a as i64, b as i64) {
+        Ok(n) => n as u64,
+        Err(e) => {
+            lever(ctx, e.message());
+            0
+        }
+    }
+}
+
+/// `Value::to_int` de l'interpréteur, pour les bornes d'une boucle.
+fn en_entier(v: V) -> Option<i64> {
+    match v {
+        V::Entier(n) => Some(n),
+        V::Reel(f) => Some(f as i64),
+        V::Texte(s) => s.trim().parse::<i64>().ok().or_else(|| s.trim().parse::<f64>().ok().map(|f| f as i64)),
+        V::Bool(b) => Some(b as i64),
+        V::Grand(n) => num_traits::ToPrimitive::to_i64(n),
+        V::Nul => None,
+    }
+}
+
+unsafe extern "C" fn borne_boucle(ctx: *mut Contexte, quelle: u64, e: u64, c: u64) -> u64 {
+    match en_entier(vue(val(e, c))) {
+        Some(n) => n as u64,
+        None => {
+            lever(ctx, match quelle {
+                fari_abi::borne::DEBUT => "Début du 'de' doit être un entier.",
+                fari_abi::borne::FIN => "Fin du 'de' doit être un entier.",
+                _ => "Le pas doit être un entier.",
+            }.to_string());
+            0
+        }
+    }
+}
+
+unsafe extern "C" fn initialiser(ctx: *mut Contexte, fichier: u64, nb_globales: u64) {
+    let _ = FICHIER.set(texte_constant(fichier).to_string());
+    if nb_globales > 0 {
+        let globales = vec![valeur::NUL; nb_globales as usize].into_boxed_slice();
+        (*ctx).globales = Box::leak(globales).as_mut_ptr();
+    }
+}
+
+// ─── Table ────────────────────────────────────────────────────────────────
+
+/// Table des services, dans l'ordre de `fari_abi::Service`.
+#[repr(C)]
+pub struct Table {
+    pub retenir: unsafe extern "C" fn(u64, u64),
+    pub relacher: unsafe extern "C" fn(u64, u64),
+    pub afficher: unsafe extern "C" fn(*mut Contexte, u64, u64),
+    pub en_texte: unsafe extern "C" fn(*mut Contexte, u64, u64) -> Valeur,
+    pub operation: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> Valeur,
+    pub comparer: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> u64,
+    pub oppose: unsafe extern "C" fn(*mut Contexte, u64, u64) -> Valeur,
+    pub verite: unsafe extern "C" fn(u64, u64) -> u64,
+    pub grand_litteral: unsafe extern "C" fn(*mut Contexte, u64) -> Valeur,
+    pub deballer: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64) -> u64,
+    pub verifier: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64),
+    pub lever: unsafe extern "C" fn(*mut Contexte, u64, u64, u64),
+    pub lever_valeur: unsafe extern "C" fn(*mut Contexte, u64, u64),
+    pub ligne_erreur: unsafe extern "C" fn(*mut Contexte, u64),
+    pub puissance_entiere: unsafe extern "C" fn(*mut Contexte, u64, u64) -> u64,
+    pub initialiser: unsafe extern "C" fn(*mut Contexte, u64, u64),
+    pub borne_boucle: unsafe extern "C" fn(*mut Contexte, u64, u64, u64) -> u64,
+}
+
+pub static TABLE: Table = Table {
+    retenir,
+    relacher,
+    afficher,
+    en_texte,
+    operation,
+    comparer,
+    oppose,
+    verite,
+    grand_litteral,
+    deballer,
+    verifier,
+    lever: lever_code,
+    lever_valeur,
+    ligne_erreur,
+    puissance_entiere,
+    initialiser,
+    borne_boucle,
+};
+
+/// Contexte neuf pour lancer un programme.
+pub fn contexte() -> Contexte {
+    Contexte { services: &TABLE as *const Table as *const usize, erreur: 0, globales: std::ptr::null_mut() }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fari_abi::{etiquette, Service};
+
+    #[test]
+    fn table_dans_l_ordre_du_contrat() {
+        use std::mem::offset_of;
+        let decalages = [
+            (Service::Retenir, offset_of!(Table, retenir)),
+            (Service::Relacher, offset_of!(Table, relacher)),
+            (Service::Afficher, offset_of!(Table, afficher)),
+            (Service::EnTexte, offset_of!(Table, en_texte)),
+            (Service::Operation, offset_of!(Table, operation)),
+            (Service::Comparer, offset_of!(Table, comparer)),
+            (Service::Oppose, offset_of!(Table, oppose)),
+            (Service::Verite, offset_of!(Table, verite)),
+            (Service::GrandLitteral, offset_of!(Table, grand_litteral)),
+            (Service::Deballer, offset_of!(Table, deballer)),
+            (Service::Verifier, offset_of!(Table, verifier)),
+            (Service::Lever, offset_of!(Table, lever)),
+            (Service::LeverValeur, offset_of!(Table, lever_valeur)),
+            (Service::LigneErreur, offset_of!(Table, ligne_erreur)),
+            (Service::PuissanceEntiere, offset_of!(Table, puissance_entiere)),
+            (Service::Initialiser, offset_of!(Table, initialiser)),
+            (Service::BorneBoucle, offset_of!(Table, borne_boucle)),
+        ];
+        assert_eq!(decalages.len(), Service::TOUS.len());
+        assert_eq!(std::mem::size_of::<Table>(), Service::TOUS.len() * 8);
+        for (s, d) in decalages {
+            assert_eq!(fari_abi::decalage_service(s) as usize, d, "{}", s.nom());
+        }
+    }
+
+    #[test]
+    fn verifications() {
+        let mut ctx = contexte();
+        let noms = objets::texte("f\0n");
+        unsafe {
+            let code = verification::ATTENDU_ENTIER | verification::PARAMETRE;
+            assert_eq!(deballer(&mut ctx, code, noms.charge, etiquette::ENTIER, 7), 7);
+            assert!(prendre_erreur(&mut ctx).is_none());
+            let t = objets::texte("x");
+            deballer(&mut ctx, code, noms.charge, t.etiquette, t.charge);
+            assert_eq!(
+                prendre_erreur(&mut ctx).unwrap().message,
+                "'f' : argument 'n' — type 'entier' attendu, reçu 'texte' (valeur : x)."
+            );
+            objets::relacher(t);
+            objets::relacher(noms);
+        }
+    }
+}

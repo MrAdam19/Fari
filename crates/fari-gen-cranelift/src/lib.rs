@@ -1,0 +1,1040 @@
+//! Générateur de code Cranelift : IR de Fari (`fari-ir`) → fichier objet
+//! relogeable (ELF), à insérer dans un socle par l'éditeur de liens de
+//! `fari compiler`.
+//!
+//! Ce crate est le seul à connaître Cranelift : un autre générateur (C,
+//! LLVM…) prendrait la même IR et rendrait le même genre de fichier objet.
+//!
+//! # Conventions du code produit
+//!
+//! - Toute fonction reçoit d'abord l'adresse du contexte (`fari-abi`), puis
+//!   ses paramètres : `Entier` → i64, `Reel` → f64, `Bool` → i8, `Dyn` →
+//!   deux i64 (étiquette, charge). Le résultat suit les mêmes règles.
+//! - Les services de la runtime sont appelés à travers la table du contexte :
+//!   aucune adresse extérieure, donc aucune relocation hors du fichier.
+//! - Tout est adressé relativement au compteur ordinal (code indépendant de
+//!   la position, sans GOT), comme le socle (exécutable statique « PIE ») :
+//!   les seules relocations sont `R_X86_64_PC32` et `R_X86_64_PLT32`.
+//! - Après chaque opération qui peut échouer, le code lit `contexte.erreur` ;
+//!   une erreur fait noter sa ligne, puis libérer les valeurs de la fonction
+//!   et rendre la main à l'appelante, qui fait de même.
+
+use std::collections::HashMap;
+
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::{self, types, AbiParam, InstBuilder, MemFlagsData, Signature, UserFuncName};
+use cranelift_codegen::isa;
+use cranelift_codegen::settings::{self, Configurable};
+use cranelift_codegen::Context;
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
+use cranelift_object::{ObjectBuilder, ObjectModule};
+
+use fari_abi::{erreur as code_erreur, etiquette, verification, Genre, Service};
+use fari_ir as fir;
+
+/// Symbole du point d'entrée dans le fichier objet.
+pub const SYMBOLE_ENTREE: &str = "fari_entree";
+
+/// Produit le fichier objet du module pour la cible `triple`
+/// (par exemple « x86_64-unknown-linux-musl »).
+pub fn generer(m: &fir::Module, triple: &str) -> Result<Vec<u8>, String> {
+    fir::verifier(m).map_err(|e| format!("IR invalide : {e}"))?;
+    let triple: target_lexicon::Triple = triple.parse().map_err(|e| format!("cible « {triple} » : {e}"))?;
+    let mut reglages = settings::builder();
+    for (nom, valeur) in [
+        ("opt_level", "speed"),
+        // Symboles tous locaux : sans « pic », Cranelift les adresse
+        // relativement au compteur ordinal (`lea`, `call` rel32), sans GOT.
+        // Le code reste donc indépendant de la position.
+        ("is_pic", "false"),
+        ("preserve_frame_pointers", "true"),
+        // Aucune exception ne traverse le code produit.
+        ("unwind_info", "false"),
+    ] {
+        reglages.set(nom, valeur).map_err(|e| format!("réglage Cranelift {nom} : {e}"))?;
+    }
+    let isa = isa::lookup(triple.clone())
+        .map_err(|e| format!("cible « {triple} » non prise en charge par Cranelift : {e}"))?
+        .finish(settings::Flags::new(reglages))
+        .map_err(|e| format!("cible « {triple} » : {e}"))?;
+    let constructeur = ObjectBuilder::new(isa, "fari", cranelift_module::default_libcall_names())
+        .map_err(|e| format!("fichier objet : {e}"))?;
+    let mut g = Generateur { module: ObjectModule::new(constructeur), m, fonctions: Vec::new(), textes: Vec::new(), noms: HashMap::new() };
+    g.declarer()?;
+    let mut ctx = g.module.make_context();
+    let mut fctx = FunctionBuilderContext::new();
+    for i in 0..m.fonctions.len() {
+        g.definir(i, &mut ctx, &mut fctx)?;
+    }
+    let produit = g.module.finish();
+    produit.emit().map_err(|e| format!("écriture du fichier objet : {e}"))
+}
+
+struct Generateur<'m> {
+    module: ObjectModule,
+    m: &'m fir::Module,
+    fonctions: Vec<FuncId>,
+    textes: Vec<DataId>,
+    /// Constantes de noms (« nom1\0nom2 ») déjà créées.
+    noms: HashMap<String, DataId>,
+}
+
+/// Représentation d'un local dans le code produit.
+#[derive(Clone, Copy)]
+enum Rep {
+    Un(Variable, ir::Type),
+    /// Étiquette, charge.
+    Dyn(Variable, Variable),
+}
+
+fn type_cl(t: fir::Type) -> Vec<ir::Type> {
+    match t {
+        fir::Type::Entier => vec![types::I64],
+        fir::Type::Reel => vec![types::F64],
+        fir::Type::Bool => vec![types::I8],
+        fir::Type::Dyn => vec![types::I64, types::I64],
+    }
+}
+
+/// Texte constant tel que la runtime le lit : en-tête immortel puis octets.
+fn donnees_texte(s: &str) -> Vec<u8> {
+    let mut d = Vec::with_capacity(16 + s.len());
+    d.extend_from_slice(&(fari_abi::IMMORTEL as u64).to_le_bytes());
+    d.extend_from_slice(&(s.len() as u64).to_le_bytes());
+    d.extend_from_slice(s.as_bytes());
+    d
+}
+
+impl Generateur<'_> {
+    fn signature(&self, f: &fir::Fonction) -> Signature {
+        let mut sig = self.module.make_signature();
+        sig.params.push(AbiParam::new(types::I64));
+        for t in f.params() {
+            sig.params.extend(type_cl(*t).into_iter().map(AbiParam::new));
+        }
+        if let Some(t) = f.retour {
+            sig.returns.extend(type_cl(t).into_iter().map(AbiParam::new));
+        }
+        sig
+    }
+
+    fn declarer(&mut self) -> Result<(), String> {
+        for (i, f) in self.m.fonctions.iter().enumerate() {
+            let sig = self.signature(f);
+            let principale = fir::FonctionId(i as u32) == self.m.principale;
+            let (nom, liaison) = if principale {
+                (SYMBOLE_ENTREE.to_string(), Linkage::Export)
+            } else {
+                (format!("fari_f{i}_{}", nom_symbole(&f.nom)), Linkage::Local)
+            };
+            let id = self.module.declare_function(&nom, liaison, &sig).map_err(|e| format!("{nom} : {e}"))?;
+            self.fonctions.push(id);
+        }
+        for (i, t) in self.m.textes.iter().enumerate() {
+            let id = self.donnee(&format!("fari_t{i}"), donnees_texte(t))?;
+            self.textes.push(id);
+        }
+        Ok(())
+    }
+
+    fn donnee(&mut self, nom: &str, contenu: Vec<u8>) -> Result<DataId, String> {
+        let id = self.module.declare_data(nom, Linkage::Local, false, false).map_err(|e| format!("{nom} : {e}"))?;
+        let mut d = DataDescription::new();
+        d.define(contenu.into_boxed_slice());
+        d.set_align(8);
+        self.module.define_data(id, &d).map_err(|e| format!("{nom} : {e}"))?;
+        Ok(id)
+    }
+
+    /// Constante « nom1\0nom2 » d'une vérification.
+    fn noms_lieu(&mut self, lieu: fir::Lieu) -> Result<(u64, DataId), String> {
+        let t = |x: fir::Texte| self.m.textes[x.0 as usize].as_str();
+        let (categorie, noms) = match lieu {
+            fir::Lieu::Parametre { fonction, parametre } => (verification::PARAMETRE, format!("{}\0{}", t(fonction), t(parametre))),
+            fir::Lieu::Variable { nom } => (verification::VARIABLE, t(nom).to_string()),
+            fir::Lieu::Retour { fonction } => (verification::RETOUR, t(fonction).to_string()),
+        };
+        if let Some(id) = self.noms.get(&noms) {
+            return Ok((categorie, *id));
+        }
+        let id = self.donnee(&format!("fari_n{}", self.noms.len()), donnees_texte(&noms))?;
+        self.noms.insert(noms, id);
+        Ok((categorie, id))
+    }
+
+    fn definir(&mut self, i: usize, ctx: &mut Context, fctx: &mut FunctionBuilderContext) -> Result<(), String> {
+        let f = &self.m.fonctions[i];
+        ctx.clear();
+        ctx.func.signature = self.signature(f);
+        ctx.func.name = UserFuncName::user(0, self.fonctions[i].as_u32());
+        // Les noms des vérifications sont créés avant de construire la fonction.
+        let mut noms = HashMap::new();
+        for b in &f.blocs {
+            for instr in &b.instrs {
+                if let fir::Instr::Deballer { lieu, .. } | fir::Instr::Verifier { lieu, .. } = instr {
+                    let n = self.noms_lieu(*lieu)?;
+                    noms.insert(*lieu, n);
+                }
+            }
+        }
+        let config = self.module.isa().frontend_config();
+        {
+            let mut refs = Refs {
+                module: &mut self.module,
+                fonctions: &self.fonctions,
+                textes: &self.textes,
+                noms: &noms,
+                cache_f: HashMap::new(),
+                cache_d: HashMap::new(),
+            };
+            let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
+            let mut corps = Corps::nouveau(&mut b, f, self.m, fir::FonctionId(i as u32) == self.m.principale);
+            for (n, bloc) in f.blocs.iter().enumerate() {
+                corps.bloc(&mut b, n, bloc, &mut refs)?;
+            }
+            corps.terminer(&mut b);
+            b.seal_all_blocks();
+            b.finalize(config);
+        }
+        self.module
+            .define_function(self.fonctions[i], ctx)
+            .map_err(|e| format!("{} : {}", f.nom, erreur_cranelift(&e, ctx)))?;
+        Ok(())
+    }
+}
+
+fn erreur_cranelift(e: &cranelift_module::ModuleError, ctx: &Context) -> String {
+    match e {
+        cranelift_module::ModuleError::Compilation(cranelift_codegen::CodegenError::Verifier(v)) => {
+            format!("vérification Cranelift : {}", cranelift_codegen::print_errors::pretty_verifier_error(&ctx.func, None, v.clone()))
+        }
+        autre => format!("{autre:?}"),
+    }
+}
+
+fn nom_symbole(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+}
+
+/// Fonctions et constantes du module vues depuis la fonction en cours.
+struct Refs<'a> {
+    module: &'a mut ObjectModule,
+    fonctions: &'a [FuncId],
+    textes: &'a [DataId],
+    noms: &'a HashMap<fir::Lieu, (u64, DataId)>,
+    cache_f: HashMap<fir::FonctionId, ir::FuncRef>,
+    cache_d: HashMap<DataId, ir::GlobalValue>,
+}
+
+impl Refs<'_> {
+    fn fonction(&mut self, b: &mut FunctionBuilder, f: fir::FonctionId) -> ir::FuncRef {
+        if let Some(r) = self.cache_f.get(&f) {
+            return *r;
+        }
+        let r = self.module.declare_func_in_func(self.fonctions[f.0 as usize], b.func);
+        self.cache_f.insert(f, r);
+        r
+    }
+
+    /// Adresse d'une donnée du module (relative au compteur ordinal).
+    fn adresse(&mut self, b: &mut FunctionBuilder, d: DataId) -> ir::Value {
+        let gv = match self.cache_d.get(&d) {
+            Some(gv) => *gv,
+            None => {
+                let gv = self.module.declare_data_in_func(d, b.func);
+                self.cache_d.insert(d, gv);
+                gv
+            }
+        };
+        b.ins().symbol_value(types::I64, gv)
+    }
+
+    fn texte(&mut self, b: &mut FunctionBuilder, t: fir::Texte) -> ir::Value {
+        let d = self.textes[t.0 as usize];
+        self.adresse(b, d)
+    }
+
+    /// Catégorie et adresse des noms d'une vérification.
+    fn lieu(&mut self, b: &mut FunctionBuilder, l: fir::Lieu) -> (u64, ir::Value) {
+        let (categorie, d) = self.noms[&l];
+        (categorie, self.adresse(b, d))
+    }
+}
+
+/// Construction du corps d'une fonction.
+struct Corps<'f> {
+    f: &'f fir::Fonction,
+    m: &'f fir::Module,
+    ctx: ir::Value,
+    reps: Vec<Rep>,
+    blocs: Vec<ir::Block>,
+    /// Bloc de sortie : libère les valeurs et rend ses paramètres.
+    sortie: ir::Block,
+    /// Blocs d'échec par (ligne, bloc de reprise).
+    echecs: HashMap<(u32, Option<fir::Bloc>), ir::Block>,
+    signatures: HashMap<Service, ir::SigRef>,
+    principale: bool,
+}
+
+const MEM: MemFlagsData = MemFlagsData::trusted();
+
+impl<'f> Corps<'f> {
+    fn nouveau(b: &mut FunctionBuilder, f: &'f fir::Fonction, m: &'f fir::Module, principale: bool) -> Corps<'f> {
+        let entree = b.create_block();
+        b.append_block_params_for_function_params(entree);
+        b.switch_to_block(entree);
+        let params: Vec<ir::Value> = b.block_params(entree).to_vec();
+        let ctx = params[0];
+        let mut reps = Vec::with_capacity(f.locaux.len());
+        for t in &f.locaux {
+            reps.push(match t {
+                fir::Type::Dyn => Rep::Dyn(b.declare_var(types::I64), b.declare_var(types::I64)),
+                autre => {
+                    let ty = type_cl(*autre)[0];
+                    Rep::Un(b.declare_var(ty), ty)
+                }
+            });
+        }
+        let blocs: Vec<ir::Block> = f.blocs.iter().map(|_| b.create_block()).collect();
+        let sortie = b.create_block();
+        if let Some(t) = f.retour {
+            for ty in type_cl(t) {
+                b.append_block_param(sortie, ty);
+            }
+        }
+        let mut corps = Corps { f, m, ctx, reps, blocs, sortie, echecs: HashMap::new(), signatures: HashMap::new(), principale };
+        // Paramètres, puis valeurs initiales (nul, zéro).
+        let mut p = 1;
+        for (n, rep) in corps.reps.clone().iter().enumerate() {
+            if n < f.nb_params as usize {
+                match rep {
+                    Rep::Un(v, _) => b.def_var(*v, params[p]),
+                    Rep::Dyn(e, c) => {
+                        b.def_var(*e, params[p]);
+                        b.def_var(*c, params[p + 1]);
+                        // La fonction possède sa copie de l'argument.
+                        corps.retenir(b, params[p], params[p + 1]);
+                        p += 1;
+                    }
+                }
+                p += 1;
+            } else {
+                match rep {
+                    Rep::Un(v, ty) => {
+                        let z = zero(b, *ty);
+                        b.def_var(*v, z);
+                    }
+                    Rep::Dyn(e, c) => {
+                        let z = b.ins().iconst(types::I64, 0);
+                        b.def_var(*e, z);
+                        b.def_var(*c, z);
+                    }
+                }
+            }
+        }
+        b.ins().jump(corps.blocs[0], &[]);
+        corps
+    }
+
+    fn val(&self, b: &mut FunctionBuilder, l: fir::Local) -> Vec<ir::Value> {
+        match self.reps[l.0 as usize] {
+            Rep::Un(v, _) => vec![b.use_var(v)],
+            Rep::Dyn(e, c) => vec![b.use_var(e), b.use_var(c)],
+        }
+    }
+
+    fn un(&self, b: &mut FunctionBuilder, l: fir::Local) -> ir::Value {
+        self.val(b, l)[0]
+    }
+
+    fn dyn_(&self, b: &mut FunctionBuilder, l: fir::Local) -> (ir::Value, ir::Value) {
+        let v = self.val(b, l);
+        (v[0], v[1])
+    }
+
+    /// Écrit un local typé.
+    fn ecrire(&self, b: &mut FunctionBuilder, l: fir::Local, v: ir::Value) {
+        match self.reps[l.0 as usize] {
+            Rep::Un(var, _) => b.def_var(var, v),
+            Rep::Dyn(..) => unreachable!("local Dyn écrit comme typé"),
+        }
+    }
+
+    /// Écrit un local Dyn avec une valeur dont on possède la référence :
+    /// l'ancienne est libérée.
+    fn ecrire_dyn(&mut self, b: &mut FunctionBuilder, l: fir::Local, e: ir::Value, c: ir::Value) {
+        let (ae, ac) = self.dyn_(b, l);
+        self.relacher(b, ae, ac);
+        match self.reps[l.0 as usize] {
+            Rep::Dyn(ve, vc) => {
+                b.def_var(ve, e);
+                b.def_var(vc, c);
+            }
+            Rep::Un(..) => unreachable!("local typé écrit comme Dyn"),
+        }
+    }
+
+    fn signature_service(&mut self, b: &mut FunctionBuilder, s: Service) -> ir::SigRef {
+        if let Some(sig) = self.signatures.get(&s) {
+            return *sig;
+        }
+        let mut sig = Signature::new(b.func.signature.call_conv);
+        let ajouter = |liste: &mut Vec<AbiParam>, g: &Genre| match g {
+            Genre::Contexte | Genre::Mot => liste.push(AbiParam::new(types::I64)),
+            Genre::Valeur => {
+                liste.push(AbiParam::new(types::I64));
+                liste.push(AbiParam::new(types::I64));
+            }
+        };
+        for g in s.parametres() {
+            ajouter(&mut sig.params, g);
+        }
+        for g in s.resultats() {
+            ajouter(&mut sig.returns, g);
+        }
+        let r = b.import_signature(sig);
+        self.signatures.insert(s, r);
+        r
+    }
+
+    /// Appelle un service ; les arguments sont déjà aplatis (une valeur =
+    /// deux mots), sans le contexte, que l'on ajoute s'il le faut.
+    fn service(&mut self, b: &mut FunctionBuilder, s: Service, args: &[ir::Value]) -> Vec<ir::Value> {
+        let sig = self.signature_service(b, s);
+        let table = b.ins().load(types::I64, MEM, self.ctx, fari_abi::CONTEXTE_SERVICES);
+        let adresse = b.ins().load(types::I64, MEM, table, fari_abi::decalage_service(s));
+        let mut tous = Vec::with_capacity(args.len() + 1);
+        if s.parametres().first() == Some(&Genre::Contexte) {
+            tous.push(self.ctx);
+        }
+        tous.extend_from_slice(args);
+        let appel = b.ins().call_indirect(sig, adresse, &tous);
+        b.inst_results(appel).to_vec()
+    }
+
+    /// Ajoute une référence si la valeur est un objet.
+    fn retenir(&mut self, b: &mut FunctionBuilder, e: ir::Value, c: ir::Value) {
+        self.si_objet(b, e, c, Service::Retenir);
+    }
+
+    /// Retire une référence si la valeur est un objet.
+    fn relacher(&mut self, b: &mut FunctionBuilder, e: ir::Value, c: ir::Value) {
+        self.si_objet(b, e, c, Service::Relacher);
+    }
+
+    fn si_objet(&mut self, b: &mut FunctionBuilder, e: ir::Value, c: ir::Value, s: Service) {
+        let objet = b.ins().icmp_imm_s(IntCC::UnsignedGreaterThanOrEqual, e, etiquette::PREMIER_OBJET as i64);
+        let appel = b.create_block();
+        let suite = b.create_block();
+        b.ins().brif(objet, appel, &[], suite, &[]);
+        b.switch_to_block(appel);
+        self.service(b, s, &[e, c]);
+        b.ins().jump(suite, &[]);
+        b.switch_to_block(suite);
+    }
+
+    /// Bloc d'échec pour une ligne : note la ligne et sort (ou reprend).
+    fn bloc_echec(&mut self, b: &mut FunctionBuilder, echec: fir::SiEchec) -> ir::Block {
+        let cle = (echec.ligne, echec.vers);
+        if let Some(bloc) = self.echecs.get(&cle) {
+            return *bloc;
+        }
+        let bloc = b.create_block();
+        self.echecs.insert(cle, bloc);
+        bloc
+    }
+
+    /// Après une opération qui peut échouer : erreur → bloc d'échec.
+    fn verifier_erreur(&mut self, b: &mut FunctionBuilder, echec: fir::SiEchec) {
+        let erreur = b.ins().load(types::I64, MEM, self.ctx, fari_abi::CONTEXTE_ERREUR);
+        let bloc = self.bloc_echec(b, echec);
+        let suite = b.create_block();
+        b.ins().brif(erreur, bloc, &[], suite, &[]);
+        b.switch_to_block(suite);
+    }
+
+    /// Si `cond`, lève l'erreur `code` (avec deux mots) et échoue.
+    fn lever_si(&mut self, b: &mut FunctionBuilder, cond: ir::Value, code: u64, a: ir::Value, x: ir::Value, echec: fir::SiEchec) {
+        let lever = b.create_block();
+        let suite = b.create_block();
+        b.ins().brif(cond, lever, &[], suite, &[]);
+        b.switch_to_block(lever);
+        let code = b.ins().iconst(types::I64, code as i64);
+        self.service(b, Service::Lever, &[code, a, x]);
+        let bloc = self.bloc_echec(b, echec);
+        b.ins().jump(bloc, &[]);
+        b.switch_to_block(suite);
+    }
+
+    fn bloc(
+        &mut self,
+        b: &mut FunctionBuilder,
+        n: usize,
+        bloc: &fir::CorpsBloc,
+        r: &mut Refs,
+    ) -> Result<(), String> {
+        b.switch_to_block(self.blocs[n]);
+        if n == 0 && self.principale {
+            // Début du programme : fichier source, variables globales.
+            let fichier = r.texte(b, self.m.fichier);
+            let globales = b.ins().iconst(types::I64, self.m.globales as i64);
+            self.service(b, Service::Initialiser, &[fichier, globales]);
+        }
+        for instr in &bloc.instrs {
+            self.instr(b, instr, r)?;
+        }
+        match bloc.fin {
+            fir::Fin::Saut(c) => {
+                b.ins().jump(self.blocs[c.0 as usize], &[]);
+            }
+            fir::Fin::Si { cond, alors, sinon } => {
+                let c = self.un(b, cond);
+                b.ins().brif(c, self.blocs[alors.0 as usize], &[], self.blocs[sinon.0 as usize], &[]);
+            }
+            fir::Fin::Rendre(v) => {
+                let vals = match v {
+                    Some(l) => {
+                        let vals = self.val(b, l);
+                        if self.f.type_de(l) == fir::Type::Dyn {
+                            self.retenir(b, vals[0], vals[1]);
+                        }
+                        vals
+                    }
+                    None => Vec::new(),
+                };
+                let args: Vec<ir::BlockArg> = vals.into_iter().map(ir::BlockArg::Value).collect();
+                b.ins().jump(self.sortie, &args);
+            }
+            fir::Fin::Inaccessible => self.sortir_a_vide(b),
+        }
+        Ok(())
+    }
+
+    /// Sortie sans résultat utile (erreur, code inaccessible).
+    fn sortir_a_vide(&mut self, b: &mut FunctionBuilder) {
+        let zeros: Vec<ir::BlockArg> = match self.f.retour {
+            Some(t) => type_cl(t).into_iter().map(|ty| ir::BlockArg::Value(zero(b, ty))).collect(),
+            None => Vec::new(),
+        };
+        b.ins().jump(self.sortie, &zeros);
+    }
+
+    fn instr(
+        &mut self,
+        b: &mut FunctionBuilder,
+        instr: &fir::Instr,
+        r: &mut Refs,
+    ) -> Result<(), String> {
+        use fir::Instr as I;
+        match instr {
+            I::Constante { dst, val } => match val {
+                fir::Constante::Entier(n) => {
+                    let v = b.ins().iconst(types::I64, *n);
+                    self.ecrire(b, *dst, v);
+                }
+                fir::Constante::Reel(x) => {
+                    let v = b.ins().f64const(*x);
+                    self.ecrire(b, *dst, v);
+                }
+                fir::Constante::Bool(x) => {
+                    let v = b.ins().iconst(types::I8, *x as i64);
+                    self.ecrire(b, *dst, v);
+                }
+                fir::Constante::Nul => {
+                    let z = b.ins().iconst(types::I64, 0);
+                    self.ecrire_dyn(b, *dst, z, z);
+                }
+                fir::Constante::Texte(t) => {
+                    let e = b.ins().iconst(types::I64, etiquette::TEXTE as i64);
+                    let c = r.texte(b, *t);
+                    self.ecrire_dyn(b, *dst, e, c);
+                }
+            },
+            I::GrandLitteral { dst, texte } => {
+                let adresse = r.texte(b, *texte);
+                let v = self.service(b, Service::GrandLitteral, &[adresse]);
+                self.ecrire_dyn(b, *dst, v[0], v[1]);
+            }
+            I::Copier { dst, src } => {
+                if self.f.type_de(*src) == fir::Type::Dyn {
+                    let (e, c) = self.dyn_(b, *src);
+                    self.retenir(b, e, c);
+                    self.ecrire_dyn(b, *dst, e, c);
+                } else {
+                    let v = self.un(b, *src);
+                    self.ecrire(b, *dst, v);
+                }
+            }
+            I::Emballer { dst, src } => {
+                let v = self.un(b, *src);
+                let (e, c) = match self.f.type_de(*src) {
+                    fir::Type::Entier => (etiquette::ENTIER, v),
+                    fir::Type::Reel => (etiquette::REEL, b.ins().bitcast(types::I64, MemFlagsData::new(), v)),
+                    _ => (etiquette::BOOL, b.ins().uextend(types::I64, v)),
+                };
+                let e = b.ins().iconst(types::I64, e as i64);
+                self.ecrire_dyn(b, *dst, e, c);
+            }
+            I::Deballer { dst, src, attendu, lieu, echec } => {
+                let (e, c) = self.dyn_(b, *src);
+                let (code, etiq) = match attendu {
+                    fir::Attendu::Entier => (verification::ATTENDU_ENTIER, etiquette::ENTIER),
+                    fir::Attendu::Reel => (verification::ATTENDU_REEL, etiquette::REEL),
+                    fir::Attendu::Bool => (verification::ATTENDU_BOOL, etiquette::BOOL),
+                    fir::Attendu::Texte => (verification::ATTENDU_TEXTE, etiquette::TEXTE),
+                    fir::Attendu::Annotation(_) => return Err("déballer vers une annotation".into()),
+                };
+                // Bon type : la charge directement ; sinon la runtime lève l'erreur.
+                let bon = b.ins().icmp_imm_s(IntCC::Equal, e, etiq as i64);
+                let mauvais = b.create_block();
+                let suite = b.create_block();
+                b.ins().brif(bon, suite, &[], mauvais, &[]);
+                b.switch_to_block(mauvais);
+                let (categorie, adresse) = r.lieu(b, *lieu);
+                let code = b.ins().iconst(types::I64, (code | categorie) as i64);
+                self.service(b, Service::Deballer, &[code, adresse, e, c]);
+                let bloc = self.bloc_echec(b, *echec);
+                b.ins().jump(bloc, &[]);
+                b.switch_to_block(suite);
+                match attendu {
+                    fir::Attendu::Entier => self.ecrire(b, *dst, c),
+                    fir::Attendu::Reel => {
+                        let x = b.ins().bitcast(types::F64, MemFlagsData::new(), c);
+                        self.ecrire(b, *dst, x);
+                    }
+                    fir::Attendu::Bool => {
+                        let x = b.ins().ireduce(types::I8, c);
+                        self.ecrire(b, *dst, x);
+                    }
+                    _ => {
+                        self.retenir(b, e, c);
+                        self.ecrire_dyn(b, *dst, e, c);
+                    }
+                }
+            }
+            I::Verifier { src, attendu, lieu, echec } => {
+                let fir::Attendu::Annotation(annotation) = attendu else {
+                    return Err("vérifier : annotation attendue".into());
+                };
+                let (e, c) = self.dyn_(b, *src);
+                let (categorie, adresse) = r.lieu(b, *lieu);
+                let code = b.ins().iconst(types::I64, categorie as i64);
+                let annotation = r.texte(b, *annotation);
+                self.service(b, Service::Verifier, &[code, adresse, annotation, e, c]);
+                self.verifier_erreur(b, *echec);
+            }
+            I::EntierVersReel { dst, src } => {
+                let v = self.un(b, *src);
+                let x = b.ins().fcvt_from_sint(types::F64, v);
+                self.ecrire(b, *dst, x);
+            }
+            I::OpEntier { dst, op, a, b: rhs, echec } => {
+                let x = self.un(b, *a);
+                let y = self.un(b, *rhs);
+                let v = self.op_entier(b, *op, x, y, *echec);
+                self.ecrire(b, *dst, v);
+            }
+            I::NegEntier { dst, src, echec } => {
+                let x = self.un(b, *src);
+                let min = b.ins().icmp_imm_s(IntCC::Equal, x, i64::MIN);
+                let zero = b.ins().iconst(types::I64, 0);
+                self.lever_si(b, min, code_erreur::DEPASSEMENT | code_erreur::NEGATION << 8, x, zero, *echec);
+                let r = b.ins().ineg(x);
+                self.ecrire(b, *dst, r);
+            }
+            I::DivEntiers { dst, a, b: rhs, echec } => {
+                let x = self.un(b, *a);
+                let y = self.un(b, *rhs);
+                let nul = b.ins().icmp_imm_s(IntCC::Equal, y, 0);
+                self.lever_si(b, nul, code_erreur::DIVISION_PAR_ZERO, x, y, *echec);
+                let fx = b.ins().fcvt_from_sint(types::F64, x);
+                let fy = b.ins().fcvt_from_sint(types::F64, y);
+                let r = b.ins().fdiv(fx, fy);
+                self.ecrire(b, *dst, r);
+            }
+            I::OpReel { dst, op, a, b: rhs, echec } => {
+                let x = self.un(b, *a);
+                let y = self.un(b, *rhs);
+                let v = match op {
+                    fir::OpReel::Ajouter => b.ins().fadd(x, y),
+                    fir::OpReel::Soustraire => b.ins().fsub(x, y),
+                    fir::OpReel::Multiplier => b.ins().fmul(x, y),
+                    fir::OpReel::Diviser => {
+                        let zero = b.ins().f64const(0.0);
+                        let nul = b.ins().fcmp(FloatCC::Equal, y, zero);
+                        let z = b.ins().iconst(types::I64, 0);
+                        self.lever_si(b, nul, code_erreur::DIVISION_PAR_ZERO, z, z, *echec);
+                        b.ins().fdiv(x, y)
+                    }
+                };
+                self.ecrire(b, *dst, v);
+            }
+            I::NegReel { dst, src } => {
+                let x = self.un(b, *src);
+                let r = b.ins().fneg(x);
+                self.ecrire(b, *dst, r);
+            }
+            I::Comparer { dst, op, a, b: rhs } => {
+                let x = self.un(b, *a);
+                let y = self.un(b, *rhs);
+                let v = if self.f.type_de(*a) == fir::Type::Reel { comparer_reels(b, *op, x, y) } else { comparer_entiers(b, *op, x, y) };
+                self.ecrire(b, *dst, v);
+            }
+            I::Non { dst, src } => {
+                let x = self.un(b, *src);
+                let v = b.ins().icmp_imm_s(IntCC::Equal, x, 0);
+                self.ecrire(b, *dst, v);
+            }
+            I::Verite { dst, src } => {
+                let (e, c) = self.dyn_(b, *src);
+                let res = self.service(b, Service::Verite, &[e, c]);
+                let v = b.ins().icmp_imm_s(IntCC::NotEqual, res[0], 0);
+                self.ecrire(b, *dst, v);
+            }
+            I::OpDyn { dst, op, a, b: rhs, echec } => {
+                let (ae, ac) = self.dyn_(b, *a);
+                let (be, bc) = self.dyn_(b, *rhs);
+                let (e, c) = self.op_dyn(b, *op, (ae, ac), (be, bc));
+                self.verifier_erreur(b, *echec);
+                self.ecrire_dyn(b, *dst, e, c);
+            }
+            I::ComparerDyn { dst, op, a, b: rhs, echec } => {
+                let (ae, ac) = self.dyn_(b, *a);
+                let (be, bc) = self.dyn_(b, *rhs);
+                let code = b.ins().iconst(types::I64, code_comparaison(*op) as i64);
+                let res = self.service(b, Service::Comparer, &[code, ae, ac, be, bc]);
+                if !matches!(op, fir::Cmp::Egal | fir::Cmp::Different) {
+                    self.verifier_erreur(b, *echec);
+                }
+                let v = b.ins().icmp_imm_s(IntCC::NotEqual, res[0], 0);
+                self.ecrire(b, *dst, v);
+            }
+            I::NegDyn { dst, src, echec } => {
+                let (e, c) = self.dyn_(b, *src);
+                let res = self.service(b, Service::Oppose, &[e, c]);
+                self.verifier_erreur(b, *echec);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::EnTexte { dst, src } => {
+                let (e, c) = self.dyn_(b, *src);
+                let res = self.service(b, Service::EnTexte, &[e, c]);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::Afficher { src, echec } => {
+                let (e, c) = self.dyn_(b, *src);
+                self.service(b, Service::Afficher, &[e, c]);
+                self.verifier_erreur(b, *echec);
+            }
+            I::Appel { dst, fonction, args, echec } => {
+                let cible = r.fonction(b, *fonction);
+                let mut valeurs = vec![self.ctx];
+                for a in args {
+                    valeurs.extend(self.val(b, *a));
+                }
+                let appel = b.ins().call(cible, &valeurs);
+                let resultats = b.inst_results(appel).to_vec();
+                // En cas d'erreur, le résultat (zéros) n'est pas à libérer.
+                self.verifier_erreur(b, *echec);
+                if let Some(d) = dst {
+                    if self.f.type_de(*d) == fir::Type::Dyn {
+                        self.ecrire_dyn(b, *d, resultats[0], resultats[1]);
+                    } else {
+                        self.ecrire(b, *d, resultats[0]);
+                    }
+                } else if self.m.fonction(*fonction).retour == Some(fir::Type::Dyn) {
+                    self.relacher(b, resultats[0], resultats[1]);
+                }
+            }
+            I::LireGlobale { dst, globale } => {
+                let base = b.ins().load(types::I64, MEM, self.ctx, fari_abi::CONTEXTE_GLOBALES);
+                let d = (*globale as i32) * 16;
+                let e = b.ins().load(types::I64, MEM, base, d);
+                let c = b.ins().load(types::I64, MEM, base, d + 8);
+                self.retenir(b, e, c);
+                self.ecrire_dyn(b, *dst, e, c);
+            }
+            I::EcrireGlobale { globale, src } => {
+                let (e, c) = self.dyn_(b, *src);
+                self.retenir(b, e, c);
+                let base = b.ins().load(types::I64, MEM, self.ctx, fari_abi::CONTEXTE_GLOBALES);
+                let d = (*globale as i32) * 16;
+                let ae = b.ins().load(types::I64, MEM, base, d);
+                let ac = b.ins().load(types::I64, MEM, base, d + 8);
+                b.ins().store(MEM, e, base, d);
+                b.ins().store(MEM, c, base, d + 8);
+                self.relacher(b, ae, ac);
+            }
+            I::Lever { erreur, echec } => {
+                let code = match erreur {
+                    fir::Erreur::CessarHorsBoucle => code_erreur::CESSAR_HORS_BOUCLE,
+                    fir::Erreur::AvantHorsBoucle => code_erreur::AVANT_HORS_BOUCLE,
+                };
+                let code = b.ins().iconst(types::I64, code as i64);
+                let z = b.ins().iconst(types::I64, 0);
+                self.service(b, Service::Lever, &[code, z, z]);
+                let bloc = self.bloc_echec(b, *echec);
+                b.ins().jump(bloc, &[]);
+                // Le reste du bloc (inaccessible) se construit dans un bloc neuf.
+                let suite = b.create_block();
+                b.switch_to_block(suite);
+            }
+            I::AjouterVerifie { dst, deborde, a, b: rhs } => {
+                let x = self.un(b, *a);
+                let y = self.un(b, *rhs);
+                let (somme, d) = b.ins().sadd_overflow(x, y);
+                self.ecrire(b, *dst, somme);
+                self.ecrire(b, *deborde, d);
+            }
+            I::BorneDe { dst, src, borne, echec } => {
+                let (e, c) = self.dyn_(b, *src);
+                let quelle = match borne {
+                    fir::Borne::Debut => fari_abi::borne::DEBUT,
+                    fir::Borne::Fin => fari_abi::borne::FIN,
+                    fir::Borne::Pas => fari_abi::borne::PAS,
+                };
+                let quelle = b.ins().iconst(types::I64, quelle as i64);
+                let res = self.service(b, Service::BorneBoucle, &[quelle, e, c]);
+                self.verifier_erreur(b, *echec);
+                self.ecrire(b, *dst, res[0]);
+            }
+            I::LeverValeur { src, echec } => {
+                let (e, c) = self.dyn_(b, *src);
+                self.service(b, Service::LeverValeur, &[e, c]);
+                let bloc = self.bloc_echec(b, *echec);
+                b.ins().jump(bloc, &[]);
+                let suite = b.create_block();
+                b.switch_to_block(suite);
+            }
+        }
+        Ok(())
+    }
+
+    /// Opération entière vérifiée.
+    fn op_entier(&mut self, b: &mut FunctionBuilder, op: fir::OpEntier, x: ir::Value, y: ir::Value, echec: fir::SiEchec) -> ir::Value {
+        use fari_abi::operation as o;
+        let depasse = |op: u64| code_erreur::DEPASSEMENT | op << 8;
+        match op {
+            fir::OpEntier::Ajouter | fir::OpEntier::Soustraire | fir::OpEntier::Multiplier => {
+                let (r, debord, code) = match op {
+                    fir::OpEntier::Ajouter => { let (r, d) = b.ins().sadd_overflow(x, y); (r, d, o::AJOUTER) }
+                    fir::OpEntier::Soustraire => { let (r, d) = b.ins().ssub_overflow(x, y); (r, d, o::SOUSTRAIRE) }
+                    _ => { let (r, d) = b.ins().smul_overflow(x, y); (r, d, o::MULTIPLIER) }
+                };
+                self.lever_si(b, debord, depasse(code), x, y, echec);
+                r
+            }
+            fir::OpEntier::DiviserPlancher => {
+                let nul = b.ins().icmp_imm_s(IntCC::Equal, y, 0);
+                self.lever_si(b, nul, code_erreur::DIVISION_ENTIERE_PAR_ZERO, x, y, echec);
+                let min = b.ins().icmp_imm_s(IntCC::Equal, x, i64::MIN);
+                let moins_un = b.ins().icmp_imm_s(IntCC::Equal, y, -1);
+                let debord = b.ins().band(min, moins_un);
+                self.lever_si(b, debord, depasse(o::DIVISER_ENTIER), x, y, echec);
+                let q = b.ins().sdiv(x, y);
+                let r = b.ins().srem(x, y);
+                // floor : q - 1 si le reste est non nul et de signe opposé au diviseur.
+                let reste = b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
+                let signes = b.ins().bxor(r, y);
+                let opposes = b.ins().icmp_imm_s(IntCC::SignedLessThan, signes, 0);
+                let ajuster = b.ins().band(reste, opposes);
+                let un = b.ins().uextend(types::I64, ajuster);
+                b.ins().isub(q, un)
+            }
+            fir::OpEntier::Modulo => {
+                let nul = b.ins().icmp_imm_s(IntCC::Equal, y, 0);
+                self.lever_si(b, nul, code_erreur::MODULO_PAR_ZERO, x, y, echec);
+                // a % -1 vaut 0 (et le processeur refuserait le plus petit entier).
+                let moins_un = b.ins().icmp_imm_s(IntCC::Equal, y, -1);
+                let un = b.ins().iconst(types::I64, 1);
+                let diviseur = b.ins().select(moins_un, un, y);
+                let r = b.ins().srem(x, diviseur);
+                let reste = b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
+                let signes = b.ins().bxor(r, y);
+                let opposes = b.ins().icmp_imm_s(IntCC::SignedLessThan, signes, 0);
+                let ajuster = b.ins().band(reste, opposes);
+                let plus = b.ins().iadd(r, y);
+                b.ins().select(ajuster, plus, r)
+            }
+            fir::OpEntier::Puissance => {
+                let r = self.service(b, Service::PuissanceEntiere, &[x, y]);
+                self.verifier_erreur(b, echec);
+                r[0]
+            }
+        }
+    }
+
+    /// Opération dynamique ; entiers 64 bits sans débordement : sur place.
+    fn op_dyn(&mut self, b: &mut FunctionBuilder, op: fir::OpDyn, (ae, ac): (ir::Value, ir::Value), (be, bc): (ir::Value, ir::Value)) -> (ir::Value, ir::Value) {
+        use fari_abi::operation as o;
+        let code = match op {
+            fir::OpDyn::Ajouter => o::AJOUTER,
+            fir::OpDyn::Soustraire => o::SOUSTRAIRE,
+            fir::OpDyn::Multiplier => o::MULTIPLIER,
+            fir::OpDyn::Diviser => o::DIVISER,
+            fir::OpDyn::DiviserPlancher => o::DIVISER_ENTIER,
+            fir::OpDyn::Modulo => o::MODULO,
+            fir::OpDyn::Puissance => o::PUISSANCE,
+        };
+        let rapide = matches!(op, fir::OpDyn::Ajouter | fir::OpDyn::Soustraire | fir::OpDyn::Multiplier);
+        if !rapide {
+            let code = b.ins().iconst(types::I64, code as i64);
+            let r = self.service(b, Service::Operation, &[code, ae, ac, be, bc]);
+            return (r[0], r[1]);
+        }
+        let fin = b.create_block();
+        b.append_block_param(fin, types::I64);
+        b.append_block_param(fin, types::I64);
+        let lent = b.create_block();
+        let deux_entiers = b.create_block();
+        let ea = b.ins().icmp_imm_s(IntCC::Equal, ae, etiquette::ENTIER as i64);
+        let eb = b.ins().icmp_imm_s(IntCC::Equal, be, etiquette::ENTIER as i64);
+        let entiers = b.ins().band(ea, eb);
+        b.ins().brif(entiers, deux_entiers, &[], lent, &[]);
+        b.switch_to_block(deux_entiers);
+        let (r, debord) = match op {
+            fir::OpDyn::Ajouter => b.ins().sadd_overflow(ac, bc),
+            fir::OpDyn::Soustraire => b.ins().ssub_overflow(ac, bc),
+            _ => b.ins().smul_overflow(ac, bc),
+        };
+        let etiq = b.ins().iconst(types::I64, etiquette::ENTIER as i64);
+        b.ins().brif(debord, lent, &[], fin, &[ir::BlockArg::Value(etiq), ir::BlockArg::Value(r)]);
+        b.switch_to_block(lent);
+        let code = b.ins().iconst(types::I64, code as i64);
+        let r = self.service(b, Service::Operation, &[code, ae, ac, be, bc]);
+        b.ins().jump(fin, &[ir::BlockArg::Value(r[0]), ir::BlockArg::Value(r[1])]);
+        b.switch_to_block(fin);
+        let p = b.block_params(fin);
+        (p[0], p[1])
+    }
+
+    /// Construit les blocs d'échec et la sortie.
+    fn terminer(&mut self, b: &mut FunctionBuilder) {
+        let mut echecs: Vec<_> = self.echecs.iter().map(|(k, v)| (*k, *v)).collect();
+        echecs.sort_by_key(|((ligne, vers), _)| (*ligne, vers.map(|v| v.0)));
+        for ((ligne, vers), bloc) in echecs {
+            b.switch_to_block(bloc);
+            let l = b.ins().iconst(types::I64, ligne as i64);
+            self.service(b, Service::LigneErreur, &[l]);
+            match vers {
+                Some(v) => {
+                    b.ins().jump(self.blocs[v.0 as usize], &[]);
+                }
+                None => self.sortir_a_vide(b),
+            }
+        }
+        b.switch_to_block(self.sortie);
+        let resultats = b.block_params(self.sortie).to_vec();
+        for (n, t) in self.f.locaux.iter().enumerate() {
+            if *t == fir::Type::Dyn {
+                let (e, c) = self.dyn_(b, fir::Local(n as u32));
+                self.relacher(b, e, c);
+            }
+        }
+        b.ins().return_(&resultats);
+    }
+}
+
+fn zero(b: &mut FunctionBuilder, ty: ir::Type) -> ir::Value {
+    if ty == types::F64 { b.ins().f64const(0.0) } else { b.ins().iconst(ty, 0) }
+}
+
+fn code_comparaison(op: fir::Cmp) -> u64 {
+    use fari_abi::comparaison::*;
+    match op {
+        fir::Cmp::Egal => EGAL,
+        fir::Cmp::Different => DIFFERENT,
+        fir::Cmp::Inferieur => INFERIEUR,
+        fir::Cmp::Superieur => SUPERIEUR,
+        fir::Cmp::InferieurEgal => INFERIEUR_EGAL,
+        fir::Cmp::SuperieurEgal => SUPERIEUR_EGAL,
+    }
+}
+
+fn comparer_entiers(b: &mut FunctionBuilder, op: fir::Cmp, x: ir::Value, y: ir::Value) -> ir::Value {
+    let cc = match op {
+        fir::Cmp::Egal => IntCC::Equal,
+        fir::Cmp::Different => IntCC::NotEqual,
+        fir::Cmp::Inferieur => IntCC::SignedLessThan,
+        fir::Cmp::Superieur => IntCC::SignedGreaterThan,
+        fir::Cmp::InferieurEgal => IntCC::SignedLessThanOrEqual,
+        fir::Cmp::SuperieurEgal => IntCC::SignedGreaterThanOrEqual,
+    };
+    b.ins().icmp(cc, x, y)
+}
+
+/// Comparaisons de réels au sens de Fari (voir `fir::Cmp`).
+fn comparer_reels(b: &mut FunctionBuilder, op: fir::Cmp, x: ir::Value, y: ir::Value) -> ir::Value {
+    match op {
+        fir::Cmp::Egal => b.ins().fcmp(FloatCC::Equal, x, y),
+        fir::Cmp::Different => {
+            let e = b.ins().fcmp(FloatCC::Equal, x, y);
+            b.ins().icmp_imm_s(IntCC::Equal, e, 0)
+        }
+        fir::Cmp::Inferieur => b.ins().fcmp(FloatCC::LessThan, x, y),
+        fir::Cmp::Superieur => b.ins().fcmp(FloatCC::LessThan, y, x),
+        fir::Cmp::InferieurEgal => {
+            let r = b.ins().fcmp(FloatCC::LessThan, y, x);
+            b.ins().icmp_imm_s(IntCC::Equal, r, 0)
+        }
+        fir::Cmp::SuperieurEgal => {
+            let r = b.ins().fcmp(FloatCC::LessThan, x, y);
+            b.ins().icmp_imm_s(IntCC::Equal, r, 0)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fir::{Constante, Fin, Instr, SiEchec, Type};
+
+    /// `dist 40 + 2` puis une fonction `carre(n: entier) rend entier`.
+    fn module_exemple() -> fir::Module {
+        let mut m = fir::Module::default();
+        m.fichier = m.texte("exemple.fari");
+        let mut carre = fir::Fonction::nouvelle("carre", &[Type::Entier], Some(Type::Entier));
+        let r = carre.local(Type::Entier);
+        carre.blocs[0].instrs.push(Instr::OpEntier {
+            dst: r,
+            op: fir::OpEntier::Multiplier,
+            a: fir::Local(0),
+            b: fir::Local(0),
+            echec: SiEchec::remonter(2),
+        });
+        carre.blocs[0].fin = Fin::Rendre(Some(r));
+        let carre = m.ajouter(carre);
+        let mut p = fir::Fonction::nouvelle("principale", &[], None);
+        let (a, b, c, d, t) = (p.local(Type::Entier), p.local(Type::Entier), p.local(Type::Entier), p.local(Type::Dyn), p.local(Type::Dyn));
+        let texte = m.texte("bonjour");
+        let i = &mut p.blocs[0].instrs;
+        i.push(Instr::Constante { dst: a, val: Constante::Entier(40) });
+        i.push(Instr::Constante { dst: b, val: Constante::Entier(2) });
+        i.push(Instr::OpEntier { dst: c, op: fir::OpEntier::Ajouter, a, b, echec: SiEchec::remonter(1) });
+        i.push(Instr::Appel { dst: Some(c), fonction: carre, args: vec![c], echec: SiEchec::remonter(3) });
+        i.push(Instr::Emballer { dst: d, src: c });
+        i.push(Instr::Afficher { src: d, echec: SiEchec::remonter(3) });
+        i.push(Instr::Constante { dst: t, val: Constante::Texte(texte) });
+        i.push(Instr::OpDyn { dst: t, op: fir::OpDyn::Ajouter, a: t, b: d, echec: SiEchec::remonter(4) });
+        i.push(Instr::Afficher { src: t, echec: SiEchec::remonter(4) });
+        p.blocs[0].fin = Fin::Rendre(None);
+        m.principale = m.ajouter(p);
+        m
+    }
+
+    #[test]
+    fn objet_elf_x86_64() {
+        let objet = generer(&module_exemple(), "x86_64-unknown-linux-musl").unwrap();
+        assert_eq!(&objet[..4], b"\x7fELF");
+        assert_eq!(u16::from_le_bytes([objet[18], objet[19]]), 62, "EM_X86_64");
+        if let Ok(chemin) = std::env::var("FARI_GEN_OBJET") {
+            std::fs::write(chemin, &objet).unwrap();
+        }
+    }
+
+    #[test]
+    fn cible_inconnue() {
+        let e = generer(&module_exemple(), "pdp11-inconnu").unwrap_err();
+        assert!(e.contains("pdp11"), "{e}");
+    }
+}

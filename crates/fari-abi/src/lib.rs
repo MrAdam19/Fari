@@ -1,0 +1,283 @@
+//! Contrat binaire entre le code que produit `fari compiler` et la runtime
+//! (`fari-runtime`) à laquelle il est lié.
+//!
+//! - Une valeur dynamique tient en deux mots de 64 bits ([`Valeur`]) : une
+//!   étiquette et une charge (entier, bits d'un réel, booléen, ou adresse
+//!   d'un objet de la runtime).
+//! - Toute fonction générée reçoit en premier argument l'adresse du
+//!   [`Contexte`] : table des services de la runtime, erreur en cours,
+//!   variables globales.
+//! - Le code généré appelle la runtime à travers la table des services : il
+//!   ne connaît aucune adresse de la runtime. C'est ce qui permet de l'insérer
+//!   dans un socle déjà compilé (la runtime précompilée, voir [`InfoSocle`])
+//!   sans éditeur de liens.
+//!
+//! Un programme qui n'utilise que des valeurs typées (entiers, réels,
+//! booléens) n'a presque pas besoin de ce contrat : c'est la porte du futur
+//! « niveau 4 », sans runtime du tout.
+
+#![no_std]
+
+// Le contrat suppose des mots de 64 bits (x86_64, aarch64, riscv64).
+const _: () = assert!(core::mem::size_of::<usize>() == 8);
+
+/// Version du contrat : un socle ne reçoit que du code produit pour la même.
+pub const VERSION: u32 = 1;
+
+// ─── Valeurs ──────────────────────────────────────────────────────────────
+
+/// Valeur dynamique : 16 octets, passée en deux mots (étiquette, charge).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Valeur {
+    pub etiquette: u64,
+    pub charge: u64,
+}
+
+/// Étiquettes des valeurs. À partir de [`etiquette::PREMIER_OBJET`], la charge
+/// est l'adresse d'un objet compté par références.
+pub mod etiquette {
+    pub const NUL: u64 = 0;
+    /// Charge 0 ou 1.
+    pub const BOOL: u64 = 1;
+    /// Charge : l'entier (i64).
+    pub const ENTIER: u64 = 2;
+    /// Charge : les bits du réel (f64).
+    pub const REEL: u64 = 3;
+    /// Charge : adresse d'un [`super::EnTeteTexte`].
+    pub const TEXTE: u64 = 4;
+    /// Charge : adresse d'un entier sans limite (disposition propre à la runtime).
+    pub const GRAND: u64 = 5;
+    pub const PREMIER_OBJET: u64 = TEXTE;
+}
+
+/// En-tête d'un texte, suivi de ses `longueur` octets UTF-8. Les textes écrits
+/// dans le programme sont des constantes du code généré, en lecture seule :
+/// leur compte vaut [`IMMORTEL`] et la runtime n'y touche jamais.
+#[repr(C)]
+#[derive(Debug)]
+pub struct EnTeteTexte {
+    pub compte: usize,
+    pub longueur: usize,
+}
+
+/// Bit de poids fort du compte de références : objet constant, jamais libéré.
+pub const IMMORTEL: usize = 1 << (usize::BITS - 1);
+
+// ─── Contexte ─────────────────────────────────────────────────────────────
+
+/// Premier argument de toute fonction générée.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Contexte {
+    /// Table des services, dans l'ordre de [`Service`].
+    pub services: *const usize,
+    /// Erreur en cours (adresse d'un objet de la runtime), 0 s'il n'y en a pas.
+    /// Le code généré la lit après chaque opération qui peut échouer.
+    pub erreur: usize,
+    /// Variables globales du programme ([`Valeur`] consécutives).
+    pub globales: *mut Valeur,
+}
+
+/// Décalages des champs de [`Contexte`], pour le code généré.
+pub const CONTEXTE_SERVICES: i32 = 0;
+pub const CONTEXTE_ERREUR: i32 = 8;
+pub const CONTEXTE_GLOBALES: i32 = 16;
+
+// ─── Socle ────────────────────────────────────────────────────────────────
+
+/// Signature qui ouvre [`InfoSocle`].
+pub const MAGIQUE_SOCLE: [u8; 16] = *b"\0FARI-SOCLE-v1\0\0";
+
+/// Section du socle qui contient [`InfoSocle`].
+pub const SECTION_SOCLE: &str = ".fari_socle";
+
+/// Ce que le socle (la runtime précompilée) expose à `fari compiler` : il y
+/// écrit où se trouve le point d'entrée du programme inséré.
+#[repr(C)]
+#[derive(Debug)]
+pub struct InfoSocle {
+    pub magique: [u8; 16],
+    pub version: u32,
+    pub reserve: u32,
+    /// Adresse du point d'entrée du programme, relative à cette structure ;
+    /// 0 tant qu'aucun programme n'a été inséré. Le point d'entrée est une
+    /// fonction `extern "C" fn(*mut Contexte)`.
+    pub entree: i64,
+}
+
+/// Décalage du champ `entree` dans [`InfoSocle`].
+pub const INFO_SOCLE_ENTREE: usize = 24;
+
+// ─── Services ─────────────────────────────────────────────────────────────
+
+/// Sorte d'un paramètre ou d'un résultat de service, pour le générateur de
+/// code. Une [`Valeur`] compte pour deux mots (étiquette puis charge).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Genre {
+    /// Adresse du [`Contexte`].
+    Contexte,
+    /// Mot de 64 bits (entier, code, booléen 0/1, adresse).
+    Mot,
+    /// Valeur dynamique : deux mots.
+    Valeur,
+}
+
+macro_rules! services {
+    ($( $(#[$doc:meta])* $nom:ident ( $($p:ident),* ) -> ( $($r:ident),* ) ; )*) => {
+        /// Services de la runtime, dans l'ordre de leur table.
+        ///
+        /// Conventions : les valeurs reçues sont empruntées (la runtime ne les
+        /// libère pas), les valeurs rendues appartiennent à l'appelant. Un
+        /// service qui échoue range l'erreur dans [`Contexte::erreur`].
+        #[repr(u32)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Service { $( $(#[$doc])* $nom ),* }
+
+        impl Service {
+            pub const TOUS: &'static [Service] = &[ $( Service::$nom ),* ];
+
+            pub fn parametres(self) -> &'static [Genre] {
+                match self { $( Service::$nom => &[ $( Genre::$p ),* ] ),* }
+            }
+
+            pub fn resultats(self) -> &'static [Genre] {
+                match self { $( Service::$nom => &[ $( Genre::$r ),* ] ),* }
+            }
+
+            pub fn nom(self) -> &'static str {
+                match self { $( Service::$nom => stringify!($nom) ),* }
+            }
+        }
+    };
+}
+
+services! {
+    /// Ajoute une référence à un objet.
+    Retenir(Valeur) -> ();
+    /// Retire une référence ; libère l'objet à la dernière.
+    Relacher(Valeur) -> ();
+    /// `dist v` : écrit la valeur puis un saut de ligne. Échoue si la sortie
+    /// est un tuyau fermé.
+    Afficher(Contexte, Valeur) -> ();
+    /// Texte affiché d'une valeur (`"{v}"`).
+    EnTexte(Contexte, Valeur) -> (Valeur);
+    /// Opération dynamique ([`operation`]) entre deux valeurs.
+    Operation(Contexte, Mot, Valeur, Valeur) -> (Valeur);
+    /// Comparaison dynamique ([`comparaison`]) : 0 ou 1.
+    Comparer(Contexte, Mot, Valeur, Valeur) -> (Mot);
+    /// `-v`.
+    Oppose(Contexte, Valeur) -> (Valeur);
+    /// Valeur de vérité : 0 ou 1.
+    Verite(Valeur) -> (Mot);
+    /// Entier sans limite écrit en décimal dans un texte constant.
+    GrandLitteral(Contexte, Mot) -> (Valeur);
+    /// Valeur dynamique vers une valeur typée ([`verification`]) : rend
+    /// l'entier, les bits du réel ou le booléen. Arguments : code, noms
+    /// (texte constant « nom1\0nom2 »), valeur.
+    Deballer(Contexte, Mot, Mot, Valeur) -> (Mot);
+    /// Vérifie qu'une valeur correspond à une annotation de type écrite dans
+    /// le programme (« nombre », « liste »…). Arguments : code
+    /// ([`verification`]), noms, annotation (texte constant), valeur.
+    Verifier(Contexte, Mot, Mot, Mot, Valeur) -> ();
+    /// Lève une erreur décrite par un code ([`erreur`]) et deux mots.
+    Lever(Contexte, Mot, Mot, Mot) -> ();
+    /// `lever v`.
+    LeverValeur(Contexte, Valeur) -> ();
+    /// Note la ligne de l'erreur en cours si elle n'en a pas encore.
+    LigneErreur(Contexte, Mot) -> ();
+    /// `a ** b` entre entiers typés (64 bits).
+    PuissanceEntiere(Contexte, Mot, Mot) -> (Mot);
+    /// Début du programme : nom du fichier source (texte constant) et nombre
+    /// de variables globales à préparer.
+    Initialiser(Contexte, Mot, Mot) -> ();
+    /// Borne d'une boucle `de … jusques a` ([`borne`]) en entier.
+    BorneBoucle(Contexte, Mot, Valeur) -> (Mot);
+}
+
+/// Bornes de [`Service::BorneBoucle`].
+pub mod borne {
+    pub const DEBUT: u64 = 0;
+    pub const FIN: u64 = 1;
+    pub const PAS: u64 = 2;
+}
+
+/// Codes d'opération de [`Service::Operation`].
+pub mod operation {
+    pub const AJOUTER: u64 = 0;
+    pub const SOUSTRAIRE: u64 = 1;
+    pub const MULTIPLIER: u64 = 2;
+    pub const DIVISER: u64 = 3;
+    pub const DIVISER_ENTIER: u64 = 4;
+    pub const MODULO: u64 = 5;
+    pub const PUISSANCE: u64 = 6;
+}
+
+/// Codes de comparaison de [`Service::Comparer`].
+pub mod comparaison {
+    pub const EGAL: u64 = 0;
+    pub const DIFFERENT: u64 = 1;
+    pub const INFERIEUR: u64 = 2;
+    pub const SUPERIEUR: u64 = 3;
+    pub const INFERIEUR_EGAL: u64 = 4;
+    pub const SUPERIEUR_EGAL: u64 = 5;
+}
+
+/// Codes de [`Service::Deballer`] et [`Service::Verifier`] :
+/// `attendu | categorie << 8`.
+pub mod verification {
+    /// Type attendu (pour `Deballer`) : une étiquette de valeur.
+    pub const ATTENDU_BOOL: u64 = super::etiquette::BOOL;
+    pub const ATTENDU_ENTIER: u64 = super::etiquette::ENTIER;
+    pub const ATTENDU_REEL: u64 = super::etiquette::REEL;
+    pub const ATTENDU_TEXTE: u64 = super::etiquette::TEXTE;
+    /// Argument d'un paramètre annoté (noms : fonction, paramètre).
+    pub const PARAMETRE: u64 = 1 << 8;
+    /// Variable typée (nom : la variable).
+    pub const VARIABLE: u64 = 2 << 8;
+    /// Valeur rendue par une fonction typée (nom : la fonction).
+    pub const RETOUR: u64 = 3 << 8;
+}
+
+/// Codes de [`Service::Lever`] : `genre | detail << 8`.
+pub mod erreur {
+    /// Dépassement d'un entier typé ; détail : l'opération
+    /// ([`super::operation`], ou [`NEGATION`]) ; mots : les opérandes.
+    pub const DEPASSEMENT: u64 = 1;
+    pub const DIVISION_PAR_ZERO: u64 = 2;
+    pub const DIVISION_ENTIERE_PAR_ZERO: u64 = 3;
+    pub const MODULO_PAR_ZERO: u64 = 4;
+    /// `a ** b` entre entiers typés avec `b < 0` ; mot : `b`.
+    pub const EXPOSANT_NEGATIF: u64 = 5;
+    pub const CESSAR_HORS_BOUCLE: u64 = 6;
+    pub const AVANT_HORS_BOUCLE: u64 = 7;
+    /// Détail de [`DEPASSEMENT`] pour `-a`.
+    pub const NEGATION: u64 = 0xFF;
+}
+
+/// Décalage d'un service dans sa table.
+pub const fn decalage_service(s: Service) -> i32 {
+    s as i32 * 8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispositions() {
+        assert_eq!(core::mem::size_of::<Valeur>(), 16);
+        assert_eq!(core::mem::offset_of!(Contexte, services) as i32, CONTEXTE_SERVICES);
+        assert_eq!(core::mem::offset_of!(Contexte, erreur) as i32, CONTEXTE_ERREUR);
+        assert_eq!(core::mem::offset_of!(Contexte, globales) as i32, CONTEXTE_GLOBALES);
+        assert_eq!(core::mem::offset_of!(InfoSocle, entree), INFO_SOCLE_ENTREE);
+        assert_eq!(core::mem::size_of::<EnTeteTexte>(), 16);
+    }
+
+    #[test]
+    fn services_numerotes_dans_l_ordre() {
+        for (i, s) in Service::TOUS.iter().enumerate() {
+            assert_eq!(*s as usize, i, "{}", s.nom());
+        }
+    }
+}
