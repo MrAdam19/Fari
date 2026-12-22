@@ -4,7 +4,7 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
-## 2.32.0 (en préparation)
+## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 
 ### Programmes autonomes
 
