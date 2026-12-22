@@ -200,6 +200,9 @@ pub struct Ecoute {
     arret: Arc<AtomicBool>,
     fil: Option<std::thread::JoinHandle<()>>,
     pub nom: String,
+    /// Enregistrement rejoué (`FARI_MICRO=fichier:…`) : le temps qui compte
+    /// est celui du fichier, pas celui de l'horloge.
+    pub rejoue: bool,
 }
 
 /// Six secondes gardées.
@@ -209,6 +212,7 @@ impl Ecoute {
     pub fn demarrer() -> Result<Ecoute, String> {
         let mut micro = Micro::ouvrir()?;
         let nom = micro.nom.clone();
+        let rejoue = matches!(micro.source, Source::Fichier { .. });
         let partage = Arc::new(Mutex::new(Partage { tampon: VecDeque::with_capacity(GARDE), recu: 0, erreur: None }));
         let arret = Arc::new(AtomicBool::new(false));
         let (p, a) = (partage.clone(), arret.clone());
@@ -234,7 +238,32 @@ impl Ecoute {
                 }
             })
             .map_err(|e| format!("micro : {e}"))?;
-        Ok(Ecoute { partage, arret, fil: Some(fil), nom })
+        Ok(Ecoute { partage, arret, fil: Some(fil), nom, rejoue })
+    }
+
+    /// Les `n` échantillons qui finissent au `fin`-ième reçu depuis le début
+    /// (moins au début), une fois celui-ci arrivé ; `None` si la capture
+    /// s'arrête sur une erreur ou si l'interruption est demandée.
+    pub fn jusqua(&self, fin: u64, n: usize) -> Option<Vec<f32>> {
+        loop {
+            {
+                let s = self.partage.verrou();
+                if s.erreur.is_some() {
+                    return None;
+                }
+                if s.recu >= fin {
+                    // Rang (depuis le début) du plus ancien échantillon gardé.
+                    let premier = s.recu - s.tampon.len() as u64;
+                    let a = fin.saturating_sub(n as u64).saturating_sub(premier) as usize;
+                    let b = fin.saturating_sub(premier) as usize;
+                    return Some(if a < b { s.tampon.range(a..b).copied().collect() } else { Vec::new() });
+                }
+            }
+            if crate::interruption::demandee() {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     /// Les `n` derniers échantillons (moins au début) et le total reçu.
@@ -495,24 +524,40 @@ fn micro_suivre(interp: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let court = ((intervalle * TAUX as f64) as usize).clamp(256, FENETRE);
     // Note en cours, et note candidate (entendue n fois de suite).
     let mut suivi = SuiviNotes::default();
+    // Un enregistrement rejoué est mesuré à son propre temps : le pas k
+    // analyse les échantillons jusqu'à k × intervalle, même si le programme
+    // a pris du retard (le résultat ne dépend pas de la charge de la machine).
+    let mut k = 0u64;
+    let temps = |k: u64| if ecoute.rejoue { k as f64 * intervalle } else { depart.elapsed().as_secs_f64() };
     loop {
         if crate::interruption::demandee() {
             break;
         }
-        if duree.is_some_and(|d| depart.elapsed().as_secs_f64() >= d) {
+        if duree.is_some_and(|d| temps(k) >= d) {
             break;
         }
-        prochain += pas;
-        let maintenant = Instant::now();
-        if prochain > maintenant {
-            std::thread::sleep(prochain - maintenant);
+        k += 1;
+        let x = if ecoute.rejoue {
+            match ecoute.jusqua((k as f64 * intervalle * TAUX as f64).round() as u64, FENETRE) {
+                Some(x) => x,
+                None => match ecoute.erreur() {
+                    Some(e) => return Err(err(format!("micro_suivre : {e}"))),
+                    None => break,
+                },
+            }
         } else {
-            prochain = maintenant;
-        }
-        if let Some(e) = ecoute.erreur() {
-            return Err(err(format!("micro_suivre : {e}")));
-        }
-        let (x, _) = ecoute.derniers(FENETRE);
+            prochain += pas;
+            let maintenant = Instant::now();
+            if prochain > maintenant {
+                std::thread::sleep(prochain - maintenant);
+            } else {
+                prochain = maintenant;
+            }
+            if let Some(e) = ecoute.erreur() {
+                return Err(err(format!("micro_suivre : {e}")));
+            }
+            ecoute.derniers(FENETRE).0
+        };
         if x.len() < 2048 {
             continue;
         }
@@ -523,7 +568,7 @@ fn micro_suivre(interp: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         db_prec = [db_prec[1], db];
         let note = m.frequence.filter(|_| m.rms > seuil).map(|f| note_proche(f, la).0.midi());
         let nouvelle = suivi.pas(attaque, note, (0.09 / intervalle).ceil().max(1.0) as u32);
-        let info = info_v(&m, depart.elapsed().as_secs_f64(), (attaque, nouvelle), seuil, la);
+        let info = info_v(&m, temps(k), (attaque, nouvelle), seuil, la);
         appels += 1;
         let r = interp.call_value(f.clone(), vec![info], 0)?;
         if matches!(r, Value::Bool(false)) {

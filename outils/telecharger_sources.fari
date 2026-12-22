@@ -1,0 +1,204 @@
+# Télécharge les sources publiques d'où les outils de ce dossier tirent les
+# tables de Fari, rangées comme ces outils les attendent :
+#   DOSSIER/chimie/       pour donnees_chimie.fari et tables_chimie.fari
+#   DOSSIER/astronomie/   pour donnees_astronomie.fari
+#   DOSSIER/html/         pour entites_html.fari
+# Les fichiers sont enregistrés tels que les serveurs les donnent, octet pour
+# octet. Un fichier déjà présent n'est pas retéléchargé : relancer l'outil
+# reprend là où il s'était arrêté (--forcer retélécharge tout).
+#
+# Usage : fari outils/telecharger_sources.fari DOSSIER [chimie] [astronomie] [html] [--forcer]
+#         (sans partie nommée : les trois ; environ 40 Mo en tout)
+
+a <- arguments()
+quet parties <- []
+quet FORCER <- faux
+quet DOSSIER <- nul
+por cadhuna x in a[2..]:
+    si x == "--forcer":
+        FORCER <- vrai
+    altresi si x in ["chimie", "astronomie", "html"]:
+        parties.ajouter(x)
+    altresi si DOSSIER == nul et non x.commence_par("-"):
+        DOSSIER <- x
+    altresi:
+        dire_err("telecharger_sources : argument inconnu « {x} »")
+        sortir(1)
+    ci fine
+ci fine
+si DOSSIER == nul:
+    dire_err("Usage : fari outils/telecharger_sources.fari DOSSIER [chimie] [astronomie] [html] [--forcer]")
+    sortir(1)
+ci fine
+si longueur(parties) == 0: parties <- ["chimie", "astronomie", "html"]
+
+savir echec(message):
+    dire_err("telecharger_sources : " + message)
+    sortir(1)
+ci fine
+
+quet total <- 0
+
+# Télécharge `adresses` (une adresse, ou une liste d'adresses essayées dans
+# l'ordre) dans `chemin`, sauf si le fichier est déjà là.
+savir prendre(adresses, chemin):
+    partout total
+    si existe(chemin) et non FORCER:
+        dire "  déjà là   {chemin}"
+        rendre faux
+    ci fine
+    quet liste <- adresses si type(adresses) == "liste" autrement [adresses]
+    quet erreurs <- []
+    por cadhuna url in liste:
+        assaier:
+            quet n <- telecharger(url, chemin)
+            total <- total + n
+            dire "  {formater_nombre(n, 0):>11} o  {chemin}"
+            si longueur(erreurs) > 0: dire "              (copie de secours : {url})"
+            rendre vrai
+        si damno e:
+            erreurs.ajouter(texte(e))
+        ci fine
+    ci fine
+    echec(joindre(erreurs, "\n  puis : "))
+ci fine
+
+# ─── Chimie ──────────────────────────────────────────────────────────────
+
+# Tables NIST-JANAF des métaux dans leur état de référence (numéro de la
+# table sur janaf.nist.gov).
+JANAF <- [["Ba", "001"], ["Co", "001"], ["Cr", "001"], ["Fe", "003"], ["Mn", "001"],
+    ["Mo", "001"], ["Ni", "001"], ["Sr", "001"], ["Ta", "001"], ["V", "001"],
+    ["W", "001"], ["Zr", "001"]]
+
+# Fiches du NIST Chemistry WebBook : nom du fichier et recherche (par nom, ou
+# par formule brute dans l'ordre de Hill).
+WEBBOOK <- [
+    ["CH4", "Name=methane"], ["C2H6", "Name=ethane"], ["C3H8", "Name=propane"],
+    ["C4H10", "Name=butane"], ["C5H12", "Name=pentane"], ["C6H14", "Name=hexane"],
+    ["C7H16", "Name=heptane"], ["C8H18", "Name=octane"], ["C2H4", "Name=ethylene"],
+    ["C2H2", "Name=acetylene"], ["C3H6", "Name=propene"], ["C6H6", "Name=benzene"],
+    ["C7H8", "Name=toluene"], ["C6H12", "Name=cyclohexane"], ["C10H8", "Name=naphthalene"],
+    ["CH4O", "Name=methanol"], ["C2H6O", "Name=ethanol"], ["C3H8O", "Name=1-propanol"],
+    ["C2H6O2", "Name=ethylene+glycol"], ["C3H8O3", "Name=glycerin"],
+    ["C4H10O", "Name=diethyl+ether"], ["CH2O", "Name=formaldehyde"],
+    ["C2H4O", "Name=acetaldehyde"], ["C3H6O", "Name=acetone"], ["CH2O2", "Name=formic+acid"],
+    ["C2H4O2", "Name=acetic+acid"], ["C7H6O2", "Name=benzoic+acid"],
+    ["C4H8O2", "Name=ethyl+acetate"], ["CH4N2O", "Name=urea"],
+    ["C6H12O6", "Name=alpha-D-glucose"], ["C12H22O11", "Name=sucrose"],
+    ["CHCl3", "Name=chloroform"], ["CCl4", "Name=carbon+tetrachloride"],
+    ["CS2", "Name=carbon+disulfide"], ["NO", "Name=nitric+oxide"],
+    ["NO2", "Name=nitrogen+dioxide"], ["N2O", "Name=nitrous+oxide"],
+    ["N2O4", "Name=dinitrogen+tetroxide"], ["O3", "Name=ozone"],
+    ["SO3", "Name=sulfur+trioxide"], ["HNO3", "Name=nitric+acid"],
+    ["H2SO4", "Name=sulfuric+acid"], ["H2O2", "Name=hydrogen+peroxide"],
+    ["N2H4", "Name=hydrazine"], ["HCN", "Name=hydrogen+cyanide"],
+    ["NaCl", "Formula=NaCl"], ["KCl", "Formula=KCl"], ["NaOH", "Formula=NaOH"],
+    ["KOH", "Formula=KOH"], ["Fe2O3", "Formula=Fe2O3"], ["Fe3O4", "Formula=Fe3O4"],
+    ["FeO", "Formula=FeO"], ["Fe", "Formula=Fe"], ["CuO", "Formula=CuO"],
+    ["Cu2O", "Formula=Cu2O"], ["MgCl2", "Formula=MgCl2"], ["CaCl2", "Formula=CaCl2"],
+    ["Na2CO3", "Formula=CNa2O3"], ["Ca(OH)2", "Formula=CaH2O2"],
+    ["Mg(OH)2", "Formula=H2MgO2"], ["NH4Cl", "Formula=ClH4N"], ["Na2O", "Formula=Na2O"],
+    ["K2O", "Formula=K2O"], ["Al", "Formula=Al"], ["Mn", "Formula=Mn"], ["Cr", "Formula=Cr"],
+    ["Cr2O3", "Formula=Cr2O3"], ["Ni", "Formula=Ni"], ["Co", "Formula=Co"], ["W", "Formula=W"],
+    ["SiC", "Formula=CSi"], ["PCl3", "Formula=Cl3P"], ["PCl5", "Formula=Cl5P"],
+    ["Li2O", "Formula=Li2O"], ["LiCl", "Formula=ClLi"], ["BaO", "Formula=BaO"],
+    ["Ba", "Formula=Ba"],
+]
+
+savir chimie(D):
+    dire "Chimie → {D}"
+    creer_dossier("{D}/janaf")
+    creer_dossier("{D}/webbook")
+    prendre("https://pubchem.ncbi.nlm.nih.gov/rest/pug/periodictable/CSV", "{D}/pubchem.csv")
+    prendre("https://www.ciaaw.org/abridged-atomic-weights.htm", "{D}/ciaaw_abrege.html")
+    prendre("https://physics.nist.gov/cgi-bin/Compositions/stand_alone.pl?ele=&all=all&ascii=ascii2&isotype=all", "{D}/nist_tous.txt")
+    prendre("https://www-nds.iaea.org/amdc/ame2020/nubase_4.mas20.txt", "{D}/nubase.txt")
+    prendre("https://codata.info/resources/databases/key1.html", "{D}/key1.html")
+    prendre("https://en.wikipedia.org/w/index.php?title=Standard_electrode_potential_(data_page)&action=raw", "{D}/e0.wiki")
+
+    por cadhuna sym, num in JANAF:
+        quet f <- "{D}/janaf/{sym}.txt"
+        prendre("https://janaf.nist.gov/tables/{sym}-{num}.txt", f)
+        # La table doit être celle de l'état de référence : ΔfH° nul à 298,15 K.
+        quet l <- lignes(lire(f))
+        quet ok <- longueur(l) > 0 et "{sym}1(ref)" in l[1]
+        por cadhuna x in l:
+            quet c <- diviser(x, "\t")
+            si c[1] == "298.15": ok <- ok et c[6].supprimer_espaces() in ["0.", "0"]
+        ci fine
+        si non ok: echec("{f} n'est pas la table JANAF de {sym} dans son état de référence (numérotation changée ?)")
+    ci fine
+
+    por cadhuna nom, recherche in WEBBOOK:
+        quet f <- "{D}/webbook/{nom}.html"
+        si prendre("https://webbook.nist.gov/cgi/cbook.cgi?{recherche}&NoIon=on&Units=SI&cTG=on&cTC=on", f):
+            attendre(700)   # par politesse envers le serveur du NIST
+        ci fine
+        quet tete <- lire(f)[..3000]
+        si "Not Found" in tete ou "Search Results" in tete:
+            dire_err("  ⚠ le WebBook ne trouve plus « {recherche} » : {f} sera ignoré par tables_chimie.fari")
+        ci fine
+    ci fine
+ci fine
+
+# ─── Astronomie ──────────────────────────────────────────────────────────
+
+savir astronomie(D):
+    dire "Astronomie → {D}"
+    creer_dossier(D)
+    por cadhuna p in ["mer", "ven", "ear", "mar", "jup", "sat", "ura", "nep"]:
+        prendre("https://ftp.imcce.fr/pub/ephem/planets/vsop87/VSOP87D.{p}", "{D}/VSOP87D.{p}")
+    ci fine
+    # Catalogues du CDS (miroir VizieR de Harvard).
+    quet cds <- "https://vizier.cfa.harvard.edu/ftp/cats"
+    prendre("{cds}/V/50/catalog.gz", "{D}/bsc5_catalog.gz")
+    prendre("{cds}/VI/42/data.dat", "{D}/vi42_data.dat")
+    prendre("{cds}/VII/118/ngc2000.dat", "{D}/ngc2000.dat")
+    prendre("{cds}/VII/118/names.dat", "{D}/ngc_names.dat")
+    # La page du WGSN à Rochester a disparu en décembre 2026 : à défaut, la
+    # copie d'archive.org du 13/12/2026 (même fichier, à jour au 04/04/2022).
+    prendre(["https://www.pas.rochester.edu/~emamajek/WGSN/IAU-CSN.txt",
+        "https://web.archive.org/web/20261213011423id_/https://www.pas.rochester.edu/~emamajek/WGSN/IAU-CSN.txt"],
+        "{D}/IAU-CSN.txt")
+    prendre("https://hpiers.obspm.fr/iers/eop/eopc04/eopc04.1962-now", "{D}/eopc04.txt")
+    por cadhuna paquet in ["moonposition", "nutation", "pluto"]:
+        prendre("https://raw.githubusercontent.com/soniakeys/meeus/master/v3/{paquet}/{paquet}.go", "{D}/{paquet}.go")
+    ci fine
+    # GeoNames ne donne les villes qu'en archive zip.
+    si FORCER ou non existe("{D}/cities15000.txt"):
+        prendre("https://download.geonames.org/export/dump/cities15000.zip", "{D}/cities15000.zip")
+        extraire_zip("{D}/cities15000.zip", D)
+        supprimer_fichier("{D}/cities15000.zip")
+        dire "  (archive décompressée : {D}/cities15000.txt)"
+    altresi:
+        dire "  déjà là   {D}/cities15000.txt"
+    ci fine
+ci fine
+
+# ─── Entités HTML ────────────────────────────────────────────────────────
+
+savir html(D):
+    dire "Entités HTML → {D}"
+    creer_dossier(D)
+    prendre("https://html.spec.whatwg.org/entities.json", "{D}/entities.json")
+ci fine
+
+# ─── Tout ────────────────────────────────────────────────────────────────
+
+si "chimie" in parties: chimie("{DOSSIER}/chimie")
+si "astronomie" in parties: astronomie("{DOSSIER}/astronomie")
+si "html" in parties: html("{DOSSIER}/html")
+
+dire ""
+dire "{formater_nombre(total, 0)} octets téléchargés. Pour refaire les tables :"
+si "chimie" in parties:
+    dire "  fari outils/donnees_chimie.fari {DOSSIER}/chimie src/science/chimie/donnees.rs"
+    dire "  fari outils/tables_chimie.fari {DOSSIER}/chimie src/science/chimie/tables.rs"
+ci fine
+si "astronomie" in parties:
+    dire "  fari outils/donnees_astronomie.fari {DOSSIER}/astronomie src/science/astronomie/donnees.rs"
+ci fine
+si "html" in parties:
+    dire "  fari outils/entites_html.fari {DOSSIER}/html/entities.json src/builtins/entites_html.rs"
+ci fine

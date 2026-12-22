@@ -565,12 +565,33 @@ dist octets_vers_texte(octets("é", "utf-16le"), "utf-16le")   # → é
 supprimer_fichier("menu.txt")
 ```
 
+Des octets s'utilisent comme une liste de nombres de 0 à 255 : `o[i]`
+en lit un, `o[a..b]` en découpe d'autres octets, `por cadhuna x in o`
+les parcourt.
+
+```
+o <- octets("é€")
+dist longueur(o)                     # → 5
+dist o[1]                            # → 195
+dist [x por cadhuna x in o[1..2]]    # → [195, 169]
+dist octets_vers_texte(o[3..])       # → €
+```
+
 `lire` refuse un fichier qui n'est pas dans l'encodage annoncé (rien
 n'est remplacé en silence) et propose les autres encodages ;
 `octets_vers_texte` remplace au contraire chaque octet incompréhensible
 par « � ». La marque d'ordre des octets (BOM) qui ouvre un fichier UTF-8
 ou UTF-16 est retirée à la lecture. `lire_octets` et `ecrire_octets`
 lisent et écrivent les octets tels quels.
+
+Sur le réseau, `telecharger(url)` rend le texte d'une page (en UTF-8),
+`telecharger_octets(url)` ses octets (pour un autre encodage :
+`octets_vers_texte(telecharger_octets(url), "latin-1")`), et
+`telecharger(url, chemin)` enregistre la réponse telle quelle dans un
+fichier (archive, image…) et rend le nombre d'octets écrits ; le fichier
+n'apparaît qu'une fois complet. Une adresse introuvable donne une erreur
+qui dit la réponse du serveur (« le serveur a répondu 404 (introuvable)
+pour … »).
 
 ## Bon à savoir
 

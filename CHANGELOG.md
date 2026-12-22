@@ -6,6 +6,40 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 
 ## 2.32.0 (en préparation)
 
+### Programmes autonomes
+
+- **`fari --empaqueter script.fari [-o programme] [--avec chemin]…`**
+  fait d'un script un programme qui se lance seul, sans Fari installé :
+  une copie de `fari` suivie du script, des modules qu'il charge avec
+  `querre` (ceux des modules compris, même dans un bloc ou une fonction)
+  et des fichiers donnés avec `--avec` (images, sons, modèles 3D,
+  données ; un dossier entier). Le script lit ces fichiers sous le même
+  chemin qu'avant (`image_charger("images/heros.png")`) : ils sont
+  extraits une fois par version du programme dans le cache de
+  l'utilisateur (`~/.cache/fari/paquets/`), et toutes les lectures de
+  Fari (`lire`, `lire_octets`, `lire_csv`, `lire_json`, `lister_dossier`,
+  `existe`, images, polices, sons, morceaux, modèles 3D, tableaux de
+  données, FASTA…) y sont renvoyées. Le programme passe tous ses
+  arguments au script et rend son code de sortie. Avant d'écrire quoi que
+  ce soit, l'outil vérifie la syntaxe de chaque fichier et signale un
+  module introuvable avec le fichier et la ligne qui le chargent. Par
+  défaut le programme porte le nom du script sans `.fari`. Il marche sur
+  le même système et le même processeur que le `fari` qui l'a produit.
+
+### Corrections (trouvées en écrivant `--empaqueter`)
+
+- **`arguments()`** rend le script puis ses arguments quel que soit le
+  lancement : `fari --shell script.fari a b` y mettait aussi `--shell`.
+  Les fils (`fil(…)`) les reçoivent aussi.
+- **`attendre(fil)`** attend la fin du fil et rend son résultat (comme
+  `attendre_fil`) ; avant, il ne faisait rien et rendait `nul`.
+- **`micro_suivre` avec un enregistrement rejoué** (`FARI_MICRO=fichier:…`)
+  mesure le temps du fichier : le pas k analyse les échantillons jusqu'à
+  k × intervalle, même si la machine est chargée. Le test du micro simulé
+  pouvait manquer une note quand la machine était très occupée (vu une
+  fois sur une suite complète) ; il passe maintenant même avec tous les
+  processeurs saturés.
+
 ### Texte
 
 Nouvelle référence : [`TEXTE.md`](TEXTE.md), dont chaque exemple est
@@ -73,8 +107,30 @@ vérifié par `tests/texte.rs`.
   `- 123`), `-0.00` devient `0.00`, séparateur vide ou de plusieurs
   caractères, grands entiers exacts.
 
+### Octets et téléchargements
+
+- **`telecharger(url, chemin)`** enregistre la réponse telle quelle,
+  octet pour octet, dans un fichier (archive, image, texte dans un autre
+  encodage) et rend le nombre d'octets écrits ; le fichier n'apparaît
+  qu'une fois complet (un téléchargement interrompu ne laisse pas de
+  fichier tronqué). `telecharger(url)` rend toujours le texte de la page.
+- **`telecharger_octets(url)`** : la réponse en octets.
+- **Des octets s'indexent comme une liste** : `o[1]` (un nombre de 0 à
+  255), `o[a..b]` et `o[a..b pas n]` (des octets), `por cadhuna x in o`.
+- **Erreurs HTTP en français** (`http_get`, `http_post`, `telecharger…`) :
+  « le serveur a répondu 404 (introuvable) pour https://… » au lieu de
+  `http status: 404`.
+
 ### Outils
 
+- **`outils/telecharger_sources.fari`** télécharge toutes les sources
+  publiques des tables de Fari (chimie, astronomie, entités HTML), rangées
+  comme les autres outils les attendent, et reprend là où il s'était
+  arrêté. Vérifié : les quatre tables refaites à partir des sources
+  téléchargées le 22/12/2026 sont identiques à l'octet à celles du dépôt.
+  La liste des noms d'étoiles de l'UAI, partie de son adresse à
+  Rochester, est prise à défaut dans sa copie d'archive.org (même
+  fichier).
 - **Plus de Python dans le dépôt** : les trois outils qui produisent les
   données de la science sont réécrits en Fari
   (`outils/donnees_chimie.fari`, `outils/tables_chimie.fari`,

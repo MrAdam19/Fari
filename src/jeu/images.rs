@@ -184,7 +184,7 @@ fn chemin(args: &[Value], fonction: &str, line: usize) -> FariResult<String> {
 
 /// Lit un fichier image en pixels RGBA.
 pub fn lire_fichier(chemin: &str) -> Result<ColorImage, String> {
-    let img = image::ImageReader::open(chemin)
+    let img = image::ImageReader::open(crate::paquet::chemin(chemin).as_ref())
         .map_err(|e| format!("« {chemin} » : {e}"))?
         .with_guessed_format()
         .map_err(|e| format!("« {chemin} » : {e}"))?
@@ -387,7 +387,7 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
         }
         "police_charger" => {
             let c = chemin(args, nom, line)?;
-            let octets = std::fs::read(&c).map_err(|e| FariError::at(format!("{nom} : « {c} » : {e}"), line))?;
+            let octets = std::fs::read(crate::paquet::chemin(&c).as_ref()).map_err(|e| FariError::at(format!("{nom} : « {c} » : {e}"), line))?;
             let nom_police = match args.get(1) {
                 Some(Value::Str(s)) if !s.is_empty() => s.clone(),
                 _ => std::path::Path::new(&c).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "police".into()),

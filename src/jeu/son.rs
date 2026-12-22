@@ -447,7 +447,7 @@ fn decoder(chemin: &str, rendre: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<(),
     use symphonia::core::io::MediaSourceStream;
     use symphonia::core::meta::MetadataOptions;
 
-    let fichier = std::fs::File::open(chemin).map_err(|e| format!("impossible d'ouvrir « {chemin} » : {e}"))?;
+    let fichier = std::fs::File::open(crate::paquet::chemin(chemin).as_ref()).map_err(|e| format!("impossible d'ouvrir « {chemin} » : {e}"))?;
     let mss = MediaSourceStream::new(Box::new(fichier), Default::default());
     let mut indice = Hint::new();
     if let Some(ext) = std::path::Path::new(chemin).extension().and_then(|e| e.to_str()) {

@@ -1040,7 +1040,7 @@ fn instrument_f(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         }
         Some(Value::Dict(_)) => Ok(instrument_v(Arc::new(instrument_dict(&options(a, 0))?))),
         Some(Value::Str(s)) if s.to_lowercase().ends_with(".sf2") => {
-            let octets = std::fs::read(s).map_err(|e| err(format!("instrument : impossible de lire « {s} » ({e})")))?;
+            let octets = std::fs::read(crate::paquet::chemin(s).as_ref()).map_err(|e| err(format!("instrument : impossible de lire « {s} » ({e})")))?;
             let (nom, numero) = match a.get(1) {
                 Some(Value::Str(n)) => (Some(n.as_str()), None),
                 Some(Value::Int(p)) => (None, Some((0u16, *p as u16))),
@@ -1086,7 +1086,7 @@ fn echantillon_instrument(stereo: &[f32], a: &[Value], nom: &str) -> FariResult<
 fn instruments(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     if let Some(Value::Str(s)) = a.first() {
         if s.to_lowercase().ends_with(".sf2") {
-            let octets = std::fs::read(s).map_err(|e| err(format!("instruments : impossible de lire « {s} » ({e})")))?;
+            let octets = std::fs::read(crate::paquet::chemin(s).as_ref()).map_err(|e| err(format!("instruments : impossible de lire « {s} » ({e})")))?;
             let p = super::synthe::echantillons::presets_sf2(&octets).map_err(err)?;
             return Ok(liste(p.into_iter().map(|p| dict(vec![("nom", Value::Str(p.nom)), ("banque", Value::Int(p.banque as i64)), ("programme", Value::Int(p.programme as i64))])).collect()));
         }

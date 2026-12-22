@@ -534,6 +534,13 @@ impl Value {
                     .map(|c| Value::Str(c.to_string()))
                     .ok_or_else(|| FariError::new(format!("Index {} hors bornes.", idx.to_display())))
             }
+            Value::Bytes(b) => {
+                let raw = idx.to_int().ok_or_else(|| FariError::new("Index doit être un entier"))?;
+                let real_i = if raw < 0 { b.len() as i64 + raw } else { raw - 1 };
+                usize::try_from(real_i).ok().and_then(|i| b.get(i))
+                    .map(|o| Value::Int(*o as i64))
+                    .ok_or_else(|| FariError::new(format!("Index {} hors bornes ({} octets).", idx.to_display(), b.len())))
+            }
             Value::Dict(d) => {
                 let key = idx.to_display();
                 d.0.verrou().get(&key).cloned()

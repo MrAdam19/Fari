@@ -522,7 +522,7 @@ fn lire_mesures(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         _ => return Err(err(format!("{q} : nom de fichier attendu"))),
     };
     let o = opts(a, 1, q, OPTIONS_LIRE)?;
-    let contenu = std::fs::read(&chemin).map_err(|e| err(format!("{q} : « {chemin} » : {e}")))?;
+    let contenu = std::fs::read(crate::paquet::chemin(&chemin).as_ref()).map_err(|e| err(format!("{q} : « {chemin} » : {e}")))?;
     let texte = String::from_utf8_lossy(&contenu);
     let texte = texte.trim_start_matches('\u{feff}');
     let mut t = tableau::lire_csv(texte, separateur_opt(&o, q)?, virgule_opt(&o)).map_err(|m| err(format!("{q} : « {chemin} » : {m}")))?;

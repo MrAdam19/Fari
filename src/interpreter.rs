@@ -476,9 +476,14 @@ impl Interpreter {
             }
 
             Stmt::Import { module, alias, only, line } => {
-                let path = if module.ends_with(".fari") { module.clone() } else { format!("{}.fari", module) };
-                let source = std::fs::read_to_string(&path)
-                    .map_err(|_| FariError::at(format!("'querre': impossible de lire '{}'.", path), *line))?;
+                let path = crate::paquet::chemin_module(module);
+                // Programme autonome (`fari --empaqueter`) : ses modules sont
+                // dans l'exécutable.
+                let source = match crate::paquet::module(&path) {
+                    Some(s) => s.to_string(),
+                    None => std::fs::read_to_string(&path)
+                        .map_err(|_| FariError::at(format!("'querre': impossible de lire '{}'.", path), *line))?,
+                };
                 let ast = crate::parser::parse(&source)
                     .map_err(|e| FariError::at(format!("'querre' erreur dans '{}': {}", path, e.message), *line))?;
 
@@ -822,43 +827,18 @@ impl Interpreter {
                 let stv = step.as_ref().map(|e| self.eval_expr(e)).transpose()?;
                 let st = stv.as_ref().and_then(|v| v.to_int()).unwrap_or(1);
                 if st == 0 { return Err(FariError::new("Tranche: le pas ne peut pas être zéro.")); }
+                let bornes = |n: usize| indices_tranche(n, sv.as_ref().and_then(|v| v.to_int()), ev.as_ref().and_then(|v| v.to_int()), st);
                 match o {
                     Value::List(l) => {
                         let list = l.0.verrou();
-                        let len = list.len() as i64;
-                        let si = sv.as_ref().and_then(|v| v.to_int())
-                            .map(|n| if n >= 0 { (n-1).max(0) } else { (len+n).max(0) } as usize)
-                            .unwrap_or(0);
-                        let ei = ev.as_ref().and_then(|v| v.to_int())
-                            .map(|n| if n >= 0 { n.min(len) } else { (len+n+1).max(0) } as usize)
-                            .unwrap_or(len as usize);
-                        let result: Vec<Value> = if st > 0 {
-                            (si..ei.min(len as usize)).step_by(st as usize).map(|i| list[i].clone()).collect()
-                        } else {
-                            let si2 = ei.saturating_sub(1);
-                            let ei2 = si;
-                            (ei2..=si2).rev().step_by((-st) as usize).map(|i| list[i].clone()).collect()
-                        };
+                        let result: Vec<Value> = bornes(list.len()).into_iter().map(|i| list[i].clone()).collect();
                         Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
                     }
                     Value::Str(s) => {
                         let chars: Vec<char> = s.chars().collect();
-                        let len = chars.len() as i64;
-                        let si = sv.as_ref().and_then(|v| v.to_int())
-                            .map(|n| if n >= 0 { (n-1).max(0) } else { (len+n).max(0) } as usize)
-                            .unwrap_or(0);
-                        let ei = ev.as_ref().and_then(|v| v.to_int())
-                            .map(|n| if n >= 0 { n.min(len) } else { (len+n+1).max(0) } as usize)
-                            .unwrap_or(len as usize);
-                        let result: String = if st > 0 {
-                            (si..ei.min(len as usize)).step_by(st as usize).map(|i| chars[i]).collect()
-                        } else {
-                            let si2 = ei.saturating_sub(1);
-                            let ei2 = si;
-                            (ei2..=si2).rev().step_by((-st) as usize).map(|i| chars[i]).collect()
-                        };
-                        Ok(Value::Str(result))
+                        Ok(Value::Str(bornes(chars.len()).into_iter().map(|i| chars[i]).collect()))
                     }
+                    Value::Bytes(b) => Ok(Value::Bytes(bornes(b.len()).into_iter().map(|i| b[i]).collect())),
                     _ => Err(FariError::new(format!("'{}' ne supporte pas le slicing [..].", o.type_name()))),
                 }
             }
@@ -1235,8 +1215,10 @@ impl Interpreter {
         let rest: Vec<Value> = it.collect();
         let vars = self.env.all_vars();          // Arcs partagés → mémoire commune
         let classes = self.env.classes.clone();
+        let arguments = self.shell.arguments.clone();
         let handle = std::thread::spawn(move || {
             let mut sub = Interpreter::new();
+            sub.shell.arguments = arguments;
             for (k, v) in vars { sub.env.set_global(&k, v); }
             for (k, c) in classes { sub.env.define_class(&k, c); }
             sub.call_user_func(&func, rest, 0)
@@ -1510,6 +1492,7 @@ impl Interpreter {
         match val {
             Value::List(l) => Ok(l.0.verrou().clone()),
             Value::Str(s) => Ok(s.chars().map(|c| Value::Str(c.to_string())).collect()),
+            Value::Bytes(b) => Ok(b.iter().map(|o| Value::Int(*o as i64)).collect()),
             Value::Dict(d) => Ok(d.0.verrou().keys().cloned().map(Value::Str).collect()),
             Value::Set(s) => Ok(s.0.verrou().values().cloned().collect()),
             Value::Queue(q) => Ok(q.0.verrou().iter().cloned().collect()),
@@ -1538,5 +1521,22 @@ impl Interpreter {
                 format!("'{}' n'est pas itérable.", val.type_name()), line
             )),
         }
+    }
+}
+
+/// Positions (à partir de 0) prises par la tranche `[debut..fin]` (bornes
+/// comprises, à partir de 1, négatives depuis la fin) avec le pas `pas`
+/// (non nul ; négatif : de la fin vers le début).
+fn indices_tranche(len: usize, debut: Option<i64>, fin: Option<i64>, pas: i64) -> Vec<usize> {
+    let n = len as i64;
+    let si = debut.map(|d| if d >= 0 { (d - 1).max(0) } else { (n + d).max(0) }).unwrap_or(0).min(n) as usize;
+    let ei = fin.map(|f| if f >= 0 { f.min(n) } else { (n + f + 1).max(0) }).unwrap_or(n) as usize;
+    if si >= ei {
+        return Vec::new();
+    }
+    if pas > 0 {
+        (si..ei).step_by(pas as usize).collect()
+    } else {
+        (si..ei).rev().step_by(pas.unsigned_abs() as usize).collect()
     }
 }

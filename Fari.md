@@ -21,6 +21,7 @@ effectuées) est dans [`CHANGELOG.md`](CHANGELOG.md).
 - REPL : `cargo run`
 - Fichier : `cargo run -- fichier.fari`
 - Shell : `cargo run -- --shell` ; terminal graphique : `cargo run -- --terminal`
+- Programme autonome : `fari --empaqueter script.fari -o programme [--avec dossier]`
 - Tests : `cargo test --release`
 - Releases : `.github/workflows/release.yml` compile Fari pour Linux
   (x86_64, aarch64, sur Ubuntu 22.04) et joint
@@ -52,7 +53,14 @@ régression pour chaque fonctionnalité/correction (dans
   Grand, Fraction, Complexe, Sym, Matrice, Intervalle)
 - `error.rs` — FariError, Signal (Return/Break/Continue)
 - `main.rs` — REPL, chargement de fichier, `--shell`, `--terminal`,
-  `--mettre-a-jour`
+  `--mettre-a-jour`, `--empaqueter` ; un programme empaqueté exécute
+  directement son script
+- `paquet.rs` — programmes autonomes : copie de l'exécutable + script,
+  modules (`querre`, cherchés dans les blocs imbriqués) et fichiers
+  (`--avec`) + fin de 24 octets (taille, signature) ; `querre` lit d'abord
+  dans le paquet ; fichiers extraits au premier besoin dans
+  `~/.cache/fari/paquets/<empreinte>/`, et `paquet::chemin` y renvoie les
+  lectures (io, images, sons, 3D, musique, données, biologie)
 - `mise_a_jour.rs` — `fari --mettre-a-jour` : dernière release GitHub,
   archive de la machine, empreinte SHA-256, essai du nouveau programme,
   remplacement par renommage ; refuse un programme de `cargo build`
@@ -129,7 +137,8 @@ régression pour chaque fonctionnalité/correction (dans
 - `ia.rs` — Agents IA (appel Claude, boucle d'outils, multi-agents)
 - `activitypub/` — serveur fédéré (acteur, crypto, livraison, stockage)
 - `web.rs` — client HTTP(S) commun (`ureq` 3 + `rustls`, cryptographie
-  RustCrypto, racines Mozilla) : `http_get`/`http_post`/`telecharger_json`,
+  RustCrypto, racines Mozilla) : `http_get`/`http_post`/`telecharger`
+  (texte, ou fichier tel quel avec un chemin)/`telecharger_octets`/`telecharger_json`,
   IA, ActivityPub, téléchargement de Chromium
 - `bd.rs` — bases SQL (`ouvrir_bd`, `executer_sql`, `requete_sql`…) :
   moteur Turso, compatible SQLite (mêmes fichiers `.db`), une seule base
@@ -259,7 +268,8 @@ probabilités, courbes), musique (théorie, composition, instruments,
 partitions, fichiers, direct), science (grandeurs et incertitudes,
 chimie, physique, biologie, astronomie, données, capteurs), texte
 (formats, regex, Unicode, ordre alphabétique, encodages, textes bruts et
-sur plusieurs lignes). Outils du dépôt écrits en Fari (`outils/`).
+sur plusieurs lignes). Outils du dépôt écrits en Fari (`outils/`), dont
+`telecharger_sources.fari` qui rapatrie toutes les sources des tables.
 Historique complet et daté : [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Reste à faire (idées, ordre libre)

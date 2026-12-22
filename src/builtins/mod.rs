@@ -82,7 +82,9 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "creer_zip" => io::builtin_creer_zip(args, line),
         "extraire_zip" => io::builtin_extraire_zip(args, line),
         "lister_zip" => io::builtin_lister_zip(args, line),
-        "http_get" | "telecharger" => io::builtin_http_get(args, line),
+        "http_get" => io::builtin_http_get(args, line),
+        "telecharger" => io::builtin_telecharger(args, line),
+        "telecharger_octets" => io::builtin_telecharger_octets(args, line),
         "http_post" | "envoyer" => io::builtin_http_post(args, line),
         "telecharger_json" => io::builtin_telecharger_json(args, line),
         "ouvrir_bd" => io::builtin_ouvrir_bd(interp, args, line),
@@ -553,7 +555,9 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "executer_commande" | "python" | "python_eval" => system::executer_commande(args, line),
         "lancer_processus" => system::lancer_processus(args, line),
         "arguments" | "args_ligne" => {
-            let a: Vec<Value> = std::env::args().skip(1).map(Value::Str).collect();
+            // Le script puis ses arguments, quel que soit le lancement
+            // (`fari script`, `fari --shell script`, programme empaqueté).
+            let a: Vec<Value> = interp.shell.arguments.iter().cloned().map(Value::Str).collect();
             Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(a)))))
         }
         "variable_systeme" | "env_var" | "env_obtenir_tout" if name == "env_obtenir_tout" => system::env_tout(line),
@@ -574,6 +578,9 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "memoire_disponible" | "memoire_utilisation" => system::memoire_info(name, line),
         "cpu_usage" => Ok(Value::Float(0.0)),
         "mesurer_temps" | "benchmark" => system::mesurer_temps(interp, args, line),
+        // `attendre(fil)` attend la fin du fil (comme `attendre_fil`) ;
+        // `attendre(ms)` fait une pause.
+        "attendre" if matches!(args.first(), Some(Value::Fil(_))) => attendre_fil(args.into_iter().next().unwrap_or(Value::Null), line),
         "attendre" => {
             let ms = args.first().and_then(|v| v.to_int()).unwrap_or(0);
             crate::interruption::dormir(ms.max(0) as u64).map_err(|e| FariError::at(e.message, line))?;

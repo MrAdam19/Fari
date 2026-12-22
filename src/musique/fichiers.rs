@@ -93,8 +93,9 @@ pub fn enregistrer(m: &Morceau, chemin: &str, o: &IndexMap<String, Value>) -> Re
 }
 
 pub fn charger(chemin: &str, o: &IndexMap<String, Value>) -> Result<Morceau, String> {
-    let lire = || std::fs::read(chemin).map_err(|e| format!("impossible de lire « {chemin} » ({e})"));
-    let lire_texte = || std::fs::read_to_string(chemin).map_err(|e| format!("impossible de lire « {chemin} » ({e})"));
+    let reel = crate::paquet::chemin(chemin);
+    let lire = || std::fs::read(reel.as_ref()).map_err(|e| format!("impossible de lire « {chemin} » ({e})"));
+    let lire_texte = || std::fs::read_to_string(reel.as_ref()).map_err(|e| format!("impossible de lire « {chemin} » ({e})"));
     let mut m = match extension(chemin).as_str() {
         "mid" | "midi" | "smf" | "rmi" | "kar" => super::midi::lire(&lire()?)?,
         "abc" => super::formats::abc::lire(&lire_texte()?)?,

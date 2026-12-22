@@ -143,6 +143,12 @@ fn print_help() {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // Programme autonome (`fari --empaqueter`) : il exécute son script avec
+    // tous les arguments, sans lire d'option de fari.
+    if let Some(paquet) = fari::paquet::embarque() {
+        let (nom, source) = paquet.principal();
+        std::process::exit(executer(source, nom, args));
+    }
     let code = match args.get(1).map(String::as_str) {
         None => { repl(); 0 }
         Some("--version" | "-V") => {
@@ -159,6 +165,7 @@ fn main() {
             println!("  fari --shell -c \"commande\"    Exécute une ligne du shell");
             println!("  fari --shell <script> [args]  Exécute un script du shell (lignes aiguillées)");
             println!("  fari --terminal, -t           Terminal graphique (onglets ; « fari -t --help »)");
+            println!("  fari --empaqueter <script>    Fait du script un programme autonome (« fari --empaqueter -h »)");
             println!("  fari --mettre-a-jour          Installe la dernière version publiée sur GitHub");
             println!("  fari --version, -V            Affiche la version");
             println!("  fari --help, -h               Affiche cette aide");
@@ -167,6 +174,7 @@ fn main() {
         Some("--shell" | "-s") => shell(&args[2..]),
         Some("--terminal" | "-t") => fari::terminal::lancer(&args[2..]),
         Some("--mettre-a-jour" | "--update") => fari::mise_a_jour::lancer(&args[2..]),
+        Some("--empaqueter") => fari::paquet::empaqueter(&args[2..]),
         Some(option) if option.starts_with('-') && option.len() > 1 => {
             eprintln!("fari : option inconnue « {option} » (voir fari --help)");
             2
@@ -183,7 +191,13 @@ fn script(path: &str, arguments: &[String]) -> i32 {
     };
     let mut argv = vec![path.to_string()];
     argv.extend_from_slice(arguments);
-    let resultat = fari::run_source_avec(&source, path, argv);
+    executer(&source, path, argv)
+}
+
+/// Exécute un script (`nom` sert aux messages d'erreur ; `argv` est ce que
+/// rend `arguments()`) et rend le code de sortie.
+fn executer(source: &str, nom: &str, argv: Vec<String>) -> i32 {
+    let resultat = fari::run_source_avec(source, nom, argv);
     fari::tui::restaurer();
     // Ferme explicitement la session Fari-Navigator (si ouverte) par
     // du code normal, AVANT que le processus ne se termine — sinon

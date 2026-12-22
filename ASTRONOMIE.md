@@ -521,7 +521,9 @@ Mallama et Hilton, d'après Skyfield, licence MIT), catalogue Bright Star
 (Delporte, catalogue VI/42 du CDS), noms d'étoiles de l'Union
 astronomique internationale (WGSN), objets de Messier (catalogue NGC 2000
 du CDS), villes (GeoNames, CC BY 4.0), ΔT (IERS et NASA), paramètres
-physiques des planètes (JPL, NASA).
+physiques des planètes (JPL, NASA). Les tables sont produites par
+`outils/donnees_astronomie.fari`, à partir des sources que télécharge
+`outils/telecharger_sources.fari`.
 
 ## Bon à savoir
 

@@ -309,7 +309,7 @@ pub fn env_contient(args: Vec<Value>, _line: usize) -> FariResult<Value> {
 }
 pub fn env_charger_dotenv(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let path = args.first().map(|v| v.to_display()).unwrap_or_else(|| ".env".to_string());
-    if let Ok(content) = std::fs::read_to_string(&path) {
+    if let Ok(content) = std::fs::read_to_string(crate::paquet::chemin(&path).as_ref()) {
         for line in content.lines() {
             let line = line.trim();
             if line.starts_with('#') || line.is_empty() { continue; }

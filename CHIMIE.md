@@ -595,7 +595,8 @@ dist insaturations(smiles("C1CCCCC1"))           # → 1
 - **Indicateurs colorés** : Wikipédia, « pH indicator ».
 
 Les tables sont produites par `outils/donnees_chimie.fari` et
-`outils/tables_chimie.fari`.
+`outils/tables_chimie.fari`, à partir des sources que télécharge
+`outils/telecharger_sources.fari`.
 
 ## Bon à savoir
 

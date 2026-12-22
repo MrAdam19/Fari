@@ -239,8 +239,11 @@ pub fn calculer_normales(sommets: &mut [Sommet], indices: &[u32]) {
 
 /// Lit un fichier Wavefront OBJ (v, vt, vn, f, usemtl, mtllib → couleur Kd).
 pub fn charger_obj(chemin: &str) -> Result<Maillage, String> {
-    let texte = std::fs::read_to_string(chemin).map_err(|e| format!("impossible de lire « {chemin} » : {e}"))?;
-    let dossier = std::path::Path::new(chemin).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    // Programme autonome : le modèle et ses matériaux (.mtl, à côté) sont
+    // lus dans la copie extraite.
+    let reel = crate::paquet::chemin(chemin);
+    let texte = std::fs::read_to_string(reel.as_ref()).map_err(|e| format!("impossible de lire « {chemin} » : {e}"))?;
+    let dossier = std::path::Path::new(reel.as_ref()).parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let mut pos: Vec<V3> = Vec::new();
     let mut couleurs_sommets: Vec<Option<[f32; 3]>> = Vec::new();
     let mut uv: Vec<[f32; 2]> = Vec::new();

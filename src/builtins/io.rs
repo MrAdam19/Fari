@@ -14,6 +14,12 @@ fn str_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<Str
         .ok_or_else(|| FariError::at(format!("{}(): argument texte requis.", fname), line))
 }
 
+/// Chemin d'un fichier à lire : dans un programme autonome (`fari
+/// --empaqueter … --avec`), la copie d'un fichier embarqué.
+fn chemin_lu(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<String> {
+    str_arg(args, i, fname, line).map(|c| crate::paquet::chemin(&c).into_owned())
+}
+
 // ─── I/O Basique ──────────────────────────────────────────────────────────────
 
 pub fn builtin_entree(args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -46,7 +52,7 @@ pub fn builtin_ecrire(args: Vec<Value>, line: usize) -> FariResult<Value> {
 /// `lire(chemin, encodage="utf-8")` : un octet qui n'a pas de sens dans
 /// l'encodage est une erreur (rien n'est remplacé en silence).
 pub fn builtin_lire_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "lire", line)?;
+    let path = chemin_lu(&args, 0, "lire", line)?;
     let enc = super::encodage::encodage(args.get(1), "lire", line)?;
     let octets = std::fs::read(&path).map_err(|e| FariError::at(format!("lire '{}': {}", path, e), line))?;
     super::encodage::decoder(&octets, enc, true).map(Value::Str).map_err(|position| {
@@ -69,11 +75,11 @@ pub fn builtin_ajouter_fichier(args: Vec<Value>, line: usize) -> FariResult<Valu
 }
 
 pub fn builtin_existe(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "existe", line)?;
+    let path = chemin_lu(&args, 0, "existe", line)?;
     Ok(Value::Bool(Path::new(&path).exists()))
 }
 pub fn builtin_est_dossier(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "chemin_est_dossier", line)?;
+    let path = chemin_lu(&args, 0, "chemin_est_dossier", line)?;
     Ok(Value::Bool(Path::new(&path).is_dir()))
 }
 pub fn builtin_supprimer_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -87,7 +93,7 @@ pub fn builtin_supprimer_dossier(args: Vec<Value>, line: usize) -> FariResult<Va
     Ok(Value::Null)
 }
 pub fn builtin_lister_dossier(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "lister_dossier", line)?;
+    let path = chemin_lu(&args, 0, "lister_dossier", line)?;
     let entries: Vec<Value> = std::fs::read_dir(&path)
         .map_err(|e| FariError::at(e.to_string(), line))?
         .filter_map(|e| e.ok())
@@ -96,7 +102,7 @@ pub fn builtin_lister_dossier(args: Vec<Value>, line: usize) -> FariResult<Value
     Ok(Value::List(FariList(Arc::new(Mutex::new(entries)))))
 }
 pub fn builtin_lister_recursif(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "chemin_lister_recursif", line)?;
+    let path = chemin_lu(&args, 0, "chemin_lister_recursif", line)?;
     let mut results = Vec::new();
     fn walk(dir: &Path, results: &mut Vec<Value>) {
         if let Ok(entries) = std::fs::read_dir(dir) {
@@ -116,7 +122,7 @@ pub fn builtin_creer_dossier(args: Vec<Value>, line: usize) -> FariResult<Value>
     Ok(Value::Null)
 }
 pub fn builtin_copier_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let src = str_arg(&args, 0, "copier_fichier", line)?;
+    let src = chemin_lu(&args, 0, "copier_fichier", line)?;
     let dst = str_arg(&args, 1, "copier_fichier", line)?;
     std::fs::copy(&src, &dst).map_err(|e| FariError::at(e.to_string(), line))?;
     Ok(Value::Null)
@@ -128,12 +134,12 @@ pub fn builtin_deplacer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Null)
 }
 pub fn builtin_taille_fichier(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "taille_fichier", line)?;
+    let path = chemin_lu(&args, 0, "taille_fichier", line)?;
     let meta = std::fs::metadata(&path).map_err(|e| FariError::at(e.to_string(), line))?;
     Ok(Value::Int(meta.len() as i64))
 }
 pub fn builtin_taille_dossier(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "taille_dossier", line)?;
+    let path = chemin_lu(&args, 0, "taille_dossier", line)?;
     fn dir_size(p: &Path) -> u64 {
         std::fs::read_dir(p).into_iter().flatten()
             .filter_map(|e| e.ok())
@@ -185,7 +191,7 @@ pub fn builtin_chemin_courant(_args: Vec<Value>, line: usize) -> FariResult<Valu
 // ─── Octets ───────────────────────────────────────────────────────────────────
 
 pub fn builtin_lire_octets(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "lire_octets", line)?;
+    let path = chemin_lu(&args, 0, "lire_octets", line)?;
     std::fs::read(&path).map(Value::Bytes)
         .map_err(|e| FariError::at(format!("lire_octets '{}': {}", path, e), line))
 }
@@ -203,7 +209,7 @@ pub fn builtin_ecrire_octets(args: Vec<Value>, line: usize) -> FariResult<Value>
 // ─── CSV ──────────────────────────────────────────────────────────────────────
 
 pub fn builtin_lire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "lire_csv", line)?;
+    let path = chemin_lu(&args, 0, "lire_csv", line)?;
     let has_header = args.get(1).map(|v| v.is_truthy()).unwrap_or(true);
     let sep = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| ",".to_string());
     let sep_char = sep.chars().next().unwrap_or(',');
@@ -287,7 +293,7 @@ pub fn builtin_json_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Str(s))
 }
 pub fn builtin_lire_json(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "lire_json", line)?;
+    let path = chemin_lu(&args, 0, "lire_json", line)?;
     let content = std::fs::read_to_string(&path).map_err(|e| FariError::at(e.to_string(), line))?;
     builtin_json_analyser(vec![Value::Str(content)], line)
 }
@@ -349,11 +355,11 @@ pub fn value_to_json(v: Value) -> serde_json::Value {
 // ─── YAML ─────────────────────────────────────────────────────────────────────
 
 pub fn builtin_lire_yaml(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = if Path::new(&args.first().map(|v| v.to_display()).unwrap_or_default()).exists() {
-        let path = str_arg(&args, 0, "lire_yaml", line)?;
+    let s = if Path::new(crate::paquet::chemin(&args.first().map(|v| v.to_display()).unwrap_or_default()).as_ref()).exists() {
+        let path = chemin_lu(&args, 0, "lire_yaml", line)?;
         std::fs::read_to_string(&path).map_err(|e| FariError::at(e.to_string(), line))?
     } else {
-        str_arg(&args, 0, "lire_yaml", line)?
+        chemin_lu(&args, 0, "lire_yaml", line)?
     };
     let jv: serde_json::Value = serde_yaml::from_str(&s)
         .map_err(|e| FariError::at(format!("YAML invalide: {}", e), line))?;
@@ -370,11 +376,11 @@ pub fn builtin_ecrire_yaml(args: Vec<Value>, line: usize) -> FariResult<Value> {
 // ─── XML (simple) ─────────────────────────────────────────────────────────────
 
 pub fn builtin_lire_xml(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let s = if args.first().map(|v| Path::new(&v.to_display()).exists()).unwrap_or(false) {
-        let path = str_arg(&args, 0, "lire_xml", line)?;
+    let s = if args.first().map(|v| Path::new(crate::paquet::chemin(&v.to_display()).as_ref()).exists()).unwrap_or(false) {
+        let path = chemin_lu(&args, 0, "lire_xml", line)?;
         std::fs::read_to_string(&path).map_err(|e| FariError::at(e.to_string(), line))?
     } else {
-        str_arg(&args, 0, "lire_xml", line)?
+        chemin_lu(&args, 0, "lire_xml", line)?
     };
     // Simple XML to dict representation
     parse_xml_simple(&s, line)
@@ -502,7 +508,7 @@ pub fn builtin_creer_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 
 pub fn builtin_extraire_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "extraire_zip", line)?;
+    let path = chemin_lu(&args, 0, "extraire_zip", line)?;
     let dest = str_arg(&args, 1, "extraire_zip", line).unwrap_or_else(|_| ".".to_string());
     let file = std::fs::File::open(&path).map_err(|e| FariError::at(e.to_string(), line))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| FariError::at(e.to_string(), line))?;
@@ -511,7 +517,7 @@ pub fn builtin_extraire_zip(args: Vec<Value>, line: usize) -> FariResult<Value> 
 }
 
 pub fn builtin_lister_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "lister_zip", line)?;
+    let path = chemin_lu(&args, 0, "lister_zip", line)?;
     let file = std::fs::File::open(&path).map_err(|e| FariError::at(e.to_string(), line))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| FariError::at(e.to_string(), line))?;
     let names: Vec<Value> = (0..archive.len())
@@ -522,13 +528,83 @@ pub fn builtin_lister_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 // ─── HTTP ─────────────────────────────────────────────────────────────────────
 
-pub fn builtin_http_get(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let url = str_arg(&args, 0, "http_get", line)?;
-    let response = crate::web::get(&url).call()
-        .map_err(|e| FariError::at(format!("http_get '{}': {}", url, e), line))?;
-    let body = crate::web::texte(response)
-        .map_err(|e| FariError::at(e.to_string(), line))?;
+/// Fichiers enregistrés par `telecharger(url, chemin)` : au plus 4 Gio.
+const LIMITE_FICHIER: u64 = 4 * 1024 * 1024 * 1024;
+/// Octets rendus par `telecharger_octets` : au plus 1 Gio (ils sont en mémoire).
+const LIMITE_OCTETS: u64 = 1024 * 1024 * 1024;
+
+/// Erreur d'une requête HTTP, dite en français avec l'adresse.
+fn erreur_http(nom: &str, url: &str, e: ureq::Error, line: usize) -> FariError {
+    let message = match e {
+        ureq::Error::StatusCode(code) => {
+            let sens = match code {
+                400 => " (demande mal formée)",
+                401 | 403 => " (accès refusé)",
+                404 | 410 => " (introuvable)",
+                429 => " (trop de demandes : réessayer plus tard)",
+                500..=599 => " (erreur du serveur)",
+                _ => "",
+            };
+            format!("{nom} : le serveur a répondu {code}{sens} pour {url}")
+        }
+        ureq::Error::BodyExceedsLimit(n) => format!("{nom} : la réponse de {url} dépasse {n} octets"),
+        e => format!("{nom} : impossible de joindre {url} ({e})"),
+    };
+    FariError::at(message, line)
+}
+
+/// Texte de la page (`http_get(url)`, `telecharger(url)`).
+fn page_en_texte(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
+    let url = str_arg(args, 0, nom, line)?;
+    let response = crate::web::get(&url).call().map_err(|e| erreur_http(nom, &url, e, line))?;
+    let body = crate::web::texte(response).map_err(|e| erreur_http(nom, &url, e, line))?;
     Ok(Value::Str(body))
+}
+
+pub fn builtin_http_get(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    page_en_texte("http_get", &args, line)
+}
+
+/// `telecharger(url)` rend le texte de la page (comme `http_get`) ;
+/// `telecharger(url, chemin)` enregistre la réponse telle quelle, octet pour
+/// octet, dans le fichier `chemin` et rend le nombre d'octets écrits. Le
+/// fichier n'apparaît qu'une fois complet : un téléchargement interrompu ne
+/// laisse pas de fichier tronqué.
+pub fn builtin_telecharger(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    if args.len() < 2 || matches!(args.get(1), Some(Value::Null)) {
+        return page_en_texte("telecharger", &args, line);
+    }
+    let url = str_arg(&args, 0, "telecharger", line)?;
+    let chemin = str_arg(&args, 1, "telecharger", line)?;
+    let reponse = crate::web::get(&url).call().map_err(|e| erreur_http("telecharger", &url, e, line))?;
+    let partiel = format!("{chemin}.partiel");
+    let erreur_fichier = |e: std::io::Error| {
+        let _ = std::fs::remove_file(&partiel);
+        FariError::at(format!("telecharger : impossible d'écrire « {chemin} » ({e})"), line)
+    };
+    let mut fichier = std::fs::File::create(&partiel).map_err(erreur_fichier)?;
+    let mut corps = reponse.into_body().into_with_config().limit(LIMITE_FICHIER).reader();
+    let n = match std::io::copy(&mut corps, &mut fichier) {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = std::fs::remove_file(&partiel);
+            return Err(FariError::at(format!("telecharger : téléchargement de {url} interrompu ({e})"), line));
+        }
+    };
+    fichier.sync_all().map_err(erreur_fichier)?;
+    drop(fichier);
+    std::fs::rename(&partiel, &chemin).map_err(erreur_fichier)?;
+    Ok(Value::Int(n as i64))
+}
+
+/// `telecharger_octets(url)` : la réponse telle quelle, en octets (fichier
+/// compressé, image, texte dans un autre encodage que l'UTF-8…).
+pub fn builtin_telecharger_octets(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    let url = str_arg(&args, 0, "telecharger_octets", line)?;
+    let reponse = crate::web::get(&url).call().map_err(|e| erreur_http("telecharger_octets", &url, e, line))?;
+    let octets = reponse.into_body().into_with_config().limit(LIMITE_OCTETS).read_to_vec()
+        .map_err(|e| erreur_http("telecharger_octets", &url, e, line))?;
+    Ok(Value::Bytes(octets))
 }
 
 pub fn builtin_http_post(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -539,18 +615,15 @@ pub fn builtin_http_post(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let response = crate::web::post(&url)
         .header("Content-Type", &content_type)
         .send(&data)
-        .map_err(|e| FariError::at(format!("http_post '{}': {}", url, e), line))?;
-    let body = crate::web::texte(response)
-        .map_err(|e| FariError::at(e.to_string(), line))?;
+        .map_err(|e| erreur_http("http_post", &url, e, line))?;
+    let body = crate::web::texte(response).map_err(|e| erreur_http("http_post", &url, e, line))?;
     Ok(Value::Str(body))
 }
 
 pub fn builtin_telecharger_json(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let url = str_arg(&args, 0, "telecharger_json", line)?;
-    let response = crate::web::get(&url).call()
-        .map_err(|e| FariError::at(format!("telecharger_json '{}': {}", url, e), line))?;
-    let body = crate::web::texte(response)
-        .map_err(|e| FariError::at(e.to_string(), line))?;
+    let response = crate::web::get(&url).call().map_err(|e| erreur_http("telecharger_json", &url, e, line))?;
+    let body = crate::web::texte(response).map_err(|e| erreur_http("telecharger_json", &url, e, line))?;
     builtin_json_analyser(vec![Value::Str(body)], line)
 }
 
@@ -633,7 +706,7 @@ pub fn builtin_config_creer(_args: Vec<Value>, _line: usize) -> FariResult<Value
     Ok(Value::Dict(FariDict(Arc::new(Mutex::new(IndexMap::new())))))
 }
 pub fn builtin_config_charger(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let path = str_arg(&args, 0, "config_charger", line)?;
+    let path = chemin_lu(&args, 0, "config_charger", line)?;
     let content = std::fs::read_to_string(&path).map_err(|e| FariError::at(e.to_string(), line))?;
     if path.ends_with(".toml") {
         let v: toml::Value = toml::from_str(&content).map_err(|e| FariError::at(e.to_string(), line))?;

@@ -40,6 +40,9 @@ ci fine
   barres de progression, clavier et souris
 - **Terminal graphique** (`fari --terminal`) — fenêtre à onglets, couleurs
   vraies, souris, sélection, copier-coller, zoom
+- **Programmes autonomes** (`fari --empaqueter jeu.fari --avec images`) —
+  un script, ses modules et ses fichiers deviennent un programme qui se
+  lance sans Fari installé
 - **Jeux vidéo** — 2D, 3D, son, clavier, souris et manettes ; cinq façons
   d'écrire un jeu (boucle, rappels, objets et scènes, déclaratif, ECS) —
   voir [`JEUX.md`](JEUX.md)
@@ -138,7 +141,16 @@ Le binaire est produit dans `target/release/fari`. Pour mettre à jour :
 
 # Terminal graphique (onglets ; aide : fari --terminal --help)
 ./target/release/fari --terminal
+
+# Programme autonome : ./jeu se lance sans Fari installé
+./target/release/fari --empaqueter jeu.fari --avec images --avec sons -o jeu
 ```
+
+Le programme empaqueté contient Fari, le script, les modules qu'il
+charge (`querre`) et les fichiers ou dossiers donnés avec `--avec`, que
+le script lit sous le même chemin qu'avant. Il marche sur le même système
+(et le même processeur) que le `fari` qui l'a produit. Tous ses arguments
+vont au script (`arguments()`).
 
 Dans le shell comme dans un script :
 

@@ -516,7 +516,7 @@ fn aligner(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 fn lire_fasta(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let t = match a.first() {
         Some(Value::Str(s)) if s.trim_start().starts_with('>') || s.contains('\n') => s.clone(),
-        Some(Value::Str(chemin)) => std::fs::read_to_string(chemin).map_err(|e| err(format!("lire_fasta : « {chemin} » : {e}")))?,
+        Some(Value::Str(chemin)) => std::fs::read_to_string(crate::paquet::chemin(chemin).as_ref()).map_err(|e| err(format!("lire_fasta : « {chemin} » : {e}")))?,
         _ => return Err(err("lire_fasta(texte FASTA ou chemin du fichier)")),
     };
     Ok(liste(r(sequence::lire_fasta(&t))?.into_iter().map(v_seq).collect()))
