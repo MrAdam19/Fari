@@ -174,7 +174,7 @@ impl Paquet {
 
 /// Cache de Fari : `$XDG_CACHE_HOME/fari` (sinon `~/.cache/fari`) ;
 /// `%LOCALAPPDATA%\fari` sous Windows, `~/Library/Caches/fari` sous macOS.
-fn cache_fari() -> Option<PathBuf> {
+pub(crate) fn cache_fari() -> Option<PathBuf> {
     let absolu = |v: &str| std::env::var_os(v).map(PathBuf::from).filter(|p| p.is_absolute());
     let base = match std::env::consts::OS {
         "windows" => absolu("LOCALAPPDATA")?,
@@ -367,7 +367,7 @@ fn fichiers_avec(chemins: &[String]) -> Result<Vec<Entree>, String> {
 
 /// Système d'un exécutable d'après son en-tête (ELF, PE ou Mach-O), écrit
 /// comme `mise_a_jour::CIBLES` ; `None` si ce n'en est pas un connu.
-fn cible_de(o: &[u8]) -> Option<&'static str> {
+pub(crate) fn cible_de(o: &[u8]) -> Option<&'static str> {
     let u16le = |i: usize| o.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
     let u32le = |i: usize| o.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     if o.starts_with(b"\x7fELF") {

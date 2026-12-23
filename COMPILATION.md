@@ -169,7 +169,10 @@ plus de runtime du tout :
 2. la variable d'environnement `FARI_SOCLE` ;
 3. le fichier `fari-socle-<cible>` à côté de l'exécutable `fari` ;
 4. dans l'arbre de compilation de Fari
-   (`target/x86_64-unknown-linux-musl/socle/fari-socle`).
+   (`target/x86_64-unknown-linux-musl/socle/fari-socle`) ;
+5. sinon, dans la release GitHub de la même version de Fari : il est
+   téléchargé une seule fois, avec son empreinte SHA-256 vérifiée, puis
+   gardé dans le cache (`~/.cache/fari/socles/<version>/`).
 
 Pour le construire depuis les sources :
 
@@ -199,5 +202,6 @@ stack`) et le même arrêt.
 
 - Une seule cible : Linux x86-64. L'éditeur de liens et le socle pour
   aarch64, Windows et macOS restent à faire.
-- Le socle n'est pas encore téléchargé automatiquement : il faut l'avoir
-  à côté de `fari` ou le construire.
+- Le socle n'est téléchargé que pour une version publiée avec lui. Les
+  releases le joignent à partir de la prochaine. Pour une version de
+  développement, on le construit depuis les sources.

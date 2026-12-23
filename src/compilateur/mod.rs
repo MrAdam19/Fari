@@ -49,9 +49,53 @@ pub fn vers_executable(ir: &fari_ir::Module, triple: &str, socle: &[u8]) -> Resu
     lieur::lier(socle, &objet, fari_gen_cranelift::SYMBOLE_ENTREE)
 }
 
+/// Le socle est-il celui de `cible`, pour le contrat binaire de ce `fari` ?
+fn socle_valide(o: &[u8], cible: &str) -> bool {
+    if crate::paquet::cible_de(o) != Some(cible) {
+        return false;
+    }
+    let m = &fari_abi::MAGIQUE_SOCLE;
+    o.windows(m.len()).position(|w| w == m).and_then(|i| o.get(i + m.len()..i + m.len() + 4))
+        .is_some_and(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]) == fari_abi::VERSION)
+}
+
+/// Le socle de la release de cette version de Fari : pris dans le cache
+/// (`~/.cache/fari/socles/<version>/`), sinon téléchargé (empreinte SHA-256
+/// vérifiée) puis gardé.
+fn socle_telecharge(cible: &str) -> Result<PathBuf, String> {
+    let version = env!("CARGO_PKG_VERSION");
+    let nom = format!("fari-socle-{cible}");
+    let dossier = crate::paquet::cache_fari().ok_or("dossier de cache introuvable")?.join("socles").join(version);
+    let chemin = dossier.join(&nom);
+    if std::fs::read(&chemin).is_ok_and(|o| socle_valide(&o, cible)) {
+        return Ok(chemin);
+    }
+    // Pour les tests : une autre adresse que les releases de GitHub.
+    let source = std::env::var("FARI_SOCLE_SOURCE").unwrap_or_else(|_| "https://github.com/MrAdam19/Fari/releases/download".into());
+    let url = format!("{}/v{version}/{nom}", source.trim_end_matches('/'));
+    eprintln!("Téléchargement du socle de compilation de Fari {version} pour {cible}…");
+    let o = crate::mise_a_jour::telecharger_verifie(&url).map_err(|e| {
+        format!("pas de socle de compilation {version} pour {cible} : {e}\n  Sans réseau, ou si cette version n'est pas publiée : \
+                 --socle fichier ; depuis les sources de Fari : {CONSTRUIRE_SOCLE}")
+    })?;
+    if !socle_valide(&o, cible) {
+        return Err(format!("« {url} » n'est pas un socle de compilation de Fari {version} pour {cible}"));
+    }
+    std::fs::create_dir_all(&dossier).map_err(|e| format!("cache {} ({e})", dossier.display()))?;
+    let partiel = dossier.join(format!("{nom}.{}.partiel", std::process::id()));
+    std::fs::write(&partiel, &o).and_then(|()| std::fs::rename(&partiel, &chemin)).map_err(|e| {
+        let _ = std::fs::remove_file(&partiel);
+        format!("cache {} ({e})", dossier.display())
+    })?;
+    Ok(chemin)
+}
+
+const CONSTRUIRE_SOCLE: &str = "cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-unknown-linux-musl";
+
 /// Où trouver le socle de `cible` : `--socle`, puis la variable
 /// `FARI_SOCLE`, puis à côté de `fari` (`fari-socle-<cible>`), puis dans
-/// l'arbre de compilation de Fari.
+/// l'arbre de compilation de Fari, enfin dans la release de cette version
+/// (téléchargé une fois).
 fn trouver_socle(cible: &str, donne: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(p) = donne {
         return Ok(p.to_path_buf());
@@ -66,13 +110,10 @@ fn trouver_socle(cible: &str, donne: Option<&Path>) -> Result<PathBuf, String> {
         // `target/debug/fari` → `target/<triple>/socle/fari-socle`.
         essais.push(dossier.join("..").join(triple).join("socle").join("fari-socle"));
     }
-    essais.into_iter().find(|p| p.is_file()).ok_or_else(|| {
-        format!(
-            "socle de compilation pour {cible} introuvable : il faut le fichier « fari-socle-{cible} » à côté de fari \
-             (ou --socle fichier, ou la variable FARI_SOCLE). Depuis les sources de Fari : \
-             cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-unknown-linux-musl"
-        )
-    })
+    match essais.into_iter().find(|p| p.is_file()) {
+        Some(p) => Ok(p),
+        None => socle_telecharge(cible),
+    }
 }
 
 /// `fari compiler …` : rend le code de sortie.

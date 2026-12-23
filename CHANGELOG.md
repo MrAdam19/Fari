@@ -28,6 +28,11 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   Un éditeur de liens écrit pour Fari insère le code dans le « socle »
   (la runtime en exécutable statique) : pas besoin de `ld` ni de
   compilateur C.
+- Le socle est cherché à côté de `fari`, puis dans l'arbre de compilation.
+  Sinon, il est **téléchargé une fois** depuis la release de la même
+  version (empreinte SHA-256 vérifiée) et gardé dans le cache
+  (`~/.cache/fari/socles/<version>/`). Les releases le joignent
+  (`fari-socle-linux-x86_64`).
 - Tests différentiels (`tests/compilation.rs`) : chaque programme du corpus
   tourne interprété **et** compilé, et la sortie, les erreurs et le code de
   retour doivent être identiques.

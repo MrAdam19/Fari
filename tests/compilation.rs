@@ -514,8 +514,104 @@ fn executable_autonome() {
             assert!(r.status.success(), "{}", texte(&r.stderr));
             assert_eq!(texte(&r.stdout), attendu);
         }
+        // Sur la CI, l'essai doit avoir lieu.
+        _ if std::env::var_os("CI").is_some() => panic!("ni bwrap ni Docker utilisables sur la CI"),
         _ => eprintln!("ni bwrap ni Docker utilisables : essai en conteneur vide sauté"),
     }
+}
+
+/// Petit serveur HTTP local : sert `fichiers` (chemin → contenu), 404 pour
+/// le reste ; rend son adresse et le compteur des demandes.
+fn serveur(fichiers: Vec<(String, Vec<u8>)>) -> (String, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let adresse = format!("http://{}", ecoute.local_addr().unwrap());
+    let demandes = std::sync::Arc::new(AtomicU32::new(0));
+    let compte = demandes.clone();
+    std::thread::spawn(move || {
+        for flux in ecoute.incoming() {
+            let Ok(mut flux) = flux else { continue };
+            let mut lecteur = BufReader::new(flux.try_clone().unwrap());
+            let mut demande = String::new();
+            let _ = lecteur.read_line(&mut demande);
+            loop {
+                let mut l = String::new();
+                if lecteur.read_line(&mut l).map(|n| n == 0).unwrap_or(true) || l == "\r\n" {
+                    break;
+                }
+            }
+            compte.fetch_add(1, Ordering::SeqCst);
+            let chemin = demande.split_whitespace().nth(1).unwrap_or("");
+            let (statut, corps) = match fichiers.iter().find(|(c, _)| c == chemin) {
+                Some((_, o)) => ("200 OK", o.clone()),
+                None => ("404 Not Found", b"introuvable".to_vec()),
+            };
+            let _ = flux.write_all(format!("HTTP/1.1 {statut}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", corps.len()).as_bytes());
+            let _ = flux.write_all(&corps);
+        }
+    });
+    (adresse, demandes)
+}
+
+#[test]
+fn socle_telecharge() {
+    use sha2::Digest;
+    use std::sync::atomic::Ordering;
+    // Un fari hors de l'arbre de compilation : pas de socle à côté de lui.
+    let d = dossier("socle_telecharge");
+    let fari = d.join("fari");
+    if std::fs::hard_link(FARI, &fari).is_err() {
+        std::fs::copy(FARI, &fari).unwrap();
+    }
+    std::fs::write(d.join("prog.fari"), "dist \"socle venu de la release\"\n").unwrap();
+    let socle_octets = std::fs::read(socle()).unwrap();
+    let empreinte: String = sha2::Sha256::digest(&socle_octets).iter().map(|o| format!("{o:02x}")).collect();
+    let v = env!("CARGO_PKG_VERSION");
+    let chemin = format!("/v{v}/fari-socle-linux-x86_64");
+    let compiler_avec = |source: &str, cache: &Path, sortie: &str| {
+        Command::new(&fari)
+            .args(["compiler", "prog.fari", "-o", sortie])
+            .env_remove("FARI_SOCLE")
+            .env("FARI_SOCLE_SOURCE", source)
+            .env("XDG_CACHE_HOME", cache)
+            .current_dir(&d)
+            .output()
+            .unwrap()
+    };
+
+    // Téléchargé une fois (socle + empreinte), puis repris du cache.
+    let (source, demandes) = serveur(vec![
+        (chemin.clone(), socle_octets.clone()),
+        (format!("{chemin}.sha256"), format!("{empreinte}  fari-socle-linux-x86_64\n").into_bytes()),
+    ]);
+    let cache = d.join("cache");
+    let o = compiler_avec(&source, &cache, "prog");
+    assert!(o.status.success(), "{}", texte(&o.stderr));
+    assert!(texte(&o.stderr).contains("Téléchargement du socle"), "{}", texte(&o.stderr));
+    assert_eq!(texte(&Command::new(d.join("prog")).output().unwrap().stdout), "socle venu de la release\n");
+    assert_eq!(std::fs::read(cache.join(format!("fari/socles/{v}/fari-socle-linux-x86_64"))).unwrap(), socle_octets);
+    assert_eq!(demandes.load(Ordering::SeqCst), 2);
+    let o = compiler_avec(&source, &cache, "prog2");
+    assert!(o.status.success(), "{}", texte(&o.stderr));
+    assert_eq!(demandes.load(Ordering::SeqCst), 2, "le socle gardé doit servir");
+
+    // Empreinte fausse, version pas publiée, fichier qui n'est pas un socle :
+    // rien n'est gardé ni produit.
+    let (source, _) = serveur(vec![(chemin.clone(), socle_octets.clone()), (format!("{chemin}.sha256"), b"0000".to_vec())]);
+    let o = compiler_avec(&source, &d.join("vide1"), "mauvais");
+    assert_eq!(o.status.code(), Some(1));
+    assert!(texte(&o.stderr).contains("empreinte SHA-256") && texte(&o.stderr).contains("--socle"), "{}", texte(&o.stderr));
+    let (source, _) = serveur(vec![]);
+    let o = compiler_avec(&source, &d.join("vide2"), "mauvais");
+    assert!(texte(&o.stderr).contains(&format!("pas de socle de compilation {v} pour linux-x86_64")), "{}", texte(&o.stderr));
+    let faux = b"\x7fELF pas un socle".to_vec();
+    let e: String = sha2::Sha256::digest(&faux).iter().map(|o| format!("{o:02x}")).collect();
+    let (source, _) = serveur(vec![(chemin.clone(), faux), (format!("{chemin}.sha256"), e.into_bytes())]);
+    let o = compiler_avec(&source, &d.join("vide3"), "mauvais");
+    assert!(texte(&o.stderr).contains("n'est pas un socle"), "{}", texte(&o.stderr));
+    assert!(!d.join("mauvais").exists());
+    assert!(!d.join("vide3/fari/socles").join(v).join("fari-socle-linux-x86_64").exists());
 }
 
 #[test]
