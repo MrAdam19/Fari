@@ -39,8 +39,8 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 - **Windows x86-64** (`--cible windows-x86_64`, depuis Linux) : un `.exe`
   qui n'importe que des DLL de Windows lui-même. Éditeur de liens PE/COFF
   écrit pour Fari (`lieur_pe.rs`) ; socle construit avec MinGW et joint
-  aux releases. Le corpus différentiel tourne sous Wine, puis sur un vrai
-  Windows (CI). Le contrat runtime passe en version 2 : une valeur rendue
+  aux releases. Le corpus différentiel tourne sous Wine (en local) et sur
+  un vrai Windows (CI). Le contrat runtime passe en version 2 : une valeur rendue
   par un service est écrite à une adresse reçue en premier paramètre.
 - Tests différentiels (`tests/compilation.rs`) : chaque programme du corpus
   tourne interprété **et** compilé, et la sortie, les erreurs et le code de

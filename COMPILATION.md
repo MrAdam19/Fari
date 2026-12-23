@@ -239,9 +239,11 @@ lance en arrière-plan (son `explorer.exe`, sans écran) n'arrivent dans les
 erreurs d'un programme essayé.
 
 `FARI_TEST_EXPORT=dossier` y copie chaque programme compilé du corpus avec
-ce que l'interpréteur a produit. La CI fait tourner le corpus sur Linux
-x86-64, sur un vrai processeur ARM64 et sous Wine, puis lance les
-programmes Windows exportés sur un vrai Windows et compare.
+ce que l'interpréteur a produit. Sans lanceur pour un autre système, les
+programmes sont seulement compilés et exportés. La CI fait tourner le corpus
+sur Linux x86-64 et sur un vrai processeur ARM64 ; elle compile aussi le
+corpus pour Windows, puis lance les programmes exportés sur un vrai Windows
+et compare (y compris la pile épuisée et la sortie fermée).
 
 ## Seule différence voulue : la profondeur de récursion
 
