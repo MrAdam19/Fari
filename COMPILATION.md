@@ -211,8 +211,9 @@ cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-pc-
 ```
 
 Les socles macOS se construisent sur un Mac (il faut le SDK d'Apple, livré
-avec Xcode ou ses outils en ligne de commande) ; les releases les joignent,
-`fari compiler` les télécharge donc sur n'importe quel système :
+avec Xcode ou ses outils en ligne de commande) ; la tâche de release prévue
+les joindra aux releases, et `fari compiler` les téléchargera alors sur
+n'importe quel système :
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -238,6 +239,14 @@ segments du programme.
 
 ## macOS
 
+> **État : pas encore essayé sur un vrai Mac.** Les tests sous Linux
+> vérifient l'exécutable produit à partir d'un socle fabriqué pour le test
+> (segments, relocations, commandes de chargement, signature recalculée).
+> La CI qui construit le vrai socle sur un Mac puis y lance les programmes
+> n'a pas encore pu tourner : GitHub ne lui a attribué aucun Mac
+> (tâche annulée, run 51368661311 et les précédents). Ce qui suit décrit
+> le fonctionnement prévu.
+
 - `fari compiler --cible macos-aarch64` (Mac à puce Apple, macOS 11 ou
   plus récent) ou `--cible macos-x86_64` (Mac Intel, macOS 10.12 ou plus
   récent) produit un exécutable pour Mac, depuis n'importe quel système.
@@ -250,8 +259,8 @@ segments du programme.
   reste au hasard.
 - L'exécutable est **signé ad hoc** (signature sans certificat, comme
   celle que pose l'éditeur de liens d'Apple) : sans signature valide, un Mac
-  à puce Apple refuse de lancer un programme. `codesign --verify --strict`
-  l'accepte.
+  à puce Apple refuse de lancer un programme. La CI la fera vérifier par
+  `codesign --verify --strict` sur un vrai Mac.
 - Il n'est pas notarié par Apple : un programme compilé sur le Mac même se
   lance tel quel, mais un programme téléchargé depuis Internet est bloqué
   par Gatekeeper la première fois (clic droit → Ouvrir, ou
@@ -284,10 +293,12 @@ ce que l'interpréteur a produit. Sans lanceur pour un autre système, les
 programmes sont seulement compilés et exportés (c'est le cas pour macOS,
 dont le socle, construit sur un Mac, est donné par `FARI_SOCLE`). La CI
 fait tourner le corpus sur Linux x86-64 et sur un vrai processeur ARM64 ;
-elle compile aussi le corpus pour Windows et pour macOS, puis lance les
-programmes exportés sur un vrai Windows et sur un vrai Mac (ARM64, et
-x86-64 par Rosetta), et compare (y compris la pile épuisée et la sortie
-fermée). Sur le Mac, elle vérifie aussi chaque signature.
+elle compile aussi le corpus pour Windows, puis lance les programmes
+exportés sur un vrai Windows et compare (y compris la pile épuisée et la
+sortie fermée). Pour macOS, la même chaîne est en place mais n'a pas
+encore tourné faute de Mac attribué par GitHub : socle construit sur un
+Mac, corpus compilé sous Linux, programmes lancés sur un vrai Mac (ARM64,
+et x86-64 par Rosetta) avec vérification de chaque signature.
 
 ## Seule différence voulue : la profondeur de récursion
 
@@ -302,7 +313,8 @@ stack`) et le même arrêt.
 
 - Cinq cibles : Linux x86-64 et ARM64, Windows x86-64, macOS ARM64 et
   x86-64. Pas encore Windows ARM64 ni Linux sur d'autres processeurs.
-- Les programmes pour Mac ne sont pas notariés (voir plus haut).
+- macOS : pas encore essayé sur un vrai Mac (voir plus haut), et les
+  programmes ne sont pas notariés.
 - Le socle n'est téléchargé que pour une version publiée avec lui. Les
   releases le joignent à partir de la prochaine. Pour une version de
   développement, on le construit depuis les sources.
