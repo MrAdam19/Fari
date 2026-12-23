@@ -207,8 +207,8 @@ jobs:
 
   # macOS : les socles (ARM64 et x86-64) se construisent sur un Mac ; les
   # programmes sont compilés sous Linux avec eux, puis lancés sur un Mac.
-  # « macos-15 » plutôt que « macos-latest » : depuis novembre 2026, GitHub
-  # annule souvent les tâches « macos-latest » faute de Mac disponible.
+  # « macos-15 » plutôt que « macos-latest » : version fixe, pour que le socle
+  # ne change pas d'image sans prévenir (macos-latest pointe vers macOS 26).
   socle-macos:
     runs-on: macos-15
     steps:
