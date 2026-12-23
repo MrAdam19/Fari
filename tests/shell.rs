@@ -193,3 +193,10 @@ fn script_du_shell() {
     let (out, err, _) = sortie(o);
     assert_eq!(out, "n=2\n2121\n", "{err}");
 }
+
+#[test]
+fn types_d_une_ligne_a_l_autre() {
+    // Le shell exécute ligne à ligne : une variable typée le reste.
+    let out = shell("quet a: entier <- 9223372036854775807\ndist a + 1\ndist \"suite\"");
+    assert!(out.contains("Dépassement") && out.contains("suite"), "{out}");
+}

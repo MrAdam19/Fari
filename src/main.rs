@@ -67,8 +67,8 @@ fn repl() {
                     Ok(src) => {
                         // Le message de réussite n'apparaît que si l'analyse
                         // ET l'exécution ont réussi.
-                        let resultat = parser::parse(&src)
-                            .and_then(|ast| interp.exec_program(&ast));
+                        let resultat = interp.analyser_entree(&src)
+                            .and_then(|ast| interp.executer_entree(&ast));
                         match resultat {
                             Ok(_) => println!("'{}' chargé.", path),
                             Err(e) => eprintln!("{}", e.with_file_si_absent(path)),
@@ -78,10 +78,10 @@ fn repl() {
                 continue;
             }
 
-            match parser::parse(&source) {
+            match interp.analyser_entree(&source) {
                 Err(e) => eprintln!("{}", e),
                 Ok(ast) => {
-                    if let Err(e) = interp.exec_program(&ast) {
+                    if let Err(e) = interp.executer_entree(&ast) {
                         eprintln!("{}", e);
                     }
                 }

@@ -60,3 +60,24 @@ fn charger_n_affiche_pas_chargé_si_le_fichier_echoue() {
     assert!(ko.contains("Sagrament rompu"), "{ko}");
     assert!(ok.contains("chargé."), "{ok}");
 }
+
+#[test]
+fn types_d_une_entree_a_l_autre() {
+    let max = "9223372036854775807";
+    // Variable typée dans une entrée : le calcul de l'entrée suivante est
+    // sur 64 bits, et une affectation d'un autre type est refusée.
+    let out = repl(&format!("quet a: entier <- {max}\ndist a + 1\na <- \"texte\"\ndist a - 1\n"));
+    assert!(out.contains("Dépassement"), "{out}");
+    assert!(out.contains("entier"), "{out}");
+    assert!(out.contains(&format!("{}\n", 9223372036854775806u64)), "{out}");
+    // `:vider` oublie les types avec les variables.
+    let out = repl(&format!("quet a: entier <- {max}\n:vider\nquet a <- {max}\ndist a + 1\n"));
+    assert!(out.contains("9223372036854775808") && !out.contains("Dépassement"), "{out}");
+    // Une entrée qui échoue ne laisse pas de type : sa variable est
+    // peut-être restée l'ancienne.
+    let out = repl(&format!("quet b <- {max}\nquet b: entier <- 1 / 0\ndist b + 1\n"));
+    assert!(out.contains("Division par zéro") && out.contains("9223372036854775808") && !out.contains("Dépassement"), "{out}");
+    // Fonction au résultat typé, appelée dans une autre entrée.
+    let out = repl(&format!("savir f() rend entier:\nrendre {max}\nci fine\ndist f() + 1\n"));
+    assert!(out.contains("Dépassement"), "{out}");
+}

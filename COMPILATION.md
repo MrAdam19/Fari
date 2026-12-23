@@ -82,7 +82,9 @@ erreur claire, dans les deux modes (interprété et compilé) :
 
 Un calcul est typé quand ses deux opérandes sont des entiers typés (ou un
 entier typé et un nombre entier écrit en chiffres). Sans annotation, rien ne
-change : les entiers grandissent sans limite comme avant.
+change : les entiers grandissent sans limite comme avant. Dans le REPL et le
+shell interactif, une variable typée le reste d'une entrée à l'autre (une
+entrée qui échoue en route ne laisse pas de type à ses variables).
 
 Dans le programme compilé, les valeurs typées vivent dans les registres du
 processeur et leurs calculs sont des instructions machine directes (avec un
@@ -199,7 +201,3 @@ stack`) et le même arrêt.
   aarch64, Windows et macOS restent à faire.
 - Le socle n'est pas encore téléchargé automatiquement : il faut l'avoir
   à côté de `fari` ou le construire.
-- Dans le REPL, chaque entrée est typée séparément. Le contrôle des
-  64 bits d'un calcul typé ne vaut donc que dans l'entrée qui a déclaré la
-  variable : sur une ligne suivante, `a + 1` est calculé sans limite. Les
-  vérifications des affectations (`a <- "texte"` refusé), elles, restent.

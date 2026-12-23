@@ -141,11 +141,15 @@ impl Signatures {
     pub fn de(programme: &[Stmt]) -> Signatures {
         let mut r = Recensement::default();
         r.bloc(programme);
+        Signatures::du_recensement(&r)
+    }
+
+    fn du_recensement(r: &Recensement) -> Signatures {
         let mut resultats = HashMap::new();
         if !r.importe {
-            for (nom, t) in r.fonctions {
-                if r.liaisons.get(&nom) == Some(&1) && t != Statique::Dyn {
-                    resultats.insert(nom, t);
+            for (nom, t) in &r.fonctions {
+                if r.liaisons.get(nom) == Some(&1) && *t != Statique::Dyn {
+                    resultats.insert(nom.clone(), *t);
                 }
             }
         }
@@ -159,7 +163,7 @@ impl Signatures {
 }
 
 /// Compte les liaisons de chaque nom dans un programme.
-#[derive(Default)]
+#[derive(Default, Clone, Debug)]
 struct Recensement {
     liaisons: HashMap<String, usize>,
     fonctions: Vec<(String, Statique)>,
@@ -365,7 +369,7 @@ fn pour_sous_expressions<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr), lambda: &
 
 // ─── Portées ──────────────────────────────────────────────────────────────
 
-#[derive(Default)]
+#[derive(Default, Clone, Debug)]
 struct Bloc {
     noms: HashMap<String, Statique>,
     /// Après un `querre` sans espace de noms : le module a pu lier n'importe
@@ -463,9 +467,50 @@ pub fn noms_lies(corps: &[Stmt]) -> Vec<&str> {
 
 /// Marque les opérations entières typées d'un programme.
 pub fn annoter(programme: &mut [Stmt]) {
-    let signatures = Signatures::de(programme);
-    let mut a = Annotateur { portees: Portees::nouvelle(), signatures: &signatures };
+    annoter_dans(programme, &mut Session::default());
+}
+
+/// Ce que le typage sait d'une suite d'entrées (REPL, shell interactif) :
+/// les noms du niveau principal et les fonctions déjà vues. Une entrée
+/// n'est retenue que si elle s'est exécutée sans erreur
+/// ([`Session::confirmer`]). Sinon ([`Session::echouer`]), les noms qu'elle
+/// lie au niveau principal perdent leur type : on ne sait pas jusqu'où elle
+/// est allée.
+#[derive(Default, Clone, Debug)]
+pub struct Session {
+    principal: Bloc,
+    recensement: Recensement,
+    /// État du niveau principal après la dernière entrée analysée.
+    essai: Option<Bloc>,
+}
+
+impl Session {
+    /// La dernière entrée analysée s'est exécutée sans erreur.
+    pub fn confirmer(&mut self) {
+        if let Some(b) = self.essai.take() {
+            self.principal = b;
+        }
+    }
+
+    /// La dernière entrée analysée a échoué en route.
+    pub fn echouer(&mut self, programme: &[Stmt]) {
+        self.essai = None;
+        for nom in noms_lies(programme) {
+            self.principal.noms.insert(nom.to_string(), Statique::Dyn);
+        }
+    }
+}
+
+/// Comme [`annoter`], à la suite des entrées déjà vues par `session`.
+pub fn annoter_dans(programme: &mut [Stmt], session: &mut Session) {
+    // Toutes les liaisons comptent, même celles d'une entrée qui échouera :
+    // une fonction redéfinie n'a plus de résultat sûr.
+    session.recensement.bloc(programme);
+    let signatures = Signatures::du_recensement(&session.recensement);
+    let portees = Portees { fonctions: vec![vec![session.principal.clone()]] };
+    let mut a = Annotateur { portees, signatures: &signatures };
     a.bloc(programme);
+    session.essai = a.portees.fonctions.pop().and_then(|mut blocs| blocs.pop());
 }
 
 struct Annotateur<'s> {

@@ -59,6 +59,9 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   qui en sort est une erreur claire (« Dépassement : … ne tient pas dans
   un entier de 64 bits (entier typé). »), dans les deux modes. Sans
   annotation, rien ne change.
+- Dans le REPL et le shell interactif (`fari --shell`), une variable typée
+  le reste d'une entrée à l'autre. Une entrée qui échoue en route ne
+  laisse pas de type à ses variables.
 
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 

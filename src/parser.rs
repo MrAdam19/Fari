@@ -13,10 +13,17 @@ use crate::lexer::{is_command, lex, Tok, Token};
 
 /// Analyse une source complète.
 pub fn parse(src: &str) -> FariResult<Vec<Stmt>> {
+    parse_dans(src, &mut crate::typage::Session::default())
+}
+
+/// Analyse une entrée qui suit celles que `session` a déjà vues (REPL,
+/// shell interactif) : une variable typée dans une entrée l'est encore dans
+/// les suivantes.
+pub fn parse_dans(src: &str, session: &mut crate::typage::Session) -> FariResult<Vec<Stmt>> {
     let toks = lex(src);
     let mut programme = Parser::new(src, &toks, 1, 0).program()?;
     // Entiers typés : opérations sur 64 bits (voir `typage`).
-    crate::typage::annoter(&mut programme);
+    crate::typage::annoter_dans(&mut programme, session);
     Ok(programme)
 }
 

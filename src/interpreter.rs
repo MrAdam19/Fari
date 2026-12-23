@@ -231,6 +231,8 @@ pub struct Interpreter {
     pub ia_agents: HashMap<i64, crate::ia::EtatAgent>,
     /// État du shell : statut `$?`, alias, tâches (`$ commande`, `fari --shell`).
     pub shell: crate::shell::Etat,
+    /// Typage des entrées successives (REPL, shell interactif).
+    pub typage: crate::typage::Session,
 }
 
 impl Default for Interpreter {
@@ -242,6 +244,7 @@ impl Interpreter {
         Interpreter {
             env: Env::new(),
             retours: Vec::new(),
+            typage: crate::typage::Session::default(),
             db_connections: HashMap::new(),
             handle_next_id: 1,
             tcp_streams: HashMap::new(),
@@ -250,6 +253,23 @@ impl Interpreter {
             ia_agents: HashMap::new(),
             shell: crate::shell::Etat::default(),
         }
+    }
+
+    /// Analyse une entrée du REPL ou du shell interactif, à la suite des
+    /// précédentes (types des variables compris).
+    pub fn analyser_entree(&mut self, src: &str) -> FariResult<Vec<Stmt>> {
+        crate::parser::parse_dans(src, &mut self.typage)
+    }
+
+    /// Exécute une entrée analysée par [`Self::analyser_entree`] ; le
+    /// typage ne retient ses variables que si elle réussit.
+    pub fn executer_entree(&mut self, stmts: &[Stmt]) -> FariResult<()> {
+        let r = self.exec_program(stmts);
+        match &r {
+            Ok(()) => self.typage.confirmer(),
+            Err(_) => self.typage.echouer(stmts),
+        }
+        r
     }
 
     pub fn exec_program(&mut self, stmts: &[Stmt]) -> FariResult<()> {

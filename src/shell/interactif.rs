@@ -99,16 +99,17 @@ fn executer_unite(interp: &mut Interpreter, texte: &str, g: Genre, ligne: usize,
                 if let Some(l) = e.line.as_mut() { *l += ligne.saturating_sub(1); }
                 e
             };
-            let prog = crate::parser::parse(&source).map_err(decaler)?;
+            let prog = interp.analyser_entree(&source).map_err(decaler)?;
             match prog.as_slice() {
                 [Stmt::Expr { expr, .. }] if afficher => {
+                    interp.typage.confirmer();
                     let v = interp.eval_expr(expr).map_err(decaler)?;
                     if !matches!(v, Value::Null) {
                         let t = interp.display_value(&v);
                         let _ = writeln!(std::io::stdout(), "{t}");
                     }
                 }
-                _ => interp.exec_program(&prog).map_err(decaler)?,
+                _ => interp.executer_entree(&prog).map_err(decaler)?,
             }
             Ok(0)
         }
