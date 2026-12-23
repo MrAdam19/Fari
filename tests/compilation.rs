@@ -10,9 +10,10 @@
 //! Il faut la cible Rust `<processeur>-unknown-linux-musl`.
 //!
 //! Par défaut, les programmes sont compilés pour cette machine. Pour un
-//! autre système : `FARI_TEST_CIBLE=linux-aarch64` (ou `windows-x86_64`)
-//! et, pour lancer les programmes, `FARI_TEST_LANCEUR=qemu-aarch64` (ou
-//! `wine`). Avec `FARI_TEST_EXPORT=dossier`, chaque programme compilé du
+//! autre système : `FARI_TEST_CIBLE=linux-aarch64` (ou `windows-x86_64`,
+//! `macos-aarch64`, `macos-x86_64`) et, pour lancer les programmes,
+//! `FARI_TEST_LANCEUR=qemu-aarch64` (ou `wine`). Le socle macOS ne se
+//! construit que sur un Mac : il faut alors le donner (`FARI_SOCLE`). Avec `FARI_TEST_EXPORT=dossier`, chaque programme compilé du
 //! corpus y est copié avec ce que l'interpréteur a produit, pour le
 //! vérifier sur un autre système (la CI le fait sur un vrai Windows). Sans
 //! lanceur pour un autre système, les programmes sont seulement compilés
@@ -47,13 +48,20 @@ fn triple() -> &'static str {
         "linux-x86_64" => "x86_64-unknown-linux-musl",
         "linux-aarch64" => "aarch64-unknown-linux-musl",
         "windows-x86_64" => "x86_64-pc-windows-gnu",
-        autre => panic!("FARI_TEST_CIBLE « {autre} » : linux-x86_64, linux-aarch64 ou windows-x86_64"),
+        "macos-aarch64" => "aarch64-apple-darwin",
+        "macos-x86_64" => "x86_64-apple-darwin",
+        autre => panic!("FARI_TEST_CIBLE « {autre} » : linux-x86_64, linux-aarch64, windows-x86_64, macos-aarch64 ou macos-x86_64"),
     }
 }
 
 /// La cible est-elle Windows ?
 fn windows() -> bool {
     cible().starts_with("windows")
+}
+
+/// La cible est-elle macOS ?
+fn macos() -> bool {
+    cible().starts_with("macos")
 }
 
 /// Nom de fichier de l'exécutable `nom` pour la cible.
@@ -87,6 +95,7 @@ fn socle() -> &'static Path {
         if let Some(p) = std::env::var_os("FARI_SOCLE").filter(|p| !p.is_empty()) {
             return PathBuf::from(p);
         }
+        assert!(!macos(), "le socle macOS se construit sur un Mac (cargo build -p fari-runtime --bin fari-socle --profile socle) : donnez-le par FARI_SOCLE");
         let dossier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("socle");
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let triple = triple();
@@ -613,6 +622,29 @@ fn dll_importees(pe: &[u8]) -> Vec<String> {
     dlls
 }
 
+/// Bibliothèques dont dépend un exécutable Mach-O (`LC_LOAD_DYLIB` et
+/// apparentées), et présence d'une signature (`LC_CODE_SIGNATURE`).
+fn bibliotheques_macho(o: &[u8]) -> (Vec<String>, bool) {
+    let u32_ = |a: usize| u32::from_le_bytes(o[a..a + 4].try_into().unwrap());
+    let (mut bibliotheques, mut signe) = (Vec::new(), false);
+    let mut a = 32;
+    for _ in 0..u32_(16) {
+        let (commande, taille) = (u32_(a), u32_(a + 4) as usize);
+        match commande {
+            // LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LOAD_UPWARD_DYLIB
+            0xC | 0x8000_0018 | 0x8000_001F | 0x8000_0023 => {
+                let nom = a + u32_(a + 8) as usize;
+                let fin = o[nom..a + taille].iter().position(|c| *c == 0).unwrap_or(a + taille - nom);
+                bibliotheques.push(String::from_utf8_lossy(&o[nom..nom + fin]).into_owned());
+            }
+            0x1D => signe = true,
+            _ => {}
+        }
+        a += taille;
+    }
+    (bibliotheques, signe)
+}
+
 /// DLL fournie par Windows lui-même.
 fn dll_du_systeme(dll: &str) -> bool {
     const SYSTEME: &[&str] = &[
@@ -642,6 +674,22 @@ fn executable_autonome() {
         if lancable() {
             let o = natif(d.join(exe("prog"))).output().unwrap();
             assert_eq!(texte(&o.stdout), attendu);
+        }
+        return;
+    }
+    if macos() {
+        // macOS n'admet pas d'exécutable statique : seule la bibliothèque
+        // du système (libSystem) est permise. Lancé sur un Mac par la CI.
+        let macho = std::fs::read(d.join("prog")).unwrap();
+        assert_eq!(macho[..4], 0xFEED_FACF_u32.to_le_bytes());
+        let processeur = u32::from_le_bytes(macho[4..8].try_into().unwrap());
+        assert_eq!(processeur, if triple().starts_with("aarch64") { 0x0100_000C } else { 0x0100_0007 }, "processeur de l'exécutable");
+        assert!(macho.len() < 4 << 20, "exécutable trop gros ({} octets)", macho.len());
+        let (bibliotheques, signe) = bibliotheques_macho(&macho);
+        assert!(signe, "exécutable sans signature");
+        assert!(bibliotheques.iter().any(|b| b == "/usr/lib/libSystem.B.dylib"), "{bibliotheques:?}");
+        for b in &bibliotheques {
+            assert!(b.starts_with("/usr/lib/") || b.starts_with("/System/Library/"), "bibliothèque hors du système : {b} ({bibliotheques:?})");
         }
         return;
     }

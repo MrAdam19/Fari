@@ -114,3 +114,35 @@ jobs:
           if [ -f fari-socle-windows-x86_64 ]; then
             gh release upload "$TAG" fari-socle-windows-x86_64 fari-socle-windows-x86_64.sha256 --clobber --repo "$GITHUB_REPOSITORY"
           fi
+
+  # Socles de `fari compiler --cible macos-<arch>` : construits sur un Mac
+  # (il faut le SDK d'Apple), liés à la seule bibliothèque du système.
+  socles-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Installer Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Construire les socles
+        run: |
+          for arch in aarch64 x86_64; do
+            cargo build --locked -p fari-runtime --bin fari-socle --profile socle --target $arch-apple-darwin
+            SOCLE=fari-socle-macos-$arch
+            cp target/$arch-apple-darwin/socle/fari-socle "$SOCLE"
+            shasum -a 256 "$SOCLE" > "$SOCLE.sha256"
+            ls -l "$SOCLE"
+          done
+
+      - name: Joindre à la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for arch in aarch64 x86_64; do
+            gh release upload "$TAG" fari-socle-macos-$arch fari-socle-macos-$arch.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          done

@@ -22,7 +22,7 @@
 //!
 //! Seul le format ELF 64 bits petit-boutiste est lu. Processeurs : x86-64
 //! et ARM64 (aarch64). Pour un socle Windows (format PE), voir
-//! [`super::lieur_pe`].
+//! [`super::lieur_pe`] ; pour macOS (format Mach-O), [`super::lieur_macho`].
 
 use fari_abi::{InfoSocle, INFO_SOCLE_ENTREE, MAGIQUE_SOCLE, SECTION_SOCLE, VERSION};
 
@@ -30,7 +30,7 @@ const ET_REL: u16 = 1;
 const ET_EXEC: u16 = 2;
 const ET_DYN: u16 = 3;
 const EM_X86_64: u16 = 62;
-const EM_AARCH64: u16 = 183;
+pub(super) const EM_AARCH64: u16 = 183;
 
 const PT_LOAD: u32 = 1;
 const PT_PHDR: u32 = 6;
@@ -62,15 +62,15 @@ const R_AARCH64_NONE: u32 = 0;
 const R_AARCH64_PREL64: u32 = 260;
 const R_AARCH64_PREL32: u32 = 261;
 const R_AARCH64_ADR_PREL_LO21: u32 = 274;
-const R_AARCH64_ADR_PREL_PG_HI21: u32 = 275;
-const R_AARCH64_ADD_ABS_LO12_NC: u32 = 277;
-const R_AARCH64_LDST8_ABS_LO12_NC: u32 = 278;
+pub(super) const R_AARCH64_ADR_PREL_PG_HI21: u32 = 275;
+pub(super) const R_AARCH64_ADD_ABS_LO12_NC: u32 = 277;
+pub(super) const R_AARCH64_LDST8_ABS_LO12_NC: u32 = 278;
 const R_AARCH64_JUMP26: u32 = 282;
-const R_AARCH64_CALL26: u32 = 283;
-const R_AARCH64_LDST16_ABS_LO12_NC: u32 = 284;
-const R_AARCH64_LDST32_ABS_LO12_NC: u32 = 285;
-const R_AARCH64_LDST64_ABS_LO12_NC: u32 = 286;
-const R_AARCH64_LDST128_ABS_LO12_NC: u32 = 299;
+pub(super) const R_AARCH64_CALL26: u32 = 283;
+pub(super) const R_AARCH64_LDST16_ABS_LO12_NC: u32 = 284;
+pub(super) const R_AARCH64_LDST32_ABS_LO12_NC: u32 = 285;
+pub(super) const R_AARCH64_LDST64_ABS_LO12_NC: u32 = 286;
+pub(super) const R_AARCH64_LDST128_ABS_LO12_NC: u32 = 299;
 
 const TAILLE_PHDR: usize = 56;
 const TAILLE_SHDR: usize = 64;
@@ -287,6 +287,9 @@ struct Placee {
 pub fn lier(socle: &[u8], objet: &[u8], entree: &str) -> Result<Vec<u8>, String> {
     if socle.starts_with(b"MZ") {
         return super::lieur_pe::lier(socle, objet, entree);
+    }
+    if super::lieur_macho::est_macho(socle) {
+        return super::lieur_macho::lier(socle, objet, entree);
     }
     let s = Elf::nouveau(socle, "socle")?;
     let o = Elf::nouveau(objet, "code du programme")?;
@@ -525,7 +528,7 @@ fn largeur_relocation(machine: u16, type_: u32) -> Result<Option<u64>, String> {
 
 /// Applique la relocation `type_` au `champ` (déjà de la bonne taille),
 /// situé à l'adresse `p` ; `cible` vaut symbole + addende.
-fn reloger(machine: u16, type_: u32, champ: &mut [u8], p: u64, cible: u64) -> Result<(), String> {
+pub(super) fn reloger(machine: u16, type_: u32, champ: &mut [u8], p: u64, cible: u64) -> Result<(), String> {
     let relatif = cible.wrapping_sub(p) as i64;
     let rel32 = |v: i64, quoi: &str| i32::try_from(v).map_err(|_| format!("{quoi} trop lointain"));
     if machine == EM_X86_64 {

@@ -1018,6 +1018,7 @@ fn comparer_reels(b: &mut FunctionBuilder, op: fir::Cmp, x: ir::Value, y: ir::Va
 mod tests {
     use super::*;
     use fir::{Constante, Fin, Instr, SiEchec, Type};
+    use std::path::Path;
 
     /// `dist 40 + 2` puis une fonction `carre(n: entier) rend entier`.
     fn module_exemple() -> fir::Module {
@@ -1067,6 +1068,23 @@ mod tests {
         let objet = generer(&module_exemple(), "aarch64-unknown-linux-musl").unwrap();
         assert_eq!(&objet[..4], b"\x7fELF");
         assert_eq!(u16::from_le_bytes([objet[18], objet[19]]), 183, "EM_AARCH64");
+    }
+
+    /// Mach-O 64 bits (macOS) : signature, processeur, fichier objet ; les
+    /// noms y prennent un « _ » devant (convention d'Apple).
+    #[test]
+    fn objet_macho() {
+        for (triple, processeur) in [("aarch64-apple-darwin", 0x0100_000C_u32), ("x86_64-apple-darwin", 0x0100_0007)] {
+            let objet = generer(&module_exemple(), triple).unwrap();
+            let mot = |a: usize| u32::from_le_bytes(objet[a..a + 4].try_into().unwrap());
+            assert_eq!(mot(0), 0xFEED_FACF, "{triple}");
+            assert_eq!(mot(4), processeur, "{triple}");
+            assert_eq!(mot(12), 1, "{triple} : MH_OBJECT");
+            assert!(objet.windows(12).any(|w| w == b"_fari_entree"), "{triple}");
+            if let Ok(dossier) = std::env::var("FARI_GEN_OBJET_MACHO") {
+                std::fs::write(Path::new(&dossier).join(format!("{triple}.o")), &objet).unwrap();
+            }
+        }
     }
 
     #[test]

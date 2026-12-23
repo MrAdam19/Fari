@@ -8,6 +8,7 @@
 pub mod abaisser;
 pub mod analyse;
 pub mod lieur;
+pub mod lieur_macho;
 pub mod lieur_pe;
 
 use std::path::{Path, PathBuf};
@@ -19,6 +20,8 @@ const CIBLES: &[(&str, &str)] = &[
     ("linux-x86_64", "x86_64-unknown-linux-musl"),
     ("linux-aarch64", "aarch64-unknown-linux-musl"),
     ("windows-x86_64", "x86_64-pc-windows-gnu"),
+    ("macos-aarch64", "aarch64-apple-darwin"),
+    ("macos-x86_64", "x86_64-apple-darwin"),
 ];
 
 /// Le système qui fait tourner `fari`, s'il fait partie des cibles.
@@ -27,6 +30,8 @@ fn cible_hote() -> Option<&'static str> {
         ("linux", "x86_64") => Some("linux-x86_64"),
         ("linux", "aarch64") => Some("linux-aarch64"),
         ("windows", "x86_64") => Some("windows-x86_64"),
+        ("macos", "aarch64") => Some("macos-aarch64"),
+        ("macos", "x86_64") => Some("macos-x86_64"),
         _ => None,
     }
 }
@@ -100,7 +105,12 @@ fn socle_telecharge(cible: &str) -> Result<PathBuf, String> {
 /// La commande qui construit le socle de `cible` depuis les sources.
 fn construire_socle(cible: &str) -> String {
     let triple = CIBLES.iter().find(|(c, _)| *c == cible).map_or("x86_64-unknown-linux-musl", |(_, t)| *t);
-    format!("cargo build -p fari-runtime --bin fari-socle --profile socle --target {triple}")
+    let commande = format!("cargo build -p fari-runtime --bin fari-socle --profile socle --target {triple}");
+    if cible.starts_with("macos") {
+        format!("{commande} (sur un Mac)")
+    } else {
+        commande
+    }
 }
 
 /// Où trouver le socle de `cible` : `--socle`, puis la variable

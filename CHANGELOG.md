@@ -42,6 +42,15 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   aux releases. Le corpus différentiel tourne sous Wine (en local) et sur
   un vrai Windows (CI). Le contrat runtime passe en version 2 : une valeur rendue
   par un service est écrite à une adresse reçue en premier paramètre.
+- **macOS** ARM64 et x86-64 (`--cible macos-aarch64`, `--cible
+  macos-x86_64`, depuis n'importe quel système) : un exécutable qui ne
+  dépend que de la bibliothèque du système, **signé ad hoc** (sans quoi un
+  Mac à puce Apple refuse de le lancer). Éditeur de liens Mach-O écrit pour
+  Fari (`lieur_macho.rs`) : nouveaux segments avant `__LINKEDIT`, commandes
+  de chargement et « chained fixups » mis à jour, signature recalculée.
+  Socles construits sur un Mac et joints aux releases. La CI compile le
+  corpus sous Linux et le lance sur un vrai Mac (ARM64, et x86-64 par
+  Rosetta), signature vérifiée par `codesign`.
 - Tests différentiels (`tests/compilation.rs`) : chaque programme du corpus
   tourne interprété **et** compilé, et la sortie, les erreurs et le code de
   retour doivent être identiques.

@@ -2,7 +2,8 @@
 
 `fari compiler` fait d'un programme Fari un **exécutable natif autonome** :
 le programme tourne sans interpréteur, sans Fari installé, sans aucune
-bibliothèque du système (exécutable statique). L'interpréteur reste le mode
+bibliothèque du système (exécutable statique ; sous macOS, seulement la
+bibliothèque du système, qu'Apple impose). L'interpréteur reste le mode
 normal de Fari : la compilation accepte un **sous-ensemble** du langage, qui
 s'agrandira, et refuse clairement le reste.
 
@@ -12,6 +13,7 @@ fari compiler bonjor.fari -o bonjor     # produit ./bonjor
 fari compiler bonjor.fari --ir          # montre la représentation intermédiaire
 fari compiler bonjor.fari --cible linux-aarch64 -o bonjor-arm   # pour un Linux ARM64
 fari compiler bonjor.fari --cible windows-x86_64                 # produit bonjor.exe
+fari compiler bonjor.fari --cible macos-aarch64 -o bonjor-mac    # pour un Mac à puce Apple
 ```
 
 Options :
@@ -20,7 +22,7 @@ Options :
 |---|---|
 | `-o fichier` | nom de l'exécutable (par défaut : le nom du programme sans `.fari`) |
 | `--ir` | affiche l'IR au lieu de produire l'exécutable |
-| `--cible système` | système visé : `linux-x86_64`, `linux-aarch64` (ARM64 : Raspberry Pi 64 bits, serveurs ARM…) ou `windows-x86_64` ; par défaut, celui de la machine |
+| `--cible système` | système visé : `linux-x86_64`, `linux-aarch64` (ARM64 : Raspberry Pi 64 bits, serveurs ARM…), `windows-x86_64`, `macos-aarch64` (Mac à puce Apple) ou `macos-x86_64` (Mac à processeur Intel) ; par défaut, celui de la machine |
 | `--socle fichier` | socle à utiliser (voir plus bas) |
 
 ## Ce qui se compile
@@ -125,8 +127,9 @@ AST annoté ── analyse (src/compilateur/analyse.rs) : sous-ensemble, portée
 IR de Fari (crates/fari-ir) ── vérifiée
    │  générateur de code (crates/fari-gen-cranelift, Cranelift)
    ▼
-fichier objet ELF (Linux x86-64 ou ARM64) ou COFF (Windows)
-   │  éditeur de liens de Fari (src/compilateur/lieur.rs ; lieur_pe.rs pour Windows)
+fichier objet ELF (Linux x86-64 ou ARM64), COFF (Windows) ou Mach-O (macOS)
+   │  éditeur de liens de Fari (src/compilateur/lieur.rs ; lieur_pe.rs pour
+   │  Windows, lieur_macho.rs pour macOS)
    ▼
 socle (runtime fari-runtime en exécutable statique) + code du programme
    = exécutable autonome
@@ -147,8 +150,9 @@ socle (runtime fari-runtime en exécutable statique) + code du programme
   cachée sous Windows).
 - **Le socle** est la runtime compilée une fois pour toutes en exécutable
   statique (musl sous Linux ; sous Windows, un `.exe` qui n'a besoin que
-  des DLL du système), avec une place réservée (section `.fari_socle`) pour
-  l'adresse du programme. `fari compiler` y ajoute le code du programme
+  des DLL du système ; sous macOS, lié à la seule bibliothèque du système),
+  avec une place réservée (section `.fari_socle`, `__DATA,__fari_socle`
+  sous macOS) pour l'adresse du programme. `fari compiler` y ajoute le code du programme
   dans de nouveaux segments et applique les relocations lui-même :
   pas besoin de compilateur C, de `ld` ni de Rust sur la machine.
 - **L'IR** ne connaît pas Cranelift : un autre générateur de code
@@ -176,7 +180,7 @@ plus de runtime du tout :
 2. la variable d'environnement `FARI_SOCLE` ;
 3. le fichier `fari-socle-<cible>` à côté de l'exécutable `fari` ;
 4. dans l'arbre de compilation de Fari
-   (`target/<processeur>-unknown-linux-musl/socle/fari-socle`) ;
+   (`target/<triple de la cible>/socle/fari-socle`) ;
 5. sinon, dans la release GitHub de la même version de Fari : il est
    téléchargé une seule fois, avec son empreinte SHA-256 vérifiée, puis
    gardé dans le cache (`~/.cache/fari/socles/<version>/`).
@@ -206,6 +210,20 @@ rustup target add x86_64-pc-windows-gnu
 cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-pc-windows-gnu
 ```
 
+Les socles macOS se construisent sur un Mac (il faut le SDK d'Apple, livré
+avec Xcode ou ses outils en ligne de commande) ; les releases les joignent,
+`fari compiler` les télécharge donc sur n'importe quel système :
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+cargo build -p fari-runtime --bin fari-socle --profile socle --target aarch64-apple-darwin
+cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-apple-darwin
+```
+
+Son `build.rs` laisse de la place dans l'en-tête de l'exécutable
+(`-headerpad`), où `fari compiler` ajoute les commandes de chargement des
+segments du programme.
+
 ## Windows
 
 - `fari compiler --cible windows-x86_64` produit un `.exe` (Windows 10 ou
@@ -217,6 +235,27 @@ cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-pc-
 - Windows n'a pas de signaux : une récursion sans fin s'arrête avec le
   même message que sous Linux, et l'exception `0xC00000FD` (débordement
   de pile).
+
+## macOS
+
+- `fari compiler --cible macos-aarch64` (Mac à puce Apple, macOS 11 ou
+  plus récent) ou `--cible macos-x86_64` (Mac Intel, macOS 10.12 ou plus
+  récent) produit un exécutable pour Mac, depuis n'importe quel système.
+- macOS n'admet pas d'exécutable statique : le programme ne dépend que de
+  la bibliothèque du système (`/usr/lib/libSystem.B.dylib`), présente sur
+  tout Mac. Rien d'autre à installer.
+- Le code du programme est ajouté au socle dans de nouveaux segments
+  (`__FARI_TX`, `__FARI_RO`, `__FARI_RW`), placés avant `__LINKEDIT`, qui
+  est décalé ; ses relocations sont relatives, l'adresse de chargement
+  reste au hasard.
+- L'exécutable est **signé ad hoc** (signature sans certificat, comme
+  celle que pose l'éditeur de liens d'Apple) : sans signature valide, un Mac
+  à puce Apple refuse de lancer un programme. `codesign --verify --strict`
+  l'accepte.
+- Il n'est pas notarié par Apple : un programme compilé sur le Mac même se
+  lance tel quel, mais un programme téléchargé depuis Internet est bloqué
+  par Gatekeeper la première fois (clic droit → Ouvrir, ou
+  `xattr -d com.apple.quarantine programme`).
 
 ## Tests
 
@@ -233,6 +272,7 @@ l'émulateur qemu, ou pour Windows, avec Wine :
 FARI_TEST_CIBLE=linux-aarch64 FARI_TEST_LANCEUR=qemu-aarch64 cargo test --test compilation
 wineserver -p && wine wineboot    # une fois : serveur Wine permanent
 FARI_TEST_CIBLE=windows-x86_64 FARI_TEST_LANCEUR=wine cargo test --test compilation
+FARI_TEST_CIBLE=macos-aarch64 FARI_SOCLE=fari-socle-macos-aarch64 cargo test --test compilation
 ```
 
 Le serveur Wine permanent évite que les messages des processus que Wine
@@ -241,10 +281,13 @@ erreurs d'un programme essayé.
 
 `FARI_TEST_EXPORT=dossier` y copie chaque programme compilé du corpus avec
 ce que l'interpréteur a produit. Sans lanceur pour un autre système, les
-programmes sont seulement compilés et exportés. La CI fait tourner le corpus
-sur Linux x86-64 et sur un vrai processeur ARM64 ; elle compile aussi le
-corpus pour Windows, puis lance les programmes exportés sur un vrai Windows
-et compare (y compris la pile épuisée et la sortie fermée).
+programmes sont seulement compilés et exportés (c'est le cas pour macOS,
+dont le socle, construit sur un Mac, est donné par `FARI_SOCLE`). La CI
+fait tourner le corpus sur Linux x86-64 et sur un vrai processeur ARM64 ;
+elle compile aussi le corpus pour Windows et pour macOS, puis lance les
+programmes exportés sur un vrai Windows et sur un vrai Mac (ARM64, et
+x86-64 par Rosetta), et compare (y compris la pile épuisée et la sortie
+fermée). Sur le Mac, elle vérifie aussi chaque signature.
 
 ## Seule différence voulue : la profondeur de récursion
 
@@ -257,9 +300,9 @@ stack`) et le même arrêt.
 
 ## Limites actuelles
 
-- Trois cibles : Linux x86-64, Linux ARM64 et Windows x86-64. macOS
-  (format Mach-O, signature obligatoire sur les Mac à puce Apple) reste à
-  faire : il lui faut un éditeur de liens et un socle.
+- Cinq cibles : Linux x86-64 et ARM64, Windows x86-64, macOS ARM64 et
+  x86-64. Pas encore Windows ARM64 ni Linux sur d'autres processeurs.
+- Les programmes pour Mac ne sont pas notariés (voir plus haut).
 - Le socle n'est téléchargé que pour une version publiée avec lui. Les
   releases le joignent à partir de la prochaine. Pour une version de
   développement, on le construit depuis les sources.
