@@ -21,7 +21,8 @@
 //!    (utile pour `objdump`, sans effet à l'exécution).
 //!
 //! Seul le format ELF 64 bits petit-boutiste est lu. Processeurs : x86-64
-//! et ARM64 (aarch64).
+//! et ARM64 (aarch64). Pour un socle Windows (format PE), voir
+//! [`super::lieur_pe`].
 
 use fari_abi::{InfoSocle, INFO_SOCLE_ENTREE, MAGIQUE_SOCLE, SECTION_SOCLE, VERSION};
 
@@ -236,7 +237,7 @@ impl Section {
     }
 }
 
-fn aligner(v: u64, a: u64) -> u64 {
+pub(super) fn aligner(v: u64, a: u64) -> u64 {
     let a = a.max(1);
     v.div_ceil(a) * a
 }
@@ -284,6 +285,9 @@ struct Placee {
 /// Insère le fichier objet `objet` dans le socle `socle` et rend
 /// l'exécutable, dont le point d'entrée est le symbole `entree`.
 pub fn lier(socle: &[u8], objet: &[u8], entree: &str) -> Result<Vec<u8>, String> {
+    if socle.starts_with(b"MZ") {
+        return super::lieur_pe::lier(socle, objet, entree);
+    }
     let s = Elf::nouveau(socle, "socle")?;
     let o = Elf::nouveau(objet, "code du programme")?;
     if !matches!(s.type_()?, ET_EXEC | ET_DYN) {
@@ -598,15 +602,28 @@ fn trouver_info_socle(s: &Elf, segments: &[Segment]) -> Result<PlaceInfo, String
     }
     let decalage = match decalage {
         Some(d) => d,
-        None => s
-            .o
-            .windows(MAGIQUE_SOCLE.len())
-            .position(|w| w == MAGIQUE_SOCLE)
-            .map(|p| p as u64)
-            .ok_or("ce fichier n'est pas un socle Fari (structure InfoSocle introuvable)")?,
+        None => chercher_info_socle(s.o)?,
     };
-    let octets = s.octets(decalage, std::mem::size_of::<InfoSocle>() as u64)?;
-    if octets[..16] != MAGIQUE_SOCLE {
+    verifier_info_socle(s.octets(decalage, std::mem::size_of::<InfoSocle>() as u64)?)?;
+    let seg = segments
+        .iter()
+        .find(|p| p.type_ == PT_LOAD && p.decalage <= decalage && decalage + 32 <= p.decalage + p.taille_fichier)
+        .ok_or("socle : structure InfoSocle hors des segments chargés")?;
+    Ok(PlaceInfo { adresse: seg.adresse + (decalage - seg.decalage), decalage })
+}
+
+/// Position de la signature de [`InfoSocle`] dans le fichier.
+pub(super) fn chercher_info_socle(o: &[u8]) -> Result<u64, String> {
+    o.windows(MAGIQUE_SOCLE.len())
+        .position(|w| w == MAGIQUE_SOCLE)
+        .map(|p| p as u64)
+        .ok_or_else(|| "ce fichier n'est pas un socle Fari (structure InfoSocle introuvable)".to_string())
+}
+
+/// Vérifie les octets de [`InfoSocle`] : signature, version du contrat,
+/// aucun programme déjà inséré.
+pub(super) fn verifier_info_socle(octets: &[u8]) -> Result<(), String> {
+    if octets.len() < std::mem::size_of::<InfoSocle>() || octets[..16] != MAGIQUE_SOCLE {
         return Err("ce fichier n'est pas un socle Fari (signature absente)".into());
     }
     let version = u32::from_le_bytes(octets[16..20].try_into().unwrap());
@@ -619,11 +636,7 @@ fn trouver_info_socle(s: &Elf, segments: &[Segment]) -> Result<PlaceInfo, String
     if deja != 0 {
         return Err("ce socle contient déjà un programme : prenez un socle neuf".into());
     }
-    let seg = segments
-        .iter()
-        .find(|p| p.type_ == PT_LOAD && p.decalage <= decalage && decalage + 32 <= p.decalage + p.taille_fichier)
-        .ok_or("socle : structure InfoSocle hors des segments chargés")?;
-    Ok(PlaceInfo { adresse: seg.adresse + (decalage - seg.decalage), decalage })
+    Ok(())
 }
 
 struct Symbole<'a> {

@@ -22,7 +22,8 @@
 const _: () = assert!(core::mem::size_of::<usize>() == 8);
 
 /// Version du contrat : un socle ne reçoit que du code produit pour la même.
-pub const VERSION: u32 = 1;
+/// (2 : les valeurs rendues passent par une adresse, voir [`Genre`].)
+pub const VERSION: u32 = 2;
 
 // ─── Valeurs ──────────────────────────────────────────────────────────────
 
@@ -113,6 +114,12 @@ pub const INFO_SOCLE_ENTREE: usize = 24;
 
 /// Sorte d'un paramètre ou d'un résultat de service, pour le générateur de
 /// code. Une [`Valeur`] compte pour deux mots (étiquette puis charge).
+///
+/// Un service qui rend une [`Valeur`] ne la rend pas comme une structure :
+/// il reçoit en **premier paramètre** l'adresse de deux mots où l'écrire.
+/// Les conventions d'appel des systèmes ne rendent pas une structure de
+/// 16 octets de la même façon (registres sous Linux, adresse cachée sous
+/// Windows) ; ainsi, tous les paramètres sont de simples mots partout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Genre {
     /// Adresse du [`Contexte`].

@@ -11,6 +11,7 @@ fari compiler bonjor.fari -o bonjor     # produit ./bonjor
 ./bonjor
 fari compiler bonjor.fari --ir          # montre la représentation intermédiaire
 fari compiler bonjor.fari --cible linux-aarch64 -o bonjor-arm   # pour un Linux ARM64
+fari compiler bonjor.fari --cible windows-x86_64                 # produit bonjor.exe
 ```
 
 Options :
@@ -19,7 +20,7 @@ Options :
 |---|---|
 | `-o fichier` | nom de l'exécutable (par défaut : le nom du programme sans `.fari`) |
 | `--ir` | affiche l'IR au lieu de produire l'exécutable |
-| `--cible système` | système visé : `linux-x86_64` ou `linux-aarch64` (ARM64 : Raspberry Pi 64 bits, serveurs ARM…) ; par défaut, celui de la machine |
+| `--cible système` | système visé : `linux-x86_64`, `linux-aarch64` (ARM64 : Raspberry Pi 64 bits, serveurs ARM…) ou `windows-x86_64` ; par défaut, celui de la machine |
 | `--socle fichier` | socle à utiliser (voir plus bas) |
 
 ## Ce qui se compile
@@ -124,8 +125,8 @@ AST annoté ── analyse (src/compilateur/analyse.rs) : sous-ensemble, portée
 IR de Fari (crates/fari-ir) ── vérifiée
    │  générateur de code (crates/fari-gen-cranelift, Cranelift)
    ▼
-fichier objet ELF (x86-64 ou ARM64)
-   │  éditeur de liens de Fari (src/compilateur/lieur.rs)
+fichier objet ELF (Linux x86-64 ou ARM64) ou COFF (Windows)
+   │  éditeur de liens de Fari (src/compilateur/lieur.rs ; lieur_pe.rs pour Windows)
    ▼
 socle (runtime fari-runtime en exécutable statique) + code du programme
    = exécutable autonome
@@ -139,9 +140,14 @@ socle (runtime fari-runtime en exécutable statique) + code du programme
   d'erreur.
 - **Le contrat** entre le code compilé et la runtime (`crates/fari-abi`)
   fixe la représentation des valeurs (deux mots : étiquette et contenu) et
-  une table de services appelés par le code.
+  une table de services appelés par le code. Tous les paramètres des
+  services sont des mots de 64 bits ; une valeur rendue est écrite à une
+  adresse reçue en premier paramètre, car les systèmes ne rendent pas une
+  structure de 16 octets de la même façon (registres sous Linux, adresse
+  cachée sous Windows).
 - **Le socle** est la runtime compilée une fois pour toutes en exécutable
-  statique (musl), avec une place réservée (section `.fari_socle`) pour
+  statique (musl sous Linux ; sous Windows, un `.exe` qui n'a besoin que
+  des DLL du système), avec une place réservée (section `.fari_socle`) pour
   l'adresse du programme. `fari compiler` y ajoute le code du programme
   dans de nouveaux segments et applique les relocations lui-même :
   pas besoin de compilateur C, de `ld` ni de Rust sur la machine.
@@ -192,6 +198,25 @@ CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
   cargo build -p fari-runtime --bin fari-socle --profile socle --target aarch64-unknown-linux-musl
 ```
 
+Le socle Windows (`fari-socle.exe`) se construit depuis Linux avec MinGW
+(sous Debian ou Ubuntu : `apt install gcc-mingw-w64-x86-64`) :
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-pc-windows-gnu
+```
+
+## Windows
+
+- `fari compiler --cible windows-x86_64` produit un `.exe` (Windows 10 ou
+  plus récent, 64 bits) depuis Linux. Il n'importe que des DLL de Windows
+  lui-même (`KERNEL32`, `msvcrt`, `ntdll`) : rien à installer à côté.
+- Le code du programme est ajouté au socle dans de nouvelles sections
+  (`.fari_tx`, `.fari_ro`, `.fari_rw`) ; ses relocations sont relatives,
+  l'exécutable garde donc l'adresse de chargement au hasard (ASLR).
+- Windows n'a pas de signaux : une récursion sans fin s'arrête avec le
+  même message que sous Linux, et le code d'exception `0xC0000409`.
+
 ## Tests
 
 `tests/compilation.rs` exécute chaque programme de son corpus **deux fois**,
@@ -201,13 +226,22 @@ n'a besoin de rien : il le lance dans un conteneur dont la racine est vide
 (bubblewrap, ou Docker `FROM scratch`).
 
 Les tests visent la machine qui les lance. Pour un autre processeur, avec
-l'émulateur qemu :
+l'émulateur qemu, ou pour Windows, avec Wine :
 
 ```sh
 FARI_TEST_CIBLE=linux-aarch64 FARI_TEST_LANCEUR=qemu-aarch64 cargo test --test compilation
+wineserver -p && wine wineboot    # une fois : serveur Wine permanent
+FARI_TEST_CIBLE=windows-x86_64 FARI_TEST_LANCEUR=wine cargo test --test compilation
 ```
 
-La CI fait tourner le corpus sur x86-64 et sur un vrai processeur ARM64.
+Le serveur Wine permanent évite que les messages des processus que Wine
+lance en arrière-plan (son `explorer.exe`, sans écran) n'arrivent dans les
+erreurs d'un programme essayé.
+
+`FARI_TEST_EXPORT=dossier` y copie chaque programme compilé du corpus avec
+ce que l'interpréteur a produit. La CI fait tourner le corpus sur Linux
+x86-64, sur un vrai processeur ARM64 et sous Wine, puis lance les
+programmes Windows exportés sur un vrai Windows et compare.
 
 ## Seule différence voulue : la profondeur de récursion
 
@@ -220,9 +254,9 @@ stack`) et le même arrêt.
 
 ## Limites actuelles
 
-- Deux cibles : Linux x86-64 et Linux ARM64. Windows (format PE) et macOS
-  (format Mach-O, signature obligatoire sur les Mac à puce Apple) restent à
-  faire : il leur faut chacun un éditeur de liens et un socle.
+- Trois cibles : Linux x86-64, Linux ARM64 et Windows x86-64. macOS
+  (format Mach-O, signature obligatoire sur les Mac à puce Apple) reste à
+  faire : il lui faut un éditeur de liens et un socle.
 - Le socle n'est téléchargé que pour une version publiée avec lui. Les
   releases le joignent à partir de la prochaine. Pour une version de
   développement, on le construit depuis les sources.

@@ -91,3 +91,105 @@ jobs:
 
       - name: Tests différentiels de la compilation native (ARM64)
         run: cargo test --verbose --test compilation
+
+  # Programmes compilés pour Windows depuis Linux : socle construit avec
+  # MinGW, corpus différentiel lancé sous Wine, puis exporté pour un vrai
+  # Windows (tâche suivante).
+  compilation-windows:
+    runs-on: ubuntu-latest
+    env:
+      WINEPREFIX: ${{ github.workspace }}/../wine
+      WINEDEBUG: -all
+      WINEDLLOVERRIDES: "mscoree,mshtml=;winemenubuilder.exe=d"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Libérer de l'espace disque (outils préinstallés inutiles ici)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Installer les dépendances système (eframe/egui, X11), MinGW et Wine
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libspeechd-dev \
+            libssl-dev \
+            gcc-mingw-w64-x86-64 \
+            wine64 \
+            wine
+
+      - name: Installer Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # Serveur Wine permanent et processus du système lancés d'avance :
+      # leurs messages n'arrivent pas dans les erreurs des programmes.
+      - name: Démarrer Wine
+        run: |
+          WINE=$(command -v wine || command -v wine-stable || echo /usr/lib/wine/wine64)
+          SERVEUR=$(ls /usr/lib/wine/wineserver64 2>/dev/null || command -v wineserver || command -v wineserver-stable)
+          echo "WINE=$WINE" >> "$GITHUB_ENV"
+          echo "Wine : $WINE ; serveur : $SERVEUR"
+          "$SERVEUR" -p
+          "$WINE" wineboot --init > /dev/null 2>&1 || true
+
+      - name: Tests différentiels de la compilation native (Windows sous Wine)
+        env:
+          FARI_TEST_CIBLE: windows-x86_64
+          FARI_TEST_EXPORT: ${{ runner.temp }}/programmes-windows
+        run: FARI_TEST_LANCEUR="$WINE" cargo test --verbose --test compilation
+
+      - name: Garder les programmes compilés pour le vrai Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: programmes-windows
+          path: ${{ runner.temp }}/programmes-windows
+          if-no-files-found: error
+          retention-days: 3
+
+  # Les mêmes programmes sur un vrai Windows : sortie, erreurs et code de
+  # retour doivent être ceux de l'interpréteur.
+  windows-reel:
+    needs: compilation-windows
+    runs-on: windows-latest
+    steps:
+      - name: Récupérer les programmes compilés
+        uses: actions/download-artifact@v4
+        with:
+          name: programmes-windows
+          path: programmes
+
+      - name: Lancer chaque programme et comparer
+        shell: pwsh
+        run: |
+          $echecs = 0
+          $programmes = Get-ChildItem programmes -Filter *.exe
+          if ($programmes.Count -lt 50) { throw "trop peu de programmes : $($programmes.Count)" }
+          foreach ($p in $programmes) {
+            $base = Join-Path $p.DirectoryName $p.BaseName
+            $sortie = Join-Path $env:RUNNER_TEMP "$($p.BaseName).sortie"
+            $erreurs = Join-Path $env:RUNNER_TEMP "$($p.BaseName).erreurs"
+            cmd /c "`"$($p.FullName)`" > `"$sortie`" 2> `"$erreurs`" < NUL"
+            $code = $LASTEXITCODE
+            $attendu = (Get-Content "$base.code" -Raw).Trim()
+            $octets = { param($f) [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)) }
+            $ok = ((& $octets $sortie) -eq (& $octets "$base.sortie")) -and ((& $octets $erreurs) -eq (& $octets "$base.erreurs")) -and ("$code" -eq $attendu)
+            if (-not $ok) {
+              $echecs++
+              Write-Host "::error::$($p.BaseName) : code $code (attendu $attendu)"
+              Write-Host "--- sortie ---"; Get-Content $sortie -Raw
+              Write-Host "--- attendue ---"; Get-Content "$base.sortie" -Raw
+              Write-Host "--- erreurs ---"; Get-Content $erreurs -Raw
+              Write-Host "--- attendues ---"; Get-Content "$base.erreurs" -Raw
+            }
+          }
+          Write-Host "$($programmes.Count) programmes, $echecs différences"
+          if ($echecs -gt 0) { exit 1 }

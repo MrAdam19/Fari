@@ -201,12 +201,19 @@ impl Env {
 /// (`fari script.fari | head`) : le script s'arrête au lieu de paniquer.
 pub const SORTIE_FERMEE: &str = "Sortie standard fermée (tuyau rompu).";
 
+/// Sortie fermée par le lecteur (`programme | head`). Sous Windows, selon le
+/// tuyau, l'erreur est ERROR_NO_DATA (232, que Rust range parmi les tuyaux
+/// rompus) ou ERROR_PIPE_NOT_CONNECTED (233).
+fn tuyau_rompu(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::BrokenPipe || (cfg!(windows) && e.raw_os_error() == Some(233))
+}
+
 /// Écrit une ligne sur la sortie standard ; un tuyau fermé devient une erreur.
 pub fn ecrire_ligne(s: &str) -> FariResult<()> {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     match writeln!(out, "{s}") {
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Err(FariError::new(SORTIE_FERMEE)),
+        Err(e) if tuyau_rompu(&e) => Err(FariError::new(SORTIE_FERMEE)),
         _ => Ok(()),
     }
 }

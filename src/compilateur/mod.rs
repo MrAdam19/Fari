@@ -8,19 +8,25 @@
 pub mod abaisser;
 pub mod analyse;
 pub mod lieur;
+pub mod lieur_pe;
 
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "Usage : fari compiler programme.fari [-o exécutable] [--ir] [--socle fichier] [--cible système]";
 
 /// Systèmes pour lesquels on sait produire un exécutable : (nom Fari, triple).
-const CIBLES: &[(&str, &str)] = &[("linux-x86_64", "x86_64-unknown-linux-musl"), ("linux-aarch64", "aarch64-unknown-linux-musl")];
+const CIBLES: &[(&str, &str)] = &[
+    ("linux-x86_64", "x86_64-unknown-linux-musl"),
+    ("linux-aarch64", "aarch64-unknown-linux-musl"),
+    ("windows-x86_64", "x86_64-pc-windows-gnu"),
+];
 
 /// Le système qui fait tourner `fari`, s'il fait partie des cibles.
 fn cible_hote() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Some("linux-x86_64"),
         ("linux", "aarch64") => Some("linux-aarch64"),
+        ("windows", "x86_64") => Some("windows-x86_64"),
         _ => None,
     }
 }
@@ -113,7 +119,8 @@ fn trouver_socle(cible: &str, donne: Option<&Path>) -> Result<PathBuf, String> {
         essais.push(dossier.join(format!("fari-socle-{cible}")));
         let triple = CIBLES.iter().find(|(c, _)| *c == cible).map(|(_, t)| *t).unwrap_or_default();
         // `target/debug/fari` → `target/<triple>/socle/fari-socle`.
-        essais.push(dossier.join("..").join(triple).join("socle").join("fari-socle"));
+        let nom = if cible.starts_with("windows") { "fari-socle.exe" } else { "fari-socle" };
+        essais.push(dossier.join("..").join(triple).join("socle").join(nom));
     }
     match essais.into_iter().find(|p| p.is_file()) {
         Some(p) => Ok(p),
@@ -183,7 +190,10 @@ pub fn lancer(args: &[String]) -> i32 {
     }
     let sortie = sortie.unwrap_or_else(|| {
         let p = Path::new(&source);
-        let nom = p.file_stem().map(|s| s.to_os_string()).unwrap_or_else(|| "programme".into());
+        let mut nom = p.file_stem().map(|s| s.to_os_string()).unwrap_or_else(|| "programme".into());
+        if cible.starts_with("windows") {
+            nom.push(".exe");
+        }
         p.with_file_name(nom)
     });
     if sortie == Path::new(&source) {

@@ -62,7 +62,8 @@ jobs:
       - name: Installer Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.arch }}-unknown-linux-musl
+          # Sur x86_64, aussi Windows : socle de `fari compiler --cible windows-x86_64`.
+          targets: ${{ matrix.arch }}-unknown-linux-musl${{ matrix.arch == 'x86_64' && ',x86_64-pc-windows-gnu' || '' }}
 
       - name: Compiler (optimisé)
         run: cargo build --release --locked
@@ -92,6 +93,16 @@ jobs:
           sha256sum "$SOCLE" > "$SOCLE.sha256"
           ls -l "$SOCLE"
 
+      - name: Construire le socle de compilation pour Windows
+        if: matrix.arch == 'x86_64'
+        run: |
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+          cargo build --locked -p fari-runtime --bin fari-socle --profile socle --target x86_64-pc-windows-gnu
+          SOCLE=fari-socle-windows-x86_64
+          cp target/x86_64-pc-windows-gnu/socle/fari-socle.exe "$SOCLE"
+          sha256sum "$SOCLE" > "$SOCLE.sha256"
+          ls -l "$SOCLE"
+
       - name: Joindre à la release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,3 +111,6 @@ jobs:
           gh release upload "$TAG" "$NOM" "$NOM.sha256" --clobber --repo "$GITHUB_REPOSITORY"
           SOCLE=fari-socle-linux-${{ matrix.arch }}
           gh release upload "$TAG" "$SOCLE" "$SOCLE.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+          if [ -f fari-socle-windows-x86_64 ]; then
+            gh release upload "$TAG" fari-socle-windows-x86_64 fari-socle-windows-x86_64.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          fi

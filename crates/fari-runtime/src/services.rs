@@ -81,34 +81,42 @@ unsafe extern "C" fn relacher(e: u64, c: u64) {
     objets::relacher(val(e, c));
 }
 
+/// Sortie fermée par le lecteur (`programme | head`). Sous Windows, selon le
+/// tuyau, l'erreur est ERROR_NO_DATA (232, que Rust range parmi les tuyaux
+/// rompus) ou ERROR_PIPE_NOT_CONNECTED (233). Comme l'interpréteur.
+fn tuyau_rompu(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::BrokenPipe || (cfg!(windows) && e.raw_os_error() == Some(233))
+}
+
 /// `ecrire_ligne` de l'interpréteur : un tuyau fermé est une erreur.
 unsafe extern "C" fn afficher(ctx: *mut Contexte, e: u64, c: u64) {
     let s = vue(val(e, c)).afficher();
     let mut sortie = std::io::stdout().lock();
     if let Err(err) = writeln!(sortie, "{s}") {
-        if err.kind() == std::io::ErrorKind::BrokenPipe {
+        if tuyau_rompu(&err) {
             lever(ctx, messages::SORTIE_FERMEE.to_string());
         }
     }
 }
 
-unsafe extern "C" fn en_texte(_ctx: *mut Contexte, e: u64, c: u64) -> Valeur {
-    match vue(val(e, c)) {
+unsafe extern "C" fn en_texte(sortie: *mut Valeur, _ctx: *mut Contexte, e: u64, c: u64) {
+    let v = match vue(val(e, c)) {
         V::Texte(_) => {
             let v = val(e, c);
             objets::retenir(v);
             v
         }
         autre => objets::texte(&autre.afficher()),
-    }
+    };
+    sortie.write(v);
 }
 
-unsafe extern "C" fn operation(ctx: *mut Contexte, op: u64, ae: u64, ac: u64, be: u64, bc: u64) -> Valeur {
+unsafe extern "C" fn operation(sortie: *mut Valeur, ctx: *mut Contexte, op: u64, ae: u64, ac: u64, be: u64, bc: u64) {
     let r = match operations::Op::depuis_code(op) {
         Some(op) => operations::operer(op, vue(val(ae, ac)), vue(val(be, bc))),
         None => Err(format!("opération inconnue ({op})")),
     };
-    rendre(ctx, r)
+    sortie.write(rendre(ctx, r));
 }
 
 unsafe extern "C" fn comparer(ctx: *mut Contexte, op: u64, ae: u64, ac: u64, be: u64, bc: u64) -> u64 {
@@ -121,23 +129,24 @@ unsafe extern "C" fn comparer(ctx: *mut Contexte, op: u64, ae: u64, ac: u64, be:
     }
 }
 
-unsafe extern "C" fn oppose(ctx: *mut Contexte, e: u64, c: u64) -> Valeur {
-    rendre(ctx, operations::oppose(vue(val(e, c))))
+unsafe extern "C" fn oppose(sortie: *mut Valeur, ctx: *mut Contexte, e: u64, c: u64) {
+    sortie.write(rendre(ctx, operations::oppose(vue(val(e, c)))));
 }
 
 unsafe extern "C" fn verite(e: u64, c: u64) -> u64 {
     vue(val(e, c)).vrai() as u64
 }
 
-unsafe extern "C" fn grand_litteral(ctx: *mut Contexte, texte: u64) -> Valeur {
+unsafe extern "C" fn grand_litteral(sortie: *mut Valeur, ctx: *mut Contexte, texte: u64) {
     let s = texte_constant(texte);
-    match s.parse::<num_bigint::BigInt>() {
+    let v = match s.parse::<num_bigint::BigInt>() {
         Ok(n) => objets::grand(n),
         Err(_) => {
             lever(ctx, format!("Nombre invalide : « {s} »"));
             valeur::NUL
         }
-    }
+    };
+    sortie.write(v);
 }
 
 /// Noms d'une vérification : « nom1\0nom2 ».
@@ -276,12 +285,12 @@ pub struct Table {
     pub retenir: unsafe extern "C" fn(u64, u64),
     pub relacher: unsafe extern "C" fn(u64, u64),
     pub afficher: unsafe extern "C" fn(*mut Contexte, u64, u64),
-    pub en_texte: unsafe extern "C" fn(*mut Contexte, u64, u64) -> Valeur,
-    pub operation: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> Valeur,
+    pub en_texte: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64),
+    pub operation: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64),
     pub comparer: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> u64,
-    pub oppose: unsafe extern "C" fn(*mut Contexte, u64, u64) -> Valeur,
+    pub oppose: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64),
     pub verite: unsafe extern "C" fn(u64, u64) -> u64,
-    pub grand_litteral: unsafe extern "C" fn(*mut Contexte, u64) -> Valeur,
+    pub grand_litteral: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64),
     pub deballer: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64) -> u64,
     pub verifier: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64),
     pub lever: unsafe extern "C" fn(*mut Contexte, u64, u64, u64),

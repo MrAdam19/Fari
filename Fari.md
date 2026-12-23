@@ -62,7 +62,7 @@ régression pour chaque fonctionnalité/correction (dans
 - `compilateur/` — `fari compiler` : `analyse.rs` (sous-ensemble,
   portées : refuse ce où la portée dynamique se verrait), `abaisser.rs`
   (AST → IR), `lieur.rs` (éditeur de liens ELF maison, x86-64 et ARM64 :
-  code → socle),
+  code → socle), `lieur_pe.rs` (le même pour Windows, PE/COFF),
   `mod.rs` (commande, recherche du socle). Crates : `crates/fari-ir`
   (IR sans backend), `crates/fari-gen-cranelift` (IR → objet),
   `crates/fari-runtime` (runtime + binaire `fari-socle`, profil `socle`,
@@ -291,9 +291,9 @@ sur plusieurs lignes). Outils du dépôt écrits en Fari (`outils/`), dont
 `telecharger_sources.fari` qui rapatrie toutes les sources des tables.
 Compilation native (`fari compiler`, non publiée) : sous-ensemble
 (arithmétique, variables, conditions, boucles, fonctions) en exécutable
-statique sans interpréteur, pour Linux x86-64 et ARM64 ; sous-ensemble
-typé (`quet x: entier`, `rend entier`, entiers typés 64 bits) commun aux
-deux modes.
+statique sans interpréteur, pour Linux x86-64 et ARM64 et Windows x86-64 ;
+sous-ensemble typé (`quet x: entier`, `rend entier`, entiers typés
+64 bits) commun aux deux modes.
 Historique complet et daté : [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Reste à faire (idées, ordre libre)

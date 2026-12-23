@@ -10,8 +10,11 @@
 //! Il faut la cible Rust `<processeur>-unknown-linux-musl`.
 //!
 //! Par défaut, les programmes sont compilés pour cette machine. Pour un
-//! autre processeur : `FARI_TEST_CIBLE=linux-aarch64` et, pour lancer les
-//! programmes, `FARI_TEST_LANCEUR=qemu-aarch64` (émulateur).
+//! autre système : `FARI_TEST_CIBLE=linux-aarch64` (ou `windows-x86_64`)
+//! et, pour lancer les programmes, `FARI_TEST_LANCEUR=qemu-aarch64` (ou
+//! `wine`). Avec `FARI_TEST_EXPORT=dossier`, chaque programme compilé du
+//! corpus y est copié avec ce que l'interpréteur a produit, pour le
+//! vérifier sur un autre système (la CI le fait sur un vrai Windows).
 
 #![cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
 
@@ -37,10 +40,23 @@ fn option_cible() -> Vec<String> {
 }
 
 /// Triple Rust du socle de la cible.
-fn triple() -> String {
-    let cible = cible();
-    let processeur = cible.strip_prefix("linux-").expect("FARI_TEST_CIBLE : linux-x86_64 ou linux-aarch64");
-    format!("{processeur}-unknown-linux-musl")
+fn triple() -> &'static str {
+    match cible().as_str() {
+        "linux-x86_64" => "x86_64-unknown-linux-musl",
+        "linux-aarch64" => "aarch64-unknown-linux-musl",
+        "windows-x86_64" => "x86_64-pc-windows-gnu",
+        autre => panic!("FARI_TEST_CIBLE « {autre} » : linux-x86_64, linux-aarch64 ou windows-x86_64"),
+    }
+}
+
+/// La cible est-elle Windows ?
+fn windows() -> bool {
+    cible().starts_with("windows")
+}
+
+/// Nom de fichier de l'exécutable `nom` pour la cible.
+fn exe(nom: &str) -> String {
+    if windows() { format!("{nom}.exe") } else { nom.to_string() }
 }
 
 /// Commande qui lance le programme compilé `chemin` : directement, ou par
@@ -68,18 +84,19 @@ fn socle() -> &'static Path {
         let mut commande = Command::new(cargo);
         commande
             .args(["build", "--quiet", "-p", "fari-runtime", "--bin", "fari-socle", "--profile", "socle"])
-            .args(["--target", &triple])
+            .args(["--target", triple])
             .env("CARGO_TARGET_DIR", &dossier)
             .current_dir(env!("CARGO_MANIFEST_DIR"));
-        // Pour un autre processeur, pas de compilateur C : l'éditeur de
-        // liens livré avec Rust suffit (le socle est statique).
+        // Linux pour un autre processeur : pas besoin de compilateur C,
+        // l'éditeur de liens livré avec Rust suffit (le socle est statique).
+        // Windows : celui de MinGW (`x86_64-w64-mingw32-gcc`).
         let lieur = format!("CARGO_TARGET_{}_LINKER", triple.to_uppercase().replace('-', "_"));
-        if !triple.starts_with(std::env::consts::ARCH) && std::env::var_os(&lieur).is_none() {
+        if triple.ends_with("linux-musl") && !triple.starts_with(std::env::consts::ARCH) && std::env::var_os(&lieur).is_none() {
             commande.env(&lieur, "rust-lld");
         }
         let statut = commande.status().expect("lancer cargo pour construire le socle");
-        assert!(statut.success(), "construction du socle impossible (rustup target add {triple} ?)");
-        dossier.join(&triple).join("socle").join("fari-socle")
+        assert!(statut.success(), "construction du socle impossible (rustup target add {triple} ? MinGW pour Windows ?)");
+        dossier.join(triple).join("socle").join(exe("fari-socle"))
     })
 }
 
@@ -98,7 +115,7 @@ fn texte(o: &[u8]) -> String {
 /// Compile `prog.fari` dans `d` ; rend la sortie de `fari compiler`.
 fn compiler(d: &Path) -> Output {
     Command::new(FARI)
-        .args(["compiler", "prog.fari", "-o", "prog"])
+        .args(["compiler", "prog.fari", "-o", &exe("prog")])
         .args(option_cible())
         .env("FARI_SOCLE", socle())
         .current_dir(d)
@@ -125,9 +142,23 @@ fn deux_fois(nom: &str, source: &str) -> Execution {
     let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
     let c = compiler(&d);
     assert!(c.status.success(), "[{nom}] compilation refusée :\n{}", texte(&c.stderr));
-    let natif = executer(natif(d.join("prog")).current_dir(&d));
+    let natif = executer(natif(d.join(exe("prog"))).current_dir(&d));
     assert_eq!(natif, interprete, "[{nom}] le programme compilé diffère de l'interpréteur");
+    exporter(nom, &d, &interprete);
     natif
+}
+
+/// Avec `FARI_TEST_EXPORT` : copie l'exécutable et ce que l'interpréteur a
+/// produit (sortie, erreurs, code de retour), pour un essai ailleurs.
+fn exporter(nom: &str, d: &Path, attendu: &Execution) {
+    let Some(dossier) = std::env::var_os("FARI_TEST_EXPORT").filter(|e| !e.is_empty()) else { return };
+    let dossier = PathBuf::from(dossier);
+    std::fs::create_dir_all(&dossier).unwrap();
+    std::fs::copy(d.join(exe("prog")), dossier.join(exe(nom))).unwrap();
+    std::fs::write(dossier.join(format!("{nom}.sortie")), &attendu.sortie).unwrap();
+    std::fs::write(dossier.join(format!("{nom}.erreurs")), &attendu.erreurs).unwrap();
+    let code = attendu.code.map_or("signal".to_string(), |c| c.to_string());
+    std::fs::write(dossier.join(format!("{nom}.code")), code).unwrap();
 }
 
 /// Comme [`deux_fois`], et la sortie doit être `attendu` (code 0).
@@ -153,7 +184,7 @@ fn refuse(nom: &str, source: &str, fragment: &str) {
     let e = texte(&c.stderr);
     assert_eq!(c.status.code(), Some(1), "[{nom}] devait être refusé ; erreurs : {e}");
     assert!(e.contains("Compilation impossible") && e.contains(fragment), "[{nom}] message : {e}");
-    assert!(!d.join("prog").exists(), "[{nom}] aucun exécutable ne doit être produit");
+    assert!(!d.join(exe("prog")).exists(), "[{nom}] aucun exécutable ne doit être produit");
 }
 
 // ─── Arithmétique ─────────────────────────────────────────────────────────
@@ -452,10 +483,16 @@ fn recursion_tres_profonde() {
     std::fs::write(d.join("prog.fari"),
         "savir f(n):\n    si n = 0:\n        rendre 0\n    ci fine\n    rendre 1 + f(n - 1)\nci fine\ndist f(100000)\ndist f(100000000)\n").unwrap();
     assert!(compiler(&d).status.success());
-    let r = executer(&mut natif(d.join("prog")));
+    let r = executer(&mut natif(d.join(exe("prog"))));
     assert_eq!(r.sortie, "100000\n");
     assert!(r.erreurs.contains("has overflowed its stack"), "{}", r.erreurs);
-    assert_eq!(r.code, None, "arrêt par un signal (SIGABRT), comme l'interpréteur");
+    if windows() {
+        // Windows n'a pas de signaux : arrêt avec un code d'exception
+        // (0xC0000409 ; Wine n'en rend que l'octet de poids faible, 9).
+        assert!(matches!(r.code, Some(c) if c == 0xC000_0409_u32 as i32 || c == 9), "{:?}", r.code);
+    } else {
+        assert_eq!(r.code, None, "arrêt par un signal (SIGABRT), comme l'interpréteur");
+    }
 }
 
 // ─── Sortie ───────────────────────────────────────────────────────────────
@@ -470,7 +507,7 @@ fn sortie_fermee() {
         c.arg("prog.fari");
         c
     };
-    for (quoi, mut commande) in [("interprété", interprete()), ("compilé", natif(d.join("prog")))] {
+    for (quoi, mut commande) in [("interprété", interprete()), ("compilé", natif(d.join(exe("prog"))))] {
         let mut enfant = commande
             .current_dir(&d)
             .stdout(Stdio::piped())
@@ -528,11 +565,61 @@ fn segments(elf: &[u8]) -> Vec<u32> {
     (0..phnum).map(|i| lire(phoff + i * phentsize, 4) as u32).collect()
 }
 
+/// DLL importées par un exécutable PE32+, en minuscules.
+fn dll_importees(pe: &[u8]) -> Vec<String> {
+    let u16_ = |a: usize| u16::from_le_bytes([pe[a], pe[a + 1]]) as usize;
+    let u32_ = |a: usize| u32::from_le_bytes(pe[a..a + 4].try_into().unwrap()) as usize;
+    let coff = u32_(0x3C) + 4;
+    let (nb_sections, opt) = (u16_(coff + 2), coff + 20);
+    let sections = opt + u16_(coff + 16);
+    let position = |rva: usize| {
+        (0..nb_sections)
+            .map(|i| sections + i * 40)
+            .find(|&s| u32_(s + 12) <= rva && rva < u32_(s + 12) + u32_(s + 16))
+            .map(|s| rva - u32_(s + 12) + u32_(s + 20))
+            .expect("adresse hors des sections")
+    };
+    let mut dlls = Vec::new();
+    let mut descripteur = position(u32_(opt + 112 + 8));
+    while u32_(descripteur + 12) != 0 {
+        let nom = position(u32_(descripteur + 12));
+        let fin = pe[nom..].iter().position(|o| *o == 0).unwrap();
+        dlls.push(String::from_utf8_lossy(&pe[nom..nom + fin]).to_lowercase());
+        descripteur += 20;
+    }
+    dlls
+}
+
+/// DLL fournie par Windows lui-même.
+fn dll_du_systeme(dll: &str) -> bool {
+    const SYSTEME: &[&str] = &[
+        "kernel32.dll", "ntdll.dll", "msvcrt.dll", "advapi32.dll", "bcrypt.dll", "bcryptprimitives.dll",
+        "userenv.dll", "ws2_32.dll", "shell32.dll", "ole32.dll", "user32.dll", "synchronization.dll",
+    ];
+    SYSTEME.contains(&dll) || dll.starts_with("api-ms-win-")
+}
+
 #[test]
 fn executable_autonome() {
     let d = dossier("autonome");
     std::fs::write(d.join("prog.fari"), "savir f(n: entier) rend entier:\n    rendre n * 2\nci fine\ndist \"Bonjor {f(21)}\"\n").unwrap();
     assert!(compiler(&d).status.success());
+    let attendu = "Bonjor 42\n";
+    if windows() {
+        // Pas de conteneur vide pour Windows : on vérifie que l'exécutable
+        // n'importe que des DLL du système (pas celles de MinGW).
+        let pe = std::fs::read(d.join(exe("prog"))).unwrap();
+        assert_eq!(&pe[..2], b"MZ");
+        assert!(pe.len() < 4 << 20, "exécutable trop gros ({} octets)", pe.len());
+        let dlls = dll_importees(&pe);
+        assert!(dlls.iter().any(|d| d == "kernel32.dll"), "{dlls:?}");
+        for dll in &dlls {
+            assert!(dll_du_systeme(dll), "DLL qui n'est pas celle de Windows : {dll} ({dlls:?})");
+        }
+        let o = natif(d.join(exe("prog"))).output().unwrap();
+        assert_eq!(texte(&o.stdout), attendu);
+        return;
+    }
     let elf = std::fs::read(d.join("prog")).unwrap();
     assert_eq!(&elf[..4], b"\x7fELF");
     let machine = u16::from_le_bytes([elf[18], elf[19]]);
@@ -543,7 +630,6 @@ fn executable_autonome() {
 
     // Dans un conteneur vide (racine sans aucun fichier) : bubblewrap, ou
     // Docker « FROM scratch ».
-    let attendu = "Bonjor 42\n";
     // Avec un émulateur (lui-même statique), il entre dans le conteneur.
     let lanceur = std::env::var_os("FARI_TEST_LANCEUR").filter(|l| !l.is_empty());
     let mut bwrap = Command::new("bwrap");
@@ -652,13 +738,13 @@ fn socle_telecharge() {
         (format!("{chemin}.sha256"), format!("{empreinte}  {nom}\n").into_bytes()),
     ]);
     let cache = d.join("cache");
-    let o = compiler_avec(&source, &cache, "prog");
+    let o = compiler_avec(&source, &cache, &exe("prog"));
     assert!(o.status.success(), "{}", texte(&o.stderr));
     assert!(texte(&o.stderr).contains("Téléchargement du socle"), "{}", texte(&o.stderr));
-    assert_eq!(texte(&natif(d.join("prog")).output().unwrap().stdout), "socle venu de la release\n");
+    assert_eq!(texte(&natif(d.join(exe("prog"))).output().unwrap().stdout), "socle venu de la release\n");
     assert_eq!(std::fs::read(cache.join(format!("fari/socles/{v}/{nom}"))).unwrap(), socle_octets);
     assert_eq!(demandes.load(Ordering::SeqCst), 2);
-    let o = compiler_avec(&source, &cache, "prog2");
+    let o = compiler_avec(&source, &cache, &exe("prog2"));
     assert!(o.status.success(), "{}", texte(&o.stderr));
     assert_eq!(demandes.load(Ordering::SeqCst), 2, "le socle gardé doit servir");
 
@@ -687,14 +773,14 @@ fn options_de_la_commande() {
     let ir = Command::new(FARI).args(["compiler", "prog.fari", "--ir"]).current_dir(&d).output().unwrap();
     assert!(ir.status.success());
     assert!(texte(&ir.stdout).contains("principale"), "{}", texte(&ir.stdout));
-    let cible = Command::new(FARI).args(["compiler", "prog.fari", "--cible", "windows-x86_64"]).current_dir(&d).output().unwrap();
+    let cible = Command::new(FARI).args(["compiler", "prog.fari", "--cible", "plan9-x86_64"]).current_dir(&d).output().unwrap();
     assert_eq!(cible.status.code(), Some(2));
     assert!(texte(&cible.stderr).contains("pas encore prise en charge"));
     let sans_socle = Command::new(FARI).args(["compiler", "prog.fari", "--socle", "inexistant"]).current_dir(&d).output().unwrap();
     assert_eq!(sans_socle.status.code(), Some(1));
-    // Sans -o : l'exécutable prend le nom du programme.
+    // Sans -o : l'exécutable prend le nom du programme (`.exe` pour Windows).
     let c = Command::new(FARI).args(["compiler", "prog.fari"]).args(option_cible()).env("FARI_SOCLE", socle()).current_dir(&d).output().unwrap();
     assert!(c.status.success(), "{}", texte(&c.stderr));
-    let o = natif(d.join("prog")).output().unwrap();
+    let o = natif(d.join(exe("prog"))).output().unwrap();
     assert_eq!(texte(&o.stdout), "2\n");
 }

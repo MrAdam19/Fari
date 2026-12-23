@@ -33,6 +33,11 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use fari_abi::{erreur as code_erreur, etiquette, verification, Genre, Service};
 use fari_ir as fir;
 
+/// Le service rend-il une valeur (par une adresse, voir `fari_abi::Genre`) ?
+fn rend_valeur(s: Service) -> bool {
+    s.resultats() == [Genre::Valeur]
+}
+
 /// Symbole du point d'entrée dans le fichier objet.
 pub const SYMBOLE_ENTREE: &str = "fari_entree";
 
@@ -49,6 +54,11 @@ pub fn generer(m: &fir::Module, triple: &str) -> Result<Vec<u8>, String> {
         // Le code reste donc indépendant de la position.
         ("is_pic", "false"),
         ("preserve_frame_pointers", "true"),
+        // Une trame de plus d'une page sonde la pile page par page : Windows
+        // ne fait grandir la pile que page par page (page de garde), et
+        // partout un débordement tombe sûrement sur la page de garde.
+        ("enable_probestack", "true"),
+        ("probestack_strategy", "inline"),
         // Aucune exception ne traverse le code produit.
         ("unwind_info", "false"),
     ] {
@@ -274,6 +284,9 @@ struct Corps<'f> {
     /// Blocs d'échec par (ligne, bloc de reprise).
     echecs: HashMap<(u32, Option<fir::Bloc>), ir::Block>,
     signatures: HashMap<Service, ir::SigRef>,
+    /// Deux mots sur la pile où les services écrivent la valeur qu'ils
+    /// rendent (créés au premier besoin).
+    zone_rendue: Option<ir::StackSlot>,
     principale: bool,
 }
 
@@ -303,7 +316,7 @@ impl<'f> Corps<'f> {
                 b.append_block_param(sortie, ty);
             }
         }
-        let mut corps = Corps { f, m, ctx, reps, blocs, sortie, echecs: HashMap::new(), signatures: HashMap::new(), principale };
+        let mut corps = Corps { f, m, ctx, reps, blocs, sortie, echecs: HashMap::new(), signatures: HashMap::new(), zone_rendue: None, principale };
         // Paramètres, puis valeurs initiales (nul, zéro).
         let mut p = 1;
         for (n, rep) in corps.reps.clone().iter().enumerate() {
@@ -387,11 +400,18 @@ impl<'f> Corps<'f> {
                 liste.push(AbiParam::new(types::I64));
             }
         };
+        // Une valeur rendue passe par une adresse, en premier paramètre
+        // (voir `fari_abi::Genre`).
+        if rend_valeur(s) {
+            sig.params.push(AbiParam::new(types::I64));
+        }
         for g in s.parametres() {
             ajouter(&mut sig.params, g);
         }
-        for g in s.resultats() {
-            ajouter(&mut sig.returns, g);
+        if !rend_valeur(s) {
+            for g in s.resultats() {
+                ajouter(&mut sig.returns, g);
+            }
         }
         let r = b.import_signature(sig);
         self.signatures.insert(s, r);
@@ -404,13 +424,23 @@ impl<'f> Corps<'f> {
         let sig = self.signature_service(b, s);
         let table = b.ins().load(types::I64, MEM, self.ctx, fari_abi::CONTEXTE_SERVICES);
         let adresse = b.ins().load(types::I64, MEM, table, fari_abi::decalage_service(s));
-        let mut tous = Vec::with_capacity(args.len() + 1);
+        let mut tous = Vec::with_capacity(args.len() + 2);
+        let zone = rend_valeur(s).then(|| {
+            let zone = *self.zone_rendue.get_or_insert_with(|| {
+                b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, 16, 3))
+            });
+            tous.push(b.ins().stack_addr(types::I64, zone, 0));
+            zone
+        });
         if s.parametres().first() == Some(&Genre::Contexte) {
             tous.push(self.ctx);
         }
         tous.extend_from_slice(args);
         let appel = b.ins().call_indirect(sig, adresse, &tous);
-        b.inst_results(appel).to_vec()
+        match zone {
+            Some(zone) => vec![b.ins().stack_load(types::I64, types::I64, zone, 0), b.ins().stack_load(types::I64, types::I64, zone, 8)],
+            None => b.inst_results(appel).to_vec(),
+        }
     }
 
     /// Ajoute une référence si la valeur est un objet.
