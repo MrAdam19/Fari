@@ -118,7 +118,7 @@ jobs:
   # Socles de `fari compiler --cible macos-<arch>` : construits sur un Mac
   # (il faut le SDK d'Apple), liés à la seule bibliothèque du système.
   socles-macos:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:

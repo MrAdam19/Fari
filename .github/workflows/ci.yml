@@ -207,8 +207,10 @@ jobs:
 
   # macOS : les socles (ARM64 et x86-64) se construisent sur un Mac ; les
   # programmes sont compilés sous Linux avec eux, puis lancés sur un Mac.
+  # « macos-15 » plutôt que « macos-latest » : depuis novembre 2026, GitHub
+  # annule souvent les tâches « macos-latest » faute de Mac disponible.
   socle-macos:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -290,7 +292,7 @@ jobs:
   # Les programmes x86-64 passent par Rosetta.
   macos-reel:
     needs: compilation-macos
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Récupérer les programmes compilés
         uses: actions/download-artifact@v4
