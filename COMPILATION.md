@@ -215,7 +215,8 @@ cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-pc-
   (`.fari_tx`, `.fari_ro`, `.fari_rw`) ; ses relocations sont relatives,
   l'exécutable garde donc l'adresse de chargement au hasard (ASLR).
 - Windows n'a pas de signaux : une récursion sans fin s'arrête avec le
-  même message que sous Linux, et le code d'exception `0xC0000409`.
+  même message que sous Linux, et l'exception `0xC00000FD` (débordement
+  de pile).
 
 ## Tests
 

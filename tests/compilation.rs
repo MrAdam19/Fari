@@ -507,9 +507,10 @@ fn recursion_tres_profonde() {
     assert_eq!(r.sortie, "100000\n");
     assert!(r.erreurs.contains("has overflowed its stack"), "{}", r.erreurs);
     if windows() {
-        // Windows n'a pas de signaux : arrêt avec un code d'exception
-        // (0xC0000409 ; Wine n'en rend que l'octet de poids faible, 9).
-        assert!(matches!(r.code, Some(c) if c == 0xC000_0409_u32 as i32 || c == 9), "{:?}", r.code);
+        // Windows n'a pas de signaux : arrêt avec l'exception
+        // STATUS_STACK_OVERFLOW (0xC00000FD, vérifiée sur un vrai Windows par
+        // la CI). Wine ne rend qu'un octet, et pas le même (9).
+        assert!(matches!(r.code, Some(c) if c == 0xC000_00FD_u32 as i32 || c == 9), "{:?}", r.code);
     } else {
         assert_eq!(r.code, None, "arrêt par un signal (SIGABRT), comme l'interpréteur");
     }

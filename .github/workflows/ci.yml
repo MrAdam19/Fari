@@ -185,8 +185,9 @@ jobs:
               $sortie = & $lire $fs
               $erreurs = & $lire $fe
               if ($genre -eq "pile") {
-                # Pile épuisée : le message de Rust, et l'exception 0xC0000409.
-                $ok = ($sortie -ceq $attendue) -and $erreurs.Contains("has overflowed its stack") -and ($code -eq -1073740791)
+                # Pile épuisée : le message de Rust, et l'exception
+                # STATUS_STACK_OVERFLOW (0xC00000FD).
+                $ok = ($sortie -ceq $attendue) -and $erreurs.Contains("has overflowed its stack") -and ($code -eq -1073741571)
               } else {
                 $ok = ($sortie -ceq $attendue) -and ($erreurs -ceq (& $lire "$base.erreurs")) -and ("$code" -eq (& $lire "$base.code").Trim())
               }
@@ -201,3 +202,40 @@ jobs:
           }
           Write-Host "$($programmes.Count) programmes, $echecs différences"
           if ($echecs -gt 0) { exit 1 }
+
+  # Socles macOS (ARM64 et x86-64), construits sur un Mac : la compilation
+  # pour macOS (éditeur de liens Mach-O) s'en sert.
+  socle-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Construire les socles
+        run: |
+          for arch in aarch64 x86_64; do
+            cargo build --locked -p fari-runtime --bin fari-socle --profile socle --target $arch-apple-darwin
+            cp target/$arch-apple-darwin/socle/fari-socle fari-socle-macos-$arch
+          done
+          ls -l fari-socle-macos-*
+          otool -l fari-socle-macos-aarch64 | grep -E "cmd LC_|segname|sectname" | head -60
+
+      - name: Lancer les socles (sans programme, ils s'arrêtent avec le code 2)
+        run: |
+          /usr/sbin/softwareupdate --install-rosetta --agree-to-license > /dev/null 2>&1 || true
+          for arch in aarch64 x86_64; do
+            code=0
+            ./fari-socle-macos-$arch || code=$?
+            test "$code" = 2
+          done
+
+      - name: Garder les socles
+        uses: actions/upload-artifact@v4
+        with:
+          name: socles-macos
+          path: fari-socle-macos-*
+          retention-days: 7
