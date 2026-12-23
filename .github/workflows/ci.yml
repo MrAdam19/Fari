@@ -56,3 +56,38 @@ jobs:
       - name: Espace disque restant
         if: always()
         run: df -h /
+
+  # Programmes compilés pour ARM64 (aarch64), lancés sur un vrai processeur
+  # ARM : éditeur de liens, socle et tests différentiels de `fari compiler`.
+  compilation-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer les dépendances système (eframe/egui, X11)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libspeechd-dev \
+            libssl-dev
+
+      - name: Installer Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Runtime, IR, générateur de code et éditeur de liens
+        run: |
+          cargo test --verbose -p fari-abi -p fari-ir -p fari-runtime -p fari-gen-cranelift
+          cargo test --verbose --lib compilateur
+
+      - name: Tests différentiels de la compilation native (ARM64)
+        run: cargo test --verbose --test compilation

@@ -33,6 +33,9 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   version (empreinte SHA-256 vérifiée) et gardé dans le cache
   (`~/.cache/fari/socles/<version>/`). Les releases le joignent
   (`fari-socle-linux-x86_64`).
+- Deux processeurs : x86-64 et **ARM64** (`--cible linux-aarch64`, par
+  défaut celui de la machine). L'éditeur de liens applique les relocations
+  ARM64. Les releases joignent les deux socles.
 - Tests différentiels (`tests/compilation.rs`) : chaque programme du corpus
   tourne interprété **et** compilé, et la sortie, les erreurs et le code de
   retour doivent être identiques.

@@ -14,12 +14,13 @@ use std::path::{Path, PathBuf};
 const USAGE: &str = "Usage : fari compiler programme.fari [-o exécutable] [--ir] [--socle fichier] [--cible système]";
 
 /// Systèmes pour lesquels on sait produire un exécutable : (nom Fari, triple).
-const CIBLES: &[(&str, &str)] = &[("linux-x86_64", "x86_64-unknown-linux-musl")];
+const CIBLES: &[(&str, &str)] = &[("linux-x86_64", "x86_64-unknown-linux-musl"), ("linux-aarch64", "aarch64-unknown-linux-musl")];
 
 /// Le système qui fait tourner `fari`, s'il fait partie des cibles.
 fn cible_hote() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => Some("linux-x86_64"),
+        ("linux", "aarch64") => Some("linux-aarch64"),
         _ => None,
     }
 }
@@ -76,7 +77,7 @@ fn socle_telecharge(cible: &str) -> Result<PathBuf, String> {
     eprintln!("Téléchargement du socle de compilation de Fari {version} pour {cible}…");
     let o = crate::mise_a_jour::telecharger_verifie(&url).map_err(|e| {
         format!("pas de socle de compilation {version} pour {cible} : {e}\n  Sans réseau, ou si cette version n'est pas publiée : \
-                 --socle fichier ; depuis les sources de Fari : {CONSTRUIRE_SOCLE}")
+                 --socle fichier ; depuis les sources de Fari : {}", construire_socle(cible))
     })?;
     if !socle_valide(&o, cible) {
         return Err(format!("« {url} » n'est pas un socle de compilation de Fari {version} pour {cible}"));
@@ -90,7 +91,11 @@ fn socle_telecharge(cible: &str) -> Result<PathBuf, String> {
     Ok(chemin)
 }
 
-const CONSTRUIRE_SOCLE: &str = "cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-unknown-linux-musl";
+/// La commande qui construit le socle de `cible` depuis les sources.
+fn construire_socle(cible: &str) -> String {
+    let triple = CIBLES.iter().find(|(c, _)| *c == cible).map_or("x86_64-unknown-linux-musl", |(_, t)| *t);
+    format!("cargo build -p fari-runtime --bin fari-socle --profile socle --target {triple}")
+}
 
 /// Où trouver le socle de `cible` : `--socle`, puis la variable
 /// `FARI_SOCLE`, puis à côté de `fari` (`fari-socle-<cible>`), puis dans

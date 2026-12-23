@@ -1033,6 +1033,13 @@ mod tests {
     }
 
     #[test]
+    fn objet_elf_aarch64() {
+        let objet = generer(&module_exemple(), "aarch64-unknown-linux-musl").unwrap();
+        assert_eq!(&objet[..4], b"\x7fELF");
+        assert_eq!(u16::from_le_bytes([objet[18], objet[19]]), 183, "EM_AARCH64");
+    }
+
+    #[test]
     fn cible_inconnue() {
         let e = generer(&module_exemple(), "pdp11-inconnu").unwrap_err();
         assert!(e.contains("pdp11"), "{e}");

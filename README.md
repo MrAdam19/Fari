@@ -46,7 +46,8 @@ ci fine
 - **Compilation native** (`fari compiler prog.fari -o prog`) — un
   exécutable statique, sans interpréteur, pour un sous-ensemble du langage
   (arithmétique, variables, conditions, boucles, fonctions, types
-  `entier` 64 bits) — voir [`COMPILATION.md`](COMPILATION.md)
+  `entier` 64 bits), pour Linux x86-64 ou ARM64 (`--cible linux-aarch64`)
+  — voir [`COMPILATION.md`](COMPILATION.md)
 - **Jeux vidéo** — 2D, 3D, son, clavier, souris et manettes ; cinq façons
   d'écrire un jeu (boucle, rappels, objets et scènes, déclaratif, ECS) —
   voir [`JEUX.md`](JEUX.md)

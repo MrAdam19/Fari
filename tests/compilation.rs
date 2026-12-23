@@ -7,9 +7,13 @@
 //! Le socle (la runtime en exécutable statique) est construit une fois, dans
 //! un dossier de compilation à part (la compilation des tests garde le
 //! verrou du dossier principal) ; `FARI_SOCLE` peut en donner un tout prêt.
-//! Il faut la cible Rust `x86_64-unknown-linux-musl`.
+//! Il faut la cible Rust `<processeur>-unknown-linux-musl`.
+//!
+//! Par défaut, les programmes sont compilés pour cette machine. Pour un
+//! autre processeur : `FARI_TEST_CIBLE=linux-aarch64` et, pour lancer les
+//! programmes, `FARI_TEST_LANCEUR=qemu-aarch64` (émulateur).
 
-#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#![cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -17,6 +21,40 @@ use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 const FARI: &str = env!("CARGO_BIN_EXE_fari");
+
+/// Système visé : `FARI_TEST_CIBLE`, sinon celui de cette machine.
+fn cible() -> String {
+    std::env::var("FARI_TEST_CIBLE").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| format!("linux-{}", std::env::consts::ARCH))
+}
+
+/// `--cible …` quand on vise un autre système ; rien sinon (la cible par
+/// défaut, cette machine, reste ainsi essayée).
+fn option_cible() -> Vec<String> {
+    match std::env::var("FARI_TEST_CIBLE") {
+        Ok(c) if !c.is_empty() => vec!["--cible".into(), c],
+        _ => Vec::new(),
+    }
+}
+
+/// Triple Rust du socle de la cible.
+fn triple() -> String {
+    let cible = cible();
+    let processeur = cible.strip_prefix("linux-").expect("FARI_TEST_CIBLE : linux-x86_64 ou linux-aarch64");
+    format!("{processeur}-unknown-linux-musl")
+}
+
+/// Commande qui lance le programme compilé `chemin` : directement, ou par
+/// l'émulateur `FARI_TEST_LANCEUR`.
+fn natif(chemin: impl AsRef<Path>) -> Command {
+    match std::env::var_os("FARI_TEST_LANCEUR").filter(|l| !l.is_empty()) {
+        Some(lanceur) => {
+            let mut c = Command::new(lanceur);
+            c.arg(chemin.as_ref());
+            c
+        }
+        None => Command::new(chemin.as_ref()),
+    }
+}
 
 fn socle() -> &'static Path {
     static SOCLE: OnceLock<PathBuf> = OnceLock::new();
@@ -26,15 +64,22 @@ fn socle() -> &'static Path {
         }
         let dossier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("socle");
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let statut = Command::new(cargo)
+        let triple = triple();
+        let mut commande = Command::new(cargo);
+        commande
             .args(["build", "--quiet", "-p", "fari-runtime", "--bin", "fari-socle", "--profile", "socle"])
-            .args(["--target", "x86_64-unknown-linux-musl"])
+            .args(["--target", &triple])
             .env("CARGO_TARGET_DIR", &dossier)
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .status()
-            .expect("lancer cargo pour construire le socle");
-        assert!(statut.success(), "construction du socle impossible (rustup target add x86_64-unknown-linux-musl ?)");
-        dossier.join("x86_64-unknown-linux-musl").join("socle").join("fari-socle")
+            .current_dir(env!("CARGO_MANIFEST_DIR"));
+        // Pour un autre processeur, pas de compilateur C : l'éditeur de
+        // liens livré avec Rust suffit (le socle est statique).
+        let lieur = format!("CARGO_TARGET_{}_LINKER", triple.to_uppercase().replace('-', "_"));
+        if !triple.starts_with(std::env::consts::ARCH) && std::env::var_os(&lieur).is_none() {
+            commande.env(&lieur, "rust-lld");
+        }
+        let statut = commande.status().expect("lancer cargo pour construire le socle");
+        assert!(statut.success(), "construction du socle impossible (rustup target add {triple} ?)");
+        dossier.join(&triple).join("socle").join("fari-socle")
     })
 }
 
@@ -54,6 +99,7 @@ fn texte(o: &[u8]) -> String {
 fn compiler(d: &Path) -> Output {
     Command::new(FARI)
         .args(["compiler", "prog.fari", "-o", "prog"])
+        .args(option_cible())
         .env("FARI_SOCLE", socle())
         .current_dir(d)
         .output()
@@ -79,7 +125,7 @@ fn deux_fois(nom: &str, source: &str) -> Execution {
     let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
     let c = compiler(&d);
     assert!(c.status.success(), "[{nom}] compilation refusée :\n{}", texte(&c.stderr));
-    let natif = executer(Command::new(d.join("prog")).current_dir(&d));
+    let natif = executer(natif(d.join("prog")).current_dir(&d));
     assert_eq!(natif, interprete, "[{nom}] le programme compilé diffère de l'interpréteur");
     natif
 }
@@ -406,7 +452,7 @@ fn recursion_tres_profonde() {
     std::fs::write(d.join("prog.fari"),
         "savir f(n):\n    si n = 0:\n        rendre 0\n    ci fine\n    rendre 1 + f(n - 1)\nci fine\ndist f(100000)\ndist f(100000000)\n").unwrap();
     assert!(compiler(&d).status.success());
-    let r = executer(&mut Command::new(d.join("prog")));
+    let r = executer(&mut natif(d.join("prog")));
     assert_eq!(r.sortie, "100000\n");
     assert!(r.erreurs.contains("has overflowed its stack"), "{}", r.erreurs);
     assert_eq!(r.code, None, "arrêt par un signal (SIGABRT), comme l'interpréteur");
@@ -419,9 +465,13 @@ fn sortie_fermee() {
     let d = dossier("sortie_fermee");
     std::fs::write(d.join("prog.fari"), "de i <- 1 jusques a 1000000:\n    dist i\nci fine\n").unwrap();
     assert!(compiler(&d).status.success());
-    for programme in [vec![FARI.to_string(), "prog.fari".into()], vec![d.join("prog").to_string_lossy().into_owned()]] {
-        let mut enfant = Command::new(&programme[0])
-            .args(&programme[1..])
+    let interprete = || {
+        let mut c = Command::new(FARI);
+        c.arg("prog.fari");
+        c
+    };
+    for (quoi, mut commande) in [("interprété", interprete()), ("compilé", natif(d.join("prog")))] {
+        let mut enfant = commande
             .current_dir(&d)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -431,8 +481,8 @@ fn sortie_fermee() {
         BufReader::new(enfant.stdout.take().unwrap()).read_line(&mut ligne).unwrap();
         assert_eq!(ligne, "1\n");
         let o = enfant.wait_with_output().unwrap();
-        assert_eq!(o.status.code(), Some(141), "{programme:?}");
-        assert_eq!(texte(&o.stderr), "", "{programme:?}");
+        assert_eq!(o.status.code(), Some(141), "{quoi}");
+        assert_eq!(texte(&o.stderr), "", "{quoi}");
     }
 }
 
@@ -485,6 +535,8 @@ fn executable_autonome() {
     assert!(compiler(&d).status.success());
     let elf = std::fs::read(d.join("prog")).unwrap();
     assert_eq!(&elf[..4], b"\x7fELF");
+    let machine = u16::from_le_bytes([elf[18], elf[19]]);
+    assert_eq!(machine, if triple().starts_with("aarch64") { 183 } else { 62 }, "processeur de l'exécutable");
     // Ni interpréteur de programmes (ld.so) ni bibliothèque partagée.
     assert!(!segments(&elf).contains(&3), "PT_INTERP présent : l'exécutable n'est pas statique");
     assert!(elf.len() < 4 << 20, "exécutable trop gros ({} octets) : l'interpréteur y serait-il ?", elf.len());
@@ -492,11 +544,18 @@ fn executable_autonome() {
     // Dans un conteneur vide (racine sans aucun fichier) : bubblewrap, ou
     // Docker « FROM scratch ».
     let attendu = "Bonjor 42\n";
-    let bwrap = Command::new("bwrap")
-        .args(["--unshare-all", "--tmpfs", "/", "--ro-bind"])
-        .arg(d.join("prog"))
-        .args(["/prog", "--chdir", "/", "/prog"])
-        .output();
+    // Avec un émulateur (lui-même statique), il entre dans le conteneur.
+    let lanceur = std::env::var_os("FARI_TEST_LANCEUR").filter(|l| !l.is_empty());
+    let mut bwrap = Command::new("bwrap");
+    bwrap.args(["--unshare-all", "--tmpfs", "/", "--ro-bind"]).arg(d.join("prog")).arg("/prog");
+    if let Some(l) = &lanceur {
+        bwrap.arg("--ro-bind").arg(l).arg("/lanceur");
+    }
+    bwrap.args(["--chdir", "/"]);
+    if lanceur.is_some() {
+        bwrap.arg("/lanceur");
+    }
+    let bwrap = bwrap.arg("/prog").output();
     match bwrap {
         Ok(o) if o.status.success() => {
             assert_eq!(texte(&o.stdout), attendu);
@@ -504,6 +563,10 @@ fn executable_autonome() {
         }
         Ok(o) => eprintln!("bwrap indisponible ici : {}", texte(&o.stderr)),
         Err(e) => eprintln!("bwrap absent : {e}"),
+    }
+    if lanceur.is_some() {
+        eprintln!("programme pour un autre processeur : essai Docker sauté");
+        return;
     }
     std::fs::write(d.join("Dockerfile"), "FROM scratch\nCOPY prog /prog\nENTRYPOINT [\"/prog\"]\n").unwrap();
     let image = "fari-test-compilation-scratch";
@@ -568,10 +631,13 @@ fn socle_telecharge() {
     let socle_octets = std::fs::read(socle()).unwrap();
     let empreinte: String = sha2::Sha256::digest(&socle_octets).iter().map(|o| format!("{o:02x}")).collect();
     let v = env!("CARGO_PKG_VERSION");
-    let chemin = format!("/v{v}/fari-socle-linux-x86_64");
+    let cible = cible();
+    let nom = format!("fari-socle-{cible}");
+    let chemin = format!("/v{v}/{nom}");
     let compiler_avec = |source: &str, cache: &Path, sortie: &str| {
         Command::new(&fari)
             .args(["compiler", "prog.fari", "-o", sortie])
+            .args(option_cible())
             .env_remove("FARI_SOCLE")
             .env("FARI_SOCLE_SOURCE", source)
             .env("XDG_CACHE_HOME", cache)
@@ -583,14 +649,14 @@ fn socle_telecharge() {
     // Téléchargé une fois (socle + empreinte), puis repris du cache.
     let (source, demandes) = serveur(vec![
         (chemin.clone(), socle_octets.clone()),
-        (format!("{chemin}.sha256"), format!("{empreinte}  fari-socle-linux-x86_64\n").into_bytes()),
+        (format!("{chemin}.sha256"), format!("{empreinte}  {nom}\n").into_bytes()),
     ]);
     let cache = d.join("cache");
     let o = compiler_avec(&source, &cache, "prog");
     assert!(o.status.success(), "{}", texte(&o.stderr));
     assert!(texte(&o.stderr).contains("Téléchargement du socle"), "{}", texte(&o.stderr));
-    assert_eq!(texte(&Command::new(d.join("prog")).output().unwrap().stdout), "socle venu de la release\n");
-    assert_eq!(std::fs::read(cache.join(format!("fari/socles/{v}/fari-socle-linux-x86_64"))).unwrap(), socle_octets);
+    assert_eq!(texte(&natif(d.join("prog")).output().unwrap().stdout), "socle venu de la release\n");
+    assert_eq!(std::fs::read(cache.join(format!("fari/socles/{v}/{nom}"))).unwrap(), socle_octets);
     assert_eq!(demandes.load(Ordering::SeqCst), 2);
     let o = compiler_avec(&source, &cache, "prog2");
     assert!(o.status.success(), "{}", texte(&o.stderr));
@@ -604,14 +670,14 @@ fn socle_telecharge() {
     assert!(texte(&o.stderr).contains("empreinte SHA-256") && texte(&o.stderr).contains("--socle"), "{}", texte(&o.stderr));
     let (source, _) = serveur(vec![]);
     let o = compiler_avec(&source, &d.join("vide2"), "mauvais");
-    assert!(texte(&o.stderr).contains(&format!("pas de socle de compilation {v} pour linux-x86_64")), "{}", texte(&o.stderr));
+    assert!(texte(&o.stderr).contains(&format!("pas de socle de compilation {v} pour {cible}")), "{}", texte(&o.stderr));
     let faux = b"\x7fELF pas un socle".to_vec();
     let e: String = sha2::Sha256::digest(&faux).iter().map(|o| format!("{o:02x}")).collect();
     let (source, _) = serveur(vec![(chemin.clone(), faux), (format!("{chemin}.sha256"), e.into_bytes())]);
     let o = compiler_avec(&source, &d.join("vide3"), "mauvais");
     assert!(texte(&o.stderr).contains("n'est pas un socle"), "{}", texte(&o.stderr));
     assert!(!d.join("mauvais").exists());
-    assert!(!d.join("vide3/fari/socles").join(v).join("fari-socle-linux-x86_64").exists());
+    assert!(!d.join("vide3/fari/socles").join(v).join(&nom).exists());
 }
 
 #[test]
@@ -627,8 +693,8 @@ fn options_de_la_commande() {
     let sans_socle = Command::new(FARI).args(["compiler", "prog.fari", "--socle", "inexistant"]).current_dir(&d).output().unwrap();
     assert_eq!(sans_socle.status.code(), Some(1));
     // Sans -o : l'exécutable prend le nom du programme.
-    let c = Command::new(FARI).args(["compiler", "prog.fari"]).env("FARI_SOCLE", socle()).current_dir(&d).output().unwrap();
+    let c = Command::new(FARI).args(["compiler", "prog.fari"]).args(option_cible()).env("FARI_SOCLE", socle()).current_dir(&d).output().unwrap();
     assert!(c.status.success(), "{}", texte(&c.stderr));
-    let o = Command::new(d.join("prog")).output().unwrap();
+    let o = natif(d.join("prog")).output().unwrap();
     assert_eq!(texte(&o.stdout), "2\n");
 }

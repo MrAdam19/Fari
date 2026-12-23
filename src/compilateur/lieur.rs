@@ -8,8 +8,11 @@
 //!    chargés (`PT_LOAD`) placés après ceux du socle, un par droit d'accès
 //!    (lecture ; lecture et exécution ; lecture et écriture) ;
 //! 2. les relocations du fichier objet sont appliquées : elles sont toutes
-//!    relatives au compteur ordinal, donc l'adresse de chargement du socle
-//!    n'a pas à être connue (exécutable indépendant de la position) ;
+//!    relatives au compteur ordinal (ou, sur ARM64, prennent le bas d'une
+//!    adresse dans sa page de 4 Kio, qui ne dépend pas non plus de l'adresse
+//!    de chargement, toujours multiple de la page), donc l'adresse de
+//!    chargement du socle n'a pas à être connue (exécutable indépendant de
+//!    la position) ;
 //! 3. la table des en-têtes de programme, qui doit grandir, est recopiée au
 //!    début du premier nouveau segment ;
 //! 4. l'adresse du point d'entrée, relative à la structure `InfoSocle` du
@@ -17,8 +20,8 @@
 //! 5. des en-têtes de section sont ajoutés pour les nouvelles sections
 //!    (utile pour `objdump`, sans effet à l'exécution).
 //!
-//! Seul le format ELF 64 bits petit-boutiste est lu, et seules les
-//! relocations x86-64 sont appliquées pour l'instant.
+//! Seul le format ELF 64 bits petit-boutiste est lu. Processeurs : x86-64
+//! et ARM64 (aarch64).
 
 use fari_abi::{InfoSocle, INFO_SOCLE_ENTREE, MAGIQUE_SOCLE, SECTION_SOCLE, VERSION};
 
@@ -26,6 +29,7 @@ const ET_REL: u16 = 1;
 const ET_EXEC: u16 = 2;
 const ET_DYN: u16 = 3;
 const EM_X86_64: u16 = 62;
+const EM_AARCH64: u16 = 183;
 
 const PT_LOAD: u32 = 1;
 const PT_PHDR: u32 = 6;
@@ -52,6 +56,20 @@ const R_X86_64_NONE: u32 = 0;
 const R_X86_64_PC32: u32 = 2;
 const R_X86_64_PLT32: u32 = 4;
 const R_X86_64_PC64: u32 = 24;
+
+const R_AARCH64_NONE: u32 = 0;
+const R_AARCH64_PREL64: u32 = 260;
+const R_AARCH64_PREL32: u32 = 261;
+const R_AARCH64_ADR_PREL_LO21: u32 = 274;
+const R_AARCH64_ADR_PREL_PG_HI21: u32 = 275;
+const R_AARCH64_ADD_ABS_LO12_NC: u32 = 277;
+const R_AARCH64_LDST8_ABS_LO12_NC: u32 = 278;
+const R_AARCH64_JUMP26: u32 = 282;
+const R_AARCH64_CALL26: u32 = 283;
+const R_AARCH64_LDST16_ABS_LO12_NC: u32 = 284;
+const R_AARCH64_LDST32_ABS_LO12_NC: u32 = 285;
+const R_AARCH64_LDST64_ABS_LO12_NC: u32 = 286;
+const R_AARCH64_LDST128_ABS_LO12_NC: u32 = 299;
 
 const TAILLE_PHDR: usize = 56;
 const TAILLE_SHDR: usize = 64;
@@ -281,8 +299,9 @@ pub fn lier(socle: &[u8], objet: &[u8], entree: &str) -> Result<Vec<u8>, String>
             o.machine()?
         ));
     }
-    if o.machine()? != EM_X86_64 {
-        return Err(format!("processeur n° {} : seul x86-64 est pris en charge pour l'instant", o.machine()?));
+    let machine = o.machine()?;
+    if !matches!(machine, EM_X86_64 | EM_AARCH64) {
+        return Err(format!("processeur n° {machine} non pris en charge (x86-64 et ARM64 seulement)"));
     }
 
     // Socle : segments chargés, structure `InfoSocle`.
@@ -411,30 +430,17 @@ pub fn lier(socle: &[u8], objet: &[u8], entree: &str) -> Result<Vec<u8>, String>
             let a = sec.decalage + k * 24;
             let (decalage, info, addende) = (o.u64(a)?, o.u64(a + 8)?, o.u64(a + 16)? as i64);
             let (n, type_) = ((info >> 32) as usize, info as u32);
-            if type_ == R_X86_64_NONE {
+            let Some(largeur) = largeur_relocation(machine, type_)? else {
                 continue;
-            }
-            let largeur = if type_ == R_X86_64_PC64 { 8 } else { 4 };
+            };
             if decalage.checked_add(largeur).is_none_or(|f| f > cible.taille) {
                 return Err("code du programme : relocation hors de sa section".into());
             }
             let p = base.wrapping_add(decalage);
             let s = adresse_symbole(n)?;
-            let valeur = (s.wrapping_add(addende as u64)).wrapping_sub(p) as i64;
             let ou = (base_fichier + decalage) as usize;
-            match type_ {
-                R_X86_64_PC32 | R_X86_64_PLT32 => {
-                    let v = i32::try_from(valeur).map_err(|_| "code du programme : saut trop lointain".to_string())?;
-                    sortie[ou..ou + 4].copy_from_slice(&v.to_le_bytes());
-                }
-                R_X86_64_PC64 => sortie[ou..ou + 8].copy_from_slice(&valeur.to_le_bytes()),
-                autre => {
-                    return Err(format!(
-                        "code du programme : relocation x86-64 de type {autre} non prise en charge \
-                         (le code doit être indépendant de la position)"
-                    ))
-                }
-            }
+            let champ = &mut sortie[ou..ou + largeur as usize];
+            reloger(machine, type_, champ, p, s.wrapping_add(addende as u64)).map_err(|e| format!("code du programme : {e}"))?;
         }
     }
 
@@ -480,6 +486,103 @@ pub fn lier(socle: &[u8], objet: &[u8], entree: &str) -> Result<Vec<u8>, String>
 struct PlaceInfo {
     adresse: u64,
     decalage: u64,
+}
+/// Taille en octets du champ que modifie la relocation `type_`, ou `None`
+/// pour une relocation sans effet.
+fn largeur_relocation(machine: u16, type_: u32) -> Result<Option<u64>, String> {
+    let largeur = match (machine, type_) {
+        (EM_X86_64, R_X86_64_NONE) | (EM_AARCH64, R_AARCH64_NONE) => return Ok(None),
+        (EM_X86_64, R_X86_64_PC32 | R_X86_64_PLT32) => 4,
+        (EM_X86_64, R_X86_64_PC64) | (EM_AARCH64, R_AARCH64_PREL64) => 8,
+        (
+            EM_AARCH64,
+            R_AARCH64_PREL32
+            | R_AARCH64_ADR_PREL_LO21
+            | R_AARCH64_ADR_PREL_PG_HI21
+            | R_AARCH64_ADD_ABS_LO12_NC
+            | R_AARCH64_LDST8_ABS_LO12_NC
+            | R_AARCH64_LDST16_ABS_LO12_NC
+            | R_AARCH64_LDST32_ABS_LO12_NC
+            | R_AARCH64_LDST64_ABS_LO12_NC
+            | R_AARCH64_LDST128_ABS_LO12_NC
+            | R_AARCH64_JUMP26
+            | R_AARCH64_CALL26,
+        ) => 4,
+        (m, autre) => {
+            let processeur = if m == EM_AARCH64 { "ARM64" } else { "x86-64" };
+            return Err(format!(
+                "code du programme : relocation {processeur} de type {autre} non prise en charge \
+                 (le code doit être indépendant de la position)"
+            ));
+        }
+    };
+    Ok(Some(largeur))
+}
+
+/// Applique la relocation `type_` au `champ` (déjà de la bonne taille),
+/// situé à l'adresse `p` ; `cible` vaut symbole + addende.
+fn reloger(machine: u16, type_: u32, champ: &mut [u8], p: u64, cible: u64) -> Result<(), String> {
+    let relatif = cible.wrapping_sub(p) as i64;
+    let rel32 = |v: i64, quoi: &str| i32::try_from(v).map_err(|_| format!("{quoi} trop lointain"));
+    if machine == EM_X86_64 {
+        match type_ {
+            R_X86_64_PC64 => champ.copy_from_slice(&relatif.to_le_bytes()),
+            _ => champ.copy_from_slice(&rel32(relatif, "saut")?.to_le_bytes()),
+        }
+        return Ok(());
+    }
+    if type_ == R_AARCH64_PREL64 {
+        champ.copy_from_slice(&relatif.to_le_bytes());
+        return Ok(());
+    }
+    if type_ == R_AARCH64_PREL32 {
+        champ.copy_from_slice(&rel32(relatif, "renvoi")?.to_le_bytes());
+        return Ok(());
+    }
+    // Les autres modifient un champ d'une instruction (32 bits).
+    let instruction = u32::from_le_bytes([champ[0], champ[1], champ[2], champ[3]]);
+    let dans = |v: i64, bits: u32| v >= -(1i64 << (bits - 1)) && v < (1i64 << (bits - 1));
+    // ADR / ADRP : immédiat de 21 bits coupé en deux (bits 29–30 et 5–23).
+    let adr = |v: i64| (instruction & !0x60FF_FFE0) | (((v & 3) as u32) << 29) | ((((v >> 2) & 0x7FFFF) as u32) << 5);
+    let nouvelle = match type_ {
+        R_AARCH64_ADR_PREL_LO21 => {
+            if !dans(relatif, 21) {
+                return Err("donnée trop lointaine (ADR)".into());
+            }
+            adr(relatif)
+        }
+        R_AARCH64_ADR_PREL_PG_HI21 => {
+            // Écart entre la page de la cible et celle de l'instruction.
+            let pages = ((cible & !0xFFF) as i64).wrapping_sub((p & !0xFFF) as i64) >> 12;
+            if !dans(pages, 21) {
+                return Err("donnée trop lointaine (ADRP)".into());
+            }
+            adr(pages)
+        }
+        R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
+            if relatif & 3 != 0 || !dans(relatif >> 2, 26) {
+                return Err("saut trop lointain".into());
+            }
+            (instruction & !0x03FF_FFFF) | (((relatif >> 2) as u32) & 0x03FF_FFFF)
+        }
+        _ => {
+            // Bas de l'adresse dans sa page, divisé par la taille de l'accès.
+            let decalage = match type_ {
+                R_AARCH64_LDST16_ABS_LO12_NC => 1,
+                R_AARCH64_LDST32_ABS_LO12_NC => 2,
+                R_AARCH64_LDST64_ABS_LO12_NC => 3,
+                R_AARCH64_LDST128_ABS_LO12_NC => 4,
+                _ => 0, // ADD, LDST8
+            };
+            let bas = cible & 0xFFF;
+            if bas & ((1 << decalage) - 1) != 0 {
+                return Err("donnée mal alignée pour son accès".into());
+            }
+            (instruction & !(0xFFF << 10)) | (((bas >> decalage) as u32) << 10)
+        }
+    };
+    champ.copy_from_slice(&nouvelle.to_le_bytes());
+    Ok(())
 }
 
 fn trouver_info_socle(s: &Elf, segments: &[Segment]) -> Result<PlaceInfo, String> {
@@ -612,5 +715,44 @@ mod tests {
         assert_eq!(aligner(1, 0x1000), 0x1000);
         assert_eq!(aligner(0x1000, 0x1000), 0x1000);
         assert_eq!(aligner(7, 0), 7);
+    }
+
+    /// Instruction `instruction` après la relocation `type_` (ARM64).
+    fn arm(type_: u32, instruction: u32, p: u64, cible: u64) -> Result<u32, String> {
+        let mut champ = instruction.to_le_bytes();
+        reloger(EM_AARCH64, type_, &mut champ, p, cible)?;
+        Ok(u32::from_le_bytes(champ))
+    }
+
+    #[test]
+    fn relocations_arm64() {
+        // adrp x0 : écart de pages +35, puis −35.
+        assert_eq!(arm(R_AARCH64_ADR_PREL_PG_HI21, 0x9000_0000, 0x10_0010, 0x12_3456), Ok(0xF000_0100));
+        assert_eq!(arm(R_AARCH64_ADR_PREL_PG_HI21, 0x9000_0000, 0x12_3000, 0x10_0000), Ok(0xB0FF_FEE0));
+        assert!(arm(R_AARCH64_ADR_PREL_PG_HI21, 0x9000_0000, 0, 1 << 33).unwrap_err().contains("lointaine"));
+        // adr x0 : +8.
+        assert_eq!(arm(R_AARCH64_ADR_PREL_LO21, 0x1000_0000, 0x1000, 0x1008), Ok(0x1000_0040));
+        // add x0, x0, #:lo12: ; ldr x0, [x0, #:lo12:] (alignement vérifié).
+        assert_eq!(arm(R_AARCH64_ADD_ABS_LO12_NC, 0x9100_0000, 0, 0x12_3456), Ok(0x9111_5800));
+        assert_eq!(arm(R_AARCH64_LDST64_ABS_LO12_NC, 0xF940_0000, 0, 0x12_3458), Ok(0xF942_2C00));
+        assert!(arm(R_AARCH64_LDST64_ABS_LO12_NC, 0xF940_0000, 0, 0x12_3456).unwrap_err().contains("aligné"));
+        // bl : en avant, « bl .-4 », trop loin.
+        assert_eq!(arm(R_AARCH64_CALL26, 0x9400_0000, 0x1000, 0x2000), Ok(0x9400_0400));
+        assert_eq!(arm(R_AARCH64_CALL26, 0x9400_0000, 0x1000, 0x0FFC), Ok(0x97FF_FFFF));
+        assert_eq!(arm(R_AARCH64_JUMP26, 0x1400_0000, 0x1000, 0x1004), Ok(0x1400_0001));
+        assert!(arm(R_AARCH64_CALL26, 0x9400_0000, 0, 1 << 27).unwrap_err().contains("lointain"));
+        // Données relatives.
+        let mut champ = [0u8; 4];
+        reloger(EM_AARCH64, R_AARCH64_PREL32, &mut champ, 0x1008, 0x1000).unwrap();
+        assert_eq!(i32::from_le_bytes(champ), -8);
+    }
+
+    #[test]
+    fn relocations_refusees() {
+        // Adresse absolue : il faudrait connaître l'adresse de chargement.
+        assert!(largeur_relocation(EM_AARCH64, 257).unwrap_err().contains("ARM64 de type 257"));
+        assert!(largeur_relocation(EM_X86_64, 1).unwrap_err().contains("x86-64 de type 1"));
+        assert_eq!(largeur_relocation(EM_AARCH64, R_AARCH64_NONE), Ok(None));
+        assert_eq!(largeur_relocation(EM_X86_64, R_X86_64_PC64), Ok(Some(8)));
     }
 }

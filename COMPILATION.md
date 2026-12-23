@@ -10,6 +10,7 @@ s'agrandira, et refuse clairement le reste.
 fari compiler bonjor.fari -o bonjor     # produit ./bonjor
 ./bonjor
 fari compiler bonjor.fari --ir          # montre la représentation intermédiaire
+fari compiler bonjor.fari --cible linux-aarch64 -o bonjor-arm   # pour un Linux ARM64
 ```
 
 Options :
@@ -18,7 +19,7 @@ Options :
 |---|---|
 | `-o fichier` | nom de l'exécutable (par défaut : le nom du programme sans `.fari`) |
 | `--ir` | affiche l'IR au lieu de produire l'exécutable |
-| `--cible système` | système visé (aujourd'hui : `linux-x86_64`) |
+| `--cible système` | système visé : `linux-x86_64` ou `linux-aarch64` (ARM64 : Raspberry Pi 64 bits, serveurs ARM…) ; par défaut, celui de la machine |
 | `--socle fichier` | socle à utiliser (voir plus bas) |
 
 ## Ce qui se compile
@@ -123,7 +124,7 @@ AST annoté ── analyse (src/compilateur/analyse.rs) : sous-ensemble, portée
 IR de Fari (crates/fari-ir) ── vérifiée
    │  générateur de code (crates/fari-gen-cranelift, Cranelift)
    ▼
-fichier objet ELF
+fichier objet ELF (x86-64 ou ARM64)
    │  éditeur de liens de Fari (src/compilateur/lieur.rs)
    ▼
 socle (runtime fari-runtime en exécutable statique) + code du programme
@@ -169,16 +170,26 @@ plus de runtime du tout :
 2. la variable d'environnement `FARI_SOCLE` ;
 3. le fichier `fari-socle-<cible>` à côté de l'exécutable `fari` ;
 4. dans l'arbre de compilation de Fari
-   (`target/x86_64-unknown-linux-musl/socle/fari-socle`) ;
+   (`target/<processeur>-unknown-linux-musl/socle/fari-socle`) ;
 5. sinon, dans la release GitHub de la même version de Fari : il est
    téléchargé une seule fois, avec son empreinte SHA-256 vérifiée, puis
    gardé dans le cache (`~/.cache/fari/socles/<version>/`).
 
-Pour le construire depuis les sources :
+Pour le construire depuis les sources (ici pour x86-64 ; pour ARM64,
+remplacer `x86_64` par `aarch64`) :
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
 cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-unknown-linux-musl
+```
+
+Pour construire le socle d'un autre processeur que celui de la machine, il
+n'y a pas besoin de compilateur C pour lui : l'éditeur de liens livré avec
+Rust suffit, car le socle est statique.
+
+```sh
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo build -p fari-runtime --bin fari-socle --profile socle --target aarch64-unknown-linux-musl
 ```
 
 ## Tests
@@ -188,6 +199,15 @@ interprété puis compilé. Il compare la sortie, les erreurs et le code de
 retour, qui doivent être identiques. Il vérifie aussi que l'exécutable
 n'a besoin de rien : il le lance dans un conteneur dont la racine est vide
 (bubblewrap, ou Docker `FROM scratch`).
+
+Les tests visent la machine qui les lance. Pour un autre processeur, avec
+l'émulateur qemu :
+
+```sh
+FARI_TEST_CIBLE=linux-aarch64 FARI_TEST_LANCEUR=qemu-aarch64 cargo test --test compilation
+```
+
+La CI fait tourner le corpus sur x86-64 et sur un vrai processeur ARM64.
 
 ## Seule différence voulue : la profondeur de récursion
 
@@ -200,8 +220,9 @@ stack`) et le même arrêt.
 
 ## Limites actuelles
 
-- Une seule cible : Linux x86-64. L'éditeur de liens et le socle pour
-  aarch64, Windows et macOS restent à faire.
+- Deux cibles : Linux x86-64 et Linux ARM64. Windows (format PE) et macOS
+  (format Mach-O, signature obligatoire sur les Mac à puce Apple) restent à
+  faire : il leur faut chacun un éditeur de liens et un socle.
 - Le socle n'est téléchargé que pour une version publiée avec lui. Les
   releases le joignent à partir de la prochaine. Pour une version de
   développement, on le construit depuis les sources.
