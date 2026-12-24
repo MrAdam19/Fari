@@ -5,6 +5,7 @@ use std::collections::{VecDeque, BinaryHeap};
 use std::cmp::Reverse;
 use indexmap::IndexMap;
 
+use crate::hasard;
 use crate::error::{FariError, FariResult};
 use crate::interpreter::Interpreter;
 use crate::value::{Value, FariList, FariDict, FariSet};
@@ -338,23 +339,28 @@ pub fn bisect_gauche(args: Vec<Value>, line: usize) -> FariResult<Value> {
 // ─── Aléatoire ────────────────────────────────────────────────────────────────
 
 pub fn rand_int(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    use rand::Rng;
     let a = args.first().and_then(|v| v.to_int()).ok_or_else(|| FariError::at("aleatoire_entier(): entiers requis.", line))?;
     let b = args.get(1).and_then(|v| v.to_int()).ok_or_else(|| FariError::at("aleatoire_entier(): entiers requis.", line))?;
     if a > b { return Err(FariError::at("aleatoire_entier(): a <= b requis.", line)); }
-    Ok(Value::Int(rand::thread_rng().gen_range(a..=b)))
+    Ok(Value::Int(hasard::avec(|h| h.entre(a, b))))
 }
 pub fn melanger(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    use rand::seq::SliceRandom;
     match args.into_iter().next().ok_or_else(|| FariError::at("melanger(): argument requis.", line))? {
-        Value::List(l) => { let mut items = l.0.verrou().clone(); items.shuffle(&mut rand::thread_rng()); Ok(Value::List(FariList(Arc::new(Mutex::new(items))))) }
+        Value::List(l) => {
+            let mut items = l.0.verrou().clone();
+            hasard::avec(|h| h.melanger(&mut items));
+            Ok(Value::List(FariList(Arc::new(Mutex::new(items)))))
+        }
         _ => Err(FariError::at("melanger(): liste requise.", line)),
     }
 }
 pub fn choisir(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    use rand::seq::SliceRandom;
     match args.into_iter().next().ok_or_else(|| FariError::at("choisir(): argument requis.", line))? {
-        Value::List(l) => { let b = l.0.verrou(); b.choose(&mut rand::thread_rng()).cloned().ok_or_else(|| FariError::at("choisir(): liste vide.", line)) }
+        Value::List(l) => {
+            let b = l.0.verrou();
+            if b.is_empty() { return Err(FariError::at("choisir(): liste vide.", line)); }
+            Ok(b[hasard::avec(|h| h.sous(b.len() as u64)) as usize].clone())
+        }
         _ => Err(FariError::at("choisir(): liste requise.", line)),
     }
 }
@@ -365,35 +371,33 @@ pub fn choisir_pondere(args: Vec<Value>, line: usize) -> FariResult<Value> {
         _ => return choisir(vec![args.into_iter().next().unwrap_or(Value::Null)], line),
     };
     let total: f64 = weights.iter().sum();
-    let mut r = rand::random::<f64>() * total;
+    let mut r = hasard::reel() * total;
     for (item, &w) in items.iter().zip(weights.iter()) { r -= w; if r <= 0.0 { return Ok(item.clone()); } }
     Ok(items.last().cloned().unwrap_or(Value::Null))
 }
 pub fn echantillon(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    use rand::seq::SliceRandom;
     let list = match args.first() { Some(Value::List(l)) => l.0.verrou().clone(), _ => return Err(FariError::at("aleatoire_echantillon(): liste requise.", line)) };
-    let n = args.get(1).and_then(|v| v.to_int()).unwrap_or(1) as usize;
-    let sample: Vec<Value> = list.choose_multiple(&mut rand::thread_rng(), n).cloned().collect();
+    let n = args.get(1).and_then(|v| v.to_int()).unwrap_or(1).max(0) as usize;
+    let sample = hasard::avec(|h| h.echantillon(&list, n));
     Ok(Value::List(FariList(Arc::new(Mutex::new(sample)))))
 }
 pub fn rand_uniforme(args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    use rand::Rng;
     let a = args.first().and_then(|v| v.to_number()).unwrap_or(0.0);
     let b = args.get(1).and_then(|v| v.to_number()).unwrap_or(1.0);
-    Ok(Value::Float(rand::thread_rng().gen_range(a..b)))
+    Ok(Value::Float(a + (b - a) * hasard::reel()))
 }
 pub fn rand_gaussien(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     // Box-Muller transform
     let mu = args.first().and_then(|v| v.to_number()).unwrap_or(0.0);
     let sigma = args.get(1).and_then(|v| v.to_number()).unwrap_or(1.0);
-    let u1 = rand::random::<f64>().max(1e-10);
-    let u2 = rand::random::<f64>();
+    let u1 = hasard::reel_non_nul();
+    let u2 = hasard::reel();
     let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
     Ok(Value::Float(mu + sigma * z))
 }
 pub fn rand_exponentiel(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let lambda = args.first().and_then(|v| v.to_number()).unwrap_or(1.0);
-    Ok(Value::Float(-rand::random::<f64>().max(1e-10).ln() / lambda))
+    Ok(Value::Float(-hasard::reel_non_nul().ln() / lambda))
 }
 
 // ─── Tris ─────────────────────────────────────────────────────────────────────

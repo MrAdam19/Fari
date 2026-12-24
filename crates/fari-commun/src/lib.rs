@@ -11,6 +11,7 @@
 extern crate alloc;
 
 pub mod encodage;
+pub mod hasard;
 pub mod suggestion;
 pub mod texte;
 pub mod tranche;

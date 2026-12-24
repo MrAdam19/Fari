@@ -182,9 +182,7 @@ fn aleatoire(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let c = if a.len() > 1 { naturel(a, 1, "colonnes", 10_000)? as usize } else { l };
     let (lo, hi) = (a.get(2).and_then(|v| v.to_int()).unwrap_or(-9), a.get(3).and_then(|v| v.to_int()).unwrap_or(9));
     if hi < lo { return Err(err("bornes invalides.")); }
-    use rand::Rng;
-    let mut r = rand::thread_rng();
-    Ok(mv(Mat::new(l, c, (0..l * c).map(|_| Value::Int(r.gen_range(lo..=hi))).collect())))
+    Ok(mv(Mat::new(l, c, crate::hasard::avec(|h| (0..l * c).map(|_| Value::Int(h.entre(lo, hi))).collect()))))
 }
 
 fn transposee(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {

@@ -36,9 +36,12 @@ pub fn distance(a: &str, b: &str) -> usize {
     dp[la][lb]
 }
 
+/// Fautes tolérées selon la longueur du nom : aucune pour une seule lettre
+/// (tout nom d'une ou deux lettres serait « proche » : `f` → `e`).
 fn seuil(longueur: usize) -> usize {
     match longueur {
-        0..=3 => 1,
+        0..=1 => 0,
+        2..=3 => 1,
         4..=6 => 2,
         _ => 3,
     }
@@ -74,5 +77,7 @@ mod tests {
         assert_eq!(distance("gti", "git"), 1);
         assert_eq!(suggerer("longeur", ["longueur", "len"]).as_deref(), Some("longueur"));
         assert_eq!(suggerer("zzqqxx", ["longueur"]), None);
+        assert_eq!(suggerer("f", ["e", "pi", "fa"]), None);
+        assert_eq!(suggerer("ln", ["lg", "exp"]).as_deref(), Some("lg"));
     }
 }

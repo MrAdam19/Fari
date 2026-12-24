@@ -169,7 +169,15 @@ pub fn operer(op: &BinOp, a: &Value, b: &Value) -> Option<FariResult<Value>> {
 pub fn croix(a: &Value, b: &Value) -> FariResult<Value> {
     match operer(&BinOp::Croix, a, b) {
         Some(r) => r,
-        None => a.mul(b),
+        // Produit ordinaire ; son erreur cite l'opérateur écrit.
+        None => a.mul(b).map_err(|e| {
+            let (ta, tb) = (a.type_name(), b.type_name());
+            if e.message == format!("Opération '*' invalide entre {ta} et {tb}") {
+                FariError::new(format!("Opération '×' invalide entre {ta} et {tb}"))
+            } else {
+                e
+            }
+        }),
     }
 }
 

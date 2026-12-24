@@ -526,10 +526,21 @@ impl Interpreter {
             }
 
             Stmt::Unpack { names, value, line } => {
+                // Autant de valeurs que de noms, sinon une erreur (une valeur
+                // manquante ne devient pas `nul`, une valeur en trop n'est
+                // pas ignorée).
                 let val = self.eval_expr(value)?;
-                let items = self.elements_iterables(val, *line).unwrap_or_default();
-                for (i, name) in names.iter().enumerate() {
-                    let v = items.get(i).cloned().unwrap_or(Value::Null);
+                let items = self.elements_iterables(val, *line)
+                    .map_err(|e| FariError::at(format!("Déballage : {}", e.message), *line))?;
+                if items.len() != names.len() {
+                    let valeurs = match items.len() {
+                        0 => "aucune valeur".to_string(),
+                        1 => "1 valeur".to_string(),
+                        n => format!("{n} valeurs"),
+                    };
+                    return Err(FariError::at(format!("Déballage : {} noms pour {valeurs}.", names.len()), *line));
+                }
+                for (name, v) in names.iter().zip(items) {
                     self.env.set_local(name, v);
                 }
                 Ok(None)
@@ -1334,7 +1345,11 @@ impl Interpreter {
         let vars = self.env.all_vars();          // Arcs partagés → mémoire commune
         let classes = self.env.classes.clone();
         let arguments = self.shell.arguments.clone();
+        // Hasard du fil : tiré du générateur du parent (reproductible après
+        // `aleatoire_graine`).
+        let graine = crate::hasard::avec(|h| h.suivant());
         let handle = std::thread::spawn(move || {
+            crate::hasard::semer(graine);
             let mut sub = Interpreter::new();
             sub.shell.arguments = arguments;
             for (k, v) in vars { sub.env.set_global(&k, v); }

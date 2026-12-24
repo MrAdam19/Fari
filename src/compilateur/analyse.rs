@@ -91,6 +91,11 @@ pub struct Analyse<'p> {
 }
 
 impl Analyse<'_> {
+    /// `nom` est-il une variable liée quelque part dans le programme ?
+    pub fn est_liee(&self, nom: &str) -> bool {
+        self.liaisons.contains_key(nom)
+    }
+
     /// La fonction `f` peut-elle affecter `nom` sans l'avoir lié (la variable
     /// est alors créée dans son bloc) ?
     pub fn ecriture_libre_permise(&self, f: usize, nom: &str) -> bool {

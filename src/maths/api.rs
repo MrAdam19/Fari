@@ -1469,7 +1469,7 @@ fn alea_geometrique(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
 }
 fn alea_uniforme(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let (lo, hi) = (reel_ou(a, 0, 0.0)?, reel_ou(a, 1, 1.0)?);
-    tirages(a.get(2).and_then(|v| v.to_int()), &mut || Value::Float(lo + (hi - lo) * rand::random::<f64>()))
+    tirages(a.get(2).and_then(|v| v.to_int()), &mut || Value::Float(lo + (hi - lo) * crate::hasard::reel()))
 }
 
 /// `esperance(valeurs, probas)` (exacte si les données le sont).

@@ -53,6 +53,8 @@ pub fn base64_decode(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Str(String::from_utf8_lossy(&bytes).to_string()))
 }
 
+/// Hasard du système, pas celui de `aleatoire_graine` : un mot de passe ne
+/// doit pas être reproductible.
 pub fn generer_mdp(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     use rand::Rng;
     let len = args.first().and_then(|v| v.to_int()).unwrap_or(16) as usize;
@@ -108,8 +110,8 @@ pub fn dechiffrer_xor(args: Vec<Value>, line: usize) -> FariResult<Value> {
     chiffrer_xor(args, line)
 }
 
+/// Hasard du système (voir `generer_mdp`).
 pub fn generer_cle_aes(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    
     let key: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
     use base64::Engine;
     Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(&key)))

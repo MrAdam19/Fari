@@ -1605,6 +1605,30 @@ fn predefinies_inconnues() {
 }
 
 #[test]
+fn variable_appelee() {
+    // Une variable appelée comme une fonction : l'erreur cite le type de sa
+    // valeur (dans une fonction aussi, et pour une variable typée).
+    erreur("variable_appelee",
+        "quet f <- 5\ndist 0\ndist f(1)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — 'entier' n'est pas appelable.");
+    erreur("variable_appelee_fonction",
+        "savir g(s):\n    rendre s(2)\nci fine\ndist 0\ndist g([1])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'liste' n'est pas appelable.");
+    erreur("variable_appelee_typee",
+        "quet n: reel <- 2.5\ndist n(1)\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'reel' n'est pas appelable.");
+    // Une prédéfinie de même nom l'emporte sur la variable.
+    identique("variable_masque_predefinie", "quet longueur <- 5\ndist longueur([1, 2])\n", "2\n");
+    // Liée ailleurs : l'interpréteur la trouverait ou non selon l'exécution.
+    refuse("variable_appelee_ailleurs",
+        "savir g():\n    rendre h(1)\nci fine\nsavir k():\n    quet h <- 3\n    rendre g()\nci fine\ndist k()\n",
+        "« h » est appelée comme une fonction");
+}
+
+#[test]
 fn predefinies_entree() {
     // entree / saisir : invite, lignes lues (fin de ligne Windows comprise), fin de
     // l'entrée.

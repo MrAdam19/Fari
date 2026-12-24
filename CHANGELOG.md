@@ -113,6 +113,35 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   (`[x por cadhuna x in 5]`) donne son erreur avec la ligne (« Ligne 2 —
   'entier' n'est pas itérable. ») ; avant, l'erreur n'avait pas de ligne.
 
+### Corrections de l'interpréteur (trouvées en préparant la suite de la compilation)
+
+- **Déballage strict** : `quet a, b <- v` demande autant de valeurs que de
+  noms. « Déballage : 2 noms pour 3 valeurs. », « Déballage : 'entier'
+  n'est pas itérable. » Avant, une valeur manquante devenait `nul` et une
+  valeur en trop était ignorée, sans message.
+- **Un seul `si damno` par `assaier`** : le premier attrape toutes les
+  erreurs, un second ne serait jamais exécuté. C'est désormais une erreur
+  de syntaxe ; avant, il était ignoré en silence.
+- **`f(1)` quand `f` est une variable** qui n'est pas une fonction :
+  « 'entier' n'est pas appelable. » au lieu de « Fonction 'f' inconnue. ».
+  Une fonction prédéfinie de même nom l'emporte toujours. Même message
+  dans un programme compilé.
+- Plus de suggestion « Vouliez-vous dire… ? » pour un nom d'**une seule
+  lettre** (« f » suggérait « e »).
+- **`aleatoire_graine(n)`** sème vraiment le hasard : même graine, même
+  suite. Avant, la graine était ignorée. Le générateur (xoshiro256++) est
+  dans `fari-commun`, pour donner la même suite dans les programmes
+  compilés. Il sert à `aleatoire`, `aleatoire_entier`, `melanger`,
+  `choisir`, `aleatoire_echantillon`, aux lois `alea_…` et
+  `aleatoire_…`, et à `matrice_aleatoire`. Un `fil(…)` reçoit une graine
+  tirée du générateur de son parent. Mots de passe, clés et UUID gardent
+  le hasard du système.
+- **`alea_decimal()`** rend un réel ; il partait dans `aleatoire_entier`
+  (« aleatoire_entier(): entiers requis. »).
+- **`aleatoire_uniforme(a, a)`** rend `a` ; la bibliothèque de Rust
+  paniquait (« cannot sample empty range »).
+- **`[1, 0, 0] × [0, 1, 0]`** : l'erreur cite « × », plus « * ».
+
 ### Listes, dictionnaires, fonctions prédéfinies et méthodes de texte compilés
 
 - **`fari compiler` accepte les listes** : littéraux, lecture `l[i]`,

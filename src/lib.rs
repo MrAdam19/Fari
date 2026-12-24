@@ -11,6 +11,7 @@ pub mod builtins;
 pub mod activitypub;
 pub mod fenetres;
 pub mod gui;
+pub mod hasard;
 pub mod ia;
 pub mod jeu;
 pub mod maths;

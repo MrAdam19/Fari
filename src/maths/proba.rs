@@ -5,7 +5,7 @@
 //! uniforme discrète. Continues : normale, exponentielle, uniforme, Student,
 //! khi², Fisher, gamma, bêta.
 
-use rand::Rng;
+use crate::hasard;
 
 use super::fonctions::{erfc, lgamma};
 
@@ -241,25 +241,23 @@ pub fn quantile_numerique(cdf: &dyn Fn(f64) -> f64, p: f64, mut a: f64, mut b: f
 // ─── Tirages ─────────────────────────────────────────────────────────────
 
 pub fn tirer_normale(mu: f64, sigma: f64) -> f64 {
-    let mut r = rand::thread_rng();
     // Box–Muller
-    let u1: f64 = 1.0 - r.gen::<f64>();
-    let u2: f64 = r.gen();
+    let u1 = hasard::reel_non_nul();
+    let u2 = hasard::reel();
     mu + sigma * (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
 }
 
 pub fn tirer_exponentielle(lambda: f64) -> f64 {
-    let u: f64 = 1.0 - rand::thread_rng().gen::<f64>();
+    let u = hasard::reel_non_nul();
     -u.ln() / lambda
 }
 
 pub fn tirer_binomiale(n: i64, p: f64) -> i64 {
-    let mut r = rand::thread_rng();
     if n <= 1000 {
-        (0..n).filter(|_| r.gen::<f64>() < p).count() as i64
+        (0..n).filter(|_| hasard::reel() < p).count() as i64
     } else {
         // Inversion de la répartition à partir de la normale approchée.
-        let u: f64 = r.gen();
+        let u = hasard::reel();
         let mut k = (n as f64 * p + (n as f64 * p * (1.0 - p)).sqrt() * normale_quantile_std(u)).round().clamp(0.0, n as f64) as i64;
         while k > 0 && binomiale_repartition(k - 1, n, p) >= u { k -= 1; }
         while k < n && binomiale_repartition(k, n, p) < u { k += 1; }
@@ -268,18 +266,17 @@ pub fn tirer_binomiale(n: i64, p: f64) -> i64 {
 }
 
 pub fn tirer_poisson(lambda: f64) -> i64 {
-    let mut r = rand::thread_rng();
     if lambda < 30.0 {
         let l = (-lambda).exp();
         let mut k = 0;
         let mut p = 1.0;
         loop {
-            p *= r.gen::<f64>();
+            p *= hasard::reel();
             if p <= l { return k; }
             k += 1;
         }
     }
-    let u: f64 = r.gen();
+    let u = hasard::reel();
     let mut k = (lambda + lambda.sqrt() * normale_quantile_std(u)).round().max(0.0) as i64;
     while k > 0 && poisson_repartition(k - 1, lambda) >= u { k -= 1; }
     while poisson_repartition(k, lambda) < u { k += 1; }
@@ -287,7 +284,7 @@ pub fn tirer_poisson(lambda: f64) -> i64 {
 }
 
 pub fn tirer_geometrique(p: f64) -> i64 {
-    let u: f64 = 1.0 - rand::thread_rng().gen::<f64>();
+    let u = hasard::reel_non_nul();
     if p >= 1.0 { 1 } else { (u.ln() / (1.0 - p).ln()).ceil().max(1.0) as i64 }
 }
 

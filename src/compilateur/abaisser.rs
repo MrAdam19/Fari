@@ -1128,6 +1128,33 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             valeurs.push(self.en_dyn(v).local);
         }
         let Some(fonction) = fari_abi::predefinie::numero(nom) else {
+            // Une variable appelée comme une fonction : l'erreur de
+            // l'interpréteur cite le type de sa valeur.
+            if let Some(var) = self.chercher(nom) {
+                let v = self.en_dyn(Val { local: var.local, temporaire: false, entier: None });
+                let type_de = fari_abi::predefinie::numero("type").expect("« type » est prédéfinie");
+                let t = self.f.local(Type::Dyn);
+                let echec = SiEchec::remonter(ligne_appel as u32);
+                self.emettre(Instr::Predefinie { dst: t, fonction: type_de as u32, args: vec![v.local], ligne: ligne_appel as u32, echec });
+                let debut = self.texte("'");
+                let debut = self.constante(Constante::Texte(debut), Type::Dyn).local;
+                let fin = self.texte("' n'est pas appelable.");
+                let fin = self.constante(Constante::Texte(fin), Type::Dyn).local;
+                let milieu = self.f.local(Type::Dyn);
+                self.emettre(Instr::OpDyn { dst: milieu, op: fir::OpDyn::Ajouter, a: debut, b: t, echec });
+                let message = self.f.local(Type::Dyn);
+                self.emettre(Instr::OpDyn { dst: message, op: fir::OpDyn::Ajouter, a: milieu, b: fin, echec });
+                self.emettre(Instr::LeverValeur { src: message, echec });
+                self.terminer(Fin::Inaccessible);
+                return Ok(self.valeur_morte(Type::Dyn));
+            }
+            // Liée ailleurs dans le programme : selon l'exécution,
+            // l'interpréteur la trouverait ou non (portée dynamique).
+            if self.s.analyse.est_liee(nom) {
+                return Err(Erreur::nouvelle(self.ligne, format!(
+                    "« {nom} » est appelée comme une fonction, mais c'est une variable du programme qui n'est pas définie \
+                     à cet endroit.")));
+            }
             let mut message = format!("Fonction '{nom}' inconnue.");
             let siennes = self.s.analyse.fonctions.iter().map(|f| f.nom);
             let candidats = crate::builtins::noms().iter().copied().chain(siennes);

@@ -622,6 +622,11 @@ impl<'t> Parser<'t> {
             while self.eat(&Tok::Newline) {}
             self.line = self.at(0).line;
             if finally_body.is_none() && self.words(&["si", "damno"]) {
+                // Le premier attrape toute erreur : un second ne serait
+                // jamais exécuté.
+                if !handlers.is_empty() {
+                    return Err(self.err("assaier : un seul « si damno » par bloc (le premier attrape toutes les erreurs)"));
+                }
                 self.pos += 2;
                 let err_var = match self.peek() {
                     Tok::Ident(n) => { self.pos += 1; Some(n.clone()) }
@@ -1017,8 +1022,9 @@ mod tests {
 
     #[test]
     fn essais() {
-        shape("assaier:\n dist 1\nsi damno e:\n dist 2\nsi damno: dist 3\nfinalement:\n dist 4\nci fine\ndist 5",
-              "assaier[dist]damno e[dist]damno _[dist]enfin[dist] dist");
+        shape("assaier:\n dist 1\nsi damno: dist 3\nfinalement:\n dist 4\nci fine\ndist 5",
+              "assaier[dist]damno _[dist]enfin[dist] dist");
+        refuse("assaier:\n dist 1\nsi damno e:\n dist 2\nsi damno: dist 3\nci fine", "un seul « si damno »");
         shape("assaier\n si a:\n  dist 1\n ci fine\nsi damno e\n dist 2\nen fin\n dist 3\nci fine", "assaier[si[dist]]damno e[dist]enfin[dist]");
         refuse("si damno e:\n dist 1\nci fine", "sans « assaier »");
         refuse("altresi:\n dist 1\nci fine", "sans « si »");

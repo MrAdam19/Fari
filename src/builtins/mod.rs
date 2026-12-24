@@ -456,10 +456,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "decomp_svd" => algo::decomp_svd_stub(args, line),
 
         // ── ALÉATOIRE ─────────────────────────────────────────────────
-        "aleatoire" | "alea" | "rand" => Ok(Value::Float(rand::random::<f64>())),
-        "aleatoire_entier" | "rand_int" | "alea_decimal" if name.contains("entier") || name.contains("decimal") =>
-            algo::rand_int(args, line),
-        "alea_decimal" => Ok(Value::Float(rand::random::<f64>())),
+        "aleatoire" | "alea" | "rand" | "alea_decimal" => Ok(Value::Float(crate::hasard::reel())),
         "aleatoire_entier" | "rand_int" => algo::rand_int(args, line),
         "melanger" | "shuffle" => algo::melanger(args, line),
         "choisir" | "choice" | "aleatoire_choix_pondere" if name.contains("pondere") => algo::choisir_pondere(args, line),
@@ -469,7 +466,10 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "aleatoire_uniforme" => algo::rand_uniforme(args, line),
         "aleatoire_gaussien" => algo::rand_gaussien(args, line),
         "aleatoire_exponentiel" => algo::rand_exponentiel(args, line),
-        "aleatoire_graine" => { rand::random::<f64>(); Ok(Value::Null)}
+        "aleatoire_graine" => match args.first() {
+            Some(Value::Int(n)) if args.len() == 1 => { crate::hasard::semer(*n as u64); Ok(Value::Null) }
+            _ => Err(FariError::at("aleatoire_graine(n) : un entier est attendu.", line)),
+        },
 
         // ── HASH / CRYPTO ─────────────────────────────────────────────
         "sha256" | "hacher_sha256" => system::sha256(args, line),
@@ -850,6 +850,12 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
 
         // ── INCONNU ───────────────────────────────────────────────────
         _ => {
+            // `quet f <- 5` puis `f(1)` : la variable existe, mais sa valeur
+            // ne s'appelle pas (les valeurs appelables sont traitées par
+            // `call_function` ; une prédéfinie de même nom l'emporte).
+            if let Some(v) = interp.env.get(name) {
+                return Err(FariError::at(format!("'{}' n'est pas appelable.", v.type_name()), line));
+            }
             let e = FariError::at(format!("Fonction '{}' inconnue.", name), line);
             let siennes: Vec<String> = interp.env.all_vars().into_iter()
                 .filter(|(_, v)| matches!(v, Value::Func(_))).map(|(k, _)| k).collect();

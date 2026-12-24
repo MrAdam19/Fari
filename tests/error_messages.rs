@@ -126,3 +126,83 @@ fn erreur_de_syntaxe_nomme_le_fichier() {
     let out = run("savir (:\n");
     assert!(out.contains("fari_errmsg_"), "{}", out);
 }
+
+#[test]
+fn deballage_strict() {
+    // Autant de valeurs que de noms : une valeur manquante ne devient plus
+    // `nul`, une valeur en trop n'est plus ignorée.
+    let out = run("quet a, b <- 5\n");
+    assert!(out.contains("Ligne 1 — Déballage : 'entier' n'est pas itérable."), "{}", out);
+    let out = run("dist 0\nquet a, b <- [1, 2, 3]\n");
+    assert!(out.contains("Ligne 2 — Déballage : 2 noms pour 3 valeurs."), "{}", out);
+    let out = run("quet a, b, c <- [1]\n");
+    assert!(out.contains("Déballage : 3 noms pour 1 valeur."), "{}", out);
+    let out = run("quet a, b <- []\n");
+    assert!(out.contains("Déballage : 2 noms pour aucune valeur."), "{}", out);
+    let out = run("quet a, b <- [1, \"x\"]\nquet c, d <- \"yz\"\nsymboles x, y\ndist(a, b, c, d, x, y)\n");
+    assert_eq!(out.trim(), "1 x y z x y");
+}
+
+#[test]
+fn un_seul_si_damno() {
+    // Le premier attrape toutes les erreurs : un second ne serait jamais
+    // exécuté, c'est une erreur de syntaxe.
+    let out = run("assaier:\n    dist 1\nsi damno e:\n    dist 2\nsi damno:\n    dist 3\nci fine\n");
+    assert!(out.contains("Ligne 5") && out.contains("un seul « si damno » par bloc"), "{}", out);
+    assert!(!out.starts_with('1'), "{}", out);
+}
+
+#[test]
+fn variable_non_appelable() {
+    let out = run("quet f <- 5\ndist 0\ndist f(1)\n");
+    assert!(out.contains("Ligne 3 — 'entier' n'est pas appelable."), "{}", out);
+    assert!(!out.contains("inconnue"), "{}", out);
+    // Une prédéfinie de même nom l'emporte sur la variable.
+    assert_eq!(run("quet max <- 5\ndist max(1, 2)\n").trim(), "2");
+}
+
+#[test]
+fn pas_de_suggestion_pour_une_lettre() {
+    // Tout nom d'une ou deux lettres serait « proche » d'un nom d'une lettre.
+    let out = run("dist g(1)\n");
+    assert!(out.contains("Fonction 'g' inconnue."), "{}", out);
+    assert!(!out.contains("Vouliez-vous dire"), "{}", out);
+    let out = run("dist longeur([1])\n");
+    assert!(out.contains("Vouliez-vous dire « longueur » ?"), "{}", out);
+}
+
+#[test]
+fn graine_aleatoire_reproductible() {
+    // Même graine, même suite : entiers, réels, mélanges, choix, lois de
+    // probabilité, et le hasard d'un fil (tiré de celui du parent).
+    let src = "aleatoire_graine(42)\n\
+               dist(aleatoire_entier(1, 1000000), aleatoire(), alea_decimal())\n\
+               dist(melanger([1, 2, 3, 4, 5]), choisir([1, 2, 3]), aleatoire_echantillon([1, 2, 3, 4, 5], 2))\n\
+               dist(alea_normale(0, 1), alea_poisson(3), aleatoire_gaussien(0, 1), matrice_aleatoire(1, 3))\n\
+               savir t():\n    rendre aleatoire_entier(1, 1000)\nci fine\n\
+               dist attendre_fil(fil(t))\n";
+    let a = run(src);
+    assert!(!a.contains("Sagrament"), "{}", a);
+    assert_eq!(a, run(src));
+    // La suite de la graine 42 est figée (même suite dans les programmes
+    // compilés, voir fari_commun::hasard).
+    assert!(a.starts_with("814306 0.3188210401 "), "{}", a);
+    assert_ne!(run("aleatoire_graine(1)\ndist aleatoire()\n"), run("aleatoire_graine(2)\ndist aleatoire()\n"));
+    let out = run("aleatoire_graine(\"a\")\n");
+    assert!(out.contains("aleatoire_graine(n) : un entier est attendu."), "{}", out);
+}
+
+#[test]
+fn alea_decimal_et_uniforme() {
+    // `alea_decimal()` rend un réel (il partait dans `aleatoire_entier`) ;
+    // `aleatoire_uniforme(a, a)` rend a (la runtime de Rust paniquait).
+    assert_eq!(run("dist type(alea_decimal())\n").trim(), "reel");
+    assert_eq!(run("dist aleatoire_uniforme(1, 1)\n").trim(), "1.0");
+}
+
+#[test]
+fn croix_cite_son_operateur() {
+    let out = run("dist([1, 0, 0] × [0, 1, 0])\n");
+    assert!(out.contains("Opération '×' invalide entre liste et liste"), "{}", out);
+    assert_eq!(run("dist 3 × 4\n").trim(), "12");
+}
