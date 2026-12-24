@@ -15,11 +15,13 @@ publish = false
 # runtime sans std, au « niveau 4 », pourra s'en servir). L'option
 # `nombres` ajoute les calculs sur les réels (qui demandent std : sin, ln…)
 # et sur les entiers sans limite (num-bigint, celui de l'interpréteur et de
-# la runtime).
+# la runtime), et sinus, cosinus et tangente en Rust (libm, ceux de musl) :
+# les mêmes pour les deux modes, sur tous les systèmes.
 [features]
-nombres = ["dep:num-bigint", "dep:num-integer", "dep:num-traits"]
+nombres = ["dep:num-bigint", "dep:num-integer", "dep:num-traits", "dep:libm"]
 
 [dependencies]
 num-bigint = { version = "0.4", default-features = false, features = ["std"], optional = true }
 num-integer = { version = "0.1", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, features = ["std"], optional = true }
+libm = { version = "0.2", optional = true }

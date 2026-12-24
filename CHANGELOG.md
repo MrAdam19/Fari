@@ -160,6 +160,12 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   d'environnement qui n'est pas en UTF-8 : elle est laissée de côté
   (`variable_systeme` la rend `nul`), comme dans les programmes compilés.
   Même correction pour `export` et la complétion des `$VAR` du shell.
+- **`sinus`, `cosinus`, `tangente`** (et `sin`, `cos`, `tan` du calcul
+  symbolique) : un même code pur Rust (crate `libm`, dans `fari-commun`)
+  dans l'interpréteur et les programmes compilés, sur tous les systèmes.
+  Avant, l'interpréteur prenait la bibliothèque mathématique du système
+  (glibc, MinGW, Apple), dont le dernier chiffre peut différer de celle des
+  programmes compilés.
 
 ### Listes, dictionnaires, fonctions prédéfinies et méthodes de texte compilés
 

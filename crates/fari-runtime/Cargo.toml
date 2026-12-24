@@ -24,9 +24,6 @@ num-traits = { version = "0.2", default-features = false, features = ["std"] }
 # fonction hors de son domaine aurait un résultat complexe (pas encore pris
 # en charge) ou NaN.
 num-complex = { version = "0.4", default-features = false, features = ["std"] }
-# Sinus, cosinus et tangente de musl, en Rust : sous Windows, ceux de MinGW
-# (instructions x87) sont faux pour les très grands arguments (cos(2⁷⁰)).
-libm = "0.2"
 
 [lib]
 path = "src/lib.rs"

@@ -149,7 +149,10 @@ impl Fonc {
     /// Valeur approchée.
     pub fn reel(self, x: f64) -> f64 {
         match self {
-            Fonc::Sin => x.sin(), Fonc::Cos => x.cos(), Fonc::Tan => x.tan(),
+            // Les mêmes que les programmes compilés (voir fari_commun::nombres).
+            Fonc::Sin => fari_commun::nombres::sin(x),
+            Fonc::Cos => fari_commun::nombres::cos(x),
+            Fonc::Tan => fari_commun::nombres::tan(x),
             Fonc::Asin => x.asin(), Fonc::Acos => x.acos(), Fonc::Atan => x.atan(),
             Fonc::Sinh => x.sinh(), Fonc::Cosh => x.cosh(), Fonc::Tanh => x.tanh(),
             Fonc::Asinh => x.asinh(), Fonc::Acosh => x.acosh(), Fonc::Atanh => x.atanh(),

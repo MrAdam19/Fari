@@ -2273,6 +2273,7 @@ version = "2.31.1"
 name = "fari-commun"
 version = "2.31.1"
 dependencies = [
+ "libm",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -2302,7 +2303,6 @@ dependencies = [
  "fari-abi",
  "fari-commun",
  "indexmap",
- "libm",
  "num-bigint",
  "num-complex",
  "num-integer",

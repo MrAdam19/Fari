@@ -101,10 +101,10 @@ impl Fonc {
 
     fn reel(self, x: f64) -> f64 {
         match self {
-            // Ceux de musl sur toutes les cibles (voir Cargo.toml).
-            Fonc::Sin => libm::sin(x),
-            Fonc::Cos => libm::cos(x),
-            Fonc::Tan => libm::tan(x),
+            // Les mêmes que l'interpréteur (voir fari_commun::nombres).
+            Fonc::Sin => nombres::sin(x),
+            Fonc::Cos => nombres::cos(x),
+            Fonc::Tan => nombres::tan(x),
             Fonc::Asin => x.asin(),
             Fonc::Acos => x.acos(),
             Fonc::Atan => x.atan(),

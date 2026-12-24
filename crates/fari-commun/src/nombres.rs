@@ -8,6 +8,27 @@ use num_bigint::{BigInt, Sign};
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
+// ─── Sinus, cosinus, tangente ────────────────────────────────────────────
+
+// Ceux de musl, écrits en Rust (crate `libm`), pour l'interpréteur comme
+// pour les programmes compilés, sur tous les systèmes. Ceux de la
+// bibliothèque du système diffèrent d'un système à l'autre (glibc, musl,
+// MinGW, Apple) : avec eux, un même calcul pouvait changer au dernier
+// chiffre entre les deux modes, et MinGW se trompe pour les très grands
+// arguments (`cos(2 ** 70)`).
+
+pub fn sin(x: f64) -> f64 {
+    libm::sin(x)
+}
+
+pub fn cos(x: f64) -> f64 {
+    libm::cos(x)
+}
+
+pub fn tan(x: f64) -> f64 {
+    libm::tan(x)
+}
+
 // ─── Primalité ───────────────────────────────────────────────────────────
 
 pub const PETITS_PREMIERS: [u64; 25] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97];
@@ -201,7 +222,7 @@ pub fn gamma(x: f64) -> f64 {
         return f64::NAN;
     }
     if x < 0.5 {
-        return std::f64::consts::PI / ((std::f64::consts::PI * x).sin() * gamma(1.0 - x));
+        return std::f64::consts::PI / (sin(std::f64::consts::PI * x) * gamma(1.0 - x));
     }
     if x > 171.7 {
         return f64::INFINITY;
@@ -225,7 +246,7 @@ pub fn lgamma(x: f64) -> f64 {
         return f64::INFINITY;
     }
     if x < 0.5 {
-        return (std::f64::consts::PI / (std::f64::consts::PI * x).sin().abs()).ln() - lgamma(1.0 - x);
+        return (std::f64::consts::PI / sin(std::f64::consts::PI * x).abs()).ln() - lgamma(1.0 - x);
     }
     let x = x - 1.0;
     let mut a = LANCZOS[0];
