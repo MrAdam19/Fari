@@ -128,19 +128,25 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   de liste** (`[x * 2 por cadhuna x in l si x > 0]`) sont compilés : sur
   les éléments pris au départ, comme l'interpréteur, avec les mêmes
   erreurs.
+- **Dictionnaires** compilés : littéraux (la clé est le texte affiché,
+  comme dans l'interpréteur), `d[cle]`, `d[cle] <- v`, toutes les
+  méthodes, égalité, `in`, parcours des clés ou des paires
+  (`por cadhuna k, v in d`), compréhensions `{k: v por cadhuna …}`,
+  annotation `dict`, mêmes erreurs (« Clé 'b' introuvable. »). L'ordre
+  des clés est celui de l'interpréteur (même table ordonnée, `indexmap`).
 - Les méthodes des textes et des entiers sans limite ne sont pas encore
   compilées : le programme s'arrête à cet appel avec un message clair et
   la ligne.
 - Le contrat runtime passe en version 3 (étiquette des listes, services
-  des listes, appartenance, parcours). La runtime libère une liste sans
-  récursion, même imbriquée un million de fois. Une liste circulaire
-  reste en mémoire jusqu'à la fin du programme (comptage de références
-  seul) ; l'imbrication très profonde est la deuxième différence voulue
+  des listes et des dictionnaires, appartenance, parcours). La runtime
+  libère une liste ou un dictionnaire sans récursion, même imbriqué un
+  million de fois. Une structure circulaire reste en mémoire jusqu'à la
+  fin du programme (comptage de références seul) ; l'imbrication très profonde est la deuxième différence voulue
   avec l'interpréteur, après la profondeur de récursion.
-- Corpus différentiel : 140 nouveaux programmes (79 pour les listes, 26
+- Corpus différentiel : 163 nouveaux programmes (79 pour les listes, 26
   pour l'indexation des textes, 13 pour `in`, 22 pour `por cadhuna` et les
-  compréhensions), identiques interprétés et compilés sous Linux x86-64,
-  ARM64 (qemu) et Windows (Wine).
+  compréhensions, 23 pour les dictionnaires), identiques interprétés et
+  compilés sous Linux x86-64, ARM64 (qemu) et Windows (Wine).
 
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 

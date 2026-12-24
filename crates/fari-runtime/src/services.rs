@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use fari_abi::{erreur as code_erreur, verification, Contexte, Valeur};
 
+use crate::dicts;
 use crate::entiers;
 use crate::listes;
 use crate::messages::{self, Lieu};
@@ -308,8 +309,16 @@ unsafe extern "C" fn tranche_ecrire(
     sortie.write(rendre(ctx, listes::tranche_ecrire(val(oe, oc), val(de, dc), val(fe, fc), val(pe, pc), val(re, rc))));
 }
 
-unsafe extern "C" fn elements(sortie: *mut Valeur, ctx: *mut Contexte, plusieurs: u64, e: u64, c: u64) {
-    sortie.write(rendre(ctx, listes::elements(val(e, c), plusieurs != 0)));
+unsafe extern "C" fn elements(sortie: *mut Valeur, ctx: *mut Contexte, genre: u64, e: u64, c: u64) {
+    sortie.write(rendre(ctx, listes::elements(val(e, c), genre)));
+}
+
+unsafe extern "C" fn dict_nouveau(sortie: *mut Valeur, place: u64) {
+    sortie.write(objets::dict(indexmap::IndexMap::with_capacity(place.min(1 << 20) as usize)));
+}
+
+unsafe extern "C" fn dict_poser(de: u64, dc: u64, ke: u64, kc: u64, ve: u64, vc: u64) {
+    dicts::poser(objets::lire_dict(val(de, dc).charge), val(ke, kc), val(ve, vc));
 }
 
 unsafe extern "C" fn longueur(e: u64, c: u64) -> u64 {
@@ -370,6 +379,8 @@ pub struct Table {
     pub longueur: unsafe extern "C" fn(u64, u64) -> u64,
     pub element: unsafe extern "C" fn(*mut Valeur, u64, u64, u64),
     pub methode: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64),
+    pub dict_nouveau: unsafe extern "C" fn(*mut Valeur, u64),
+    pub dict_poser: unsafe extern "C" fn(u64, u64, u64, u64, u64, u64),
     pub contient: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> u64,
 }
 
@@ -401,6 +412,8 @@ pub static TABLE: Table = Table {
     longueur,
     element,
     methode,
+    dict_nouveau,
+    dict_poser,
     contient,
 };
 
@@ -446,6 +459,8 @@ mod tests {
             (Service::Longueur, offset_of!(Table, longueur)),
             (Service::Element, offset_of!(Table, element)),
             (Service::Methode, offset_of!(Table, methode)),
+            (Service::DictNouveau, offset_of!(Table, dict_nouveau)),
+            (Service::DictPoser, offset_of!(Table, dict_poser)),
             (Service::Contient, offset_of!(Table, contient)),
         ];
         assert_eq!(decalages.len(), Service::TOUS.len());

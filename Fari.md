@@ -300,7 +300,8 @@ sur plusieurs lignes). Outils du dépôt écrits en Fari (`outils/`), dont
 `telecharger_sources.fari` qui rapatrie toutes les sources des tables.
 Compilation native (`fari compiler`, non publiée) : sous-ensemble
 (arithmétique, variables, conditions, boucles dont `por cadhuna`,
-fonctions, listes et compréhensions, indexation des textes) en exécutable
+fonctions, listes, dictionnaires et compréhensions, indexation des
+textes) en exécutable
 statique sans interpréteur, pour Linux x86-64 et ARM64, Windows x86-64 et
 macOS ARM64 et x86-64 ;
 sous-ensemble typé (`quet x: entier`, `rend entier`, entiers typés

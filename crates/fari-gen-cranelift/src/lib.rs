@@ -868,10 +868,15 @@ impl<'f> Corps<'f> {
                 self.verifier_erreur(b, *echec);
                 self.ecrire_dyn(b, *texte, res[0], res[1]);
             }
-            I::Elements { dst, src, plusieurs, echec } => {
+            I::Elements { dst, src, genre, echec } => {
                 let (e, c) = self.dyn_(b, *src);
-                let plusieurs = b.ins().iconst(types::I64, *plusieurs as i64);
-                let res = self.service(b, Service::Elements, &[plusieurs, e, c]);
+                let genre = match genre {
+                    fir::Iteration::Simple => fari_abi::iteration::SIMPLE,
+                    fir::Iteration::Paires => fari_abi::iteration::PAIRES,
+                    fir::Iteration::Parties => fari_abi::iteration::PARTIES,
+                };
+                let genre = b.ins().iconst(types::I64, genre as i64);
+                let res = self.service(b, Service::Elements, &[genre, e, c]);
                 self.verifier_erreur(b, *echec);
                 self.ecrire_dyn(b, *dst, res[0], res[1]);
             }
@@ -889,6 +894,20 @@ impl<'f> Corps<'f> {
             I::Ajouter { liste, valeur } => {
                 let args = self.dyns(b, &[*liste, *valeur]);
                 self.service(b, Service::ListeAjouter, &args);
+            }
+            I::Dict { dst, paires } => {
+                let place = b.ins().iconst(types::I64, paires.len() as i64);
+                let d = self.service(b, Service::DictNouveau, &[place]);
+                for (k, v) in paires {
+                    let mut args = vec![d[0], d[1]];
+                    args.extend(self.dyns(b, &[*k, *v]));
+                    self.service(b, Service::DictPoser, &args);
+                }
+                self.ecrire_dyn(b, *dst, d[0], d[1]);
+            }
+            I::DictPoser { dict, cle, valeur } => {
+                let args = self.dyns(b, &[*dict, *cle, *valeur]);
+                self.service(b, Service::DictPoser, &args);
             }
             I::Methode { dst, objet, nom, args, ligne, echec } => {
                 // Les arguments, consécutifs sur la pile (deux mots chacun).

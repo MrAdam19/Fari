@@ -1,4 +1,5 @@
-//! Objets comptés par références : textes, entiers sans limite et listes.
+//! Objets comptés par références : textes, entiers sans limite, listes et
+//! dictionnaires.
 //!
 //! Le premier mot d'un objet est son compte de références. Un compte qui a le
 //! bit [`IMMORTEL`] est celui d'une constante du code généré (en lecture
@@ -9,6 +10,7 @@ use std::cell::UnsafeCell;
 use std::sync::atomic::{fence, AtomicUsize, Ordering};
 
 use fari_abi::{etiquette, EnTeteTexte, Valeur, IMMORTEL};
+use indexmap::IndexMap;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
@@ -59,6 +61,69 @@ impl std::fmt::Debug for ObjListe {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "liste@{:#x}", self.adresse())
     }
+}
+
+/// Dictionnaire : clés (le texte affiché de la clé donnée, comme dans
+/// l'interpréteur) dans l'ordre d'insertion ; chaque valeur lui appartient.
+/// Comme une liste, il se lit et se modifie sans verrou, et peut se contenir.
+#[repr(C)]
+pub struct ObjDict {
+    compte: AtomicUsize,
+    entrees: UnsafeCell<IndexMap<String, Valeur>>,
+}
+
+impl ObjDict {
+    /// Entrées (empruntées).
+    ///
+    /// # Safety
+    /// Aucune modification du dictionnaire pendant l'emprunt.
+    pub unsafe fn entrees(&self) -> &IndexMap<String, Valeur> {
+        &*self.entrees.get()
+    }
+
+    /// Entrées, à modifier : les valeurs retirées sont à relâcher, les
+    /// valeurs ajoutées à retenir.
+    ///
+    /// # Safety
+    /// Aucun autre emprunt des entrées pendant celui-ci.
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn entrees_mut(&self) -> &mut IndexMap<String, Valeur> {
+        &mut *self.entrees.get()
+    }
+
+    /// Pose `cle` (déjà en texte) : prend la référence de `valeur`, relâche
+    /// l'ancienne. Une clé déjà là garde sa place.
+    ///
+    /// # Safety
+    /// Une valeur valide, dont la référence est donnée.
+    pub unsafe fn poser(&self, cle: String, valeur: Valeur) {
+        if let Some(ancienne) = self.entrees_mut().insert(cle, valeur) {
+            relacher(ancienne);
+        }
+    }
+
+    /// Identité du dictionnaire (son adresse).
+    pub fn adresse(&self) -> usize {
+        self as *const ObjDict as usize
+    }
+}
+
+impl std::fmt::Debug for ObjDict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "dict@{:#x}", self.adresse())
+    }
+}
+
+/// Nouveau dictionnaire (compte : 1), qui prend les références des valeurs.
+pub fn dict(entrees: IndexMap<String, Valeur>) -> Valeur {
+    let o = Box::new(ObjDict { compte: AtomicUsize::new(1), entrees: UnsafeCell::new(entrees) });
+    Valeur { etiquette: etiquette::DICT, charge: Box::into_raw(o) as u64 }
+}
+
+/// # Safety
+/// `charge` doit être l'adresse d'un dictionnaire vivant.
+pub unsafe fn lire_dict<'a>(charge: u64) -> &'a ObjDict {
+    &*(charge as *const ObjDict)
 }
 
 /// Nouvelle liste (compte : 1), qui prend les références de `elements`.
@@ -177,23 +242,28 @@ pub unsafe fn relacher(v: Valeur) {
         return;
     }
     fence(Ordering::Acquire);
-    if v.etiquette != etiquette::LISTE {
+    if !est_conteneur(v) {
         liberer(v);
         return;
     }
-    // Une liste libérée relâche ses éléments sans récursion : une liste
-    // imbriquée très profondément ne fait pas déborder la pile.
-    let mut a_relacher = prendre_elements(v);
+    // Une liste (ou un dictionnaire) libérée relâche son contenu sans
+    // récursion : une liste imbriquée très profondément ne fait pas déborder
+    // la pile.
+    let mut a_relacher = prendre_contenu(v);
     while let Some(e) = a_relacher.pop() {
         if !dernier_relachement(e) {
             continue;
         }
-        if e.etiquette == etiquette::LISTE {
-            a_relacher.append(&mut prendre_elements(e));
+        if est_conteneur(e) {
+            a_relacher.append(&mut prendre_contenu(e));
         } else {
             liberer(e);
         }
     }
+}
+
+fn est_conteneur(v: Valeur) -> bool {
+    matches!(v.etiquette, etiquette::LISTE | etiquette::DICT)
 }
 
 /// Retire une référence ; vrai si c'était la dernière (l'objet est à libérer).
@@ -209,13 +279,19 @@ unsafe fn dernier_relachement(v: Valeur) -> bool {
     true
 }
 
-/// Libère une liste sans référence et rend ses éléments (à relâcher).
-unsafe fn prendre_elements(v: Valeur) -> Vec<Valeur> {
+/// Libère une liste ou un dictionnaire sans référence et rend son contenu
+/// (à relâcher).
+unsafe fn prendre_contenu(v: Valeur) -> Vec<Valeur> {
+    if v.etiquette == etiquette::DICT {
+        let o = Box::from_raw(v.charge as *mut ObjDict);
+        return o.entrees.into_inner().into_values().collect();
+    }
     let o = Box::from_raw(v.charge as *mut ObjListe);
     o.elements.into_inner()
 }
 
-/// Libère un objet qui n'est pas une liste et n'a plus de référence.
+/// Libère un objet qui n'est ni une liste ni un dictionnaire et n'a plus de
+/// référence.
 unsafe fn liberer(v: Valeur) {
     match v.etiquette {
         etiquette::TEXTE => {
@@ -268,6 +344,36 @@ mod tests {
             v = liste(vec![v, grand(BigInt::from(i64::MAX) * 2)]);
         }
         unsafe { relacher(v) };
+    }
+
+    #[test]
+    fn dict_profond_libere_sans_recursion() {
+        // Dictionnaires et listes alternés, un million de niveaux.
+        let mut v = dict(IndexMap::from([("fond".to_string(), texte("x"))]));
+        for i in 0..1_000_000 {
+            v = if i % 2 == 0 { liste(vec![v]) } else { dict(IndexMap::from([("k".to_string(), v)])) };
+        }
+        unsafe { relacher(v) };
+    }
+
+    #[test]
+    fn dict_remplace_et_relache() {
+        let t = texte("ancienne");
+        let d = dict(IndexMap::new());
+        unsafe {
+            let o = lire_dict(d.charge);
+            retenir(t);
+            o.poser("a".into(), t);
+            o.poser("b".into(), texte("b"));
+            o.poser("a".into(), texte("nouvelle"));
+            // La clé remplacée garde sa place ; l'ancienne valeur est relâchée.
+            let cles: Vec<&String> = o.entrees().keys().collect();
+            assert_eq!(cles, ["a", "b"]);
+            assert_eq!(lire_texte(o.entrees()["a"].charge), "nouvelle");
+            assert_eq!(lire_texte(t.charge), "ancienne");
+            relacher(t);
+            relacher(d);
+        }
     }
 
     #[test]

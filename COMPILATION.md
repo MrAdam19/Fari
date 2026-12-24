@@ -52,7 +52,17 @@ Options :
   par octets), et `t[i] <- "x"`, `t[a..b] <- "xy"`, qui refont le texte et
   le réaffectent à la variable ou à l'élément de liste.
 - **Appartenance** : `x in l`, `x non in l` (et `∈`, `∉`) : un élément égal
-  dans une liste, ou le texte affiché de `x` dans un texte.
+  dans une liste, une clé d'un dictionnaire, ou le texte affiché de `x` dans
+  un texte.
+- **Dictionnaires** : `{"a": 1, 2: "b"}` (la clé est le texte affiché de la
+  valeur donnée, comme dans l'interpréteur : `d[1]` et `d["1"]` sont la
+  même entrée), lecture `d[cle]`, affectation `d[cle] <- v`, toutes les
+  méthodes (`.cles()`, `.valeurs()`, `.paires()`, `.obtenir()`,
+  `.retirer()`, `.mettre_a_jour()`…), égalité (dans n'importe quel ordre),
+  parcours des clés (`por cadhuna k in d`) ou des paires
+  (`por cadhuna k, v in d`), compréhensions `{k: v por cadhuna …}`,
+  annotation `dict`. L'ordre des clés est celui de l'interpréteur (ordre
+  d'insertion).
 
 Les messages d'erreur sont **les mêmes** que ceux de l'interpréteur, avec
 le même fichier et la même ligne :
@@ -66,7 +76,7 @@ la sortie est un tuyau fermé (`./programme | head`).
 
 ### Pas encore pris en charge
 
-Dictionnaires (et leurs compréhensions `{k: v por cadhuna …}`), `assaier`, `archet`, `querre`, les fonctions prédéfinies (`longueur`,
+`assaier`, `archet`, `querre`, les fonctions prédéfinies (`longueur`,
 `lire`…), les attributs (`objet.nom`), les fonctions anonymes, les
 fonctions définies dans un bloc, les valeurs par défaut des paramètres, les
 fractions exactes, la mise en forme `{x:.2f}`, le shell. Le compilateur le
@@ -162,11 +172,13 @@ socle (runtime fari-runtime en exécutable statique) + code du programme
 
 - **La runtime** (`crates/fari-runtime`) est petite et séparée de
   l'interpréteur : environ 2 000 lignes, et pour seules dépendances
-  `num-bigint`, `num-integer`, `num-traits` (entiers sans limite) et
-  `fari-commun`, les calculs qu'elle partage avec l'interpréteur (le tri,
-  les bornes des tranches). Elle donne au code compilé les valeurs
-  dynamiques (comptées par références), les listes, l'affichage, les
-  opérations entre valeurs de types variés et les messages d'erreur.
+  `num-bigint`, `num-integer`, `num-traits` (entiers sans limite),
+  `indexmap` (la table ordonnée des dictionnaires, celle de
+  l'interpréteur) et `fari-commun`, les calculs qu'elle partage avec
+  l'interpréteur (le tri, les bornes des tranches). Elle donne au code
+  compilé les valeurs dynamiques (comptées par références), les listes et
+  les dictionnaires, l'affichage, les opérations entre valeurs de types
+  variés et les messages d'erreur.
 - **Le contrat** entre le code compilé et la runtime (`crates/fari-abi`)
   fixe la représentation des valeurs (deux mots : étiquette et contenu) et
   une table de services appelés par le code. Tous les paramètres des
@@ -347,15 +359,16 @@ une liste, des dizaines de milliers de fois) s'affiche et se compare
 compilée, là où l'interpréteur peut épuiser sa pile. Sa libération ne
 récurse pas : même un million de niveaux se libère sans risque.
 
-## Mémoire des listes
+## Mémoire des listes et des dictionnaires
 
-La mémoire d'une liste est rendue dès que plus rien ne la désigne (comptage
-de références). Une liste qui se contient elle-même (`l.ajouter(l)`), ou
-deux listes qui se contiennent l'une l'autre, ne sont jamais rendues : elles
-restent en mémoire jusqu'à la fin du programme. Elles se comportent pour le
-reste comme dans l'interpréteur : affichage `[1, [...]]`, égalité avec
-elles-mêmes, et « Comparaison impossible : structure circulaire » si l'on
-compare deux structures circulaires distinctes.
+La mémoire d'une liste ou d'un dictionnaire est rendue dès que plus rien
+ne le désigne (comptage de références). Une liste qui se contient
+elle-même (`l.ajouter(l)`), ou des listes et dictionnaires qui se
+contiennent les uns les autres, ne sont jamais rendus : ils restent en
+mémoire jusqu'à la fin du programme. Ils se comportent pour le reste comme
+dans l'interpréteur : affichage `[1, [...]]` ou `{moi: {...}}`, égalité
+avec eux-mêmes, et « Comparaison impossible : structure circulaire » si
+l'on compare deux structures circulaires distinctes.
 
 ## Limites actuelles
 

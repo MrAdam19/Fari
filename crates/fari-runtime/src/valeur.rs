@@ -7,7 +7,7 @@ use fari_abi::{etiquette, Valeur};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
-use crate::objets::{self, ObjListe};
+use crate::objets::{self, ObjDict, ObjListe};
 
 /// Vue d'une valeur (empruntée).
 #[derive(Clone, Copy, Debug)]
@@ -19,6 +19,7 @@ pub enum V<'a> {
     Texte(&'a str),
     Grand(&'a BigInt),
     Liste(&'a ObjListe),
+    Dict(&'a ObjDict),
 }
 
 /// # Safety
@@ -31,6 +32,7 @@ pub unsafe fn vue<'a>(v: Valeur) -> V<'a> {
         etiquette::TEXTE => V::Texte(objets::lire_texte(v.charge)),
         etiquette::GRAND => V::Grand(objets::lire_grand(v.charge)),
         etiquette::LISTE => V::Liste(objets::lire_liste(v.charge)),
+        etiquette::DICT => V::Dict(objets::lire_dict(v.charge)),
         _ => V::Nul,
     }
 }
@@ -59,6 +61,7 @@ impl V<'_> {
             V::Reel(_) => "reel",
             V::Texte(_) => "texte",
             V::Liste(_) => "liste",
+            V::Dict(_) => "dict",
         }
     }
 
@@ -73,6 +76,7 @@ impl V<'_> {
             V::Texte(s) => s.to_string(),
             V::Grand(n) => n.to_string(),
             V::Liste(l) => afficher_liste(l),
+            V::Dict(d) => afficher_dict(d),
         }
     }
 
@@ -93,7 +97,7 @@ impl V<'_> {
             V::Texte(s) => s.trim().parse::<i64>().ok().or_else(|| s.trim().parse::<f64>().ok().map(|f| f as i64)),
             V::Bool(b) => Some(*b as i64),
             V::Grand(n) => n.to_i64(),
-            V::Nul | V::Liste(_) => None,
+            V::Nul | V::Liste(_) | V::Dict(_) => None,
         }
     }
 
@@ -107,6 +111,7 @@ impl V<'_> {
             V::Texte(s) => !s.is_empty(),
             V::Grand(_) => true,
             V::Liste(l) => unsafe { !l.elements().is_empty() },
+            V::Dict(d) => unsafe { !d.entrees().is_empty() },
         }
     }
 
@@ -118,24 +123,24 @@ impl V<'_> {
             V::Texte(s) => s.trim().parse::<f64>().ok(),
             V::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
             V::Grand(n) => Some(grand_vers_reel(n)),
-            V::Nul | V::Liste(_) => None,
+            V::Nul | V::Liste(_) | V::Dict(_) => None,
         }
     }
 }
 
 thread_local! {
-    /// Listes dont l'affichage est en cours (de l'extérieur vers l'intérieur).
+    /// Listes et dictionnaires dont l'affichage est en cours (de l'extérieur
+    /// vers l'intérieur).
     /// Un ensemble : une liste imbriquée très profondément s'affiche en un
     /// temps proportionnel à sa taille.
     static AFFICHAGES: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
 }
 
-/// `[1, "a", [2]]` ; une liste déjà en cours d'affichage plus haut (elle se
-/// contient elle-même) s'affiche `[...]`, comme dans l'interpréteur.
-fn afficher_liste(l: &ObjListe) -> String {
-    let id = l.adresse();
+/// Affiche un conteneur d'adresse `id` ; déjà en cours d'affichage plus
+/// haut (il se contient lui-même) : `cycle`, comme dans l'interpréteur.
+fn afficher_conteneur(id: usize, cycle: &str, afficher: impl FnOnce() -> String) -> String {
     if !AFFICHAGES.with(|a| a.borrow_mut().insert(id)) {
-        return "[...]".to_string();
+        return cycle.to_string();
     }
     struct Garde(usize);
     impl Drop for Garde {
@@ -144,10 +149,28 @@ fn afficher_liste(l: &ObjListe) -> String {
         }
     }
     let _garde = Garde(id);
-    // SAFETY : afficher ne modifie aucune liste.
-    let elements = unsafe { l.elements() };
-    let textes: Vec<String> = elements.iter().map(|e| unsafe { vue(*e) }.repr()).collect();
-    format!("[{}]", textes.join(", "))
+    afficher()
+}
+
+/// `[1, "a", [2]]` ; `[...]` à l'intérieur d'elle-même.
+fn afficher_liste(l: &ObjListe) -> String {
+    afficher_conteneur(l.adresse(), "[...]", || {
+        // SAFETY : afficher ne modifie aucune liste.
+        let elements = unsafe { l.elements() };
+        let textes: Vec<String> = elements.iter().map(|e| unsafe { vue(*e) }.repr()).collect();
+        format!("[{}]", textes.join(", "))
+    })
+}
+
+/// `{a: 1, b: "x"}` (clés telles quelles, valeurs comme dans une liste) ;
+/// `{...}` à l'intérieur de lui-même.
+fn afficher_dict(d: &ObjDict) -> String {
+    afficher_conteneur(d.adresse(), "{...}", || {
+        // SAFETY : afficher ne modifie aucun dictionnaire.
+        let entrees = unsafe { d.entrees() };
+        let textes: Vec<String> = entrees.iter().map(|(k, v)| format!("{k}: {}", unsafe { vue(*v) }.repr())).collect();
+        format!("{{{}}}", textes.join(", "))
+    })
 }
 
 /// `nombre::grand_vers_f64`.

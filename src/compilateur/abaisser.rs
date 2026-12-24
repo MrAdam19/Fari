@@ -66,6 +66,13 @@ struct Var {
     typee: Option<Statique>,
 }
 
+/// Ce que produit une compréhension.
+#[derive(Clone, Copy)]
+enum Produit<'e> {
+    Liste(&'e Expr),
+    Dict(&'e Expr, &'e Expr),
+}
+
 /// Parcours des éléments d'une valeur (`por cadhuna`, compréhension).
 #[derive(Clone, Copy)]
 struct Parcours {
@@ -428,7 +435,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let v = self.en_dyn(v);
                 let echec = self.echec();
                 let elements = self.f.local(Type::Dyn);
-                self.emettre(Instr::Elements { dst: elements, src: v.local, plusieurs: false, echec });
+                self.emettre(Instr::Elements { dst: elements, src: v.local, genre: fir::Iteration::Simple, echec });
                 let o = self.expr(obj)?;
                 let o = self.en_dyn(o);
                 let debut = self.borne_tranche(start.as_ref())?;
@@ -679,7 +686,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// éléments pris au départ, variables neuves à chaque tour.
     fn por_cadhuna(&mut self, vars: &[String], iterable: &Expr, corps: &[Stmt], ligne: usize) -> Result<(), Erreur> {
         self.ligne = ligne;
-        let p = self.parcours_ouvrir(iterable)?;
+        // Plusieurs variables : les paires `[clé, valeur]` d'un dictionnaire.
+        let genre = if vars.len() > 1 { fir::Iteration::Paires } else { fir::Iteration::Simple };
+        let p = self.parcours_ouvrir(iterable, genre)?;
         self.portees.push(HashMap::new());
         let mut a_vider = vec![p.element];
         if let [var] = vars {
@@ -689,7 +698,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             // celles qui n'en ont pas).
             let parties = self.f.local(Type::Dyn);
             let echec = self.echec();
-            self.emettre(Instr::Elements { dst: parties, src: p.element, plusieurs: true, echec });
+            self.emettre(Instr::Elements { dst: parties, src: p.element, genre: fir::Iteration::Parties, echec });
             a_vider.push(parties);
             for (i, var) in vars.iter().enumerate() {
                 let indice = self.constante(Constante::Entier(i as i64), Type::Entier);
@@ -708,22 +717,26 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         Ok(())
     }
 
-    /// `[expr por cadhuna var in valeur si cond]`.
-    fn comprehension(&mut self, expr: &Expr, var: &str, iterable: &Expr, cond: Option<&Expr>) -> Result<Val, Erreur> {
-        // La liste rendue, avant le parcours (rien ne l'observe).
+    /// `[expr por cadhuna var in valeur si cond]` ou
+    /// `{cle: valeur por cadhuna var in valeur si cond}`.
+    fn comprehension(&mut self, produit: Produit, var: &str, iterable: &Expr, cond: Option<&Expr>) -> Result<Val, Erreur> {
+        // Le résultat, avant le parcours (rien ne l'observe).
         let resultat = self.f.local(Type::Dyn);
-        self.emettre(Instr::Liste { dst: resultat, elements: Vec::new() });
-        let p = self.parcours_ouvrir(iterable)?;
+        match produit {
+            Produit::Liste(_) => self.emettre(Instr::Liste { dst: resultat, elements: Vec::new() }),
+            Produit::Dict(..) => self.emettre(Instr::Dict { dst: resultat, paires: Vec::new() }),
+        }
+        let p = self.parcours_ouvrir(iterable, fir::Iteration::Simple)?;
         self.portees.push(HashMap::new());
         self.lier(var, Var { local: p.element, typee: None });
-        let r = self.comprehension_tour(expr, cond, resultat, p.suivant);
+        let r = self.comprehension_tour(produit, cond, resultat, p.suivant);
         self.portees.pop();
         r?;
         self.parcours_fermer(p, &[p.element]);
         Ok(Val::temp(resultat))
     }
 
-    fn comprehension_tour(&mut self, expr: &Expr, cond: Option<&Expr>, resultat: fir::Local, suivant: fir::Bloc) -> Result<(), Erreur> {
+    fn comprehension_tour(&mut self, produit: Produit, cond: Option<&Expr>, resultat: fir::Local, suivant: fir::Bloc) -> Result<(), Erreur> {
         if let Some(c) = cond {
             let c = self.expr(c)?;
             let garder = self.verite(c);
@@ -731,23 +744,47 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             self.terminer(Fin::Si { cond: garder.local, alors: ajout, sinon: suivant });
             self.aller(ajout);
         }
-        let v = self.expr(expr)?;
-        let v = self.en_dyn(v);
-        self.emettre(Instr::Ajouter { liste: resultat, valeur: v.local });
+        match produit {
+            Produit::Liste(expr) => {
+                let v = self.expr(expr)?;
+                let v = self.en_dyn(v);
+                self.emettre(Instr::Ajouter { liste: resultat, valeur: v.local });
+            }
+            Produit::Dict(cle, valeur) => {
+                let (k, v) = self.paire(cle, valeur)?;
+                self.emettre(Instr::DictPoser { dict: resultat, cle: k, valeur: v });
+            }
+        }
         Ok(())
+    }
+
+    /// Clé et valeur d'une entrée de dictionnaire : la clé est mise en
+    /// texte aussitôt, avant la valeur (comme l'interpréteur).
+    fn paire(&mut self, cle: &Expr, valeur: &Expr) -> Result<(fir::Local, fir::Local), Erreur> {
+        let k = self.expr(cle)?;
+        let k = self.en_dyn(k);
+        let k = if matches!(cle, Expr::Str(_)) {
+            k.local
+        } else {
+            let t = self.f.local(Type::Dyn);
+            self.emettre(Instr::EnTexte { dst: t, src: k.local });
+            t
+        };
+        let v = self.expr(valeur)?;
+        Ok((k, self.en_dyn(v).local))
     }
 
     /// Début d'un parcours : la valeur, ses éléments (une liste neuve, comme
     /// l'interpréteur qui les copie au départ), puis le test de chaque tour.
     /// Le bloc courant devient le corps d'un tour, où `element` est l'élément.
-    fn parcours_ouvrir(&mut self, iterable: &Expr) -> Result<Parcours, Erreur> {
+    fn parcours_ouvrir(&mut self, iterable: &Expr, genre: fir::Iteration) -> Result<Parcours, Erreur> {
         let ligne = self.ligne;
         let v = self.expr(iterable)?;
         self.ligne = ligne;
         let v = self.en_dyn(v);
         let liste = self.f.local(Type::Dyn);
         let echec = self.echec();
-        self.emettre(Instr::Elements { dst: liste, src: v.local, plusieurs: false, echec });
+        self.emettre(Instr::Elements { dst: liste, src: v.local, genre, echec });
         let n = self.f.local(Type::Entier);
         self.emettre(Instr::Longueur { dst: n, liste });
         let k = self.f.local(Type::Entier);
@@ -882,7 +919,19 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let ligne_appel = if *line > 0 { *line } else { self.ligne };
                 self.appel(name, args, ligne_appel)?
             }
-            Expr::ListComp { expr, var, iter, cond } => self.comprehension(expr, var, iter, cond.as_deref())?,
+            Expr::ListComp { expr, var, iter, cond } => self.comprehension(Produit::Liste(expr), var, iter, cond.as_deref())?,
+            Expr::DictComp { key, val, var, iter, cond } => {
+                self.comprehension(Produit::Dict(key, val), var, iter, cond.as_deref())?
+            }
+            Expr::Dict(paires) => {
+                let mut locaux = Vec::with_capacity(paires.len());
+                for (k, v) in paires {
+                    locaux.push(self.paire(k, v)?);
+                }
+                let dst = self.f.local(Type::Dyn);
+                self.emettre(Instr::Dict { dst, paires: locaux });
+                Val::temp(dst)
+            }
             Expr::List(elements) => {
                 let mut locaux = Vec::with_capacity(elements.len());
                 for e in elements {
@@ -1182,6 +1231,22 @@ fn noms_lus<'e>(e: &'e Expr, sortie: &mut Vec<&'e str>) {
                 noms_lus(c, &mut dedans);
             }
             sortie.extend(dedans.into_iter().filter(|n| n != var));
+        }
+        Expr::DictComp { key, val, var, iter, cond } => {
+            noms_lus(iter, sortie);
+            let mut dedans = Vec::new();
+            noms_lus(key, &mut dedans);
+            noms_lus(val, &mut dedans);
+            if let Some(c) = cond {
+                noms_lus(c, &mut dedans);
+            }
+            sortie.extend(dedans.into_iter().filter(|n| n != var));
+        }
+        Expr::Dict(paires) => {
+            for (k, v) in paires {
+                noms_lus(k, sortie);
+                noms_lus(v, sortie);
+            }
         }
         _ => {}
     }

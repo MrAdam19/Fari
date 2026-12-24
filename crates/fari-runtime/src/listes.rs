@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use fari_abi::Valeur;
 use fari_commun::tranche;
 
+use crate::dicts;
 use crate::objets::{self, ObjListe};
 use crate::operations;
 use crate::valeur::{self, vue, NUL, V};
@@ -26,16 +27,17 @@ pub const STRUCTURE_CIRCULAIRE: &str = "Comparaison impossible : structure circu
 // ─── Égalité et ordre ─────────────────────────────────────────────────────
 
 thread_local! {
-    /// Paires de listes en cours de comparaison (égalité ou ordre). Un
+    /// Paires de listes (ou de dictionnaires) en cours de comparaison. Un
     /// ensemble : une liste imbriquée très profondément se compare en un
     /// temps proportionnel à sa profondeur.
     static COMPARAISONS: RefCell<HashSet<(usize, usize)>> = RefCell::new(HashSet::new());
 }
 
-/// Compare deux listes distinctes : si la même paire est déjà en cours de
-/// comparaison plus haut, la comparaison tournerait sans fin.
-fn comparer_listes<R>(a: &ObjListe, b: &ObjListe, comparer: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
-    let paire = (a.adresse(), b.adresse());
+/// Compare deux conteneurs distincts (leurs adresses) : si la même paire
+/// est déjà en cours de comparaison plus haut, la comparaison tournerait
+/// sans fin.
+pub(crate) fn comparer_conteneurs<R>(a: usize, b: usize, comparer: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    let paire = (a, b);
     if !COMPARAISONS.with(|c| c.borrow_mut().insert(paire)) {
         return Err(STRUCTURE_CIRCULAIRE.to_string());
     }
@@ -55,7 +57,7 @@ pub fn egal(a: &ObjListe, b: &ObjListe) -> Result<bool, String> {
     if a.adresse() == b.adresse() {
         return Ok(true);
     }
-    comparer_listes(a, b, || unsafe {
+    comparer_conteneurs(a.adresse(), b.adresse(), || unsafe {
         let (x, y) = (a.elements(), b.elements());
         if x.len() != y.len() {
             return Ok(false);
@@ -75,7 +77,7 @@ pub fn inferieur(a: &ObjListe, b: &ObjListe) -> Result<bool, String> {
     if a.adresse() == b.adresse() {
         return Ok(false);
     }
-    comparer_listes(a, b, || unsafe {
+    comparer_conteneurs(a.adresse(), b.adresse(), || unsafe {
         let (x, y) = (a.elements(), b.elements());
         for (u, w) in x.iter().zip(y) {
             if operations::egal(vue(*u), vue(*w))? {
@@ -135,6 +137,7 @@ pub unsafe fn indexer(objet: Valeur, index: Valeur) -> Resultat {
                 .map(|c| objets::texte(c.encode_utf8(&mut [0; 4])))
                 .ok_or_else(|| format!("Index {} hors bornes.", i.afficher()))
         }
+        V::Dict(d) => dicts::lire(d, index),
         _ => Err(format!("'{}' n'est pas indexable.", o.type_nom())),
     }
 }
@@ -170,6 +173,10 @@ pub unsafe fn indexer_ecrire(objet: Valeur, index: Valeur, valeur: Valeur) -> Re
             objets::relacher(ancienne);
             Ok(NUL)
         }
+        V::Dict(d) => {
+            dicts::poser(d, index, valeur);
+            Ok(NUL)
+        }
         _ => Err(format!("'{}' n'est pas indexable.", o.type_nom())),
     }
 }
@@ -186,6 +193,7 @@ pub unsafe fn contient(x: Valeur, collection: Valeur, nier: bool) -> Result<bool
     let collection = vue(collection);
     match collection {
         V::Liste(l) => Ok(position(l, x)?.is_some()),
+        V::Dict(d) => Ok(d.entrees().contains_key(&dicts::cle(x))),
         V::Texte(s) => Ok(s.contains(vue(x).afficher().as_str())),
         _ => Err(format!("'{}': '{}' n'est pas une collection.", if nier { "non in" } else { "in" }, collection.type_nom())),
     }
@@ -226,16 +234,21 @@ pub unsafe fn tranche(objet: Valeur, debut: Valeur, fin: Valeur, pas: Valeur) ->
 }
 
 /// Éléments d'une valeur itérable, dans une liste neuve (`elements_iterables`
-/// de l'interpréteur). `plusieurs` : pour un élément parcouru par
-/// `por cadhuna a, b in …`, dont l'erreur est autre.
+/// de l'interpréteur ; les clés d'un dictionnaire). `genre`
+/// ([`fari_abi::iteration`]) : `PAIRES` pour ce que parcourt
+/// `por cadhuna a, b in …` (les paires `[clé, valeur]` d'un dictionnaire),
+/// `PARTIES` pour chacun de ses éléments (autre message d'erreur).
 ///
 /// # Safety
 /// Une valeur valide.
-pub unsafe fn elements(v: Valeur, plusieurs: bool) -> Resultat {
+pub unsafe fn elements(v: Valeur, genre: u64) -> Resultat {
+    use fari_abi::iteration::{PAIRES, PARTIES};
     match vue(v) {
         V::Liste(l) => Ok(objets::liste(objets::copies(l.elements()))),
         V::Texte(s) => Ok(objets::liste(s.chars().map(|c| objets::texte(c.encode_utf8(&mut [0; 4]))).collect())),
-        _ if plusieurs => Err("por cadhuna multi-variables : chaque élément doit être une collection.".to_string()),
+        V::Dict(d) if genre == PAIRES => Ok(objets::liste(dicts::paires(d))),
+        V::Dict(d) => Ok(objets::liste(dicts::cles(d))),
+        _ if genre == PARTIES => Err("por cadhuna multi-variables : chaque élément doit être une collection.".to_string()),
         autre => Err(format!("'{}' n'est pas itérable.", autre.type_nom())),
     }
 }
@@ -340,6 +353,7 @@ pub unsafe fn methode(objet: Valeur, nom: &str, args: &[Valeur], ligne: usize) -
     let o = vue(objet);
     match o {
         V::Liste(l) => methode_liste(l, nom, args).map_err(Echec::from),
+        V::Dict(d) => dicts::methode(d, nom, args).map_err(Echec::from),
         V::Texte(_) | V::Grand(_) => Err(Echec::from(format!(
             "la méthode « .{nom}() » d'un {} : pas encore prise en charge par les programmes compilés \
              (l'interpréteur l'exécute : « fari programme.fari »).",
@@ -502,6 +516,32 @@ mod tests {
             objets::relacher(a);
             objets::relacher(b);
             objets::relacher(c);
+        }
+    }
+
+    #[test]
+    fn dictionnaires_circulaires() {
+        unsafe {
+            let cercle = || {
+                let d = objets::dict(indexmap::IndexMap::from([("a".to_string(), valeur::entier(1))]));
+                objets::retenir(d);
+                objets::lire_dict(d.charge).poser("moi".into(), d);
+                d
+            };
+            let (a, b) = (cercle(), cercle());
+            assert_eq!(vue(a).afficher(), "{a: 1, moi: {...}}");
+            assert_eq!(operations::egal(vue(a), vue(a)), Ok(true));
+            assert_eq!(operations::egal(vue(a), vue(b)).unwrap_err(), STRUCTURE_CIRCULAIRE);
+            // Une liste et un dictionnaire qui se contiennent l'un l'autre.
+            let l = objets::liste(vec![]);
+            objets::retenir(l);
+            dicts::poser(objets::lire_dict(a.charge), valeur::entier(0), l);
+            objets::retenir(a);
+            objets::lire_liste(l.charge).elements_mut().push(a);
+            assert_eq!(vue(l).afficher(), "[{a: 1, moi: {...}, 0: [...]}]");
+            objets::relacher(l);
+            objets::relacher(a);
+            objets::relacher(b);
         }
     }
 

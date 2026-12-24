@@ -1165,6 +1165,111 @@ fn comprehensions() {
         "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'entier' n'est pas itérable.");
 }
 
+// ─── Dictionnaires ────────────────────────────────────────────────────────
+// Les dictionnaires circulaires : tests de fari-runtime.
+
+#[test]
+fn dictionnaires() {
+    // Dictionnaires : littéraux (clé = texte affiché), lecture, écriture, égalité, vérité, `in`.
+    identique("dict_litteraux",
+        "dist {}\ndist {\"a\": 1, \"b\": \"x\\\"y\", \"c\": [1, {\"d\": nul}], \"e\": 2.5, \"f\": vrai}\ndist {1: \"un\", 2.5: \"réel\", vrai: \"v\", nul: \"n\", [1, 2]: \"liste\", 2 ** 70: \"grand\"}\ndist {\"a\": 1, \"a\": 2, \"b\": 3}\ndist [{\"x\": 1}, {}]\nquet d: dict <- {\"k\": 1}\ndist \"d = {d}\"\ndist(\"a\" + {\"b\": 1}, {\"b\": 1} + \"a\")\n",
+        "{}\n{a: 1, b: \"x\\\"y\", c: [1, {d: nul}], e: 2.5, f: vrai}\n{1: \"un\", 2.5: \"réel\", vrai: \"v\", nul: \"n\", [1, 2]: \"liste\", 1180591620717411303424: \"grand\"}\n{a: 2, b: 3}\n[{x: 1}, {}]\nd = {k: 1}\na{b: 1} {b: 1}a\n");
+    identique("dict_lecture_ecriture",
+        "quet d <- {\"a\": 1, \"b\": 2}\ndist(d[\"a\"], d[\"b\"])\nd[\"c\"] <- 3\nd[\"a\"] <- 10\ndist d\nd[1] <- \"un\"\ndist(d[\"1\"], d[1], d[1.0 - 0.0] si faux autrement \"-\")\nd[\"a\"] +<- 5\ndist d\nquet n <- {\"l\": [1, 2], \"d\": {\"x\": 0}}\nn[\"l\"][1] <- \"z\"\nn[\"d\"][\"x\"] +<- 1\nn[\"d\"][\"y\"] <- [n[\"l\"][2]]\ndist n\nquet t <- {\"mot\": \"abc\"}\nt[\"mot\"][1] <- \"A\"\ndist t\n",
+        "1 2\n{a: 10, b: 2, c: 3}\nun un -\n{a: 15, b: 2, c: 3, 1: \"un\"}\n{l: [\"z\", 2], d: {x: 1, y: [2]}}\n{mot: \"Abc\"}\n");
+    identique("dict_egalite_verite",
+        "dist({\"a\": 1, \"b\": 2} == {\"b\": 2, \"a\": 1}, {\"a\": 1} == {\"a\": 1.0}, {\"a\": 1} == {\"a\": 2}, {\"a\": 1} == {\"b\": 1})\ndist({} == {}, {\"a\": 1} != {}, {\"a\": [1, {\"b\": 2}]} == {\"a\": [1, {\"b\": 2}]}, {\"a\": 1} == [1], {} == nul)\nquet d <- {\"x\": 1}\ndist(d == d, [d] == [{\"x\": 1}], d in [{\"x\": 1}], [d].index({\"x\": 1}))\nsi {}:\n    dist \"vide vrai\"\naltresi:\n    dist \"vide faux\"\nci fine\ndist(non {}, non {\"a\": 0}, {} ou \"défaut\")\n",
+        "vrai vrai faux faux\nvrai vrai vrai faux faux\nvrai vrai vrai 1\nvide faux\nvrai faux vrai\n");
+    identique("dict_in",
+        "quet d <- {\"a\": 1, \"2\": 2, \"nul\": 3, \"[1]\": 4}\ndist(\"a\" in d, \"b\" in d, 2 in d, 2.0 in d, nul in d, [1] in d, \"a\" non in d, 1 ∈ d)\n",
+        "vrai faux vrai faux vrai vrai faux faux\n");
+}
+
+#[test]
+fn dictionnaires_erreurs() {
+    erreur("dict_cle_absente",
+        "dist 0\nquet d <- {\"a\": 1}\ndist d[\"b\"]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Clé 'b' introuvable.");
+    erreur("dict_cle_entier_absente",
+        "dist 0\nquet d <- {\"1.0\": 1}\ndist d[1]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Clé '1' introuvable.");
+    erreur("dict_tranche",
+        "dist 0\nquet d <- {\"a\": 1}\ndist d[1..2]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — 'dict' ne supporte pas le slicing [..].");
+    erreur("dict_tranche_ecriture",
+        "dist 0\nquet d <- {\"a\": 1}\nd[1..2] <- [1]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Affectation de tranche non supportée sur 'dict' (listes et texte sont assignables).");
+    erreur("dict_comparaison",
+        "dist 0\ndist {\"a\": 1} < {\"a\": 2}\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Comparaison '<' invalide entre dict et dict");
+    erreur("dict_plus",
+        "dist 0\ndist {\"a\": 1} + {\"b\": 2}\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Opération '+' invalide entre dict et dict");
+    erreur("dict_methode_inconnue",
+        "dist 0\ndist {}.foo()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Méthode 'foo' inconnue sur dict.");
+    erreur("dict_oppose",
+        "dist 0\ndist -{\"a\": 1}\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Négation impossible sur dict");
+    erreur("dict_annotation",
+        "dist 0\nquet d: dict <- [1]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Variable 'd' : type 'dict' attendu, reçu 'liste' (valeur : [1]).");
+    erreur("dict_annotation_parametre",
+        "dist 0\nsavir f(d: dict):\n    rendre d\nci fine\ndist f({})\ndist f(\"x\")\n",
+        "0\n{}\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 6 — 'f' : argument 'd' — type 'dict' attendu, reçu 'texte' (valeur : x).");
+    erreur("dict_parcours_non_collection",
+        "dist 0\npor cadhuna a, b in {\"x\": 1}.valeurs():\n    dist a\nci fine\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — por cadhuna multi-variables : chaque élément doit être une collection.");
+    erreur("dict_index_liste",
+        "dist 0\nquet l <- [1]\ndist l[{\"a\": 1}]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index doit être un entier");
+    erreur("dict_trier",
+        "dist 0\nquet l <- [{\"a\": 1}, {\"b\": 2}]\nl.trier()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Comparaison '<' invalide entre dict et dict");
+    erreur("dict_lever",
+        "dist 0\nlever {\"erreur\": 1}\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — {erreur: 1}");
+}
+
+#[test]
+fn dictionnaires_methodes() {
+    // Toutes les méthodes de dictionnaire.
+    identique("dict_methodes",
+        "quet d <- {\"a\": 1, \"b\": 2, \"c\": 3}\ndist(d.cles(), d.keys(), d.valeurs(), d.values(), d.paires(), d.items())\ndist(d.contient(\"a\"), d.contains(\"z\"), d.a_cle(\"b\"), d.longueur(), d.len())\ndist(d.obtenir(\"a\"), d.get(\"z\"), d.obtenir(\"z\", 0), d.get(\"b\", 0))\ndist(d.retirer(\"b\"), d.supprimer(\"z\"), d)\nd.definir(\"b\", 20)\nd.set(\"a\", 10)\nd.definir(\"vide\")\ndist d\nd.mettre_a_jour({\"c\": 30, \"d\": 4})\nd.update({\"e\": 5})\nd.mettre_a_jour(5)\nd.mettre_a_jour(d)\ndist d\nquet c <- d.copier()\nc[\"a\"] <- \"copie\"\ndist(d[\"a\"], c[\"a\"], d.copy() == d)\nquet l <- {\"l\": [1]}\nquet m <- l.copier()\nm[\"l\"].ajouter(2)\ndist l\nd.vider()\nd.clear()\ndist(d, d.longueur())\ndist {\"x\": 1}.contient()\nquet e <- {\"\": 5}\ndist(e.contient(), e.obtenir(), e.retirer(), e)\n",
+        "[\"a\", \"b\", \"c\"] [\"a\", \"b\", \"c\"] [1, 2, 3] [1, 2, 3] [[\"a\", 1], [\"b\", 2], [\"c\", 3]] [[\"a\", 1], [\"b\", 2], [\"c\", 3]]\nvrai faux vrai 3 3\n1 nul 0 2\n2 nul {a: 1, c: 3}\n{a: 10, c: 3, b: 20, vide: nul}\n{a: 10, c: 30, b: 20, vide: nul, d: 4, e: 5}\n10 copie vrai\n{l: [1, 2]}\n{} 0\nfaux\nvrai 5 5 {}\n");
+}
+
+#[test]
+fn dictionnaires_parcours() {
+    // Parcours (clés ; paires avec deux variables), compréhensions de dictionnaire.
+    identique("dict_parcours",
+        "quet d <- {\"un\": 1, \"deux\": 2, \"trois\": 3}\npor cadhuna k in d:\n    dist(k, d[k])\nci fine\npor cadhuna k, v in d:\n    dist(k, v)\nci fine\npor cadhuna a, b in [{\"x\": 1, \"y\": 2}, {\"z\": 0}]:\n    dist(a, b)\nci fine\nquet modifie <- {\"a\": 1}\npor cadhuna k in modifie:\n    modifie[\"b\"] <- 2\n    dist k\nci fine\ndist modifie\ndist [k + \"!\" por cadhuna k in d]\nquet vide <- {}\npor cadhuna k in vide:\n    dist \"jamais\"\nci fine\n",
+        "un 1\ndeux 2\ntrois 3\nun 1\ndeux 2\ntrois 3\nx y\nz nul\na\n{a: 1, b: 2}\n[\"un!\", \"deux!\", \"trois!\"]\n");
+    identique("dict_comprehensions",
+        "dist {x: x * x por cadhuna x in [1, 2, 3]}\ndist {c: 1 por cadhuna c in \"abca\"}\ndist {x: x por cadhuna x in [1, 2, 3, 4] si x % 2 = 0}\ndist {k: 1 por cadhuna k in []}\nquet d <- {\"a\": 1, \"b\": 2}\ndist {k: d[k] * 10 por cadhuna k in d}\ndist {[x]: x por cadhuna x in [1]}\nquet x <- \"dehors\"\ndist({x: 0 por cadhuna x in [1]}, x)\n",
+        "{1: 1, 2: 4, 3: 9}\n{a: 1, b: 1, c: 1}\n{2: 2, 4: 4}\n{}\n{a: 10, b: 20}\n{[1]: 1}\n{1: 0} dehors\n");
+    identique("dict_ordre_evaluation",
+        "savir suivre(n, v):\n    dist \"eval {n}\"\n    rendre v\nci fine\ndist {suivre(\"k1\", \"a\"): suivre(\"v1\", 1), suivre(\"k2\", \"b\"): suivre(\"v2\", 2)}\ndist {suivre(\"k\", x): suivre(\"v\", x) por cadhuna x in suivre(\"l\", [1, 2]) si suivre(\"c\", x > 1)}\nquet l <- [1]\nsavir ajoute(l):\n    l.ajouter(2)\n    rendre l\nci fine\ndist {l: ajoute(l)}\ndist {x: ajoute(x) por cadhuna x in [[0]]}\nquet d <- {}\nsuivre(\"objet\", d)[suivre(\"cle\", \"k\")] <- suivre(\"valeur\", 1)\ndist d\n",
+        "eval k1\neval v1\neval k2\neval v2\n{a: 1, b: 2}\neval l\neval c\neval c\neval k\neval v\n{2: 2}\n{[1]: [1, 2]}\n{[0]: [0, 2]}\neval valeur\neval cle\neval objet\n{k: 1}\n");
+    identique("dict_fonctions",
+        "savir compter(t):\n    quet c <- {}\n    por cadhuna x in t:\n        si x in c:\n            c[x] <- c[x] + 1\n        altresi:\n            c[x] <- 1\n        ci fine\n    ci fine\n    rendre c\nci fine\ndist compter(\"abracadabra\")\ndist compter([1, 2, 1, \"1\"])\nsavir inverser(d: dict) rend dict:\n    rendre {d[k]: k por cadhuna k in d}\nci fine\ndist inverser({\"a\": 1, \"b\": 2})\nsavir fusion(a, b):\n    quet r <- a.copier()\n    r.mettre_a_jour(b)\n    rendre r\nci fine\ndist fusion({\"x\": 1}, {\"y\": 2, \"x\": 3})\nquet g <- {\"n\": 0}\nsavir incr():\n    g[\"n\"] <- g[\"n\"] + 1\n    rendre g\nci fine\ndist(incr(), incr(), g)\n",
+        "{a: 5, b: 2, r: 2, c: 1, d: 1}\n{1: 3, 2: 1}\n{1: \"a\", 2: \"b\"}\n{x: 3, y: 2}\n{n: 2} {n: 2} {n: 2}\n");
+}
+
 #[test]
 fn methodes_de_texte_pas_encore_compilees() {
     // Compilé (la méthode est choisie à l'exécution), mais refusé à
@@ -1187,10 +1292,10 @@ fn methodes_de_texte_pas_encore_compilees() {
 
 #[test]
 fn hors_du_sous_ensemble() {
-    refuse("dictionnaire", "quet d <- {\"a\": 1}\n", "les dictionnaires");
+    refuse("assaier", "assaier:\n    dist 1\nsi damno e:\n    dist 2\nci fine\n", "« assaier »");
+    refuse("archet", "archet C:\n    savir m(soi):\n        rendre 1\n    ci fine\nci fine\n", "« archet »");
     refuse("attribut", "quet l <- [1]\ndist l.x\n", "l'attribut « .x »");
     refuse("affectation_attribut", "quet l <- [1]\nl.x <- 2\n", "l'affectation à l'attribut « .x »");
-    refuse("comprehension_dict", "quet d <- {x: 1 por cadhuna x in [1]}\n", "les compréhensions de dictionnaire");
     refuse("appel_de_valeur", "dist [1](2)\n", "l'appel d'une valeur");
     refuse("predefinie", "dist longor(\"abc\")\n", "longor");
     refuse("fonction_imbriquee", "savir f():\n    savir g():\n        rendre 1\n    ci fine\nci fine\n", "niveau principal");

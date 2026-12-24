@@ -422,8 +422,10 @@ pub fn egal(a: V, b: V) -> Result<bool, String> {
             return Ok(if ra.max(rb) == 0 { grand_de(a) == grand_de(b) } else { reel_de(a) == reel_de(b) });
         }
     }
-    if let (V::Liste(x), V::Liste(y)) = (a, b) {
-        return listes::egal(x, y);
+    match (a, b) {
+        (V::Liste(x), V::Liste(y)) => return listes::egal(x, y),
+        (V::Dict(x), V::Dict(y)) => return crate::dicts::egal(x, y),
+        _ => {}
     }
     Ok(match (a, b) {
         (V::Nul, V::Nul) => true,

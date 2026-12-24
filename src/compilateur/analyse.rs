@@ -354,7 +354,13 @@ impl<'p> Analyseur<'p> {
                 }
                 Ok(())
             }
-            Expr::Dict(_) => Err(non_pris(ligne, "les dictionnaires")),
+            Expr::Dict(paires) => {
+                for (k, v) in paires {
+                    self.expr(k, ligne, appelant)?;
+                    self.expr(v, ligne, appelant)?;
+                }
+                Ok(())
+            }
             Expr::CallExpr { .. } => Err(non_pris(ligne, "l'appel d'une valeur")),
             Expr::New { .. } => Err(non_pris(ligne, "« nouveau »")),
             Expr::Attr { attr, .. } => Err(non_pris(ligne, &format!("l'attribut « .{attr} »"))),
@@ -371,7 +377,19 @@ impl<'p> Analyseur<'p> {
                 }
                 self.expr(expr, ligne, appelant)
             }
-            Expr::DictComp { .. } => Err(non_pris(ligne, "les compréhensions de dictionnaire")),
+            Expr::DictComp { key, val, var, iter, cond } => {
+                self.expr(iter, ligne, appelant)?;
+                let ou = match appelant {
+                    Appelant::Fonction(f) => Some(f),
+                    Appelant::Principal(_) => None,
+                };
+                self.lier(var, ou, ligne)?;
+                if let Some(c) = cond {
+                    self.expr(c, ligne, appelant)?;
+                }
+                self.expr(key, ligne, appelant)?;
+                self.expr(val, ligne, appelant)
+            }
             Expr::Capture { .. } => Err(non_pris(ligne, "« $(…) »")),
             Expr::Format { spec, .. } => Err(non_pris(ligne, &format!("la mise en forme « {{…:{spec}}} »"))),
         }

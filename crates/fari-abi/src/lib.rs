@@ -52,9 +52,11 @@ pub mod etiquette {
     pub const GRAND: u64 = 5;
     /// Charge : adresse d'une liste (disposition propre à la runtime).
     pub const LISTE: u64 = 6;
+    /// Charge : adresse d'un dictionnaire (disposition propre à la runtime).
+    pub const DICT: u64 = 7;
     pub const PREMIER_OBJET: u64 = TEXTE;
     // Les objets (comptés par références) viennent après les valeurs simples.
-    const _: () = assert!(LISTE >= PREMIER_OBJET && GRAND >= PREMIER_OBJET);
+    const _: () = assert!(LISTE >= PREMIER_OBJET && GRAND >= PREMIER_OBJET && DICT >= PREMIER_OBJET);
 }
 
 /// En-tête d'un texte, suivi de ses `longueur` octets UTF-8. Les textes écrits
@@ -224,9 +226,8 @@ services! {
     /// éléments.
     TrancheEcrire(Contexte, Valeur, Valeur, Valeur, Valeur, Valeur) -> (Valeur);
     /// Éléments d'une valeur itérable, dans une liste neuve (`por cadhuna`,
-    /// compréhension, affectation de tranche). Arguments : 1 pour un élément
-    /// parcouru par `por cadhuna a, b in …` (autre message d'erreur), 0
-    /// sinon ; la valeur.
+    /// compréhension, affectation de tranche). Arguments : le genre de
+    /// parcours ([`iteration`]), la valeur.
     Elements(Contexte, Mot, Valeur) -> (Valeur);
     /// Nombre d'éléments d'une liste.
     Longueur(Valeur) -> (Mot);
@@ -237,9 +238,26 @@ services! {
     /// constant), adresse des arguments ([`Valeur`] consécutives), nombre
     /// d'arguments, ligne de l'appel.
     Methode(Contexte, Valeur, Mot, Mot, Mot, Mot) -> (Valeur);
+    /// Dictionnaire vide ; argument : la place à prévoir (nombre d'entrées).
+    DictNouveau(Mot) -> (Valeur);
+    /// `dict[cle] <- valeur` : la clé est le texte affiché de `cle` (le
+    /// dictionnaire prend une référence de la valeur).
+    DictPoser(Valeur, Valeur, Valeur) -> ();
     /// `x in collection` (0 ou 1) ; avec `nier` (1) : `x non in collection`,
     /// pour le message d'erreur. Arguments : nier, élément, collection.
     Contient(Contexte, Mot, Valeur, Valeur) -> (Mot);
+}
+
+/// Genres de parcours de [`Service::Elements`].
+pub mod iteration {
+    /// Les éléments (les clés d'un dictionnaire).
+    pub const SIMPLE: u64 = 0;
+    /// Ce que parcourt `por cadhuna a, b in …` : comme [`SIMPLE`], mais les
+    /// paires `[clé, valeur]` d'un dictionnaire.
+    pub const PAIRES: u64 = 1;
+    /// Les parties d'un élément parcouru par `por cadhuna a, b in …` : comme
+    /// [`SIMPLE`], avec un autre message d'erreur.
+    pub const PARTIES: u64 = 2;
 }
 
 /// Bornes de [`Service::BorneBoucle`].

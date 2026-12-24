@@ -1,7 +1,8 @@
 //! Runtime des programmes Fari compilés (`fari compiler`).
 //!
 //! Elle fournit au code généré ce qui ne se calcule pas sans elle : les
-//! valeurs dynamiques (textes, entiers sans limite, listes, valeurs dont le
+//! valeurs dynamiques (textes, entiers sans limite, listes, dictionnaires,
+//! valeurs dont le
 //! type n'est connu qu'à l'exécution), leurs opérations selon les règles de
 //! l'interpréteur, l'affichage et les erreurs. Le code généré l'appelle par
 //! la table de services décrite dans `fari-abi`.
@@ -15,6 +16,7 @@
 //! comparent les deux.
 
 pub mod demarrage;
+pub mod dicts;
 pub mod entiers;
 pub mod listes;
 pub mod messages;
