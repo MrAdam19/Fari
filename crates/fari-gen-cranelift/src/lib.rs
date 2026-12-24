@@ -795,13 +795,21 @@ impl<'f> Corps<'f> {
                 self.relacher(b, ae, ac);
             }
             I::Lever { erreur, echec } => {
-                let code = match erreur {
-                    fir::Erreur::CessarHorsBoucle => code_erreur::CESSAR_HORS_BOUCLE,
-                    fir::Erreur::AvantHorsBoucle => code_erreur::AVANT_HORS_BOUCLE,
+                let z = b.ins().iconst(types::I64, 0);
+                let (code, a, x) = match erreur {
+                    fir::Erreur::CessarHorsBoucle => (code_erreur::CESSAR_HORS_BOUCLE, z, z),
+                    fir::Erreur::AvantHorsBoucle => (code_erreur::AVANT_HORS_BOUCLE, z, z),
+                    fir::Erreur::Message { message, indice } => {
+                        let m = r.texte(b, *message);
+                        let i = match indice {
+                            Some(t) => r.texte(b, *t),
+                            None => z,
+                        };
+                        (code_erreur::MESSAGE, m, i)
+                    }
                 };
                 let code = b.ins().iconst(types::I64, code as i64);
-                let z = b.ins().iconst(types::I64, 0);
-                self.service(b, Service::Lever, &[code, z, z]);
+                self.service(b, Service::Lever, &[code, a, x]);
                 let bloc = self.bloc_echec(b, *echec);
                 b.ins().jump(bloc, &[]);
                 // Le reste du bloc (inaccessible) se construit dans un bloc neuf.
@@ -932,6 +940,34 @@ impl<'f> Corps<'f> {
                 let (e, _) = self.dyn_(b, *src);
                 let v = b.ins().icmp_imm_s(IntCC::Equal, e, etiquette::NUL as i64);
                 self.ecrire(b, *dst, v);
+            }
+            I::PrendreErreur { dst } => {
+                let res = self.service(b, Service::PrendreErreur, &[]);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::MettreDeCote { dst } => {
+                let erreur = b.ins().load(types::I64, MEM, self.ctx, fari_abi::CONTEXTE_ERREUR);
+                let z = b.ins().iconst(types::I64, 0);
+                b.ins().store(MEM, z, self.ctx, fari_abi::CONTEXTE_ERREUR);
+                self.ecrire(b, *dst, erreur);
+            }
+            I::Remettre { src, echec } => {
+                let erreur = self.un(b, *src);
+                b.ins().store(MEM, erreur, self.ctx, fari_abi::CONTEXTE_ERREUR);
+                let bloc = self.bloc_echec(b, *echec);
+                b.ins().jump(bloc, &[]);
+                let suite = b.create_block();
+                b.switch_to_block(suite);
+            }
+            I::Oublier { src } => {
+                let erreur = self.un(b, *src);
+                self.service(b, Service::OublierErreur, &[erreur]);
+            }
+            I::Echouer { echec } => {
+                let bloc = self.bloc_echec(b, *echec);
+                b.ins().jump(bloc, &[]);
+                let suite = b.create_block();
+                b.switch_to_block(suite);
             }
             I::Contient { dst, element, collection, nier, echec } => {
                 let (ee, ec) = self.dyn_(b, *element);

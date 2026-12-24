@@ -11,7 +11,7 @@ use fari_ir as fir;
 use fir::{Constante, Fin, Instr, Lieu, SiEchec, Type};
 
 use super::analyse::{Analyse, Erreur};
-use crate::ast::{AssignTarget, BinOp, Expr, Stmt, UnOp};
+use crate::ast::{AssignTarget, BinOp, CatchHandler, Expr, Stmt, UnOp};
 use crate::typage::{est_statique, statique_de, Statique};
 
 /// Ce qu'une valeur doit être à un endroit annoté.
@@ -89,6 +89,21 @@ struct Parcours {
 struct Boucle {
     continuer: fir::Bloc,
     sortie: fir::Bloc,
+    /// Nombre de [`Final`] au début de la boucle : `cessar` et `avant`
+    /// exécutent ceux d'au-dessus.
+    finaux: usize,
+}
+
+/// Ce qu'une sortie anticipée (`rendre`, `cessar`, `avant`) doit faire en
+/// traversant un `assaier`.
+#[derive(Clone)]
+enum Final {
+    /// Le `finalement` d'un `assaier` englobant : son corps, et l'état au
+    /// début de l'`assaier` (portées, boucles, où vont les erreurs).
+    Corps { corps: Vec<Stmt>, portees: usize, boucles: usize, cible: Option<fir::Bloc> },
+    /// Une erreur mise de côté pendant un `finalement` : à libérer si l'on
+    /// en sort autrement qu'en la remettant.
+    Oubli(fir::Local),
 }
 
 /// Ce qui est commun à toutes les fonctions.
@@ -106,7 +121,12 @@ pub fn abaisser(programme: &[Stmt], analyse: &Analyse, fichier: &str) -> Result<
     s.m.fichier = s.m.texte(fichier);
     // Fonctions : d'abord leurs signatures (pour les appels), puis leurs corps.
     for f in &analyse.fonctions {
-        let params: Vec<Type> = f.params.iter().map(|p| type_de_cible(cible_de(p.type_ann.as_deref()))).collect();
+        let mut params: Vec<Type> = f.params.iter().map(|p| type_de_cible(cible_de(p.type_ann.as_deref()))).collect();
+        // Avec des valeurs par défaut : un dernier paramètre caché, le
+        // nombre d'arguments reçus.
+        if a_des_defauts(f) {
+            params.push(Type::Entier);
+        }
         let retour = type_de_cible(cible_de(f.ret_type));
         let id = s.m.ajouter(fir::Fonction::nouvelle(f.nom, &params, Some(retour)));
         s.ids.push(id);
@@ -135,6 +155,12 @@ struct Corps<'s, 'a, 'p> {
     prologue: Vec<Instr>,
     /// Ligne de l'instruction en cours (celle des erreurs).
     ligne: usize,
+    /// Où va une erreur : le bloc `si damno` (ou `finalement`) de
+    /// l'`assaier` en cours ; `None` : elle remonte.
+    cible_erreur: Option<fir::Bloc>,
+    /// Les `finalement` traversés par une sortie anticipée, du plus
+    /// extérieur au plus intérieur.
+    finaux: Vec<Final>,
 }
 
 impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
@@ -147,6 +173,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             params.insert(p.name.clone(), Var { local: fir::Local(n as u32), typee });
         }
         let corps_ast = info.corps;
+        let info_ligne = info.ligne;
         let mut c = Corps {
             s,
             f,
@@ -157,9 +184,15 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             fin_implicite: None,
             prologue: Vec::new(),
             ligne: info.ligne,
+            cible_erreur: None,
+            finaux: Vec::new(),
         };
         let fin = c.f.bloc();
         c.fin_implicite = Some(fin);
+        if a_des_defauts(&c.s.analyse.fonctions[i]) {
+            c.valeurs_par_defaut()?;
+        }
+        c.ligne = info_ligne;
         c.bloc_ast(corps_ast)?;
         c.terminer(Fin::Saut(fin));
         // Fin sans `rendre` : nul, vérifié si la fonction est typée (erreur
@@ -186,6 +219,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             fin_implicite: None,
             prologue: Vec::new(),
             ligne: 0,
+            cible_erreur: None,
+            finaux: Vec::new(),
         };
         for st in programme {
             if let Stmt::FuncDef { name, line, .. } = st {
@@ -224,7 +259,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     fn echec(&self) -> SiEchec {
-        SiEchec::remonter(self.ligne as u32)
+        self.echec_a(self.ligne)
+    }
+
+    /// Échec noté à la ligne `ligne`, vers le `si damno` en cours s'il y en a un.
+    fn echec_a(&self, ligne: usize) -> SiEchec {
+        SiEchec { ligne: ligne as u32, vers: self.cible_erreur }
     }
 
     fn type_de(&self, l: fir::Local) -> Type {
@@ -367,6 +407,173 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         l
     }
 
+    // ─── Valeurs par défaut ───────────────────────────────────────────────
+
+    /// En tête d'une fonction à valeurs par défaut : celles des paramètres
+    /// sans argument, dans l'ordre, comme l'interpréteur (dans le cadre de
+    /// la fonction, les paramètres précédents liés ; une erreur sans ligne
+    /// prend celle de l'appel). Le dernier paramètre (caché) est le nombre
+    /// d'arguments reçus.
+    fn valeurs_par_defaut(&mut self) -> Result<(), Erreur> {
+        let f = self.fonction.expect("fonction");
+        let params: Vec<(String, Option<Expr>)> =
+            self.s.analyse.fonctions[f].params.iter().map(|p| (p.name.clone(), p.default.clone())).collect();
+        let recus = fir::Local(params.len() as u32);
+        self.ligne = 0;
+        for (i, (nom, defaut)) in params.iter().enumerate() {
+            let Some(defaut) = defaut else { continue };
+            let rang = self.constante(Constante::Entier(i as i64), Type::Entier);
+            let donne = self.f.local(Type::Bool);
+            self.emettre(Instr::Comparer { dst: donne, op: fir::Cmp::Inferieur, a: rang.local, b: recus });
+            let (calculer, suite) = (self.f.bloc(), self.f.bloc());
+            self.terminer(Fin::Si { cond: donne, alors: suite, sinon: calculer });
+            self.aller(calculer);
+            // Ce paramètre et les suivants ne sont pas encore liés : un tel
+            // nom est la copie d'une variable du niveau principal.
+            let caches: Vec<(String, Var)> =
+                params[i..].iter().filter_map(|(n, _)| self.portees[0].remove(n).map(|v| (n.clone(), v))).collect();
+            let r = self.expr(defaut);
+            for (n, v) in caches {
+                self.portees[0].insert(n, v);
+            }
+            let v = r?;
+            let var = self.portees[0][nom.as_str()];
+            let v = if self.type_de(var.local) == Type::Dyn { self.en_dyn(v) } else { v };
+            if self.type_de(v.local) != self.type_de(var.local) {
+                return Err(self.incoherence());
+            }
+            self.emettre(Instr::Copier { dst: var.local, src: v.local });
+            self.terminer(Fin::Saut(suite));
+            self.aller(suite);
+        }
+        Ok(())
+    }
+
+    // ─── assaier ──────────────────────────────────────────────────────────
+
+    /// `assaier: corps [si damno e: traitement] [finalement: fin] ci fine`,
+    /// comme l'interpréteur : le corps a sa portée ; toute erreur va au
+    /// premier `si damno`, où `e` est son message (sans ligne ni
+    /// suggestion) ; `finalement` s'exécute à toute sortie, et une erreur,
+    /// un `rendre` ou un `cessar` venus de lui l'emportent.
+    fn assaier(&mut self, corps: &[Stmt], traitement: Option<&CatchHandler>, fin: Option<&[Stmt]>, ligne: usize) -> Result<(), Erreur> {
+        let exterieure = self.cible_erreur;
+        let (capture, suite) = (self.f.bloc(), self.f.bloc());
+        let profondeur = self.finaux.len();
+        if let Some(fin) = fin {
+            self.finaux.push(Final::Corps {
+                corps: fin.to_vec(),
+                portees: self.portees.len(),
+                boucles: self.boucles.len(),
+                cible: exterieure,
+            });
+        }
+        self.cible_erreur = Some(capture);
+        let r = self.sous_bloc(corps);
+        self.cible_erreur = exterieure;
+        r?;
+        if fin.is_some() {
+            self.copie_finale(profondeur, None)?;
+        }
+        self.terminer(Fin::Saut(suite));
+
+        self.aller(capture);
+        match traitement {
+            Some(t) => {
+                let message = self.f.local(Type::Dyn);
+                self.emettre(Instr::PrendreErreur { dst: message });
+                // Une erreur du traitement passe par le `finalement`.
+                let apres_erreur = if fin.is_some() { Some(self.f.bloc()) } else { exterieure };
+                self.cible_erreur = apres_erreur;
+                self.portees.push(HashMap::new());
+                if let Some(nom) = &t.err_var {
+                    self.lier(nom, Var { local: message, typee: None });
+                }
+                let r = self.bloc_ast(&t.body);
+                self.portees.pop();
+                self.cible_erreur = exterieure;
+                r?;
+                if fin.is_some() {
+                    self.copie_finale(profondeur, None)?;
+                }
+                self.terminer(Fin::Saut(suite));
+                if let (Some(_), Some(bloc)) = (fin, apres_erreur) {
+                    self.aller(bloc);
+                    self.finale_apres_erreur(profondeur, exterieure, ligne)?;
+                }
+            }
+            None if fin.is_some() => self.finale_apres_erreur(profondeur, exterieure, ligne)?,
+            None => {
+                self.emettre(Instr::Echouer { echec: SiEchec { ligne: ligne as u32, vers: exterieure } });
+                self.terminer(Fin::Inaccessible);
+            }
+        }
+        self.finaux.truncate(profondeur);
+        self.aller(suite);
+        Ok(())
+    }
+
+    /// Une copie du `finalement` de `self.finaux[k]`, dans l'état du début de
+    /// son `assaier` : ses portées et ses boucles, sans les `finalement`
+    /// plus intérieurs (ni le sien). `erreur` : une erreur mise de côté
+    /// (libérée par une sortie anticipée de la copie) et le bloc où vont
+    /// les erreurs de la copie ; sinon, celui d'avant l'`assaier`.
+    fn copie_finale(&mut self, k: usize, erreur: Option<(fir::Local, fir::Bloc)>) -> Result<(), Erreur> {
+        let Final::Corps { corps, portees, boucles, cible } = self.finaux[k].clone() else {
+            return Err(Erreur::nouvelle(self.ligne, "incohérence interne : finalement attendu"));
+        };
+        let finaux = self.finaux.split_off(k);
+        let cible = match erreur {
+            Some((mise, bloc)) => {
+                self.finaux.push(Final::Oubli(mise));
+                Some(bloc)
+            }
+            None => cible,
+        };
+        let portees = self.portees.split_off(portees);
+        let boucles = self.boucles.split_off(boucles);
+        let cible = std::mem::replace(&mut self.cible_erreur, cible);
+        let ligne = self.ligne;
+        let r = self.sous_bloc(&corps);
+        self.ligne = ligne;
+        self.cible_erreur = cible;
+        self.boucles.extend(boucles);
+        self.portees.extend(portees);
+        self.finaux.truncate(k);
+        self.finaux.extend(finaux);
+        r
+    }
+
+    /// Bloc courant atteint par une erreur : elle est mise de côté, le
+    /// `finalement` s'exécute, puis elle repart (vers `exterieure`). Une
+    /// erreur du `finalement` la remplace.
+    fn finale_apres_erreur(&mut self, k: usize, exterieure: Option<fir::Bloc>, ligne: usize) -> Result<(), Erreur> {
+        let mise = self.f.local(Type::Entier);
+        self.emettre(Instr::MettreDeCote { dst: mise });
+        let remplacee = self.f.bloc();
+        self.copie_finale(k, Some((mise, remplacee)))?;
+        let echec = SiEchec { ligne: ligne as u32, vers: exterieure };
+        self.emettre(Instr::Remettre { src: mise, echec });
+        self.terminer(Fin::Inaccessible);
+        self.aller(remplacee);
+        self.emettre(Instr::Oublier { src: mise });
+        self.emettre(Instr::Echouer { echec });
+        self.terminer(Fin::Inaccessible);
+        Ok(())
+    }
+
+    /// Avant une sortie anticipée qui quitte les `assaier` au-dessus de
+    /// `jusqua` : leurs `finalement`, du plus intérieur au plus extérieur.
+    fn sortir_des_assaier(&mut self, jusqua: usize) -> Result<(), Erreur> {
+        for k in (jusqua..self.finaux.len()).rev() {
+            match self.finaux[k] {
+                Final::Oubli(mise) => self.emettre(Instr::Oublier { src: mise }),
+                Final::Corps { .. } => self.copie_finale(k, None)?,
+            }
+        }
+        Ok(())
+    }
+
     fn sous_bloc(&mut self, b: &[Stmt]) -> Result<(), Erreur> {
         self.portees.push(HashMap::new());
         let r = self.bloc_ast(b);
@@ -474,7 +681,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let c = self.verite(c);
                 self.terminer(Fin::Si { cond: c.local, alors: corps, sinon: sortie });
                 self.aller(corps);
-                self.boucles.push(Boucle { continuer: test, sortie });
+                self.boucles.push(Boucle { continuer: test, sortie, finaux: self.finaux.len() });
                 let r = self.sous_bloc(body);
                 self.boucles.pop();
                 r?;
@@ -482,6 +689,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.aller(sortie);
             }
             Stmt::ForRange { var, start, end, step, body, line } => self.de(var, start, end, step.as_ref(), body, *line)?,
+            Stmt::Try { body, handlers, finally_body, line } => {
+                self.assaier(body, handlers.first(), finally_body.as_deref(), *line)?
+            }
             Stmt::ForEach { vars, iter_expr, body, line } => self.por_cadhuna(vars, iter_expr, body, *line)?,
             Stmt::Return { value, .. } => {
                 let v = match value {
@@ -490,27 +700,43 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 };
                 if self.fonction.is_none() {
                     // `rendre` au niveau principal : fin du programme.
+                    self.sortir_des_assaier(0)?;
                     self.terminer(Fin::Rendre(None));
                 } else {
                     let v = match v {
                         Some(v) => v,
                         None => self.constante(Constante::Nul, Type::Dyn),
                     };
-                    let r = self.retour(v)?;
+                    // Vérifiée ici, comme dans l'interpréteur ; prise avant
+                    // les `finalement`, qui ne la changent pas.
+                    let mut r = self.retour(v)?;
+                    if !self.finaux.is_empty() && !r.temporaire {
+                        let l = self.f.local(self.type_de(r.local));
+                        self.emettre(Instr::Copier { dst: l, src: r.local });
+                        r = Val::temp(l);
+                    }
+                    self.sortir_des_assaier(0)?;
                     self.terminer(Fin::Rendre(Some(r.local)));
                 }
             }
             Stmt::Break { .. } | Stmt::Continue { .. } => {
                 let cessar = matches!(s, Stmt::Break { .. });
-                match (self.boucles.last(), self.fin_implicite) {
-                    (Some(b), _) => {
-                        let vers = if cessar { b.sortie } else { b.continuer };
-                        self.terminer(Fin::Saut(vers));
+                // Les `finalement` traversés s'exécutent d'abord ; ce n'est
+                // pas une erreur, aucun `si damno` ne l'attrape.
+                match (self.boucles.last().map(|b| (b.sortie, b.continuer, b.finaux)), self.fin_implicite) {
+                    (Some((sortie, continuer, finaux)), _) => {
+                        self.sortir_des_assaier(finaux)?;
+                        self.terminer(Fin::Saut(if cessar { sortie } else { continuer }));
                     }
                     // Hors boucle, dans une fonction : elle rend nul.
-                    (None, Some(fin)) => self.terminer(Fin::Saut(fin)),
-                    // Au niveau principal : erreur (sans ligne, comme l'interpréteur).
+                    (None, Some(fin)) => {
+                        self.sortir_des_assaier(0)?;
+                        self.terminer(Fin::Saut(fin));
+                    }
+                    // Au niveau principal : erreur (sans ligne, comme
+                    // l'interpréteur), qui arrête le programme.
                     (None, None) => {
+                        self.sortir_des_assaier(0)?;
                         let erreur = if cessar { fir::Erreur::CessarHorsBoucle } else { fir::Erreur::AvantHorsBoucle };
                         self.emettre(Instr::Lever { erreur, echec: SiEchec::remonter(0) });
                         self.terminer(Fin::Inaccessible);
@@ -664,7 +890,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let v = self.f.local(Type::Dyn);
         self.emettre(Instr::Emballer { dst: v, src: i });
         self.lier(var, Var { local: v, typee: None });
-        self.boucles.push(Boucle { continuer: suivant, sortie });
+        self.boucles.push(Boucle { continuer: suivant, sortie, finaux: self.finaux.len() });
         let r = self.bloc_ast(corps);
         self.boucles.pop();
         self.portees.pop();
@@ -708,7 +934,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 a_vider.push(v);
             }
         }
-        self.boucles.push(Boucle { continuer: p.suivant, sortie: p.sortie });
+        self.boucles.push(Boucle { continuer: p.suivant, sortie: p.sortie, finaux: self.finaux.len() });
         let r = self.bloc_ast(corps);
         self.boucles.pop();
         self.portees.pop();
@@ -826,7 +1052,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
         let d = self.en_dyn(v);
         let dst = self.f.local(Type::Entier);
-        let echec = SiEchec::remonter(ligne as u32);
+        let echec = self.echec_a(ligne);
         self.emettre(Instr::BorneDe { dst, src: d.local, borne, echec });
         Ok(Val::temp(dst))
     }
@@ -1134,7 +1360,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let v = self.en_dyn(Val { local: var.local, temporaire: false, entier: None });
                 let type_de = fari_abi::predefinie::numero("type").expect("« type » est prédéfinie");
                 let t = self.f.local(Type::Dyn);
-                let echec = SiEchec::remonter(ligne_appel as u32);
+                let echec = self.echec_a(ligne_appel);
                 self.emettre(Instr::Predefinie { dst: t, fonction: type_de as u32, args: vec![v.local], ligne: ligne_appel as u32, echec });
                 let debut = self.texte("'");
                 let debut = self.constante(Constante::Texte(debut), Type::Dyn).local;
@@ -1155,13 +1381,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     "« {nom} » est appelée comme une fonction, mais c'est une variable du programme qui n'est pas définie \
                      à cet endroit.")));
             }
-            let mut message = format!("Fonction '{nom}' inconnue.");
+            let message = self.texte(&format!("Fonction '{nom}' inconnue."));
             let siennes = self.s.analyse.fonctions.iter().map(|f| f.nom);
             let candidats = crate::builtins::noms().iter().copied().chain(siennes);
-            if let Some(s) = crate::error::suggest(nom, candidats) {
-                message = format!("{message}\n  ↳ Vouliez-vous dire « {s} » ?");
-            }
-            self.lever_message(&message, SiEchec::remonter(ligne_appel as u32));
+            let indice = crate::error::suggest(nom, candidats).map(|s| self.texte(&s));
+            let echec = self.echec_a(ligne_appel);
+            self.emettre(Instr::Lever { erreur: fir::Erreur::Message { message, indice }, echec });
+            self.terminer(Fin::Inaccessible);
             return Ok(self.valeur_morte(Type::Dyn));
         };
         let dst = self.f.local(Type::Dyn);
@@ -1225,21 +1451,31 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let params: Vec<(String, Option<String>)> = info.params.iter().map(|p| (p.name.clone(), p.type_ann.clone())).collect();
         let retour = type_de_cible(cible_de(info.ret_type));
         let (n, m) = (params.len(), valeurs.len());
-        let echec_appel = SiEchec::remonter(ligne_appel as u32);
+        let echec_appel = self.echec_a(ligne_appel);
         if m > n {
             self.lever_message(&format!("'{nom}' : trop d'arguments (attendu {n}, reçu {m})."), echec_appel);
             return Ok(self.valeur_morte(retour));
         }
-        let mut arguments = Vec::with_capacity(n);
+        let defauts: Vec<bool> = info.params.iter().map(|p| p.default.is_some()).collect();
+        let mut arguments = Vec::with_capacity(n + 1);
         let fonction = self.texte(nom);
         for (i, (p, annotation)) in params.iter().enumerate() {
             if i >= m {
+                // Valeur par défaut : calculée par la fonction appelée.
+                if defauts[i] {
+                    let t = type_de_cible(cible_de(annotation.as_deref()));
+                    arguments.push(self.valeur_morte(t).local);
+                    continue;
+                }
                 self.lever_message(&format!("'{nom}' : paramètre '{p}' manquant (attendu {n}, reçu {m})."), echec_appel);
                 return Ok(self.valeur_morte(retour));
             }
             let lieu = Lieu::Parametre { fonction, parametre: self.texte(p) };
             let v = self.convertir(valeurs[i], cible_de(annotation.as_deref()), lieu, echec_appel);
             arguments.push(v.local);
+        }
+        if defauts.contains(&true) {
+            arguments.push(self.constante(Constante::Entier(m as i64), Type::Entier).local);
         }
         let dst = self.f.local(retour);
         let echec = self.echec();
@@ -1305,4 +1541,9 @@ fn noms_lus<'e>(e: &'e Expr, sortie: &mut Vec<&'e str>) {
         }
         _ => {}
     }
+}
+
+/// La fonction a-t-elle des paramètres à valeur par défaut ?
+fn a_des_defauts(f: &super::analyse::Fonction) -> bool {
+    f.params.iter().any(|p| p.default.is_some())
 }

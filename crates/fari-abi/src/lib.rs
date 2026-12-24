@@ -23,8 +23,8 @@ const _: () = assert!(core::mem::size_of::<usize>() == 8);
 
 /// Version du contrat : un socle ne reçoit que du code produit pour la même.
 /// (2 : les valeurs rendues passent par une adresse, voir [`Genre`] ;
-/// 3 : les listes.)
-pub const VERSION: u32 = 3;
+/// 3 : les listes ; 4 : `assaier`, erreurs avec suggestion.)
+pub const VERSION: u32 = 4;
 
 // ─── Valeurs ──────────────────────────────────────────────────────────────
 
@@ -251,6 +251,12 @@ services! {
     /// `x in collection` (0 ou 1) ; avec `nier` (1) : `x non in collection`,
     /// pour le message d'erreur. Arguments : nier, élément, collection.
     Contient(Contexte, Mot, Valeur, Valeur) -> (Mot);
+    /// `si damno e` : retire l'erreur en cours du contexte, la libère et
+    /// rend son message (sans ligne ni suggestion), comme l'interpréteur.
+    PrendreErreur(Contexte) -> (Valeur);
+    /// Libère une erreur mise de côté (son adresse, retirée du contexte par
+    /// le code généré pendant un `finalement`).
+    OublierErreur(Mot) -> ();
 }
 
 /// Fonctions prédéfinies des programmes compilés ([`Service::Predefinie`]).
@@ -417,6 +423,9 @@ pub mod erreur {
     pub const EXPOSANT_NEGATIF: u64 = 5;
     pub const CESSAR_HORS_BOUCLE: u64 = 6;
     pub const AVANT_HORS_BOUCLE: u64 = 7;
+    /// Message connu à la compilation ; mots : le message et la suggestion
+    /// (« Vouliez-vous dire… ? », 0 s'il n'y en a pas), textes constants.
+    pub const MESSAGE: u64 = 8;
     /// Détail de [`DEPASSEMENT`] pour `-a`.
     pub const NEGATION: u64 = 0xFF;
 }

@@ -1811,11 +1811,123 @@ fn methodes_pas_encore_compilees() {
     }
 }
 
+// ─── assaier ──────────────────────────────────────────────────────────────
+
+#[test]
+fn assaier() {
+    // Toute erreur va au premier `si damno`, où `e` est son message (sans
+    // ligne ni suggestion) ; `finalement` s'exécute à toute sortie (fin,
+    // erreur, `rendre`, `cessar`, `avant`) et ce qui vient de lui l'emporte ;
+    // `cessar` hors boucle n'est pas une erreur attrapée.
+identique("assaier_simple",
+        "assaier:\n    dist 1\n    lever \"oups\"\n    dist 2\nsi damno e:\n    dist(\"attrapé :\", e, type(e))\nci fine\ndist \"suite\"\n",
+        "1\nattrapé : oups texte\nsuite\n");
+    identique("assaier_messages",
+        "assaier:\n    dist(1 / 0)\nsi damno e:\n    dist e\nci fine\nassaier:\n    lever 42\nsi damno e:\n    dist(e, type(e))\nci fine\nassaier:\n    dist longeur([1])\nsi damno e:\n    dist e\nci fine\nassaier:\n    dist \"abc\".majuscul()\nsi damno e:\n    dist e\nci fine\nassaier:\n    dist [1, 2][5]\nsi damno:\n    dist \"sans nom\"\nci fine\n",
+        "Division par zéro.\n42 texte\nFonction 'longeur' inconnue.\nMéthode 'majuscul' inconnue sur texte.\nsans nom\n");
+    identique("assaier_fonction",
+        "savir f(n):\n    si n = 0:\n        lever \"fond\"\n    ci fine\n    rendre f(n - 1)\nci fine\nassaier:\n    dist f(3)\nsi damno e:\n    dist(\"pris\", e)\nci fine\n",
+        "pris fond\n");
+    erreur("assaier_finalement_erreur",
+        "dist 0\nassaier:\n    dist 1\n    dist(1 / 0)\nfinalement:\n    dist \"fin\"\nci fine\ndist \"jamais\"\n",
+        "0\n1\nfin\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 4 — Division par zéro.");
+    identique("assaier_rendre_finalement",
+        "savir f():\n    quet x <- 1\n    assaier:\n        rendre x\n    finalement:\n        x <- 99\n        dist(\"fin\", x)\n    ci fine\nci fine\ndist f()\nsavir g():\n    assaier:\n        lever \"a\"\n    finalement:\n        rendre \"du finalement\"\n    ci fine\nci fine\ndist g()\nsavir h():\n    assaier:\n        rendre 1\n    finalement:\n        rendre 2\n    ci fine\nci fine\ndist h()\n",
+        "fin 99\n1\ndu finalement\n2\n");
+    identique("assaier_boucles",
+        "por cadhuna i in [1, 2, 3, 4]:\n    assaier:\n        si i = 2:\n            avant\n        ci fine\n        si i = 4:\n            cessar\n        ci fine\n        dist(\"corps\", i)\n    finalement:\n        dist(\"fin\", i)\n    ci fine\nci fine\ndist \"après\"\nquet n <- 0\nin quant n < 5:\n    n <- n + 1\n    assaier:\n        dist n\n    finalement:\n        si n = 3:\n            cessar\n        ci fine\n    ci fine\nci fine\ndist(\"n\", n)\n",
+        "corps 1\nfin 1\nfin 2\ncorps 3\nfin 3\nfin 4\naprès\n1\n2\n3\nn 3\n");
+    identique("assaier_imbriques",
+        "assaier:\n    assaier:\n        lever \"dedans\"\n    finalement:\n        dist \"fin intérieure\"\n    ci fine\nsi damno e:\n    dist(\"dehors\", e)\nci fine\nassaier:\n    assaier:\n        lever \"a\"\n    si damno e:\n        dist(\"traité\", e)\n        lever \"b\"\n    finalement:\n        dist \"fin 2\"\n    ci fine\nsi damno e:\n    dist(\"dehors 2\", e)\nci fine\nassaier:\n    assaier:\n        lever \"a\"\n    finalement:\n        lever \"du finalement\"\n    ci fine\nsi damno e:\n    dist(\"dehors 3\", e)\nci fine\n",
+        "fin intérieure\ndehors dedans\ntraité a\nfin 2\ndehors 2 b\ndehors 3 du finalement\n");
+    identique("assaier_portees",
+        "quet e <- 1\nquet t <- 0\nassaier:\n    t <- 5\n    lever \"x\"\nsi damno e:\n    dist e\nci fine\ndist(e, t)\n",
+        "x\n1 5\n");
+    identique("assaier_types",
+        "savir f(x) rend entier:\n    rendre x\nci fine\nassaier:\n    dist f(\"a\")\nsi damno e:\n    dist e\nci fine\nquet k: entier <- 1\nassaier:\n    k <- \"z\"\nsi damno e:\n    dist e\nci fine\ndist k\n",
+        "'f' doit rendre 'entier', a rendu 'texte' (valeur : a).\nVariable 'k' : type 'entier' attendu, reçu 'texte' (valeur : z).\n1\n");
+    erreur("assaier_cessar_principal",
+        "dist 0\nassaier:\n    cessar\nsi damno e:\n    dist \"pris ?\"\nfinalement:\n    dist \"fin\"\nci fine\n",
+        "0\nfin\n",
+        "✦ Sagrament rompu — [prog.fari] 'cessar' en dehors d'une boucle.");
+    identique("assaier_cessar_fonction",
+        "savir f():\n    assaier:\n        cessar\n    finalement:\n        dist \"fin f\"\n    ci fine\n    dist \"jamais\"\nci fine\ndist f()\n",
+        "fin f\nnul\n");
+    identique("assaier_repete",
+        "quet total <- 0\nde i <- 1 jusques a 200:\n    assaier:\n        si i % 3 = 0:\n            lever \"trois\"\n        ci fine\n        total <- total + i\n    si damno e:\n        total <- total - 1\n    ci fine\nci fine\ndist total\n",
+        "13401\n");
+    erreur("assaier_traitement_rendre",
+        "savir f():\n    assaier:\n        lever \"a\"\n    si damno e:\n        rendre \"du traitement \" + e\n    finalement:\n        dist \"fin\"\n    ci fine\nci fine\ndist f()\ndist 1\nassaier:\n    dist 2\nfinalement:\n    dist(1 / 0)\nci fine\n",
+        "fin\ndu traitement a\n1\n2\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 15 — Division par zéro.");
+    identique("assaier_erreur_traitement",
+        "assaier:\n    lever \"a\"\nsi damno e:\n    dist e\n    dist(e + 1)\nci fine\n",
+        "a\na1\n");
+    identique("assaier_finalement_boucle",
+        "assaier:\n    assaier:\n        lever \"x\"\n    finalement:\n        por cadhuna i in [1, 2]:\n            assaier:\n                si i = 2:\n                    cessar\n                ci fine\n            finalement:\n                dist(\"in\", i)\n            ci fine\n        ci fine\n        dist \"fin ext\"\n    ci fine\nsi damno e:\n    dist(\"e\", e)\nci fine\n",
+        "in 1\nin 2\nfin ext\ne x\n");
+    identique("assaier_finalement_avant",
+        "savir f():\n    por cadhuna i in [1, 2]:\n        assaier:\n            lever \"a\"\n        finalement:\n            si i = 1:\n                avant\n            ci fine\n            rendre \"r\"\n        ci fine\n    ci fine\nci fine\ndist f()\n",
+        "r\n");
+}
+
+// ─── Valeurs par défaut ───────────────────────────────────────────────────
+
+#[test]
+fn valeurs_par_defaut() {
+    // Calculées à chaque appel, dans l'ordre, par la fonction appelée : les
+    // paramètres précédents sont liés, une variable du niveau principal est
+    // celle copiée à la définition ; une erreur sans ligne prend celle de
+    // l'appel.
+    identique("defaut_simple",
+        "savir saluer(nom, politesse <- \"Bonjour\"):\n    rendre politesse + \", \" + nom\nci fine\ndist saluer(\"Ada\")\ndist saluer(\"Ada\", \"Salut\")\nsavir f(a, b = a * 2, c = b + 1):\n    rendre [a, b, c]\nci fine\ndist(f(1), f(1, 5), f(1, 5, 0))\n",
+        "Bonjour, Ada\nSalut, Ada\n[1, 2, 3] [1, 5, 6] [1, 5, 0]\n");
+    identique("defaut_chaque_appel",
+        "savir ajouter(x, l <- []):\n    l.ajouter(x)\n    rendre l\nci fine\ndist ajouter(1)\ndist ajouter(2)\nquet m <- [9]\ndist ajouter(3, m)\ndist m\n",
+        "[1]\n[2]\n[9, 3]\n[9, 3]\n");
+    identique("defaut_copie",
+        "quet x <- 1\nsavir f(a <- x):\n    rendre a\nci fine\nx <- 2\ndist f()\nquet b <- 7\nsavir g(a <- b, b <- 1):\n    rendre [a, b]\nci fine\ndist g()\ndist g(0)\n",
+        "1\n[7, 1]\n[0, 1]\n");
+    erreur("defaut_erreur_ligne",
+        "savir f(a <- 1 / 0):\n    rendre a\nci fine\ndist f(5)\ndist 1\ndist f()\n",
+        "5\n1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 6 — Division par zéro.");
+    erreur("defaut_trop",
+        "savir f(a, b <- 2):\n    rendre a + b\nci fine\ndist f(1, 2, 3)\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 4 — 'f' : trop d'arguments (attendu 2, reçu 3).");
+    erreur("defaut_manquant",
+        "savir f(a, b <- 2):\n    rendre a + b\nci fine\ndist 0\ndist f()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — 'f' : paramètre 'a' manquant (attendu 2, reçu 0).");
+    erreur("defaut_types",
+        "savir f(n: entier <- 3) rend entier:\n    rendre n + 1\nci fine\ndist(f(), f(10))\nsavir g(r: reel <- 1.5, t: texte <- \"x\", b: bool <- vrai, m: entier <- -4):\n    rendre [r, t, b, m]\nci fine\ndist g()\ndist g(2.5, \"y\")\ndist f(\"a\")\n",
+        "4 11\n[1.5, \"x\", vrai, -4]\n[2.5, \"y\", vrai, -4]\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 10 — 'f' : argument 'n' — type 'entier' attendu, reçu 'texte' (valeur : a).");
+    identique("defaut_appel",
+        "savir cinq():\n    dist \"cinq appelée\"\n    rendre 5\nci fine\nsavir f(a <- cinq()):\n    rendre a\nci fine\ndist f()\ndist f(1)\n",
+        "cinq appelée\n5\n1\n");
+    identique("defaut_recursion",
+        "savir fact(n, acc <- 1):\n    si n <= 1:\n        rendre acc\n    ci fine\n    rendre fact(n - 1, acc * n)\nci fine\ndist fact(20)\ndist fact(25)\n",
+        "2432902008176640000\n15511210043330985984000000\n");
+    erreur("defaut_parametre",
+        "savir f(a, b <- longueur(a)):\n    rendre b\nci fine\ndist f(\"abc\")\ndist f([1])\ndist 0\ndist f(5)\n",
+        "3\n1\n0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 1 — longueur(): 'entier' n'a pas de longueur.");
+    erreur("defaut_predefinie",
+        "savir f(x <- entier(\"abc\")):\n    rendre x\nci fine\ndist 0\ndist f()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 1 — entier(): impossible de convertir 'abc'.");
+    identique("defaut_texte_interpole",
+        "quet n <- 3\nsavir f(t <- \"n vaut {n}\"):\n    rendre t\nci fine\nn <- 4\ndist f()\nsavir g(t: texte <- \"x{n}\"):\n    rendre t\nci fine\ndist g()\n",
+        "n vaut 3\nx4\n");
+}
+
 // ─── Programmes refusés ───────────────────────────────────────────────────
 
 #[test]
 fn hors_du_sous_ensemble() {
-    refuse("assaier", "assaier:\n    dist 1\nsi damno e:\n    dist 2\nci fine\n", "« assaier »");
     refuse("archet", "archet C:\n    savir m(soi):\n        rendre 1\n    ci fine\nci fine\n", "« archet »");
     refuse("attribut", "quet l <- [1]\ndist l.x\n", "l'attribut « .x »");
     refuse("affectation_attribut", "quet l <- [1]\nl.x <- 2\n", "l'affectation à l'attribut « .x »");
@@ -1824,7 +1936,12 @@ fn hors_du_sous_ensemble() {
     refuse("predefinie_maths", "dist pgcd(4, 6)\n", "la fonction prédéfinie « pgcd »");
     refuse("predefinie_symbole", "dist √4\n", "la fonction prédéfinie « √ »");
     refuse("fonction_imbriquee", "savir f():\n    savir g():\n        rendre 1\n    ci fine\nci fine\n", "niveau principal");
-    refuse("defaut", "savir f(a <- 1):\n    rendre a\nci fine\n", "par défaut");
+    // Valeurs par défaut que l'interpréteur ne vérifie pas, ou qui le
+    // feraient échouer après d'autres.
+    refuse("defaut_type_calcul", "savir f(n: entier <- 1 + 2):\n    rendre n\nci fine\ndist f()\n", "littéral de type « entier »");
+    refuse("defaut_type_autre", "savir f(n: reel <- 1):\n    rendre n\nci fine\ndist f()\n", "littéral de type « reel »");
+    refuse("defaut_trop_grand", "savir f(n: entier <- 99999999999999999999):\n    rendre n\nci fine\ndist f()\n", "valeur par défaut trop grande");
+    refuse("defaut_avant_obligatoire", "savir f(a <- 1, b):\n    rendre a\nci fine\ndist f(1, 2)\n", "sans valeur par défaut, après « a »");
     refuse("double", "savir f():\n    rendre 1\nci fine\nsavir f():\n    rendre 2\nci fine\n", "déjà définie");
 }
 

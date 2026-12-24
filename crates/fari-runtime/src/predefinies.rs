@@ -26,12 +26,7 @@ type Resultat = Result<Valeur, Echec>;
 
 /// Erreur située à la ligne de l'appel (`FariError::at`).
 fn a_la_ligne(message: impl Into<String>, ligne: usize) -> Echec {
-    Echec { message: message.into(), ligne: Some(ligne) }
-}
-
-/// Message suivi d'une suggestion, comme l'affiche l'interpréteur.
-fn avec_suggestion(message: String, suggestion: &str) -> String {
-    format!("{message}\n  ↳ Vouliez-vous dire « {suggestion} » ?")
+    Echec { message: message.into(), ligne: Some(ligne), indice: None }
 }
 
 /// Appelle la fonction prédéfinie de numéro `numero` (dans [`NOMS`]).
@@ -189,11 +184,11 @@ pub unsafe fn appeler(numero: u64, args: &[Valeur], ligne: usize) -> Resultat {
                 Ok(s) => Ok(objets::texte(&s)),
                 Err(position) => {
                     let m = format!("lire '{chemin}' : le fichier n'est pas en {} (octet {position} invalide).", enc.nom().to_uppercase());
-                    Err(at(if enc == Encodage::Utf8 {
-                        avec_suggestion(m, "lire(chemin, \"windows-1252\") ou lire(chemin, \"latin-1\") pour un fichier écrit sous Windows ou en latin-1, ou octets_vers_texte(lire_octets(chemin)) pour remplacer les octets invalides par « � ».")
+                    Err(if enc == Encodage::Utf8 {
+                        at(m).avec_indice("lire(chemin, \"windows-1252\") ou lire(chemin, \"latin-1\") pour un fichier écrit sous Windows ou en latin-1, ou octets_vers_texte(lire_octets(chemin)) pour remplacer les octets invalides par « � ».")
                     } else {
-                        m
-                    }))
+                        at(m)
+                    })
                 }
             }
         }
@@ -202,10 +197,8 @@ pub unsafe fn appeler(numero: u64, args: &[Valeur], ligne: usize) -> Resultat {
             let enc = encodage_arg(args.get(2), "ecrire", ligne)?;
             let texte = args.get(1).map(|v| vue(*v).afficher()).unwrap_or_default();
             let octets = encodage::encoder(&texte, enc).map_err(|c| {
-                at(avec_suggestion(
-                    format!("ecrire : « {c} » (U+{:04X}) n'existe pas en {}.", c as u32, enc.nom()),
-                    "\"utf-8\" sait écrire tous les caractères.",
-                ))
+                at(format!("ecrire : « {c} » (U+{:04X}) n'existe pas en {}.", c as u32, enc.nom()))
+                    .avec_indice("\"utf-8\" sait écrire tous les caractères.")
             })?;
             std::fs::write(&chemin, octets).map_err(|e| at(format!("ecrire '{chemin}': {e}")))?;
             Ok(NUL)

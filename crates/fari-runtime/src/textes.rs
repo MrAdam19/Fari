@@ -54,10 +54,10 @@ pub unsafe fn methode(s: &str, objet: Valeur, nom: &str, args: &[Valeur], ligne:
         Some(Rendu::Booleen(b)) => Ok(valeur::booleen(b)),
         None => {
             let (message, suggestion) = texte::methode_inconnue(nom);
-            Err(Echec::from(match suggestion {
-                Some(s) => format!("{message}\n  ↳ Vouliez-vous dire « {s} » ?"),
-                None => message,
-            }))
+            Err(match suggestion {
+                Some(s) => Echec::from(message).avec_indice(s),
+                None => Echec::from(message),
+            })
         }
     }
 }

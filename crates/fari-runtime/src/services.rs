@@ -21,6 +21,9 @@ use crate::valeur::{self, vue, V};
 pub struct Erreur {
     pub message: String,
     pub ligne: Option<u64>,
+    /// Suggestion (« Vouliez-vous dire… ? »), affichée sous le message ;
+    /// `si damno e` ne reçoit que le message, comme dans l'interpréteur.
+    pub indice: Option<String>,
 }
 
 static FICHIER: OnceLock<String> = OnceLock::new();
@@ -39,11 +42,27 @@ fn val(etiquette: u64, charge: u64) -> Valeur {
 /// # Safety
 /// `ctx` doit être le contexte du programme.
 pub unsafe fn lever(ctx: *mut Contexte, message: String) {
+    lever_avec_indice(ctx, message, None);
+}
+
+/// Range une erreur et sa suggestion dans le contexte.
+///
+/// # Safety
+/// `ctx` doit être le contexte du programme.
+pub unsafe fn lever_avec_indice(ctx: *mut Contexte, message: String, indice: Option<String>) {
     let ancienne = (*ctx).erreur;
     if ancienne != 0 {
         drop(Box::from_raw(ancienne as *mut Erreur));
     }
-    (*ctx).erreur = Box::into_raw(Box::new(Erreur { message, ligne: None })) as usize;
+    (*ctx).erreur = Box::into_raw(Box::new(Erreur { message, ligne: None, indice })) as usize;
+}
+
+/// Range l'échec d'une méthode ou d'une prédéfinie.
+unsafe fn lever_echec(ctx: *mut Contexte, e: listes::Echec) {
+    lever_avec_indice(ctx, e.message, e.indice);
+    if let Some(l) = e.ligne {
+        ligne_erreur(ctx, l as u64);
+    }
 }
 
 /// Retire l'erreur en cours du contexte.
@@ -129,6 +148,20 @@ unsafe extern "C" fn comparer(ctx: *mut Contexte, op: u64, ae: u64, ac: u64, be:
             lever(ctx, m);
             0
         }
+    }
+}
+
+/// `si damno e` : le message de l'erreur en cours (sans ligne ni
+/// suggestion), qui est libérée.
+unsafe extern "C" fn prendre_erreur_service(sortie: *mut Valeur, ctx: *mut Contexte) {
+    let message = prendre_erreur(ctx).map(|e| e.message).unwrap_or_default();
+    sortie.write(objets::texte(&message));
+}
+
+/// Libère une erreur mise de côté par le code généré.
+unsafe extern "C" fn oublier_erreur(erreur: u64) {
+    if erreur != 0 {
+        drop(Box::from_raw(erreur as *mut Erreur));
     }
 }
 
@@ -230,6 +263,11 @@ unsafe extern "C" fn lever_code(ctx: *mut Contexte, code: u64, a: u64, b: u64) {
         code_erreur::EXPOSANT_NEGATIF => entiers::Erreur::ExposantNegatif(a).message(),
         code_erreur::CESSAR_HORS_BOUCLE => messages::CESSAR_HORS_BOUCLE.to_string(),
         code_erreur::AVANT_HORS_BOUCLE => messages::AVANT_HORS_BOUCLE.to_string(),
+        code_erreur::MESSAGE => {
+            let indice = (b != 0).then(|| texte_constant(b as u64).to_string());
+            lever_avec_indice(ctx, texte_constant(a as u64).to_string(), indice);
+            return;
+        }
         autre => format!("erreur inconnue ({autre})"),
     };
     lever(ctx, message);
@@ -318,11 +356,8 @@ unsafe extern "C" fn predefinie(sortie: *mut Valeur, ctx: *mut Contexte, numero:
     let args: &[Valeur] = if nb == 0 { &[] } else { std::slice::from_raw_parts(args as *const Valeur, nb as usize) };
     let v = match predefinies::appeler(numero, args, ligne as usize) {
         Ok(v) => v,
-        Err(listes::Echec { message, ligne }) => {
-            lever(ctx, message);
-            if let Some(l) = ligne {
-                ligne_erreur(ctx, l as u64);
-            }
+        Err(e) => {
+            lever_echec(ctx, e);
             valeur::NUL
         }
     };
@@ -352,11 +387,8 @@ unsafe extern "C" fn methode(sortie: *mut Valeur, ctx: *mut Contexte, oe: u64, o
     let args: &[Valeur] = if nb == 0 { &[] } else { std::slice::from_raw_parts(args as *const Valeur, nb as usize) };
     let v = match listes::methode(val(oe, oc), texte_constant(nom), args, ligne as usize) {
         Ok(v) => v,
-        Err(listes::Echec { message, ligne }) => {
-            lever(ctx, message);
-            if let Some(l) = ligne {
-                ligne_erreur(ctx, l as u64);
-            }
+        Err(e) => {
+            lever_echec(ctx, e);
             valeur::NUL
         }
     };
@@ -399,6 +431,8 @@ pub struct Table {
     pub dict_poser: unsafe extern "C" fn(u64, u64, u64, u64, u64, u64),
     pub predefinie: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64),
     pub contient: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> u64,
+    pub prendre_erreur: unsafe extern "C" fn(*mut Valeur, *mut Contexte),
+    pub oublier_erreur: unsafe extern "C" fn(u64),
 }
 
 pub static TABLE: Table = Table {
@@ -433,6 +467,8 @@ pub static TABLE: Table = Table {
     dict_poser,
     predefinie,
     contient,
+    prendre_erreur: prendre_erreur_service,
+    oublier_erreur,
 };
 
 /// Contexte neuf pour lancer un programme.
@@ -481,6 +517,8 @@ mod tests {
             (Service::DictPoser, offset_of!(Table, dict_poser)),
             (Service::Predefinie, offset_of!(Table, predefinie)),
             (Service::Contient, offset_of!(Table, contient)),
+            (Service::PrendreErreur, offset_of!(Table, prendre_erreur)),
+            (Service::OublierErreur, offset_of!(Table, oublier_erreur)),
         ];
         assert_eq!(decalages.len(), Service::TOUS.len());
         assert_eq!(std::mem::size_of::<Table>(), Service::TOUS.len() * 8);

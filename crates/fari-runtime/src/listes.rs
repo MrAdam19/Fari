@@ -326,22 +326,31 @@ pub unsafe fn tranche_ecrire(objet: Valeur, debut: Valeur, fin: Valeur, pas: Val
 
 // ─── Méthodes ─────────────────────────────────────────────────────────────
 
-/// Échec d'une méthode : le message et, s'il y en a une, la ligne de
-/// l'appel (sinon, celle de l'instruction).
+/// Échec d'une méthode : le message, s'il y en a une la ligne de l'appel
+/// (sinon, celle de l'instruction), et la suggestion éventuelle
+/// (« Vouliez-vous dire… ? »), affichée sous le message.
 pub struct Echec {
     pub message: String,
     pub ligne: Option<usize>,
+    pub indice: Option<String>,
+}
+
+impl Echec {
+    pub fn avec_indice(mut self, indice: impl Into<String>) -> Echec {
+        self.indice = Some(indice.into());
+        self
+    }
 }
 
 impl From<String> for Echec {
     fn from(message: String) -> Echec {
-        Echec { message, ligne: None }
+        Echec { message, ligne: None, indice: None }
     }
 }
 
 impl From<&str> for Echec {
     fn from(message: &str) -> Echec {
-        Echec { message: message.to_string(), ligne: None }
+        Echec { message: message.to_string(), ligne: None, indice: None }
     }
 }
 
@@ -361,6 +370,7 @@ pub unsafe fn methode(objet: Valeur, nom: &str, args: &[Valeur], ligne: usize) -
         _ => Err(Echec {
             message: format!("Méthode '.{nom}()' indisponible sur '{}'.", o.type_nom()),
             ligne: (ligne > 0).then_some(ligne),
+            indice: None,
         }),
     }
 }

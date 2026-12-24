@@ -61,7 +61,11 @@ fn executer(info: &'static InfoSocle) -> i32 {
         None => 0,
         Some(e) if e.message == messages::SORTIE_FERMEE => 141,
         Some(e) => {
-            eprintln!("{}", messages::rapport(services::fichier(), e.ligne, &e.message));
+            let mut rapport = messages::rapport(services::fichier(), e.ligne, &e.message);
+            if let Some(indice) = e.indice {
+                rapport.push_str(&format!("\n  ↳ Vouliez-vous dire « {indice} » ?"));
+            }
+            eprintln!("{rapport}");
             1
         }
     }

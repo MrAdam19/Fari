@@ -204,6 +204,30 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   (652 en tout), signature acceptée par `codesign --verify --strict`,
   sortie, erreurs et code de retour identiques à ceux de l'interpréteur.
 
+### `assaier` et valeurs par défaut compilés
+
+- **`assaier` / `si damno e` / `finalement`** sont compilés, avec la
+  sémantique de l'interpréteur : portée du corps, `e` reçoit le message
+  sans ligne ni suggestion, `finalement` à toute sortie (fin, erreur,
+  `rendre`, `cessar`, `avant`), son erreur ou sa sortie l'emporte, un
+  `cessar` hors boucle n'est pas attrapé. Dans l'IR, une erreur va au bloc
+  du `si damno` (`SiEchec.vers`) ; un `finalement` est recopié sur chaque
+  sortie.
+- **Valeurs par défaut des paramètres** compilées : calculées à chaque
+  appel, dans l'ordre, par la fonction appelée, comme dans l'interpréteur
+  (paramètre caché : le nombre d'arguments reçus). Refusées : pour un
+  paramètre typé, une valeur par défaut autre qu'un littéral de son type
+  (ou qu'un texte interpolé pour `texte`), ou un entier trop grand pour
+  64 bits (l'interpréteur ne la vérifie pas) ; un paramètre obligatoire
+  après un paramètre à valeur par défaut.
+- `exemples/premiers_pas.fari` se compile.
+- Le contrat runtime passe en version 4 : services `PrendreErreur` et
+  `OublierErreur`, erreur à message connu à la compilation ; la runtime
+  range la suggestion (« Vouliez-vous dire… ? ») à part du message.
+- Corpus différentiel : 28 nouveaux programmes (16 pour `assaier`, 12 pour
+  les valeurs par défaut), interprétés puis compilés pour Linux x86-64,
+  ARM64 (qemu) et Windows (Wine), et les refus restants.
+
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 
 ### Programmes autonomes

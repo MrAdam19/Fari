@@ -41,7 +41,25 @@ Options :
   éléments pris au départ (une liste modifiée pendant le parcours ne change
   pas les tours) ; un texte se parcourt caractère par caractère.
 - **Fonctions** : `savir f(a, b): … ci fine`, récursives ou non, avec ou sans
-  annotations de type.
+  annotations de type, avec des **valeurs par défaut** (`savir f(a, b <- 2)`
+  ou `b = 2`). Comme dans l'interpréteur, une valeur par défaut est calculée
+  à chaque appel, dans l'ordre des paramètres, par la fonction appelée : elle
+  voit les paramètres précédents et les variables du niveau principal
+  définies avant la fonction (leur valeur à la définition) ; une erreur
+  sans ligne prend celle de l'appel. Deux cas sont refusés : pour un
+  paramètre typé (`entier`, `reel`, `bool`, `texte`), une valeur par défaut
+  autre qu'un littéral de ce type (ou qu'un texte interpolé pour `texte`) :
+  l'interpréteur ne la vérifie pas, la variable garderait une valeur d'un
+  autre type, ou un entier trop grand pour 64 bits ; un paramètre sans
+  valeur par défaut après un paramètre qui en a une.
+- **Erreurs** : `assaier: … si damno e: … finalement: … ci fine`. Comme
+  dans l'interpréteur, le corps a sa portée ; toute erreur va au
+  `si damno` (un seul par bloc), où `e` reçoit son message, sans la ligne
+  ni la suggestion ; `finalement` s'exécute à toute sortie (fin normale,
+  erreur, `rendre`, `cessar`, `avant`), et une erreur ou une sortie venue
+  de lui l'emporte. Un `cessar` hors boucle n'est pas une erreur : aucun
+  `si damno` ne l'attrape. La pile épuisée ne s'attrape pas, dans aucun
+  des deux modes.
 - **Listes** : `[1, "a", [2]]`, lecture `l[i]` (index négatifs compris),
   tranches `l[a..b pas p]`, affectation `l[i] <- v`, `l[i] +<- v` et
   `l[a..b] <- [...]`, toutes les méthodes (`.ajouter()`, `.inserer()`,
@@ -104,11 +122,10 @@ la sortie est un tuyau fermé (`./programme | head`).
 
 ### Pas encore pris en charge
 
-`assaier`, `archet`, `querre`, les autres fonctions prédéfinies
-(`racine`, `pgcd`, `aleatoire`…), les attributs (`objet.nom`), les
-fonctions anonymes, les fonctions définies dans un bloc, les valeurs par
-défaut des paramètres, les fractions exactes, la mise en forme `{x:.2f}`,
-le shell. Le compilateur le dit, avec la ligne :
+`archet`, `querre`, les autres fonctions prédéfinies (`racine`, `pgcd`,
+`aleatoire`…), les attributs (`objet.nom`), les fonctions anonymes, les
+fonctions définies dans un bloc, les fractions exactes, la mise en forme
+`{x:.2f}`, le shell. Le compilateur le dit, avec la ligne :
 
 ```
 ✦ Compilation impossible — [prog.fari] Ligne 1 — la fonction prédéfinie « racine » : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »).
@@ -126,6 +143,27 @@ s'arrête à cet appel avec un message clair et la ligne :
 ```
 ✦ Sagrament rompu — [prog.fari] Ligne 3 — la méthode « .titre() » d'un texte : pas encore prise en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).
 ```
+
+### Le langage de base, pas les modules spécialisés
+
+La compilation vise le **langage de base** : valeurs, opérations,
+instructions, fonctions, listes, dictionnaires, textes, erreurs, et les
+fonctions prédéfinies générales. Les modules spécialisés (grandeurs avec
+unités et chimie, mathématiques symboliques et courbes, musique, jeux
+vidéo) ne sont pas compilés, et ce n'est pas prévu :
+
+- ils sont bien plus gros que la runtime : environ 39 000 lignes pour la
+  science, 24 000 pour la musique, 13 000 pour les mathématiques et 12 000
+  pour les jeux, contre 3 300 pour la runtime et 900 pour `fari-commun`.
+  Les jeux reposent en plus sur de grosses bibliothèques (fenêtres, son,
+  rendu). Les mettre dans le socle le rendrait aussi lourd que
+  l'interpréteur ;
+- leurs valeurs (grandeurs, expressions symboliques, notes, matrices)
+  sont celles de l'interpréteur ; il faudrait les réécrire pour la
+  runtime, ou partager leur calcul comme `fari-commun` le fait pour les
+  textes, en gardant exactement les mêmes résultats et messages ;
+- pour distribuer un tel programme, `fari --empaqueter programme.fari`
+  produit déjà un exécutable autonome qui contient l'interpréteur.
 
 ## Le sous-ensemble typé
 

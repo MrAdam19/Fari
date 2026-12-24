@@ -238,6 +238,10 @@ pub enum Lieu {
 pub enum Erreur {
     CessarHorsBoucle,
     AvantHorsBoucle,
+    /// Message connu à la compilation, avec sa suggestion éventuelle
+    /// (« Vouliez-vous dire… ? »), affichée sous le message mais absente de
+    /// ce que reçoit `si damno e`.
+    Message { message: Texte, indice: Option<Texte> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -285,6 +289,21 @@ pub enum Instr {
     Lever { erreur: Erreur, echec: SiEchec },
     /// `lever v` : erreur dont le message est le texte de la valeur.
     LeverValeur { src: Local, echec: SiEchec },
+    /// `si damno e` : l'erreur en cours (atteinte par un [`SiEchec`] vers ce
+    /// bloc) devient son message, un texte (`dst` : `Dyn`) ; le contexte n'a
+    /// plus d'erreur.
+    PrendreErreur { dst: Local },
+    /// Retire l'erreur en cours du contexte sans la libérer ; `dst`
+    /// (`Entier`) reçoit son adresse (`finalement` après une erreur).
+    MettreDeCote { dst: Local },
+    /// Remet l'erreur mise de côté dans `src` et échoue : elle suit `echec`.
+    Remettre { src: Local, echec: SiEchec },
+    /// Libère l'erreur mise de côté dans `src` (une autre erreur, un
+    /// `rendre` ou un `cessar` du `finalement` la remplace).
+    Oublier { src: Local },
+    /// L'erreur déjà dans le contexte suit `echec` ; le bloc se termine
+    /// ensuite par [`Fin::Inaccessible`].
+    Echouer { echec: SiEchec },
     /// `dst = a + b` sur 64 bits, et `deborde` (Bool) : vrai si la somme ne
     /// tient pas (`dst` est alors sans valeur utile). Sans erreur : sert aux
     /// boucles `de … jusques a`, qui s'arrêtent sur un débordement.
@@ -362,11 +381,12 @@ impl Instr {
             | NegDyn { dst, .. } | EnTexte { dst, .. } | LireGlobale { dst, .. } | AjouterVerifie { dst, .. }
             | BorneDe { dst, .. } | Liste { dst, .. } | Indexer { dst, .. } | Tranche { dst, .. } | Elements { dst, .. }
             | Methode { dst, .. } | EstNul { dst, .. } | Contient { dst, .. } | Longueur { dst, .. }
-            | Element { dst, .. } | Dict { dst, .. } | Predefinie { dst, .. } => Some(*dst),
+            | Element { dst, .. } | Dict { dst, .. } | Predefinie { dst, .. } | PrendreErreur { dst }
+            | MettreDeCote { dst } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
-            | DictPoser { .. } => None,
+            | DictPoser { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } => None,
         }
     }
 
@@ -379,7 +399,7 @@ impl Instr {
             | NegDyn { echec, .. } | Afficher { echec, .. } | Appel { echec, .. } | Lever { echec, .. }
             | LeverValeur { echec, .. } | BorneDe { echec, .. } | Indexer { echec, .. } | IndexerEcrire { echec, .. }
             | Tranche { echec, .. } | TrancheEcrire { echec, .. } | Elements { echec, .. } | Methode { echec, .. }
-            | Contient { echec, .. } | Predefinie { echec, .. } => Some(*echec),
+            | Contient { echec, .. } | Predefinie { echec, .. } | Remettre { echec, .. } | Echouer { echec } => Some(*echec),
             _ => None,
         }
     }
@@ -396,7 +416,7 @@ impl Instr {
             | LireGlobale { .. } | EcrireGlobale { .. } | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
             | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. } | TrancheEcrire { .. } | Elements { .. }
             | Methode { .. } | EstNul { .. } | Contient { .. } | Longueur { .. } | Element { .. } | Ajouter { .. }
-            | Dict { .. } | DictPoser { .. } | Predefinie { .. } => true,
+            | Dict { .. } | DictPoser { .. } | Predefinie { .. } | PrendreErreur { .. } => true,
             // Copier un Dyn compte une référence ; les erreurs passent par la runtime.
             _ => false,
         }
@@ -529,7 +549,17 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         if *globale >= m.globales { return Err(format!("globale {globale} inconnue")); }
                         est(*dst, Dyn, "globale")
                     }
-                    Instr::Lever { .. } => Ok(()),
+                    Instr::Lever { erreur, .. } => match erreur {
+                        Erreur::Message { message, indice } => {
+                            texte(*message)?;
+                            indice.map_or(Ok(()), texte)
+                        }
+                        _ => Ok(()),
+                    },
+                    Instr::PrendreErreur { dst } => est(*dst, Dyn, "prendre l'erreur"),
+                    Instr::MettreDeCote { dst } => est(*dst, Entier, "mettre de côté"),
+                    Instr::Remettre { src, .. } | Instr::Oublier { src } => est(*src, Entier, "erreur mise de côté"),
+                    Instr::Echouer { .. } => Ok(()),
                     Instr::LeverValeur { src, .. } => est(*src, Dyn, "lever"),
                     Instr::AjouterVerifie { dst, deborde, a, b } => {
                         est(*a, Entier, "addition vérifiée")?;
@@ -693,6 +723,11 @@ impl fmt::Display for AffInstr<'_> {
             Instr::EcrireGlobale { globale, src } => write!(f, "g{globale} = {}", v(src)),
             Instr::Lever { erreur, echec } => write!(f, "lever {erreur:?}{}", e(echec)),
             Instr::LeverValeur { src, echec } => write!(f, "lever {}{}", v(src), e(echec)),
+            Instr::PrendreErreur { dst } => write!(f, "{} = prendre l'erreur", v(dst)),
+            Instr::MettreDeCote { dst } => write!(f, "{} = mettre l'erreur de côté", v(dst)),
+            Instr::Remettre { src, echec } => write!(f, "remettre l'erreur {}{}", v(src), e(echec)),
+            Instr::Oublier { src } => write!(f, "oublier l'erreur {}", v(src)),
+            Instr::Echouer { echec } => write!(f, "échouer{}", e(echec)),
             Instr::AjouterVerifie { dst, deborde, a, b } => write!(f, "{}, {} = {} +? {}", v(dst), v(deborde), v(a), v(b)),
             Instr::BorneDe { dst, src, borne, echec } => write!(f, "{} = borne {borne:?} {}{}", v(dst), v(src), e(echec)),
             Instr::Liste { dst, elements } => {
