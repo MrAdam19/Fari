@@ -435,6 +435,7 @@ mod tests {
             body: vec![],
             captured: IndexMap::new(),
             ret_type: None,
+            module: None,
         }))
     }
 

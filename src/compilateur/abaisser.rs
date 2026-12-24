@@ -368,8 +368,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         self.constante(c, t)
     }
 
+    /// Texte du programme. Les noms marqués d'un module (voir `modules`)
+    /// y perdent leur marque : un littéral ne peut en contenir une que s'il
+    /// contient le caractère de contrôle U+0001.
     fn texte(&mut self, s: &str) -> fir::Texte {
-        self.s.m.texte(s)
+        self.s.m.texte(&super::modules::sans_marques(s))
     }
 
     /// Erreur dont le message est connu à la compilation.
@@ -889,6 +892,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             None => {
                 // Nom inconnu : nouvelle variable dans le bloc courant.
+                if self.ou != Ou::Principal && super::modules::est_de_module(nom) {
+                    let fonction = self.s.analyse.nom_de(self.ou);
+                    return Err(non_pris(self.ligne, &format!(
+                        "« {fonction} » affecte « {nom} », variable de son module définie après elle (définissez-la avant la fonction)")));
+                }
                 if self.ou != Ou::Principal && !self.s.analyse.ecriture_libre_permise(self.ou, nom) {
                     let fonction = self.s.analyse.nom_de(self.ou);
                     return Err(Erreur::nouvelle(self.ligne, format!(
@@ -1417,6 +1425,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     fn nom_inconnu(&self, nom: &str) -> Erreur {
         match self.ou {
+            Ou::Fonction(f) if super::modules::est_de_module(nom) => {
+                let fonction = self.s.analyse.fonctions[f].nom;
+                non_pris(self.ligne, &format!(
+                    "« {fonction} » lit « {nom} », variable de son module définie après elle (définissez-la avant la fonction)"))
+            }
             Ou::Fonction(f) => {
                 let fonction = self.s.analyse.fonctions[f].nom;
                 Erreur::nouvelle(self.ligne, format!(

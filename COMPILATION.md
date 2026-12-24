@@ -170,8 +170,24 @@ Options :
   l'interpréteur, avec sa suggestion (« Vouliez-vous dire
   « majuscule » ? »).
 
+- **Modules** (`querre "m"`, `querre "m" comme M`, `querre a, b de
+  "m"`) : chaque module est lu et intégré au programme compilé, qui n'a
+  plus besoin de ses fichiers. Mêmes règles que l'interpréteur : le module
+  est cherché à côté du fichier qui l'importe, il s'exécute une seule fois
+  (à son premier `querre`), il ne voit pas les variables du fichier qui
+  l'importe, et ses fonctions voient ses noms. Un module absent, une
+  erreur de syntaxe dans un module ou un import circulaire sont des
+  erreurs de compilation. `M.x`, `M.f(…)`, `M.x <- v` et `M.f` comme
+  valeur se compilent. Pas encore : `querre` dans un bloc ou une fonction,
+  `M` employé comme une valeur (`dist M`), l'affectation d'une variable
+  typée ou d'une fonction de module (`M.n <- 2`), une fonction de module
+  qui lit ou affecte une variable du module définie après elle (refusé
+  aussi pour les fonctions du programme), et un module qui
+  emploie une variable que seul le programme qui le charge définit.
+
 Les messages d'erreur sont **les mêmes** que ceux de l'interpréteur, avec
-le même fichier et la même ligne :
+le même fichier (celui du module pour une erreur dans son code) et la
+même ligne :
 
 ```
 ✦ Sagrament rompu — [calcul.fari] Ligne 3 — Division par zéro.
@@ -182,7 +198,7 @@ la sortie est un tuyau fermé (`./programme | head`).
 
 ### Pas encore pris en charge
 
-`archet`, `querre`, les autres fonctions prédéfinies (`sha256`,
+`archet`, les autres fonctions prédéfinies (`sha256`,
 `arrangements`, `alea_poisson`…), les attributs (`objet.nom`), les
 fractions exactes, la mise en forme `{x:.2f}`, le shell. Le compilateur le
 dit, avec la ligne :

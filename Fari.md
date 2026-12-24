@@ -72,9 +72,10 @@ régression pour chaque fonctionnalité/correction (dans
   runtime : le tri, les bornes des tranches, les méthodes et découpages
   de textes, les encodages, les suggestions). Voir `COMPILATION.md`
 - `paquet.rs` — programmes autonomes : copie de l'exécutable + script,
-  modules (`querre`, cherchés dans les blocs imbriqués) et fichiers
-  (`--avec`) + fin de 24 octets (taille, signature) ; `querre` lit d'abord
-  dans le paquet ; fichiers extraits au premier besoin dans
+  modules (`querre`, cherchés dans les blocs imbriqués, rangés sous le
+  chemin que calcule `paquet::chemin_depuis`, relatif au fichier qui
+  importe) et fichiers (`--avec`) + fin de 24 octets (taille, signature) ;
+  `querre` lit d'abord dans le paquet ; fichiers extraits au premier besoin dans
   `~/.cache/fari/paquets/<empreinte>/`, et `paquet::chemin` y renvoie les
   lectures (io, images, sons, 3D, musique, données, biologie) ;
   `--cible <système>` : base = `fari` de la release de la même version
@@ -196,9 +197,20 @@ régression pour chaque fonctionnalité/correction (dans
   `lst[1..7 pas 2]`
 - Affectation de tranche : `lst[a..b] <- iterable` (pas==1 splice, pas≠1
   1-à-1) — marche aussi sur le texte
-- Import : `querre "fichier"` (plat) ; **espace de noms** `querre "fichier" comme M`
-  → `M.fonction(...)` / `M.variable` ; **sélectif** `querre a, b de "fichier"`
-  (récursion mutuelle entre fonctions d'un module OK ; classes restent globales)
+- Import : `querre "fichier"` (plat : copie tous les noms du module) ;
+  **espace de noms** `querre "fichier" comme M` → `M.fonction(...)` /
+  `M.variable` / `M.variable <- v` (le module lui-même, partagé) ;
+  **sélectif** `querre a, b de "fichier"` (copie ces noms). Le module est
+  cherché **à côté du fichier qui l'importe** (en mode interactif : dossier
+  courant), **exécuté une seule fois** (les imports suivants rendent le même
+  module), dans son propre environnement (il ne voit pas les variables de
+  celui qui l'importe) ; un **import circulaire** est une erreur
+  (« 'querre': import circulaire (a.fari → b.fari → a.fari). »). Une
+  fonction de module voit les noms de son module, même définis après elle,
+  quel que soit le fichier qui l'appelle (récursion mutuelle OK) ; comme
+  toute fonction, elle reçoit une copie des variables visibles à sa
+  définition. Une erreur dans le code d'un module cite son fichier.
+  Classes restent globales
 - Index base-1 pour positif (`lst[1]`=premier), négatif standard
   (`lst[-1]`=dernier)
 - Listes et dicts partagés par référence ; une liste qui se contient

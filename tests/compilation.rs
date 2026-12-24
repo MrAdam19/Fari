@@ -2415,6 +2415,140 @@ fn fonctions_valeurs_pas_encore_compilees() {
         "quet sha256 <- savir(t): \"empreinte de \" + t\ndist sha256(\"a\")\n", "empreinte de a\n");
 }
 
+// ─── Modules (querre) ─────────────────────────────────────────────────────
+
+/// Écrit `fichiers` (chemin relatif, source) dans un dossier propre au test,
+/// puis exécute `principal` interprété et compilé depuis ce dossier.
+fn deux_fois_modules(nom: &str, fichiers: &[(&str, &str)], principal: &str) -> Execution {
+    let d = dossier(nom);
+    for (chemin, source) in fichiers {
+        let f = d.join(chemin);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, source).unwrap();
+    }
+    let interprete = executer(Command::new(FARI).arg(principal).current_dir(&d));
+    let c = compiler_fichier(&d, principal);
+    assert!(c.status.success(), "[{nom}] compilation refusée :\n{}", texte(&c.stderr));
+    exporter(nom, &d, "egal", &interprete);
+    if !lancable() {
+        return interprete;
+    }
+    let natif = executer(natif(d.join(exe("prog"))).current_dir(&d));
+    assert_eq!(natif, interprete, "[{nom}] le programme compilé diffère de l'interpréteur");
+    natif
+}
+
+fn compiler_fichier(d: &Path, principal: &str) -> Output {
+    Command::new(FARI)
+        .args(["compiler", principal, "-o", &exe("prog")])
+        .args(option_cible())
+        .env("FARI_SOCLE", socle())
+        .current_dir(d)
+        .output()
+        .unwrap()
+}
+
+fn modules_refuses(nom: &str, fichiers: &[(&str, &str)], principal: &str, fragment: &str) {
+    let d = dossier(nom);
+    for (chemin, source) in fichiers {
+        let f = d.join(chemin);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, source).unwrap();
+    }
+    let c = compiler_fichier(&d, principal);
+    let e = texte(&c.stderr);
+    assert_eq!(c.status.code(), Some(1), "[{nom}] devait être refusé ; erreurs : {e}");
+    assert!(e.contains(fragment), "[{nom}] message : {e}");
+    assert!(!d.join(exe("prog")).exists(), "[{nom}] aucun exécutable ne doit être produit");
+}
+
+const MODULE_M: &str = "dist \"m chargé\"\nquet PI <- 3\nquet compteur <- 0\nsavir incr():\n    compteur <- compteur + 1\n    rendre compteur\nci fine\nsavir pair(n):\n    si n = 0:\n        rendre vrai\n    ci fine\n    rendre impair(n - 1)\nci fine\nsavir impair(n):\n    si n = 0:\n        rendre faux\n    ci fine\n    rendre pair(n - 1)\nci fine\nsavir casse():\n    rendre 1 / 0\nci fine\nquet tard <- \"t\"\nsavir lire_tard():\n    rendre tard\nci fine\nsavir changer_tard(v):\n    tard <- v\n    rendre tard\nci fine\n";
+
+#[test]
+fn modules_trois_formes() {
+    // Exécuté une seule fois ; `comme` partage le module ; `de` et l'import
+    // plat copient ; une fonction de module voit son module (récursion
+    // mutuelle par `de`).
+    let r = deux_fois_modules("modules_formes", &[("m.fari", MODULE_M), ("prog.fari",
+        "querre \"m\" comme M\nquerre \"m\" comme N\nquerre pair, lire_tard de \"m\"\ndist(M.PI, N.PI, pair(10), M.impair(7))\ndist(M.incr(), M.incr(), M.compteur)\nM.PI <- 4\ndist(N.PI, M.PI)\ndist(lire_tard(), M.lire_tard())\nM.tard <- \"u\"\ndist(lire_tard(), N.tard)\ndist(M.changer_tard(\"v\"), N.lire_tard(), N.tard)\nquerre \"m\"\ndist(PI, tard, compteur)\nPI <- 10\ndist(M.PI, PI)\nquet g <- M.pair\ndist g(4)\n")], "prog.fari");
+    // Comme une fonction du programme, une fonction de module reçoit une
+    // copie des variables définies avant elle (`incr`, `lire_tard`).
+    assert_eq!(r.sortie, "m chargé\n3 3 vrai vrai\n1 1 0\n4 4\nt t\nt u\nv t u\n4 u 0\n4 10\nvrai\n", "{}", r.erreurs);
+    assert_eq!(r.code, Some(0));
+}
+
+#[test]
+fn modules_a_cote_du_fichier() {
+    // `fari sous/prog.fari` : les modules sont cherchés à côté du fichier
+    // qui les importe ; un module voit les siens, pas les variables du
+    // programme ; deux fichiers peuvent avoir des noms communs.
+    let r = deux_fois_modules("modules_chemins", &[
+        ("sous/n.fari", "querre \"outils/aide\" comme A\nquet secret <- 7\nquet total <- 1\nsavir aide():\n    rendre \"aide de n\"\nci fine\nsavir f(x):\n    rendre A.double(x) + secret + total\nci fine\n"),
+        ("sous/outils/aide.fari", "quet total <- 100\nsavir double(x):\n    rendre 2 * x + total - 100\nci fine\n"),
+        ("sous/prog.fari", "quet secret <- 99\nquet total <- 1000\nsavir aide():\n    rendre \"aide du programme\"\nci fine\nquerre f de \"n\"\nquerre \"n\" comme N\ndist(f(1), secret, total, aide(), N.aide(), N.A.double(3))\n"),
+    ], "sous/prog.fari");
+    assert_eq!(r.sortie, "10 99 1000 aide du programme aide de n 6\n", "{}", r.erreurs);
+}
+
+#[test]
+fn modules_erreurs() {
+    let fichiers: &[(&str, &str)] = &[("m.fari", MODULE_M), ("prog.fari",
+        "querre \"m\" comme M\nassaier:\n    dist M.casse()\nsi damno e:\n    dist(\"attrapée :\", e)\nci fine\nassaier:\n    dist M.inconnu\nsi damno e:\n    dist(\"attrapée :\", e)\nci fine\nassaier:\n    dist M.zzz(1)\nsi damno e:\n    dist(\"attrapée :\", e)\nci fine\nassaier:\n    dist M.incr(5)\nsi damno e:\n    dist(\"attrapée :\", e)\nci fine\nassaier:\n    dist M.pair()\nsi damno e:\n    dist(\"attrapée :\", e)\nci fine\ndist M.casse()\n")];
+    let r = deux_fois_modules("modules_erreurs", fichiers, "prog.fari");
+    assert_eq!(r.sortie, "m chargé\nattrapée : Division par zéro.\nattrapée : Attribut 'inconnu' introuvable.\nattrapée : Méthode ou attribut 'zzz' introuvable sur 'module'.\nattrapée : 'incr' : trop d'arguments (attendu 0, reçu 1).\nattrapée : 'pair' : paramètre 'n' manquant (attendu 1, reçu 0).\n");
+    assert_eq!(r.erreurs.trim_end(), "✦ Sagrament rompu — [m.fari] Ligne 21 — Division par zéro.");
+    // Erreur pendant l'exécution du module (au premier `querre`).
+    let r = deux_fois_modules("modules_erreur_au_chargement", &[
+        ("sous/m.fari", "dist \"début\"\nquet x <- [1, 2]\ndist x[5]\n"),
+        ("sous/prog.fari", "dist 0\nquerre \"m\"\ndist 1\n"),
+    ], "sous/prog.fari");
+    assert_eq!((r.sortie.as_str(), r.erreurs.trim_end()), ("0\ndébut\n", "✦ Sagrament rompu — [sous/m.fari] Ligne 3 — Index 5 hors bornes."));
+}
+
+#[test]
+fn modules_variables_typees() {
+    let r = deux_fois_modules("modules_types", &[
+        ("m.fari", "quet n: entier <- 1\nsavir double(x: entier) rend entier:\n    rendre 2 * x\nci fine\nn <- double(n)\ndist n\nn <- \"x\"\n"),
+        ("prog.fari", "dist 0\nquerre \"m\" comme M\ndist \"jamais\"\n"),
+    ], "prog.fari");
+    assert_eq!(r.sortie, "0\n2\n");
+    assert!(r.erreurs.starts_with("✦ Sagrament rompu — [m.fari] Ligne 7 — "), "{}", r.erreurs);
+    let r = deux_fois_modules("modules_types_parametre", &[
+        ("m.fari", "savir double(x: entier) rend entier:\n    rendre 2 * x\nci fine\n"),
+        ("prog.fari", "querre \"m\" comme M\ndist M.double(4)\ndist M.double(\"a\")\n"),
+    ], "prog.fari");
+    assert_eq!((r.sortie.as_str(), r.erreurs.trim_end()), ("8\n", "✦ Sagrament rompu — [prog.fari] Ligne 3 — 'double' : argument 'x' — type 'entier' attendu, reçu 'texte' (valeur : a)."));
+}
+
+#[test]
+fn modules_refuses_ou_impossibles() {
+    let m = ("m.fari", "quet x <- 1\nquet n: entier <- 0\nsavir f():\n    rendre x\nci fine\n");
+    modules_refuses("modules_absent", &[("prog.fari", "dist 1\nquerre \"absent\"\n")], "prog.fari",
+        "✦ Compilation impossible — [prog.fari] Ligne 2 — 'querre': impossible de lire 'absent.fari'.");
+    modules_refuses("modules_circulaires", &[
+        ("a.fari", "querre \"b\"\n"), ("b.fari", "dist 1\nquerre \"a\"\n"), ("prog.fari", "querre \"a\"\n"),
+    ], "prog.fari", "✦ Compilation impossible — [b.fari] Ligne 2 — 'querre': import circulaire (a.fari → b.fari → a.fari).");
+    modules_refuses("modules_syntaxe", &[("m.fari", "dist 1\nsi vrai:\n    dist 2\n"), ("prog.fari", "querre \"m\"\n")], "prog.fari",
+        "✦ Compilation impossible — [m.fari] Ligne 2 — bloc sans « ci fine »");
+    modules_refuses("modules_dans_un_bloc", &[m, ("prog.fari", "si vrai:\n    querre \"m\"\nci fine\n")], "prog.fari",
+        "« querre » dans un bloc ou une fonction");
+    modules_refuses("modules_valeur", &[m, ("prog.fari", "querre \"m\" comme M\ndist M\n")], "prog.fari",
+        "le module « M » employé comme une valeur");
+    modules_refuses("modules_type_affecte", &[m, ("prog.fari", "querre \"m\" comme M\nM.n <- 2\n")], "prog.fari",
+        "l'affectation « .n » d'une variable typée de module");
+    modules_refuses("modules_selection_absente", &[m, ("prog.fari", "querre y de \"m\"\n")], "prog.fari",
+        "'querre': 'y' introuvable dans 'm.fari'.");
+    // Variable du module définie après la fonction qui l'emploie : la
+    // compilation ne la lui donne pas encore (l'interpréteur, si).
+    modules_refuses("modules_variable_tardive", &[("m.fari", "savir f():\n    rendre tard\nci fine\nquet tard <- 1\n"), ("prog.fari", "querre \"m\" comme M\ndist M.f()\n")], "prog.fari",
+        "[m.fari] Ligne 2 — « f » lit « tard », variable de son module définie après elle (définissez-la avant la fonction) : pas encore pris en charge");
+    modules_refuses("modules_affectation_tardive", &[("m.fari", "savir f():\n    tard <- 2\nci fine\nquet tard <- 1\n"), ("prog.fari", "querre \"m\" comme M\nM.f()\n")], "prog.fari",
+        "« f » affecte « tard », variable de son module définie après elle");
+    // Le module emploierait une variable du programme, qu'il ne voit pas.
+    modules_refuses("modules_variable_du_programme", &[("m.fari", "dist secret\n"), ("prog.fari", "quet secret <- 1\nquerre \"m\"\n")], "prog.fari",
+        "« secret » n'est pas défini dans « m.fari » : un module ne voit pas les variables du programme qui le charge.");
+}
+
 // ─── Programmes refusés ───────────────────────────────────────────────────
 
 #[test]

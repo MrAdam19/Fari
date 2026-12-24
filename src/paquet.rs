@@ -262,17 +262,39 @@ fn lire(exe: &Path) -> std::io::Result<Option<Paquet>> {
     lire_avec_taille(exe).map(|(p, _)| p)
 }
 
-/// Chemin qu'un `querre` lit (comme l'interpréteur : `.fari` ajouté au
-/// besoin).
+/// Nom de fichier d'un module (`.fari` ajouté au besoin).
 pub fn chemin_module(module: &str) -> String {
     if module.ends_with(".fari") { module.to_string() } else { format!("{module}.fari") }
 }
 
-/// Les `querre` d'un programme, blocs imbriqués compris : (chemin, ligne).
+/// Chemin que lit `querre "module"` écrit dans le fichier `importeur` : à
+/// côté de lui (dans le dossier courant sans importeur, en mode interactif).
+/// Toujours joint par « / », pour donner le même nom sur tous les systèmes
+/// (clés des programmes autonomes, messages d'erreur).
+pub fn chemin_depuis(importeur: Option<&str>, module: &str) -> String {
+    let m = chemin_module(module);
+    if Path::new(&m).is_absolute() || m.starts_with('/') {
+        return m;
+    }
+    let dossier = importeur.and_then(|f| f.rfind(['/', '\\']).map(|i| &f[..i]));
+    match dossier {
+        Some(d) if !d.is_empty() => format!("{d}/{m}"),
+        Some(_) => format!("/{m}"),
+        None => m,
+    }
+}
+
+/// Message d'un import circulaire (`chaine` : du premier module rechargé à
+/// lui-même).
+pub fn message_circulaire(chaine: &[&str]) -> String {
+    format!("'querre': import circulaire ({}).", chaine.join(" → "))
+}
+
+/// Les `querre` d'un programme, blocs imbriqués compris : (module, ligne).
 fn modules_charges(programme: &[Stmt], out: &mut Vec<(String, usize)>) {
     for s in programme {
         match s {
-            Stmt::Import { module, line, .. } => out.push((chemin_module(module), *line)),
+            Stmt::Import { module, line, .. } => out.push((module.clone(), *line)),
             Stmt::If { branches, else_body, .. } => {
                 for (_, corps) in branches {
                     modules_charges(corps, out);
@@ -311,28 +333,33 @@ fn analyser(source: &str, nom: &str) -> Result<Vec<(String, usize)>, String> {
     Ok(modules)
 }
 
-/// Script principal et modules, lus et vérifiés.
+/// Script principal et modules, lus et vérifiés. Un module est rangé sous
+/// le chemin que l'interpréteur calculera dans le programme autonome (à
+/// côté du fichier qui l'importe, le script s'appelant de son seul nom).
 fn rassembler(script: &str) -> Result<Vec<Entree>, String> {
     let source = std::fs::read_to_string(script).map_err(|e| format!("impossible de lire « {script} » ({e})"))?;
     let nom = Path::new(script).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| script.to_string());
     let dossier_du_script = Path::new(script).parent().map(Path::to_path_buf).unwrap_or_default();
-    let mut a_voir: Vec<(String, usize, String)> = analyser(&source, script)?.into_iter().rev().map(|(m, l)| (m, l, script.to_string())).collect();
+    // (module, ligne, fichier qui l'importe : nom dans le paquet, chemin affiché)
+    let mut a_voir: Vec<(String, usize, String, String)> = analyser(&source, script)?.into_iter().rev()
+        .map(|(m, l)| (m, l, nom.clone(), script.to_string())).collect();
     let mut entrees = vec![Entree { genre: Genre::Principal, nom, contenu: source.into_bytes() }];
     let mut vus = HashSet::new();
-    while let Some((module, ligne, depuis)) = a_voir.pop() {
-        if !vus.insert(module.clone()) {
+    while let Some((module, ligne, importeur, depuis)) = a_voir.pop() {
+        let cle = chemin_depuis(Some(&importeur), &module);
+        if !vus.insert(cle.clone()) {
             continue;
         }
-        // `querre` lit depuis le dossier courant ; à défaut, le dossier du
-        // script (empaqueter depuis ailleurs).
-        let lieu = [PathBuf::from(&module), dossier_du_script.join(&module)].into_iter().find(|p| p.is_file())
-            .ok_or_else(|| format!("module « {module} » introuvable ({depuis}, ligne {ligne})"))?;
+        let lieu = if Path::new(&cle).is_absolute() { PathBuf::from(&cle) } else { dossier_du_script.join(&cle) };
+        if !lieu.is_file() {
+            return Err(format!("module « {cle} » introuvable ({depuis}, ligne {ligne})"));
+        }
         let source = std::fs::read_to_string(&lieu).map_err(|e| format!("impossible de lire « {} » ({e})", lieu.display()))?;
         let lieu_affiche = lieu.to_string_lossy().into_owned();
         for (m, l) in analyser(&source, &lieu_affiche)?.into_iter().rev() {
-            a_voir.push((m, l, lieu_affiche.clone()));
+            a_voir.push((m, l, cle.clone(), lieu_affiche.clone()));
         }
-        entrees.push(Entree { genre: Genre::Module, nom: module, contenu: source.into_bytes() });
+        entrees.push(Entree { genre: Genre::Module, nom: cle, contenu: source.into_bytes() });
     }
     Ok(entrees)
 }
@@ -678,6 +705,18 @@ mod tests {
     fn modules_imbriques() {
         let src = "querre \"a\"\nsi vrai:\n    querre \"b.fari\" comme B\nci fine\nsavir f():\n    querre x de \"c\"\nci fine\n";
         let m: Vec<String> = analyser(src, "t.fari").expect("analyse").into_iter().map(|(m, _)| m).collect();
-        assert_eq!(m, ["a.fari", "b.fari", "c.fari"]);
+        assert_eq!(m, ["a", "b.fari", "c"]);
+    }
+
+    #[test]
+    fn chemin_d_un_module() {
+        assert_eq!(chemin_depuis(None, "m"), "m.fari");
+        assert_eq!(chemin_depuis(Some("prog.fari"), "m"), "m.fari");
+        assert_eq!(chemin_depuis(Some("sous/prog.fari"), "m.fari"), "sous/m.fari");
+        assert_eq!(chemin_depuis(Some("sous/prog.fari"), "outils/aide"), "sous/outils/aide.fari");
+        assert_eq!(chemin_depuis(Some("a\\b.fari"), "m"), "a/m.fari");
+        assert_eq!(chemin_depuis(Some("/prog.fari"), "m"), "/m.fari");
+        assert_eq!(chemin_depuis(Some("sous/prog.fari"), "/abs/m"), "/abs/m.fari");
+        assert_eq!(message_circulaire(&["a.fari", "b.fari", "a.fari"]), "'querre': import circulaire (a.fari → b.fari → a.fari).");
     }
 }

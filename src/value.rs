@@ -154,6 +154,20 @@ pub struct FariFunc {
     pub captured: IndexMap<String, Value>, // closure environment
     /// Type du résultat (`savir f() rend entier`), vérifié par l'interpréteur.
     pub ret_type: Option<String>,
+    /// Module où la fonction est définie (`querre`) : à chaque appel, elle
+    /// voit les noms de son module, quel que soit le fichier qui l'appelle.
+    /// Faible : le module contient la fonction.
+    pub module: Option<std::sync::Weak<ModuleNs>>,
+}
+
+/// Module chargé par `querre` (exécuté une seule fois) : ses noms, partagés
+/// par `querre … comme M` et par ses fonctions, les types de ses variables
+/// typées et son fichier (cité par les erreurs de son code).
+#[derive(Debug)]
+pub struct ModuleNs {
+    pub valeurs: Arc<Mutex<IndexMap<String, Value>>>,
+    pub types: Mutex<std::collections::HashMap<String, String>>,
+    pub fichier: String,
 }
 
 /// Poignée d'un thread lancé par `fil(...)` : `JoinHandle` récupérable une fois

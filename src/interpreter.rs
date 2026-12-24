@@ -11,7 +11,7 @@ type Scope = FxHashMap<String, Value>;
 
 use crate::ast::{Stmt, Expr, BinOp, UnOp, AssignTarget, MethodDef};
 use crate::error::{FariError, FariResult, Signal};
-use crate::value::{Value, FariList, FariDict, FariInstance, FariFunc};
+use crate::value::{Value, FariList, FariDict, FariInstance, FariFunc, ModuleNs};
 use crate::builtins;
 use fari_runtime::messages::{self, Lieu};
 
@@ -33,6 +33,11 @@ pub struct Env {
     fn_barriers: Vec<usize>,
     globals: Scope,
     pub classes: HashMap<String, ClassDef>,
+    /// Parallèle à `scopes` : un cadre peut être le niveau principal d'un
+    /// module (`querre`), dont les noms vivent dans le module (partagés).
+    modules: Vec<Option<Arc<ModuleNs>>>,
+    /// Nombre de cadres de module ouverts (0 : recherche directe).
+    nb_modules: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -55,18 +60,41 @@ impl Env {
             fn_barriers: vec![],
             globals: Scope::default(),
             classes: HashMap::new(),
+            modules: vec![None],
+            nb_modules: 0,
         }
+    }
+
+    /// Environnement où s'exécute un module : son niveau principal est le
+    /// module lui-même ; il ne voit pas les variables du fichier qui l'importe.
+    pub fn pour_module(ns: Arc<ModuleNs>) -> Self {
+        let mut env = Env::new();
+        env.modules[0] = Some(ns);
+        env.nb_modules = 1;
+        env
     }
 
     pub fn push(&mut self) {
         self.scopes.push(Scope::default());
         self.types.push(FxHashMap::default());
         self.global_marks.push(FxHashSet::default());
+        self.modules.push(None);
     }
     pub fn pop(&mut self) {
         self.scopes.pop();
         self.types.pop();
         self.global_marks.pop();
+        if let Some(Some(_)) = self.modules.pop() {
+            self.nb_modules -= 1;
+        }
+    }
+
+    /// Ouvre le cadre du module d'une fonction appelée (sous son propre cadre) :
+    /// elle y trouve les noms de son module.
+    pub fn push_module(&mut self, ns: Arc<ModuleNs>) {
+        self.push();
+        *self.modules.last_mut().expect("cadre") = Some(ns);
+        self.nb_modules += 1;
     }
 
     /// Vide le cadre courant **en conservant sa capacité allouée** — permet de
@@ -105,6 +133,9 @@ impl Env {
     }
 
     pub fn get(&self, name: &str) -> Option<Value> {
+        if self.nb_modules > 0 {
+            return self.get_avec_modules(name);
+        }
         if self.is_marked_global(name) {
             return self.scopes[0].get(name).cloned().or_else(|| self.globals.get(name).cloned());
         }
@@ -114,7 +145,41 @@ impl Env {
         self.globals.get(name).cloned()
     }
 
+    /// Valeur de `name` dans le cadre `i` (module compris).
+    fn dans_cadre(&self, i: usize, name: &str) -> Option<Value> {
+        if let Some(v) = self.scopes[i].get(name) { return Some(v.clone()); }
+        self.modules[i].as_ref().and_then(|m| m.valeurs.verrou().get(name).cloned())
+    }
+
+    fn get_avec_modules(&self, name: &str) -> Option<Value> {
+        if self.is_marked_global(name) {
+            return self.dans_cadre(0, name).or_else(|| self.globals.get(name).cloned());
+        }
+        (0..self.scopes.len()).rev().find_map(|i| self.dans_cadre(i, name))
+            .or_else(|| self.globals.get(name).cloned())
+    }
+
+    /// Le cadre `i` lie-t-il `name` ?
+    fn lie(&self, i: usize, name: &str) -> bool {
+        self.scopes[i].contains_key(name)
+            || self.modules[i].as_ref().is_some_and(|m| m.valeurs.verrou().contains_key(name))
+    }
+
+    /// Écrit `name` dans le cadre `i` (dans son module s'il en est un).
+    fn ecrire(&mut self, i: usize, name: &str, val: Value) {
+        match &self.modules[i] {
+            Some(m) => { m.valeurs.verrou().insert(name.to_string(), val); }
+            None => Self::assign(&mut self.scopes[i], name, val),
+        }
+    }
+
     pub fn set(&mut self, name: &str, val: Value) {
+        if self.nb_modules > 0 {
+            let i = if self.is_marked_global(name) { 0 } else {
+                (0..self.scopes.len()).rev().find(|&i| self.lie(i, name)).unwrap_or(self.scopes.len() - 1)
+            };
+            return self.ecrire(i, name, val);
+        }
         if self.is_marked_global(name) {
             Self::assign(&mut self.scopes[0], name, val);
             return;
@@ -128,6 +193,11 @@ impl Env {
 
     pub fn set_local(&mut self, name: &str, val: Value) {
         let i = if self.is_marked_global(name) { 0 } else { self.scopes.len() - 1 };
+        if let Some(m) = &self.modules[i] {
+            m.valeurs.verrou().insert(name.to_string(), val);
+            m.types.verrou().remove(name);
+            return;
+        }
         Self::assign(&mut self.scopes[i], name, val);
         // Nouvelle liaison : sans type tant que `typer` n'en donne pas.
         let types = &mut self.types[i];
@@ -137,18 +207,33 @@ impl Env {
     /// Donne le type `t` à la variable que `set_local` vient de lier.
     pub fn typer(&mut self, name: &str, t: &str) {
         let i = if self.is_marked_global(name) { 0 } else { self.scopes.len() - 1 };
-        self.types[i].insert(name.to_string(), t.to_string());
+        if let Some(m) = &self.modules[i] {
+            m.types.verrou().insert(name.to_string(), t.to_string());
+        } else {
+            self.types[i].insert(name.to_string(), t.to_string());
+        }
         self.types_utilises = true;
     }
 
     /// Type déclaré de la variable que `set` modifierait (la plus proche).
-    pub fn type_de(&self, name: &str) -> Option<&str> {
+    pub fn type_de(&self, name: &str) -> Option<std::borrow::Cow<'_, str>> {
+        use std::borrow::Cow;
+        if self.nb_modules > 0 {
+            let i = if self.is_marked_global(name) { 0 } else {
+                (0..self.scopes.len()).rev().find(|&i| self.lie(i, name))?
+            };
+            if !self.scopes[i].contains_key(name) {
+                let m = self.modules[i].as_ref()?;
+                return m.types.verrou().get(name).cloned().map(Cow::Owned);
+            }
+            return self.types[i].get(name).map(|t| Cow::Borrowed(t.as_str()));
+        }
         if !self.types_utilises { return None; }
         if self.is_marked_global(name) {
-            return self.types[0].get(name).map(String::as_str);
+            return self.types[0].get(name).map(|t| Cow::Borrowed(t.as_str()));
         }
         let i = self.scopes.iter().rposition(|s| s.contains_key(name))?;
-        self.types[i].get(name).map(String::as_str)
+        self.types[i].get(name).map(|t| Cow::Borrowed(t.as_str()))
     }
 
     /// Écrit sans réallouer la clé si elle existe déjà.
@@ -168,16 +253,13 @@ impl Env {
 
     pub fn all_vars(&self) -> IndexMap<String, Value> {
         let mut m = IndexMap::new();
-        for scope in &self.scopes { for (k, v) in scope { m.insert(k.clone(), v.clone()); } }
+        for (i, scope) in self.scopes.iter().enumerate() {
+            if let Some(ns) = &self.modules[i] {
+                for (k, v) in ns.valeurs.verrou().iter() { m.insert(k.clone(), v.clone()); }
+            }
+            for (k, v) in scope { m.insert(k.clone(), v.clone()); }
+        }
         m
-    }
-
-    /// Instantané de la **portée courante** (dernier cadre) — utilisé par `querre …
-    /// comme M` pour capturer les définitions de tête d'un module importé.
-    pub fn snapshot_top(&self) -> IndexMap<String, Value> {
-        self.scopes.last()
-            .map(|s| s.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-            .unwrap_or_default()
     }
 
     pub fn set_global(&mut self, name: &str, val: Value) {
@@ -240,6 +322,16 @@ pub struct Interpreter {
     pub shell: crate::shell::Etat,
     /// Typage des entrées successives (REPL, shell interactif).
     pub typage: crate::typage::Session,
+    /// Script exécuté (tel qu'écrit sur la ligne de commande) : ses `querre`
+    /// cherchent leurs modules dans son dossier. `None` (mode interactif) :
+    /// le dossier courant.
+    pub fichier_script: Option<String>,
+    /// Modules déjà chargés (exécutés une seule fois), par chemin.
+    modules: HashMap<std::path::PathBuf, Arc<ModuleNs>>,
+    /// Modules en cours de chargement (imports circulaires) : clé, chemin.
+    chargement: Vec<(std::path::PathBuf, String)>,
+    /// Module du code qui s'exécute (`None` : le script).
+    module_courant: Option<Arc<ModuleNs>>,
 }
 
 impl Default for Interpreter {
@@ -259,6 +351,10 @@ impl Interpreter {
             udp_sockets: HashMap::new(),
             ia_agents: HashMap::new(),
             shell: crate::shell::Etat::default(),
+            fichier_script: None,
+            modules: HashMap::new(),
+            chargement: Vec::new(),
+            module_courant: None,
         }
     }
 
@@ -302,6 +398,12 @@ impl Interpreter {
         self.exec_stmt_inner(stmt).map_err(|mut e| {
             if e.line.is_none() {
                 e.line = Some(line);
+            }
+            // Code d'un module : l'erreur cite son fichier.
+            if e.file.is_none() {
+                if let Some(m) = &self.module_courant {
+                    e.file = Some(m.fichier.clone());
+                }
             }
             e
         })
@@ -463,6 +565,7 @@ impl Interpreter {
                     body: body.clone(),
                     captured,
                     ret_type: ret_type.clone(),
+                    module: self.module_courant.as_ref().map(Arc::downgrade),
                 }));
                 self.env.set_local(name, func);
                 Ok(None)
@@ -559,43 +662,29 @@ impl Interpreter {
             }
 
             Stmt::Import { module, alias, only, line } => {
-                let path = crate::paquet::chemin_module(module);
-                // Programme autonome (`fari --empaqueter`) : ses modules sont
-                // dans l'exécutable.
-                let source = match crate::paquet::module(&path) {
-                    Some(s) => s.to_string(),
-                    None => std::fs::read_to_string(&path)
-                        .map_err(|_| FariError::at(format!("'querre': impossible de lire '{}'.", path), *line))?,
-                };
-                let ast = crate::parser::parse(&source)
-                    .map_err(|e| FariError::at(format!("'querre' erreur dans '{}': {}", path, e.message), *line))?;
-
-                if alias.is_none() && only.is_none() {
-                    // Import plat : les définitions du module entrent dans la portée courante.
-                    self.exec_block(&ast)?;
-                    return Ok(None);
-                }
-                // Espace de noms / sélectif : exécute le module dans une portée isolée
-                // et capture ses définitions de tête.
-                self.env.push();
-                let r = self.exec_block(&ast);
-                let bindings = self.env.snapshot_top();
-                self.env.pop();
-                r?;
-
+                let ns = self.charger_module(module, *line)?;
                 if let Some(name) = alias {
-                    // Module = instance « module » : `M.fonction(...)` / `M.variable`.
+                    // Le module lui-même : `M.fonction(...)`, `M.variable`.
                     let m = Value::Instance(FariInstance {
                         class_name: "module".to_string(),
-                        attrs: Arc::new(Mutex::new(bindings)),
+                        attrs: ns.valeurs.clone(),
                     });
                     self.env.set_local(name, m);
-                } else if let Some(names) = only {
-                    for n in names {
-                        let v = bindings.get(n).cloned().ok_or_else(|| FariError::at(
-                            format!("'querre': '{}' introuvable dans '{}'.", n, path), *line))?;
-                        self.env.set_local(n, v);
+                    return Ok(None);
+                }
+                // Copie de ses noms (tous, ou ceux de `de`).
+                let copies: Vec<(String, Value)> = {
+                    let valeurs = ns.valeurs.verrou();
+                    match only {
+                        None => valeurs.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                        Some(names) => names.iter().map(|n| {
+                            valeurs.get(n).map(|v| (n.clone(), v.clone())).ok_or_else(|| FariError::at(
+                                format!("'querre': '{}' introuvable dans '{}'.", n, ns.fichier), *line))
+                        }).collect::<FariResult<_>>()?,
                     }
+                };
+                for (k, v) in copies {
+                    self.env.set_local(&k, v);
                 }
                 Ok(None)
             }
@@ -612,11 +701,64 @@ impl Interpreter {
         }
     }
 
+    /// Module de `querre "nom"` : cherché à côté du fichier qui l'importe
+    /// (en mode interactif : dans le dossier courant), exécuté une seule fois
+    /// dans son propre environnement (il ne voit pas les variables de celui
+    /// qui l'importe). Un import circulaire est une erreur.
+    fn charger_module(&mut self, nom: &str, line: usize) -> FariResult<Arc<ModuleNs>> {
+        let importeur = match &self.module_courant {
+            Some(m) => Some(m.fichier.clone()),
+            None => self.fichier_script.clone(),
+        };
+        let chemin = crate::paquet::chemin_depuis(importeur.as_deref(), nom);
+        let embarque = crate::paquet::module(&chemin);
+        let cle = if embarque.is_some() { std::path::PathBuf::from(&chemin) } else {
+            std::fs::canonicalize(&chemin).unwrap_or_else(|_| std::path::PathBuf::from(&chemin))
+        };
+        if let Some(debut) = self.chargement.iter().position(|(c, _)| *c == cle) {
+            let mut chaine: Vec<&str> = self.chargement[debut..].iter().map(|(_, n)| n.as_str()).collect();
+            chaine.push(&chemin);
+            return Err(FariError::at(crate::paquet::message_circulaire(&chaine), line));
+        }
+        if let Some(ns) = self.modules.get(&cle) {
+            return Ok(ns.clone());
+        }
+        let source = match embarque {
+            Some(s) => s.to_string(),
+            None => std::fs::read_to_string(&chemin)
+                .map_err(|_| FariError::at(format!("'querre': impossible de lire '{}'.", chemin), line))?,
+        };
+        // Erreur de syntaxe : citée dans le fichier du module, à sa ligne.
+        let ast = crate::parser::parse(&source).map_err(|e| e.with_file_si_absent(&chemin))?;
+        let ns = Arc::new(ModuleNs {
+            valeurs: Arc::new(Mutex::new(IndexMap::new())),
+            types: Mutex::new(HashMap::new()),
+            fichier: chemin.clone(),
+        });
+        let mut env = Env::pour_module(ns.clone());
+        std::mem::swap(&mut env.classes, &mut self.env.classes);
+        std::mem::swap(&mut env.globals, &mut self.env.globals);
+        let importeur_env = std::mem::replace(&mut self.env, env);
+        let importeur_module = self.module_courant.replace(ns.clone());
+        let retours = std::mem::take(&mut self.retours);
+        self.chargement.push((cle.clone(), chemin.clone()));
+        let r = self.exec_program(&ast);
+        self.chargement.pop();
+        self.retours = retours;
+        self.module_courant = importeur_module;
+        let mut env = std::mem::replace(&mut self.env, importeur_env);
+        std::mem::swap(&mut env.classes, &mut self.env.classes);
+        std::mem::swap(&mut env.globals, &mut self.env.globals);
+        r.map_err(|e| e.with_file_si_absent(&chemin))?;
+        self.modules.insert(cle, ns.clone());
+        Ok(ns)
+    }
+
     fn do_assign(&mut self, target: &AssignTarget, val: Value, line: usize) -> FariResult<()> {
         match target {
             AssignTarget::Variable(name) => {
                 if let Some(t) = self.env.type_de(name) {
-                    self.verifier_type(Lieu::Variable { nom: name }, t, &val)?;
+                    self.verifier_type(Lieu::Variable { nom: name }, &t, &val)?;
                 }
                 self.env.set(name, val);
             }
@@ -976,6 +1118,7 @@ impl Interpreter {
                     body: body.clone(),
                     captured,
                     ret_type: ret_type.as_deref().cloned(),
+                    module: self.module_courant.as_ref().map(Arc::downgrade),
                 })))
             }
 
@@ -1250,9 +1393,27 @@ impl Interpreter {
                 func.name, func.params.len(), args.len()
             ), line));
         }
-
+        // Fonction d'un module : sous son cadre, celui de son module (ses noms,
+        // y compris ceux définis après elle : récursion mutuelle…).
+        let module = func.module.as_ref().and_then(std::sync::Weak::upgrade);
+        let dans_module = module.is_some();
+        if let Some(ns) = &module {
+            self.env.push_module(ns.clone());
+        }
+        let appelant = std::mem::replace(&mut self.module_courant, module);
         self.env.push_fn();
+        let result = self.appel_dans_cadre(func, args, line);
+        self.env.pop_fn();
+        self.module_courant = appelant;
+        if dans_module {
+            self.env.pop();
+        }
+        result
+    }
 
+    /// Lie les variables capturées et les paramètres de `func` dans le cadre
+    /// ouvert, puis exécute son corps.
+    fn appel_dans_cadre(&mut self, func: &Arc<FariFunc>, args: Vec<Value>, line: usize) -> FariResult<Value> {
         // Restore captured closure environment (free variables)
         for (k, v) in &func.captured {
             self.env.set_local(k, v.clone());
@@ -1263,23 +1424,13 @@ impl Interpreter {
             let val = if i < args.len() {
                 let v = args[i].clone();
                 if let Some(Some(t)) = func.param_types.get(i) {
-                    if let Err(e) = self.check_arg_type(&func.name, param, t, &v, line) {
-                        self.env.pop_fn();
-                        return Err(e);
-                    }
+                    self.check_arg_type(&func.name, param, t, &v, line)?;
                 }
                 v
             } else if let Some(default_expr) = func.defaults.get(param) {
                 let expr = default_expr.clone();
-                match self.valeur_par_defaut(func, i, &expr, line) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        self.env.pop_fn();
-                        return Err(e);
-                    }
-                }
+                self.valeur_par_defaut(func, i, &expr, line)?
             } else {
-                self.env.pop_fn();
                 return Err(Self::err_at(
                     format!("'{}' : paramètre '{}' manquant (attendu {}, reçu {}).",
                         func.name, param, func.params.len(), args.len()), line
@@ -1289,56 +1440,7 @@ impl Interpreter {
             self.lier_parametre(param, t, val);
         }
 
-        let result = self.executer_corps(func);
-        self.env.pop_fn();
-        result
-    }
-
-    /// Appelle une fonction d'un **module** (`querre … comme M`) en rendant tout le
-    /// namespace du module visible dans son corps → résout les références entre
-    /// fonctions du module (y compris la **récursion mutuelle**).
-    fn call_module_func(&mut self, ns: &Arc<Mutex<IndexMap<String, Value>>>,
-                        func: &Arc<FariFunc>, args: Vec<Value>, line: usize) -> FariResult<Value> {
-        if args.len() > func.params.len() {
-            return Err(Self::err_at(format!(
-                "'{}' : trop d'arguments (attendu {}, reçu {}).",
-                func.name, func.params.len(), args.len()
-            ), line));
-        }
-        self.env.push_fn();
-        for (k, v) in ns.verrou().iter() { self.env.set_local(k, v.clone()); }
-        for (k, v) in &func.captured { self.env.set_local(k, v.clone()); }
-        for (i, param) in func.params.iter().enumerate() {
-            let val = if i < args.len() {
-                let v = args[i].clone();
-                if let Some(Some(t)) = func.param_types.get(i) {
-                    if let Err(e) = self.check_arg_type(&func.name, param, t, &v, line) {
-                        self.env.pop_fn();
-                        return Err(e);
-                    }
-                }
-                v
-            }
-                else if let Some(d) = func.defaults.get(param) {
-                    let e = d.clone();
-                    match self.valeur_par_defaut(func, i, &e, line) {
-                        Ok(v) => v,
-                        Err(err) => {
-                            self.env.pop_fn();
-                            return Err(err);
-                        }
-                    }
-                }
-                else {
-                    self.env.pop_fn();
-                    return Err(Self::err_at(format!("'{}' : paramètre '{}' manquant.", func.name, param), line));
-                };
-            let t = func.param_types.get(i).and_then(|t| t.as_deref());
-            self.lier_parametre(param, t, val);
-        }
-        let result = self.executer_corps(func);
-        self.env.pop_fn();
-        result
+        self.executer_corps(func)
     }
 
     // ─── Concurrence (vrais threads) ────────────────────────────────────────────
@@ -1357,6 +1459,8 @@ impl Interpreter {
         let vars = self.env.all_vars();          // Arcs partagés → mémoire commune
         let classes = self.env.classes.clone();
         let arguments = self.shell.arguments.clone();
+        let fichier_script = self.fichier_script.clone();
+        let modules = self.modules.clone();
         // Hasard du fil : tiré du générateur du parent (reproductible après
         // `aleatoire_graine`).
         let graine = crate::hasard::avec(|h| h.suivant());
@@ -1364,6 +1468,8 @@ impl Interpreter {
             crate::hasard::semer(graine);
             let mut sub = Interpreter::new();
             sub.shell.arguments = arguments;
+            sub.fichier_script = fichier_script;
+            sub.modules = modules;
             for (k, v) in vars { sub.env.set_global(&k, v); }
             for (k, c) in classes { sub.env.define_class(&k, c); }
             sub.call_user_func(&func, rest, 0)
@@ -1511,11 +1617,7 @@ impl Interpreter {
             // avec les arguments (lambda stockée en attribut : `obj.f(args)`).
             let attr_val = inst.attrs.verrou().get(method).cloned();
             match attr_val {
-                // Fonction d'un module : le namespace du module est rendu visible.
-                Some(Value::Func(func)) if class_name == "module" => {
-                    let ns = inst.attrs.clone();
-                    self.call_module_func(&ns, &func, args, line)
-                }
+                // Une fonction de module voit son module (voir `call_user_func`).
                 Some(Value::Func(func)) => self.call_user_func(&func, args, line),
                 Some(Value::Instance(ai)) if self.find_method(&ai.class_name, "__appel__").is_some() => {
                     self.call_instance_method(Value::Instance(ai), "__appel__", args, line)
@@ -1581,7 +1683,7 @@ impl Interpreter {
                     return Some(FariFunc {
                         name: m.name.clone(), params, param_types, defaults,
                         body: m.body.clone(), captured: IndexMap::new(),
-                        ret_type: m.ret_type.clone(),
+                        ret_type: m.ret_type.clone(), module: None,
                     });
                 }
             }

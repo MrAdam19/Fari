@@ -297,6 +297,7 @@ pub fn fonction_valeur(nom: &str) -> Option<Value> {
             }],
             captured: Default::default(),
             ret_type: None,
+            module: None,
         }))
     }).clone())
 }

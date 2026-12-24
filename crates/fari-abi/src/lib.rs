@@ -89,6 +89,12 @@ pub struct EnTeteTexte {
 /// Bit de poids fort du compte de références : objet constant, jamais libéré.
 pub const IMMORTEL: usize = 1 << (usize::BITS - 1);
 
+/// Numéros de ligne (erreurs, appels) : la ligne dans ses `BITS_LIGNE` bits
+/// de poids faible, au-dessus le numéro de son fichier (0 : le programme,
+/// puis ses modules `querre`), parmi les noms que reçoit `Initialiser`,
+/// séparés par U+0000.
+pub const BITS_LIGNE: u32 = 22;
+
 // ─── Contexte ─────────────────────────────────────────────────────────────
 
 /// Premier argument de toute fonction générée.

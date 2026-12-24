@@ -253,7 +253,7 @@ pub fn analyser(programme: &[Stmt]) -> Result<Analyse<'_>, Erreur> {
                 let autre: &Fonction = &fonctions[j];
                 return Err(Erreur::nouvelle(*line, format!(
                     "la fonction « {name} » est déjà définie (ligne {}) : la compilation demande un seul « savir {name} ».",
-                    autre.ligne)));
+                    super::modules::ligne_vraie(autre.ligne))));
             }
             verifier_params(params, *line)?;
             index.insert(name.as_str(), fonctions.len());
@@ -356,7 +356,7 @@ pub fn analyser(programme: &[Stmt]) -> Result<Analyse<'_>, Erreur> {
                     return Err(Erreur::nouvelle(
                         if ligne > 0 { ligne } else { s.line() },
                         format!("« {} » est {verbe}{par} avant sa définition (ligne {}) : la compilation demande de définir une fonction avant de l'employer.",
-                            fonctions[g].nom, fonctions[g].ligne)));
+                            fonctions[g].nom, super::modules::ligne_vraie(fonctions[g].ligne))));
                 }
             }
         }

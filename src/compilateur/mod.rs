@@ -10,6 +10,7 @@ pub mod analyse;
 pub mod lieur;
 pub mod lieur_macho;
 pub mod lieur_pe;
+pub mod modules;
 
 use std::path::{Path, PathBuf};
 
@@ -45,14 +46,23 @@ pub struct Compile {
 /// messages d'erreur du programme (comme l'interpréteur).
 pub fn vers_ir(source: &str, fichier: &str) -> Result<Compile, String> {
     let programme = crate::parser::parse(source).map_err(|e| e.with_file_si_absent(fichier).to_string())?;
-    let rapport = |e: analyse::Erreur| {
-        let ligne = if e.ligne > 0 { format!("Ligne {} — ", e.ligne) } else { String::new() };
-        format!("✦ Compilation impossible — [{fichier}] {ligne}{}", e.message)
-    };
+    let integre = modules::integrer(programme, fichier).map_err(|e| rapport(&e.fichiers, e.erreur))?;
+    let fichiers = integre.fichiers;
+    let programme = integre.programme;
+    let rapport = |e: analyse::Erreur| rapport(&fichiers, e);
     let a = analyse::analyser(&programme).map_err(rapport)?;
-    let ir = abaisser::abaisser(&programme, &a, fichier).map_err(rapport)?;
+    let ir = abaisser::abaisser(&programme, &a, &fichiers.join("\0")).map_err(rapport)?;
     fari_ir::verifier(&ir).map_err(|e| format!("✦ Compilation impossible — [{fichier}] incohérence interne de l'IR : {e}"))?;
     Ok(Compile { ir })
+}
+
+/// Message d'une erreur de compilation, dans le fichier (programme ou
+/// module) de sa ligne.
+fn rapport(fichiers: &[String], e: analyse::Erreur) -> String {
+    let f = fichiers.get(modules::fichier_de(e.ligne)).or(fichiers.first()).map(String::as_str).unwrap_or("");
+    let l = modules::ligne_vraie(e.ligne);
+    let ligne = if l > 0 { format!("Ligne {l} — ") } else { String::new() };
+    format!("✦ Compilation impossible — [{f}] {ligne}{}", modules::sans_marques(&e.message))
 }
 
 /// Exécutable complet : le code du programme lié dans le socle.

@@ -39,6 +39,7 @@ pub fn run_source_avec(source: &str, file: &str, arguments: Vec<String>) -> Resu
     let ast = parser::parse(source).map_err(|e| e.with_file_si_absent(file))?;
     let mut interp = Interpreter::new();
     interp.shell.arguments = arguments;
+    interp.fichier_script = Some(file.to_string());
     interp.exec_program(&ast).map_err(|e| e.with_file_si_absent(file))
 }
 

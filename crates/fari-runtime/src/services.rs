@@ -31,7 +31,16 @@ static FICHIER: OnceLock<String> = OnceLock::new();
 
 /// Nom du fichier source du programme (donné par `initialiser`).
 pub fn fichier() -> Option<&'static str> {
-    FICHIER.get().map(String::as_str)
+    FICHIER.get().map(|f| f.split('\0').next().unwrap_or(f))
+}
+
+/// Fichier (le programme ou l'un de ses modules) et ligne d'un numéro de
+/// ligne (voir [`fari_abi::BITS_LIGNE`]).
+pub fn fichier_et_ligne(ligne: Option<u64>) -> (Option<&'static str>, Option<u64>) {
+    let Some(l) = ligne else { return (fichier(), None) };
+    let k = (l >> fari_abi::BITS_LIGNE) as usize;
+    let f = FICHIER.get().and_then(|t| t.split('\0').nth(k)).or_else(fichier);
+    (f, Some(l & ((1 << fari_abi::BITS_LIGNE) - 1)))
 }
 
 fn val(etiquette: u64, charge: u64) -> Valeur {

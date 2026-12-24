@@ -113,6 +113,35 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   (`[x por cadhuna x in 5]`) donne son erreur avec la ligne (« Ligne 2 —
   'entier' n'est pas itérable. ») ; avant, l'erreur n'avait pas de ligne.
 
+### Modules (`querre`) : règles communes, et compilés
+
+- **Chemin** : un module est cherché à côté du fichier qui l'importe (en
+  mode interactif : dans le dossier courant). Avant, toujours dans le
+  dossier courant : `fari sous/prog.fari` ne trouvait pas `sous/m.fari`.
+- **Exécuté une seule fois** : les imports suivants (même par un autre
+  module) rendent le même module ; `querre "m" comme M` puis `comme N`
+  partagent ses variables. Avant, il s'exécutait à chaque `querre`.
+- **Import circulaire** refusé : « 'querre': import circulaire (a.fari →
+  b.fari → a.fari). » au lieu d'un débordement de pile.
+- **Isolé** : un module ne voit pas les variables du fichier qui
+  l'importe. `querre "m"` copie tous ses noms, `querre a, b de "m"` ceux
+  qu'il cite.
+- **Ses fonctions voient son module**, quel que soit le fichier qui les
+  appelle (avant : seulement par `M.f()`, et une fonction importée par
+  `de` ne trouvait pas les autres fonctions de son module), et y modifient
+  les variables définies après elles. Une fonction de module à qui il
+  manque un argument dit « (attendu 1, reçu 0) » comme les autres (elle
+  passe désormais par le même appel).
+- **Erreurs** : une erreur dans le code d'un module cite son fichier
+  (`[m.fari] Ligne 3`), une erreur de syntaxe aussi, à sa ligne. Avant,
+  le fichier du programme, avec la ligne du module.
+- **Programmes autonomes** (`fari --empaqueter`) : modules rangés sous ce
+  même chemin relatif.
+- **Compilés** : `fari compiler` intègre les modules au programme (voir
+  `COMPILATION.md`). Module absent, erreur de syntaxe dans un module ou
+  import circulaire : erreurs de compilation. Les erreurs du programme
+  compilé citent aussi le fichier du module.
+
 ### Corrections de l'interpréteur (trouvées en préparant la suite de la compilation)
 
 - **Déballage strict** : `quet a, b <- v` demande autant de valeurs que de
