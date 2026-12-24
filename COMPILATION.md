@@ -239,13 +239,16 @@ segments du programme.
 
 ## macOS
 
-> **État : pas encore essayé sur un vrai Mac.** Les tests sous Linux
-> vérifient l'exécutable produit à partir d'un socle fabriqué pour le test
-> (segments, relocations, commandes de chargement, signature recalculée).
-> La CI qui construit le vrai socle sur un Mac puis y lance les programmes
-> n'a pas encore pu tourner : GitHub ne lui a attribué aucun Mac
-> (tâche annulée, run 51368661311 et les précédents). Ce qui suit décrit
-> le fonctionnement prévu.
+> **État : essayé sur un vrai Mac à puce Apple** (CI, run 51368661311 :
+> image GitHub `macos-15-arm64`, macOS 15.8.3). Le socle y est construit ;
+> le corpus est compilé sous Linux avec ce socle, puis ses 148 programmes
+> y sont lancés : 74 pour ARM64, directement, et 74 pour x86-64, par
+> Rosetta 2. Pour chacun, `codesign --verify --strict` accepte la
+> signature, et la sortie, les erreurs et le code de retour sont ceux de
+> l'interpréteur, y compris la pile épuisée (message de Rust, arrêt par un
+> signal) et la sortie fermée (code 141). Pas encore essayé : un vrai Mac
+> Intel, une autre version de macOS, un programme compilé sur le Mac même
+> ou téléchargé depuis Internet.
 
 - `fari compiler --cible macos-aarch64` (Mac à puce Apple, macOS 11 ou
   plus récent) ou `--cible macos-x86_64` (Mac Intel, macOS 10.12 ou plus
@@ -259,8 +262,8 @@ segments du programme.
   reste au hasard.
 - L'exécutable est **signé ad hoc** (signature sans certificat, comme
   celle que pose l'éditeur de liens d'Apple) : sans signature valide, un Mac
-  à puce Apple refuse de lancer un programme. La CI la fera vérifier par
-  `codesign --verify --strict` sur un vrai Mac.
+  à puce Apple refuse de lancer un programme. Sur un vrai Mac,
+  `codesign --verify --strict` l'accepte (vérifié par la CI).
 - Il n'est pas notarié par Apple : un programme compilé sur le Mac même se
   lance tel quel, mais un programme téléchargé depuis Internet est bloqué
   par Gatekeeper la première fois (clic droit → Ouvrir, ou
@@ -295,10 +298,10 @@ dont le socle, construit sur un Mac, est donné par `FARI_SOCLE`). La CI
 fait tourner le corpus sur Linux x86-64 et sur un vrai processeur ARM64 ;
 elle compile aussi le corpus pour Windows, puis lance les programmes
 exportés sur un vrai Windows et compare (y compris la pile épuisée et la
-sortie fermée). Pour macOS, la même chaîne est en place mais n'a pas
-encore tourné faute de Mac attribué par GitHub : socle construit sur un
-Mac, corpus compilé sous Linux, programmes lancés sur un vrai Mac (ARM64,
-et x86-64 par Rosetta) avec vérification de chaque signature.
+sortie fermée). Pour macOS, elle construit le socle sur un Mac, compile
+le corpus sous Linux avec lui, puis lance les programmes sur un vrai Mac à
+puce Apple (ARM64 directement, x86-64 par Rosetta 2), vérifie chaque
+signature avec `codesign` et compare de même.
 
 ## Seule différence voulue : la profondeur de récursion
 
@@ -313,8 +316,9 @@ stack`) et le même arrêt.
 
 - Cinq cibles : Linux x86-64 et ARM64, Windows x86-64, macOS ARM64 et
   x86-64. Pas encore Windows ARM64 ni Linux sur d'autres processeurs.
-- macOS : pas encore essayé sur un vrai Mac (voir plus haut), et les
-  programmes ne sont pas notariés.
+- macOS : essayé seulement sur un Mac à puce Apple sous macOS 15 (le
+  x86-64 par Rosetta 2, pas sur un vrai Mac Intel), et les programmes ne
+  sont pas notariés.
 - Le socle n'est téléchargé que pour une version publiée avec lui. Les
   releases le joignent à partir de la prochaine. Pour une version de
   développement, on le construit depuis les sources.

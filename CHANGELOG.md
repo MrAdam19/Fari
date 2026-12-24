@@ -48,11 +48,12 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   Mac à puce Apple refuse de le lancer). Éditeur de liens Mach-O écrit pour
   Fari (`lieur_macho.rs`) : nouveaux segments avant `__LINKEDIT`, commandes
   de chargement et « chained fixups » mis à jour, signature recalculée.
-  Socles à construire sur un Mac (tâche de release prévue). **Pas encore
-  essayé sur un vrai Mac** : les tests sous Linux vérifient l'exécutable
-  produit avec un socle fabriqué pour le test ; la tâche de CI qui doit
-  lancer le corpus sur un Mac (ARM64, et x86-64 par Rosetta, signature
-  vérifiée par `codesign`) n'a pas encore obtenu de Mac chez GitHub.
+  Socles construits sur un Mac (tâche de release prévue pour les joindre).
+  **Essayé sur un vrai Mac** à puce Apple (CI, macOS 15.8.3) : les 148
+  programmes du corpus (74 ARM64, 74 x86-64 par Rosetta 2) y tournent,
+  signature acceptée par `codesign --verify --strict`, sortie, erreurs et
+  code de retour identiques à ceux de l'interpréteur, pile épuisée et
+  sortie fermée comprises. Pas encore essayé sur un vrai Mac Intel.
 - Tests différentiels (`tests/compilation.rs`) : chaque programme du corpus
   tourne interprété **et** compilé, et la sortie, les erreurs et le code de
   retour doivent être identiques.
