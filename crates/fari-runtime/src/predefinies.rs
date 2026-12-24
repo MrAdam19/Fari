@@ -29,7 +29,23 @@ pub(crate) fn a_la_ligne(message: impl Into<String>, ligne: usize) -> Echec {
     Echec { message: message.into(), ligne: Some(ligne), indice: None }
 }
 
-/// Appelle la fonction prédéfinie de numéro `numero` (dans [`NOMS`]).
+/// Prédéfinie qui rappelle une fonction (voir `fonctionnelles`) :
+/// `filtrer`, `reduire`… et `trier(l, f)`, qui est `trier_par`.
+///
+/// # Safety
+/// Des arguments valides ; `numero` vient du compilateur.
+pub unsafe fn fonctionnelle(numero: u64, args: &[Valeur]) -> Option<Fonction> {
+    use Fonction::*;
+    match NOMS[numero as usize].1 {
+        Trier if args.get(1).is_some_and(|f| f.etiquette == fari_abi::etiquette::FONCTION) => Some(TrierPar),
+        f @ (Filtrer | Cartographier | Reduire | Partition | TrierPar | PrendreTantQue | GrouperPar | CompterSi | Tout
+        | Aucun | Certains | Memoiser | SiAlors | RepeterAppliquer | Composer | Currifier) => Some(f),
+        _ => None,
+    }
+}
+
+/// Appelle la fonction prédéfinie de numéro `numero` (dans [`NOMS`]) ;
+/// celles qui rappellent une fonction passent par `fonctionnelles`.
 ///
 /// # Safety
 /// Des arguments valides ; `numero` vient du compilateur.
@@ -76,6 +92,12 @@ pub unsafe fn appeler(numero: u64, args: &[Valeur], ligne: usize) -> Resultat {
                 None => Err(at(format!("{}(): séquence vide.", if fonction == Fonction::Min { "min" } else { "max" }))),
             }
         }
+        // `somme(f, a, b)` : une série, du module de mathématiques.
+        Fonction::Somme if matches!(premier, Some(V::Fonction(_))) => Err(at(
+            "la fonction « somme » d'une fonction (série du module de mathématiques) : pas encore prise en charge par \
+             les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »)."
+                .into(),
+        )),
         Fonction::Somme => {
             let elements: Vec<Valeur> = match premier {
                 Some(V::Liste(l)) => l.elements().clone(),
@@ -245,6 +267,23 @@ pub unsafe fn appeler(numero: u64, args: &[Valeur], ligne: usize) -> Resultat {
         | Fonction::SystemeMachine
         | Fonction::FariVersion
         | Fonction::Horodatage => crate::systeme::appeler(fonction, nom, args, ligne),
+        Fonction::EstSavir => Ok(valeur::booleen(matches!(premier, Some(V::Fonction(_))))),
+        Fonction::Filtrer
+        | Fonction::Cartographier
+        | Fonction::Reduire
+        | Fonction::Partition
+        | Fonction::TrierPar
+        | Fonction::PrendreTantQue
+        | Fonction::GrouperPar
+        | Fonction::CompterSi
+        | Fonction::Tout
+        | Fonction::Aucun
+        | Fonction::Certains
+        | Fonction::Memoiser
+        | Fonction::SiAlors
+        | Fonction::RepeterAppliquer
+        | Fonction::Composer
+        | Fonction::Currifier => unreachable!("{nom} : prédéfinie qui rappelle une fonction (voir `fonctionnelle`)"),
     }
 }
 

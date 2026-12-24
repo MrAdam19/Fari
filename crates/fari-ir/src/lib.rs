@@ -346,6 +346,27 @@ pub enum Instr {
     EstNul { dst: Local, src: Local },
     /// `element in collection` (`dst` : `Bool`) ; `nier` : `non in`.
     Contient { dst: Local, element: Local, collection: Local, nier: bool, echec: SiEchec },
+    /// Fonction (valeur `Dyn`) : sa porte d'entrée (une fonction du module
+    /// de signature `(Dyn, Entier, Entier, Entier, Entier)` — la fonction,
+    /// l'adresse des arguments, leur nombre, la ligne de l'appel, l'adresse
+    /// du résultat —, sans résultat : voir `fari_abi::Porte`), son nom, son
+    /// nombre de paramètres et ses copies
+    /// des variables (`Dyn`, dans l'ordre de [`Instr::Capture`]).
+    Fermeture { dst: Local, porte: FonctionId, nom: Texte, nb_params: u32, captures: Vec<Local> },
+    /// Copie numéro `indice` des variables de la fonction `fonction` (`Dyn`).
+    Capture { dst: Local, fonction: Local, indice: u32 },
+    /// Appel d'une valeur (`Dyn`) avec des arguments `Dyn` ; `ligne` : celle
+    /// des erreurs de l'appel lui-même (voir `fari_abi::Service::AppelValeur`).
+    AppelValeur { dst: Local, fonction: Local, args: Vec<Local>, ligne: u32, echec: SiEchec },
+    /// Note la ligne `ligne` (`Entier`, connue à l'exécution) sur l'erreur
+    /// en cours si elle n'en a pas (dans une porte : celle de l'appel).
+    NoterLigne { ligne: Local },
+    /// Dans une porte d'entrée : argument numéro `indice` (`Dyn`), lu à
+    /// l'adresse `adresse` (`Entier`).
+    LireArgument { dst: Local, adresse: Local, indice: u32 },
+    /// Dans une porte d'entrée : écrit le résultat `src` (`Dyn`) à
+    /// l'adresse `adresse` (`Entier`), avec une référence pour l'appelant.
+    EcrireResultat { adresse: Local, src: Local },
 }
 
 /// Genre de parcours de [`Instr::Elements`].
@@ -382,11 +403,13 @@ impl Instr {
             | BorneDe { dst, .. } | Liste { dst, .. } | Indexer { dst, .. } | Tranche { dst, .. } | Elements { dst, .. }
             | Methode { dst, .. } | EstNul { dst, .. } | Contient { dst, .. } | Longueur { dst, .. }
             | Element { dst, .. } | Dict { dst, .. } | Predefinie { dst, .. } | PrendreErreur { dst }
-            | MettreDeCote { dst } => Some(*dst),
+            | MettreDeCote { dst } | Fermeture { dst, .. } | Capture { dst, .. } | AppelValeur { dst, .. }
+            | LireArgument { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
-            | DictPoser { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } => None,
+            | DictPoser { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } | EcrireResultat { .. }
+            | NoterLigne { .. } => None,
         }
     }
 
@@ -399,7 +422,8 @@ impl Instr {
             | NegDyn { echec, .. } | Afficher { echec, .. } | Appel { echec, .. } | Lever { echec, .. }
             | LeverValeur { echec, .. } | BorneDe { echec, .. } | Indexer { echec, .. } | IndexerEcrire { echec, .. }
             | Tranche { echec, .. } | TrancheEcrire { echec, .. } | Elements { echec, .. } | Methode { echec, .. }
-            | Contient { echec, .. } | Predefinie { echec, .. } | Remettre { echec, .. } | Echouer { echec } => Some(*echec),
+            | Contient { echec, .. } | Predefinie { echec, .. } | Remettre { echec, .. } | Echouer { echec }
+            | AppelValeur { echec, .. } => Some(*echec),
             _ => None,
         }
     }
@@ -416,7 +440,8 @@ impl Instr {
             | LireGlobale { .. } | EcrireGlobale { .. } | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
             | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. } | TrancheEcrire { .. } | Elements { .. }
             | Methode { .. } | EstNul { .. } | Contient { .. } | Longueur { .. } | Element { .. } | Ajouter { .. }
-            | Dict { .. } | DictPoser { .. } | Predefinie { .. } | PrendreErreur { .. } => true,
+            | Dict { .. } | DictPoser { .. } | Predefinie { .. } | PrendreErreur { .. } | Fermeture { .. }
+            | Capture { .. } | AppelValeur { .. } | LireArgument { .. } | EcrireResultat { .. } => true,
             // Copier un Dyn compte une référence ; les erreurs passent par la runtime.
             _ => false,
         }
@@ -625,6 +650,24 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         est(*collection, Dyn, "in")?;
                         est(*dst, Bool, "in")
                     }
+                    Instr::Fermeture { dst, porte, nom, captures, .. } => {
+                        texte(*nom)?;
+                        let p = m.fonctions.get(porte.0 as usize).ok_or("porte inconnue")?;
+                        if p.params() != [Dyn, Entier, Entier, Entier, Entier] || p.retour.is_some() {
+                            return Err(format!("{} n'a pas la signature d'une porte", p.nom));
+                        }
+                        for c in captures { est(*c, Dyn, "copie")?; }
+                        est(*dst, Dyn, "fermeture")
+                    }
+                    Instr::Capture { dst, fonction, .. } => { est(*fonction, Dyn, "copie")?; est(*dst, Dyn, "copie") }
+                    Instr::AppelValeur { dst, fonction, args, .. } => {
+                        est(*fonction, Dyn, "appel de valeur")?;
+                        for a in args { est(*a, Dyn, "argument")?; }
+                        est(*dst, Dyn, "appel de valeur")
+                    }
+                    Instr::LireArgument { dst, adresse, .. } => { est(*adresse, Entier, "argument")?; est(*dst, Dyn, "argument") }
+                    Instr::NoterLigne { ligne } => est(*ligne, Entier, "ligne"),
+                    Instr::EcrireResultat { adresse, src } => { est(*adresse, Entier, "résultat")?; est(*src, Dyn, "résultat") }
                 }
             })();
             r.map_err(ctx)?;
@@ -766,6 +809,18 @@ impl fmt::Display for AffInstr<'_> {
                 let op = if *nier { "non in" } else { "in" };
                 write!(f, "{} = {} {op} {}{}", v(dst), v(element), v(collection), e(echec))
             }
+            Instr::Fermeture { dst, porte, nom, nb_params, captures } => {
+                let c: Vec<String> = captures.iter().map(v).collect();
+                write!(f, "{} = fermeture f{} t{} ({nb_params} param.) [{}]", v(dst), porte.0, nom.0, c.join(", "))
+            }
+            Instr::Capture { dst, fonction, indice } => write!(f, "{} = copie#{indice} de {}", v(dst), v(fonction)),
+            Instr::AppelValeur { dst, fonction, args, ligne, echec } => {
+                let a: Vec<String> = args.iter().map(v).collect();
+                write!(f, "{} = {}({}) ligne {ligne}{}", v(dst), v(fonction), a.join(", "), e(echec))
+            }
+            Instr::NoterLigne { ligne } => write!(f, "noter la ligne {}", v(ligne)),
+            Instr::LireArgument { dst, adresse, indice } => write!(f, "{} = argument#{indice} de {}", v(dst), v(adresse)),
+            Instr::EcrireResultat { adresse, src } => write!(f, "*{} = {}", v(adresse), v(src)),
         }
     }
 }

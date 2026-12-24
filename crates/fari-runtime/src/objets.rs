@@ -1,5 +1,5 @@
-//! Objets comptés par références : textes, entiers sans limite, listes et
-//! dictionnaires.
+//! Objets comptés par références : textes, entiers sans limite, listes,
+//! dictionnaires et fonctions.
 //!
 //! Le premier mot d'un objet est son compte de références. Un compte qui a le
 //! bit [`IMMORTEL`] est celui d'une constante du code généré (en lecture
@@ -112,6 +112,53 @@ impl std::fmt::Debug for ObjDict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "dict@{:#x}", self.adresse())
     }
+}
+
+/// Fonction employée comme valeur : sa porte d'entrée (code généré), son
+/// nom et ses copies des variables visibles à sa création (une référence
+/// chacune). Deux fonctions ne sont égales que si c'est le même objet,
+/// comme dans l'interpréteur.
+#[repr(C)]
+pub struct ObjFonction {
+    compte: AtomicUsize,
+    /// Adresse de sa `fari_abi::Porte`.
+    pub code: usize,
+    /// Nom (texte constant du code généré) : « <lambda> » ou le sien.
+    nom: u64,
+    pub nb_params: usize,
+    pub captures: Vec<Valeur>,
+}
+
+impl ObjFonction {
+    /// Nom, pour les messages (« '<lambda>' : trop d'arguments… »).
+    pub fn nom(&self) -> &str {
+        // SAFETY : un texte constant du code généré, jamais libéré.
+        unsafe { lire_texte(self.nom) }
+    }
+
+    /// Identité de la fonction (son adresse).
+    pub fn adresse(&self) -> usize {
+        self as *const ObjFonction as usize
+    }
+}
+
+impl std::fmt::Debug for ObjFonction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "fonction {}@{:#x}", self.nom(), self.adresse())
+    }
+}
+
+/// Nouvelle fonction (compte : 1), qui prend les références de `captures`.
+/// `nom` : adresse d'un texte constant.
+pub fn fonction(code: usize, nom: u64, nb_params: usize, captures: Vec<Valeur>) -> Valeur {
+    let o = Box::new(ObjFonction { compte: AtomicUsize::new(1), code, nom, nb_params, captures });
+    Valeur { etiquette: etiquette::FONCTION, charge: Box::into_raw(o) as u64 }
+}
+
+/// # Safety
+/// `charge` doit être l'adresse d'une fonction vivante.
+pub unsafe fn lire_fonction<'a>(charge: u64) -> &'a ObjFonction {
+    &*(charge as *const ObjFonction)
 }
 
 /// Nouveau dictionnaire (compte : 1), qui prend les références des valeurs.
@@ -262,8 +309,9 @@ pub unsafe fn relacher(v: Valeur) {
     }
 }
 
+/// Objet qui garde d'autres valeurs (libérées avec lui, sans récursion).
 fn est_conteneur(v: Valeur) -> bool {
-    matches!(v.etiquette, etiquette::LISTE | etiquette::DICT)
+    matches!(v.etiquette, etiquette::LISTE | etiquette::DICT | etiquette::FONCTION)
 }
 
 /// Retire une référence ; vrai si c'était la dernière (l'objet est à libérer).
@@ -279,19 +327,21 @@ unsafe fn dernier_relachement(v: Valeur) -> bool {
     true
 }
 
-/// Libère une liste ou un dictionnaire sans référence et rend son contenu
-/// (à relâcher).
+/// Libère une liste, un dictionnaire ou une fonction sans référence et rend
+/// son contenu (à relâcher).
 unsafe fn prendre_contenu(v: Valeur) -> Vec<Valeur> {
     if v.etiquette == etiquette::DICT {
         let o = Box::from_raw(v.charge as *mut ObjDict);
         return o.entrees.into_inner().into_values().collect();
     }
+    if v.etiquette == etiquette::FONCTION {
+        return Box::from_raw(v.charge as *mut ObjFonction).captures;
+    }
     let o = Box::from_raw(v.charge as *mut ObjListe);
     o.elements.into_inner()
 }
 
-/// Libère un objet qui n'est ni une liste ni un dictionnaire et n'a plus de
-/// référence.
+/// Libère un objet qui n'est pas un conteneur et n'a plus de référence.
 unsafe fn liberer(v: Valeur) {
     match v.etiquette {
         etiquette::TEXTE => {

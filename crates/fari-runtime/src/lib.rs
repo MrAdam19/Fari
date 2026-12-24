@@ -20,6 +20,7 @@ pub mod dicts;
 pub mod entiers;
 pub mod listes;
 pub mod messages;
+pub mod fonctionnelles;
 pub mod numeriques;
 pub mod objets;
 pub mod operations;

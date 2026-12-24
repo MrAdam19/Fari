@@ -437,6 +437,8 @@ pub fn egal(a: V, b: V) -> Result<bool, String> {
         (V::Texte(x), V::Texte(y)) => x == y,
         (V::Bool(x), V::Entier(y)) => (x as i64) == y,
         (V::Entier(x), V::Bool(y)) => x == (y as i64),
+        // Fonctions : la même, comme dans l'interpréteur.
+        (V::Fonction(x), V::Fonction(y)) => x.adresse() == y.adresse(),
         _ => false,
     })
 }

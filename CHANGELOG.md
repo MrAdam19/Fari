@@ -281,6 +281,42 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   sortie et noms libres ; interprétés puis compilés pour Linux x86-64,
   ARM64 (qemu) et Windows (Wine).
 
+### Fonctions comme valeurs compilées
+
+- **Fonctions comme valeurs** : une fonction du programme se range dans une
+  variable, une liste ou un dictionnaire, se passe en argument et se rend ;
+  les **fonctions anonymes** (`savir(x): …`, aussi à bloc) et les
+  fonctions **définies dans un bloc ou une fonction** se compilent. Comme
+  dans l'interpréteur, elles reçoivent à leur création une copie des
+  variables visibles qu'elles emploient. Appel d'une valeur par son nom ou
+  après une expression (`table["k"](1)`, `faire(3)(4)`), mêmes messages
+  (« 'entier' n'est pas appelable. », trop d'arguments, paramètre manquant
+  ou de mauvais type, à la ligne de l'appel), type `savir`, affichage
+  `<savir>`, égalité par identité.
+- **Prédéfinies qui prennent une fonction** : `filtrer`, `cartographier`
+  (et ses autres noms), `reduire`, `partition`, `trier_par`,
+  `trier(l, f)`, `prendre_tant_que`, `grouper_par`, `compter_si`, `tout`,
+  `aucun`, `certains`, `memoiser_auto`, `si_alors`, `repeter_appliquer`,
+  `est_savir`, `composer` et `currifier` (leur message). La runtime
+  rappelle le code compilé par une **porte d'entrée** que le compilateur
+  produit pour chaque fonction employée comme valeur ; elle vérifie les
+  arguments comme `call_user_func`. Contrat runtime–code version 4.
+- Refusés avec la raison (la portée dynamique de l'interpréteur pourrait
+  s'y voir) : une fonction créée qui lit un nom invisible à sa création,
+  ou qui s'appelle elle-même par son nom (à définir au niveau principal) ;
+  dans une fonction, l'appel d'une prédéfinie dont le nom est aussi une
+  variable ailleurs ; l'emploi d'une fonction comme valeur avant sa
+  définition ; une affectation libre dans une fonction qui peut être
+  rappelée pendant qu'elle s'exécute.
+- `somme(f, a, b)` (série du module de mathématiques) et
+  `partition("do ré")` (partition musicale) arrêtent le programme compilé
+  avec un message clair : pas encore pris en charge.
+- Corpus différentiel : fermetures (copies, boucles, compréhensions,
+  imbrications), toutes les prédéfinies appelées avec une fonction,
+  erreurs et leurs lignes (instructions sur plusieurs lignes comprises),
+  noms de prédéfinies portés par des variables ; interprétés puis compilés
+  pour Linux x86-64, ARM64 (qemu) et Windows (Wine).
+
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 
 ### Programmes autonomes

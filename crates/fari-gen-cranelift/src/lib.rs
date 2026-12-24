@@ -982,6 +982,52 @@ impl<'f> Corps<'f> {
                 let v = b.ins().icmp_imm_s(IntCC::NotEqual, res[0], 0);
                 self.ecrire(b, *dst, v);
             }
+            I::Fermeture { dst, porte, nom, nb_params, captures } => {
+                let f = r.fonction(b, *porte);
+                let code = b.ins().func_addr(types::I64, f);
+                let nom = r.texte(b, *nom);
+                let nb_params = b.ins().iconst(types::I64, *nb_params as i64);
+                let adresse = self.zone_arguments(b, captures);
+                let nb = b.ins().iconst(types::I64, captures.len() as i64);
+                let res = self.service(b, Service::Fermeture, &[code, nom, nb_params, adresse, nb]);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::Capture { dst, fonction, indice } => {
+                let (e, c) = self.dyn_(b, *fonction);
+                let i = b.ins().iconst(types::I64, *indice as i64);
+                let res = self.service(b, Service::Capture, &[e, c, i]);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::AppelValeur { dst, fonction, args, ligne, echec } => {
+                let adresse = self.zone_arguments(b, args);
+                let (e, c) = self.dyn_(b, *fonction);
+                let nb = b.ins().iconst(types::I64, args.len() as i64);
+                let ligne = b.ins().iconst(types::I64, *ligne as i64);
+                let res = self.service(b, Service::AppelValeur, &[e, c, adresse, nb, ligne]);
+                self.verifier_erreur(b, *echec);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::NoterLigne { ligne } => {
+                let l = self.un(b, *ligne);
+                self.service(b, Service::LigneErreur, &[l]);
+            }
+            I::LireArgument { dst, adresse, indice } => {
+                // Emprunté à l'appelant : le local en prend une référence.
+                let a = self.un(b, *adresse);
+                let e = b.ins().load(types::I64, MEM, a, 16 * *indice as i32);
+                let c = b.ins().load(types::I64, MEM, a, 16 * *indice as i32 + 8);
+                self.retenir(b, e, c);
+                self.ecrire_dyn(b, *dst, e, c);
+            }
+            I::EcrireResultat { adresse, src } => {
+                // Le local garde sa référence (libérée à la sortie) : une de
+                // plus pour l'appelant.
+                let a = self.un(b, *adresse);
+                let (e, c) = self.dyn_(b, *src);
+                self.retenir(b, e, c);
+                b.ins().store(MEM, e, a, 0);
+                b.ins().store(MEM, c, a, 8);
+            }
         }
         Ok(())
     }
@@ -1207,10 +1253,19 @@ mod tests {
         });
         carre.blocs[0].fin = Fin::Rendre(Some(r));
         let carre = m.ajouter(carre);
+        // Porte d'entrée (fonction employée comme valeur) : son adresse est
+        // prise par `Fermeture`, une relocation de plus dans chaque format.
+        let mut porte = fir::Fonction::nouvelle("porte", &[Type::Dyn, Type::Entier, Type::Entier, Type::Entier, Type::Entier], None);
+        porte.blocs[0].fin = Fin::Rendre(None);
+        let porte = m.ajouter(porte);
         let mut p = fir::Fonction::nouvelle("principale", &[], None);
         let (a, b, c, d, t) = (p.local(Type::Entier), p.local(Type::Entier), p.local(Type::Entier), p.local(Type::Dyn), p.local(Type::Dyn));
+        let f = p.local(Type::Dyn);
         let texte = m.texte("bonjour");
+        let nom = m.texte("porte");
         let i = &mut p.blocs[0].instrs;
+        i.push(Instr::Fermeture { dst: f, porte, nom, nb_params: 0, captures: vec![] });
+        i.push(Instr::Afficher { src: f, echec: SiEchec::remonter(1) });
         i.push(Instr::Constante { dst: a, val: Constante::Entier(40) });
         i.push(Instr::Constante { dst: b, val: Constante::Entier(2) });
         i.push(Instr::OpEntier { dst: c, op: fir::OpEntier::Ajouter, a, b, echec: SiEchec::remonter(1) });

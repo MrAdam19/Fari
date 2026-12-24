@@ -7,7 +7,7 @@ use fari_abi::{etiquette, Valeur};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
-use crate::objets::{self, ObjDict, ObjListe};
+use crate::objets::{self, ObjDict, ObjFonction, ObjListe};
 
 /// Vue d'une valeur (empruntée).
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +20,7 @@ pub enum V<'a> {
     Grand(&'a BigInt),
     Liste(&'a ObjListe),
     Dict(&'a ObjDict),
+    Fonction(&'a ObjFonction),
 }
 
 /// # Safety
@@ -33,6 +34,7 @@ pub unsafe fn vue<'a>(v: Valeur) -> V<'a> {
         etiquette::GRAND => V::Grand(objets::lire_grand(v.charge)),
         etiquette::LISTE => V::Liste(objets::lire_liste(v.charge)),
         etiquette::DICT => V::Dict(objets::lire_dict(v.charge)),
+        etiquette::FONCTION => V::Fonction(objets::lire_fonction(v.charge)),
         _ => V::Nul,
     }
 }
@@ -62,6 +64,7 @@ impl V<'_> {
             V::Texte(_) => "texte",
             V::Liste(_) => "liste",
             V::Dict(_) => "dict",
+            V::Fonction(_) => "savir",
         }
     }
 
@@ -77,6 +80,7 @@ impl V<'_> {
             V::Grand(n) => n.to_string(),
             V::Liste(l) => afficher_liste(l),
             V::Dict(d) => afficher_dict(d),
+            V::Fonction(_) => "<savir>".to_string(),
         }
     }
 
@@ -97,7 +101,7 @@ impl V<'_> {
             V::Texte(s) => s.trim().parse::<i64>().ok().or_else(|| s.trim().parse::<f64>().ok().map(|f| f as i64)),
             V::Bool(b) => Some(*b as i64),
             V::Grand(n) => n.to_i64(),
-            V::Nul | V::Liste(_) | V::Dict(_) => None,
+            V::Nul | V::Liste(_) | V::Dict(_) | V::Fonction(_) => None,
         }
     }
 
@@ -112,6 +116,7 @@ impl V<'_> {
             V::Grand(_) => true,
             V::Liste(l) => unsafe { !l.elements().is_empty() },
             V::Dict(d) => unsafe { !d.entrees().is_empty() },
+            V::Fonction(_) => true,
         }
     }
 
@@ -123,7 +128,7 @@ impl V<'_> {
             V::Texte(s) => s.trim().parse::<f64>().ok(),
             V::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
             V::Grand(n) => Some(grand_vers_reel(n)),
-            V::Nul | V::Liste(_) | V::Dict(_) => None,
+            V::Nul | V::Liste(_) | V::Dict(_) | V::Fonction(_) => None,
         }
     }
 }

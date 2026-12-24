@@ -2084,6 +2084,320 @@ fn noms_libres() {
     refuse("fonction_valeur", "quet f <- sin\n", "la fonction « sin » employée comme valeur");
 }
 
+// ─── Fonctions comme valeurs ─────────────────────────────────────────────
+
+#[test]
+fn fonctions_valeurs() {
+    // Fonction du programme employée comme valeur : un seul objet (`f == f`) ;
+    // lambdas, appels de valeurs, noms de prédéfinies portés par des variables.
+    identique("fonctions_valeurs",
+        "# Noms de prédéfinies portés par des variables ; dist variable ; appels de valeurs\n\
+         quet longueur <- savir(x): 99\ndist(longueur([1, 2]))\nlongueur <- 5\ndist(longueur([1, 2]))\n\
+         savir f(x):\n    rendre x + 1\nci fine\nquet g <- f\n\
+         dist(g(1), f == g, f == f, g == savir(x): x)\nquet h1 <- savir(x): x\nquet h2 <- h1\n\
+         dist(h1 == h2, h1 != savir(x): x)\nquet liste_f <- [f, g, h1]\n\
+         dist(liste_f, copie_profonde(liste_f) == liste_f, f in liste_f)\nquet d <- {}\nd[\"k\"] <- f\n\
+         dist(d[\"k\"](10))\nquet dist2 <- savir(x): x * 2\ndist(dist2(4))\nsavir app(fn: savir, v):\n    rendre fn(v)\n\
+         ci fine\ndist(app(f, 1), app(savir(y): y * 3, 2))\nassaier:\n    dist(app(5, 1))\nsi damno m:\n    dist(m)\n\
+         ci fine\nsavir rend_f() rend savir:\n    rendre f\nci fine\ndist(rend_f()(41))\n\
+         quet q: quelconque <- f\ndist(q(0))\n",
+        "99\n2\n2 vrai vrai faux\nvrai vrai\n[<savir>, <savir>, <savir>] vrai vrai\n11\n8\n2 6\n\
+         'app' : argument 'fn' — type 'savir' attendu, reçu 'entier' (valeur : 5).\n42\n1\n");
+    identique("valeurs_affichage",
+        "quet f <- savir(x): x\nsi f: dist(\"vrai\")\n\
+         dist([f, 1], {\"a\": f}, \"{f}\", texte(f), type(f))\nquet d <- {}\nd[f] <- 3\ndist(d)\n\
+         dist(f == f, f != f, f == 1, copie_profonde(f) == f, f in [f], est_savir(f), est_savir(1))\n",
+        "vrai\n[<savir>, 1] {a: <savir>} <savir> <savir> savir\n{<savir>: 3}\n\
+         vrai faux faux vrai vrai vrai faux\n");
+    erreur("valeurs_erreurs",
+        "quet f <- savir(x): x\nsi f: dist(\"vrai\")\n\
+         dist([f, 1], {\"a\": f}, \"{f}\", texte(f), type(f))\nquet d <- {}\nd[f] <- 3\ndist(d)\n\
+         dist(f == f, f != f, f == 1, copie_profonde(f) == f, f in [f], est_savir(f), est_savir(1))\n\
+         assaier:\n    dist(f < f)\nsi damno e:\n    dist(e)\nci fine\nassaier:\n    dist(f + 1)\n\
+         si damno e:\n    dist(e)\nci fine\nassaier:\n    dist(longueur(f))\nsi damno e:\n    dist(e)\n\
+         ci fine\nassaier:\n    dist(f(1, 2))\nsi damno e:\n    dist(e)\nci fine\nassaier:\n    dist(f())\n\
+         si damno e:\n    dist(e)\nci fine\nsavir g(a: entier, b, c <- 5):\n    rendre a + b + c\nci fine\n\
+         quet h <- g\nassaier:\n    dist(h(\"x\"))\nsi damno e:\n    dist(e)\nci fine\nassaier:\n    dist(h(1))\n\
+         si damno e:\n    dist(e)\nci fine\ndist(h(1, 2), h(1, 2, 3))\ndist(filtrer([1, 2, 3], g))\n",
+        "vrai\n[<savir>, 1] {a: <savir>} <savir> <savir> savir\n{<savir>: 3}\n\
+         vrai faux faux vrai vrai vrai faux\nComparaison '<' invalide entre savir et savir\n\
+         Opération '+' invalide entre savir et entier\nlongueur(): 'savir' n'a pas de longueur.\n\
+         '<lambda>' : trop d'arguments (attendu 1, reçu 2).\n\
+         '<lambda>' : paramètre 'x' manquant (attendu 1, reçu 0).\n\
+         'g' : argument 'a' — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
+         'g' : paramètre 'b' manquant (attendu 3, reçu 1).\n8 6\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 48 — 'g' : paramètre 'b' manquant (attendu 3, reçu 1).");
+}
+
+#[test]
+fn fermetures() {
+    // Copies des variables visibles à la création (comme l'interpréteur) ;
+    // fonctions imbriquées, lambdas à bloc, boucles, compréhensions.
+    identique("fermetures",
+        "# Fermetures : copies, imbrications, boucles\nquet base <- 10\nquet ajout <- savir(x): x + base\n\
+         base <- 20\ndist(ajout(1))\nquet etat <- [0]\nquet inc <- savir():\n    etat[1] <- etat[1] + 1\n    rendre etat[1]\n\
+         ci fine\ninc()\ninc()\ndist(etat, inc())\nsavir compteur():\n    quet n <- 0\n    rendre savir():\n        n <- n + 1\n        rendre n\n    ci fine\n\
+         ci fine\nquet c <- compteur()\ndist(c(), c(), c())\nquet fs <- []\npor cadhuna i in [1, 2, 3]:\n    fs.ajouter(savir(x): x * i)\n\
+         ci fine\ndist(fs[1](10), fs[2](10), fs[3](10))\n\
+         quet gs <- [savir(x): x + j por cadhuna j in [100, 200]]\ndist(gs[1](1), gs[2](1))\n\
+         savir faiseur(a: entier):\n    quet b: reel <- 1.5\n    savir interne(c, d <- a):\n        rendre a + b + c + d\n    ci fine\n    rendre interne\n\
+         ci fine\nquet fi <- faiseur(2)\ndist(fi(1), fi(1, 100), type(fi), fi)\n\
+         quet adder <- savir(x): savir(y): x + y\ndist(adder(3)(4))\ndist((savir(x): x * x)(7))\n\
+         quet table <- {\"double\": savir(x): x * 2, \"carre\": savir(x): x ** 2}\n\
+         dist(table[\"double\"](21), table[\"carre\"](5))\nquet l <- [savir(): \"un\", savir(): \"deux\"]\n\
+         dist(l[2]())\nsi vrai:\n    savir dans_bloc(x):\n        rendre x - 1\n    ci fine\n    dist(dans_bloc(10))\n\
+         ci fine\nquet t <- savir(x: entier) rend entier: x + 1\ndist(t(1))\nquet sans <- savir():\n    rendre\n\
+         ci fine\ndist(sans())\nquet casse <- savir():\n    cessar\nci fine\ndist(casse())\n\
+         quet libre <- savir():\n    zz <- 5\n    rendre zz * 2\nci fine\ndist(libre())\n\
+         quet def <- savir(x, y <- base * 2): x + y\ndist(def(1), def(1, 1))\n",
+        "11\n[3] 3\n1 1 1\n10 20 30\n101 201\n6.5 104.5 savir <savir>\n7\n49\n42 25\ndeux\n9\n2\nnul\nnul\n\
+         10\n41 2\n");
+    identique("fermetures_portees",
+        "quet x <- 1\nquet l <- [1]\nsavir f():\n    rendre [x, l]\nci fine\nx <- 2\nl.ajouter(2)\n\
+         dist(f())\nsavir g(n):\n    quet y <- 10\n    quet h <- savir(k): k + y + n\n    rendre h\n\
+         ci fine\nquet hh <- g(5)\ndist(hh(1))\ndist(type(hh), hh)\n\
+         dist(filtrer([1, 2, 3, 4], savir(v): v % 2 == 0))\ndist(appliquer([1, 2], savir(v): v * 10))\n\
+         dist(reduire([1, 2, 3], savir(a, b): a + b))\ndist(reduire([1, 2, 3], savir(a, b): a + b, 100))\n\
+         dist(trier([3, 1, 2], savir(v): -v))\ndist(f)\nquet z <- f\ndist(z())\n\
+         dist(f == z, f == g, est_savir(f), longueur([f, g]))\n",
+        "[1, [1, 2]]\n16\nsavir <savir>\n[2, 4]\n[10, 20]\n6\n106\n[3, 2, 1]\n<savir>\n[1, [1, 2]]\n\
+         vrai faux vrai 2\n");
+}
+
+#[test]
+fn predefinies_fonctionnelles() {
+    // Prédéfinies qui rappellent une fonction (`builtins::algo`).
+    identique("predefinies_fonctionnelles",
+        "# Prédéfinies qui rappellent une fonction\nquet k <- 3\nsavir mul(x):\n    rendre x * k\nci fine\n\
+         savir pair(x):\n    rendre x % 2 == 0\nci fine\nsavir fact(n):\n    si n <= 1:\n        rendre 1\n    ci fine\n    rendre n * fact(n - 1)\n\
+         ci fine\nquet l <- [5, 2, 8, 1, 9, 4]\n\
+         dist(filtrer(l, pair), cartographier(l, mul), mapper(l, fact), appliquer([1, 2], mul), aplat_transformer([3], mul))\n\
+         dist(reduire(l, savir(a, b): a + b), reduire(l, savir(a, b): a * b, 1), reduire([], savir(a, b): a, 7))\n\
+         dist(partition(l, pair), trier_par(l, savir(x): -x), trier_par(l, savir(x): x, vrai), trier(l, savir(x): x % 3))\n\
+         dist(prendre_tant_que(l, savir(x): x > 1), grouper_par(l, pair), grouper_par([\"aa\", \"b\", \"cc\"], savir(t): longueur(t)))\n\
+         dist(compter_si(l, pair), tout(l, savir(x): x > 0), tous(l, pair), aucun(l, savir(x): x > 100), certains(l, pair), quelques(l, savir(x): x == 3))\n\
+         dist(tout([1, 0]), aucun([0, faux, nul]), certains([0, \"\", 3]), tout([]), aucun([]), certains([]))\n\
+         dist(memoiser_auto(fact, 5), appliquer_memo(mul, 2), cache_appeler(pair, 3))\n\
+         dist(si_alors(vrai, savir(): \"oui\", savir(): \"non\"), si_alors(0, savir(): \"oui\", savir(): \"non\"), si_alors(vrai, 1, 2))\n\
+         dist(repeter_appliquer(savir(x): x * 2, 1, 10), repeter_appliquer(mul, 1), repeter_appliquer(mul, 2, 0))\n\
+         dist(est_savir(mul), est_savir(savir(): 1), est_savir(\"mul\"))\nquet mutee <- [1, 2, 3]\n\
+         quet ajouteur <- savir(x):\n    mutee.ajouter(x)\n    rendre x\nci fine\n\
+         dist(cartographier(mutee, ajouteur), mutee)\ndist(cartographier([1, 2, 3], fact) == [1, 2, 6])\n\
+         assaier:\n    dist(grouper_par([\"aa\"], longueur))\nsi damno m:\n    dist(m)\nci fine\n",
+        "[2, 8, 4] [15, 6, 24, 3, 27, 12] [120, 2, 40320, 1, 362880, 24] [3, 6] [9]\n29 2880 7\n\
+         [[2, 8, 4], [5, 1, 9]] [9, 8, 5, 4, 2, 1] [9, 8, 5, 4, 2, 1] [9, 1, 4, 5, 2, 8]\n\
+         [5, 2, 8] {faux: [5, 1, 9], vrai: [2, 8, 4]} {2: [\"aa\", \"cc\"], 1: [\"b\"]}\n\
+         3 vrai faux vrai vrai faux\nfaux vrai vrai vrai vrai faux\n120 6 faux\noui non nul\n1024 3 2\n\
+         vrai vrai faux\n[1, 2, 3] [1, 2, 3, 1, 2, 3]\nvrai\nVariable 'longueur' inconnue.\n");
+    erreur("predefinies_fonctionnelles_erreurs",
+        "# Erreurs (messages, lignes)\nsavir deux(a, b):\n    rendre a + b\nci fine\n\
+         savir typee(n: entier) rend texte:\n    rendre \"n\" + n\nci fine\nsavir mauvaise() rend entier:\n    rendre \"x\"\n\
+         ci fine\nsavir tombe() rend entier:\n    quet r <- 1\nci fine\nquet essais <- [\n    savir(): filtrer(5, deux),\n    savir(): filtrer([1], 5),\n    savir(): cartographier([1], deux),\n    savir(): reduire([], deux),\n    savir(): trier_par([1, \"a\"], savir(x): x),\n    savir(): trier([1, 2], savir(x): [x, \"a\"][x]),\n    savir(): memoiser_auto(5),\n    savir(): memoiser_auto(deux),\n    savir(): repeter_appliquer(5, 1),\n    savir(): composer(deux, deux),\n    savir(): currifier(deux),\n    savir(): cartographier([\"x\"], typee),\n    savir(): cartographier([1], mauvaise),\n    savir(): cartographier([1], tombe),\n    savir(): filtrer([1, 0], savir(x): 1 / x),\n    savir(): deux(1, 2, 3),\n    savir(): [5][1](1),\n    savir(): grouper_par([1], savir(): 1),\n    savir(): prendre_tant_que(\"abc\", deux)\n\
+         ]\npor cadhuna e in essais:\n    assaier:\n        dist(e())\n    si damno m:\n        dist(m)\n    ci fine\n\
+         ci fine\nquet n <- 5\nassaier:\n    n(1)\nsi damno m:\n    dist(m)\nci fine\n\
+         dist(cartographier([1, 2],\n    deux))\n",
+        "filtrer(): liste requise.\nfiltrer(): fonction requise.\n\
+         'deux' : paramètre 'b' manquant (attendu 2, reçu 1).\nreduire(): liste vide.\n\
+         Comparaison '<' invalide entre texte et entier\nComparaison '<' invalide entre texte et entier\n\
+         memoiser(): fonction requise.\nmemoiser(): argument requis.\n\
+         repeter_appliquer(): fonction requise.\ncomposer(): utilisez des fonctions imbriquées en Fari.\n\
+         currifier(): utilisez des closures en Fari.\n\
+         'typee' : argument 'n' — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
+         'mauvaise' : trop d'arguments (attendu 0, reçu 1).\n\
+         'tombe' : trop d'arguments (attendu 0, reçu 1).\nDivision par zéro.\n\
+         'deux' : trop d'arguments (attendu 2, reçu 3).\n'entier' n'est pas appelable.\n\
+         '<lambda>' : trop d'arguments (attendu 0, reçu 1).\nprendre_tant_que(): liste requise.\n\
+         'entier' n'est pas appelable.\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 48 — 'deux' : paramètre 'b' manquant (attendu 2, reçu 1).");
+}
+
+#[test]
+fn fonctions_valeurs_lignes() {
+    // Erreurs non rattrapées : celles de l'appel lui-même à la ligne de l'appel,
+    // celles du corps à la leur, celles sans ligne à celle de l'instruction.
+    erreur("ligne_u01",
+        "savir tombe() rend entier:\n    quet r <- 1\nci fine\nquet t <- tombe\ndist([\n    1,\n    t()\n\
+         ])\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — 'tombe' doit rendre 'entier', a rendu 'noient' (valeur : nul).");
+    erreur("ligne_u02",
+        "quet f <- savir(a, b): a\ndist([\n    1,\n    f(1)\n])\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — '<lambda>' : paramètre 'b' manquant (attendu 2, reçu 1).");
+    erreur("ligne_u03",
+        "dist([\n    cartographier([1],\n        savir(a, b): a)\n])\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 1 — '<lambda>' : paramètre 'b' manquant (attendu 2, reçu 1).");
+    erreur("ligne_u04",
+        "dist(filtrer([0], savir(x): 1 / x))\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 1 — Division par zéro.");
+    erreur("ligne_u05",
+        "quet f <- savir(x): 1 / x\ndist(1)\ndist(f(0))\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 1 — Division par zéro.");
+    erreur("ligne_u06",
+        "quet f <- savir(x):\n    dist(\"dans f\")\n    rendre 1 / x\nci fine\ndist(f(0))\n",
+        "dans f\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Division par zéro.");
+    erreur("ligne_u07",
+        "savir g(n: entier):\n    rendre n\nci fine\nquet h <- g\ndist([\n    1,\n    h(\"x\")\n])\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — 'g' : argument 'n' — type 'entier' attendu, reçu 'texte' (valeur : x).");
+    erreur("ligne_u08",
+        "quet n <- 5\ndist([\n    1,\n    n(2)\n])\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'entier' n'est pas appelable.");
+    erreur("ligne_u09",
+        "quet f <- savir(a): a\ndist([\n    1,\n    f(1, 2)\n])\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — '<lambda>' : trop d'arguments (attendu 1, reçu 2).");
+    erreur("ligne_u10",
+        "quet f <- savir(a, b <- 1 / 0): a\ndist([\n    1,\n    f(1)\n])\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Division par zéro.");
+    erreur("ligne_u11",
+        "savir m() rend entier:\n    rendre \"x\"\nci fine\ndist([\n    si_alors(vrai,\n       m, 1)\n])\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'm' doit rendre 'entier', a rendu 'texte' (valeur : x).");
+    erreur("ligne_u12",
+        "savir faire():\n    quet k <- 0\n    rendre savir(x):\n        rendre savir(y):\n            rendre x / k\n        ci fine\n    ci fine\n\
+         ci fine\ndist(faire()(1)(2))\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — Division par zéro.");
+    erreur("ligne_u13",
+        "quet t <- savir() rend entier:\n    quet r <- 1\nci fine\ndist(cartographier([], t), si_alors(\n    vrai, t, 0))\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 4 — '<lambda>' doit rendre 'entier', a rendu 'noient' (valeur : nul).");
+    erreur("ligne_u14",
+        "dist(trier([2, 1], savir(x): [x, \"a\"][x]))\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 1 — Comparaison '<' invalide entre entier et texte");
+    erreur("ligne_u15",
+        "quet f <- savir(x): x\ndist(f(\n    1,\n    2))\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — '<lambda>' : trop d'arguments (attendu 1, reçu 2).");
+    identique("ligne_u16",
+        "savir f(a, b):\n    rendre a\nci fine\ndist(reduire([1, 2,\n    3], f, 0, 9))\n",
+        "0\n");
+    erreur("ligne_u17",
+        "quet f <- savir(a: entier, b): a\ndist([1,\n   f(\"x\")])\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — '<lambda>' : argument 'a' — type 'entier' attendu, reçu 'texte' (valeur : x).");
+    erreur("ligne_u18",
+        "dist(repeter_appliquer(savir(x): x / 0, 1, 2))\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 1 — Division par zéro.");
+    erreur("ligne_u19",
+        "quet l <- [savir(): 1]\nl[1](3)\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — '<lambda>' : trop d'arguments (attendu 0, reçu 1).");
+    erreur("ligne_u20",
+        "savir pas_vu(x):\n    rendre x\nci fine\nquet g <- savir(): pas_vu(1, 2)\ndist(g())\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 4 — 'pas_vu' : trop d'arguments (attendu 1, reçu 2).");
+}
+
+#[test]
+fn fermetures_acceptees() {
+    // Programmes voisins des refus : sans ambiguïté de portée.
+    identique("acceptee_a01",
+        "quet y <- 1\nsavir g():\n    rendre cartographier([1], savir(x): x + y)\nci fine\ndist(g())\n",
+        "[2]\n");
+    identique("acceptee_a02",
+        "savir g(l):\n    rendre longueur(l)\nci fine\nquet longueur <- 3\ndist(g([1]), longueur)\n",
+        "1 3\n");
+    identique("acceptee_a03",
+        "savir ecrit():\n    cpt <- 1\n    rendre cpt\nci fine\ndist(ecrit())\n",
+        "1\n");
+    identique("acceptee_a04",
+        "quet f <- savir(x):\n    quet t <- x * 2\n    rendre t\nci fine\nquet t <- 9\ndist(f(1), t)\n",
+        "2 9\n");
+    identique("acceptee_a05",
+        "savir externe(n):\n    savir aide(x):\n        rendre x + n\n    ci fine\n    rendre cartographier([1, 2], aide)\n\
+         ci fine\ndist(externe(10))\n",
+        "[11, 12]\n");
+    identique("acceptee_a06",
+        "quet x <- 1\nquet f <- savir(): x\nx <- 2\nquet g <- savir(): x\ndist(f(), g())\n",
+        "1 2\n");
+}
+
+#[test]
+fn fermetures_refusees() {
+    // Lecture d'un nom invisible à la création : l'interpréteur le
+    // chercherait chez l'appelant.
+    refuse("fermeture_lecture_ulterieure",
+        "quet f <- savir(x): x + plus_tard\nquet plus_tard <- 1\ndist(f(1))\n",
+        "« <lambda> » lit « plus_tard »");
+    refuse("fermeture_lecture_appelant",
+        "quet l <- [1]\nsavir g():\n    rendre cartographier(l, savir(x): x + y)\nci fine\nquet y <- 1\ndist(g())\n",
+        "Définissez « y » avant de créer la fonction");
+    // Fonction imbriquée, ou lambda d'une variable, qui s'appelle elle-même.
+    refuse("fermeture_recursive",
+        "savir ext():\n    savir fact(n):\n        si n <= 1:\n            rendre 1\n        ci fine\n        rendre n * fact(n - 1)\n\
+         ci fine\n    rendre fact(5)\nci fine\ndist(ext())\n",
+        "« fact » s'emploie elle-même");
+    refuse("lambda_recursive",
+        "quet fact <- savir(n): 1 si n <= 1 autrement n * fact(n - 1)\ndist(fact(4))\n",
+        "« fact » s'emploie elle-même");
+    // Une fonction lit le paramètre d'une lambda qui l'appelle.
+    refuse("lecture_parametre_de_lambda",
+        "savir lit():\n    rendre x\nci fine\nquet f <- savir(x): lit()\ndist(f(1))\n",
+        "Passez « x » en paramètre");
+    // Prédéfinie dont le nom est aussi une variable (qui peut contenir une
+    // fonction) d'une fonction appelante possible.
+    refuse("predefinie_variable_ailleurs",
+        "savir g(l):\n    rendre longueur(l)\nci fine\nquet longueur <- savir(x): 0\ndist(g([1]))\n",
+        "« g » appelle « longueur »");
+    // Fonction employée comme valeur avant sa définition.
+    refuse("valeur_avant_definition",
+        "quet h <- plus_loin\nsavir plus_loin():\n    rendre 1\nci fine\n",
+        "employée comme valeur avant sa définition");
+    // Écriture libre dans une fonction qui appelle une valeur : elle peut
+    // être rappelée pendant qu'elle s'exécute.
+    refuse("ecriture_libre_reentrante",
+        "savir ecrit(f):\n    cpt <- 1\n    rendre f()\nci fine\ndist(ecrit(savir(): 2))\n",
+        "quet cpt");
+    refuse("fonction_remplace_variable_typee",
+        "savir f():\n    quet g: entier <- 1\n    savir g():\n        rendre 2\n    ci fine\n    rendre g\nci fine\ndist(f())\n",
+        "remplace une variable typée");
+}
+
+#[test]
+fn fonctions_valeurs_pas_encore_compilees() {
+    // Compilé, mais refusé à l'exécution par un message clair, avec la ligne :
+    // série du module de mathématiques, partition musicale, prédéfinie pas
+    // encore compilée appelée par une variable qui ne contient pas de fonction.
+    let fin = " : pas encore prise en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).";
+    for (nom, source, quoi, interpreter) in [
+        ("somme_serie", "savir f(n):\n    rendre n\nci fine\ndist 1\ndist somme(f, 1, 3)\n",
+         "Ligne 5 — la fonction « somme » d'une fonction (série du module de mathématiques)", true),
+        // (L'interpréteur affiche la partition dans une fenêtre.)
+        ("partition_musicale", "dist 1\ndist partition(\"do ré\", savir(x): x)\n",
+         "Ligne 2 — la fonction « partition » d'un texte (partition musicale)", false),
+        ("variable_predefinie_non_compilee", "quet f <- savir(): 1\nquet sha256 <- 5\ndist 1\ndist sha256(\"a\")\n",
+         "Ligne 4 — la fonction prédéfinie « sha256 »", true),
+    ] {
+        let d = dossier(nom);
+        std::fs::write(d.join("prog.fari"), source).unwrap();
+        if interpreter {
+            let i = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+            assert_eq!(i.code, Some(0), "[{nom}] l'interpréteur l'exécute : {}", i.erreurs);
+        }
+        assert!(compiler(&d).status.success(), "[{nom}]");
+        if !lancable() {
+            continue;
+        }
+        let n = executer(natif(d.join(exe("prog"))).current_dir(&d));
+        assert_eq!(n.sortie, "1\n", "[{nom}]");
+        assert_eq!(n.erreurs.trim_end(), format!("✦ Sagrament rompu — [prog.fari] {quoi}{fin}"), "[{nom}]");
+        assert_eq!(n.code, Some(1), "[{nom}]");
+    }
+    // Une variable de ce nom qui contient une fonction est appelée.
+    identique("variable_predefinie_non_compilee_fonction",
+        "quet sha256 <- savir(t): \"empreinte de \" + t\ndist sha256(\"a\")\n", "empreinte de a\n");
+}
+
 // ─── Programmes refusés ───────────────────────────────────────────────────
 
 #[test]
@@ -2091,11 +2405,9 @@ fn hors_du_sous_ensemble() {
     refuse("archet", "archet C:\n    savir m(soi):\n        rendre 1\n    ci fine\nci fine\n", "« archet »");
     refuse("attribut", "quet l <- [1]\ndist l.x\n", "l'attribut « .x »");
     refuse("affectation_attribut", "quet l <- [1]\nl.x <- 2\n", "l'affectation à l'attribut « .x »");
-    refuse("appel_de_valeur", "dist [1](2)\n", "l'appel d'une valeur");
     refuse("predefinie", "dist sha256(\"a\")\n", "la fonction prédéfinie « sha256 »");
     refuse("predefinie_maths", "dist arrangements(5, 2)\n", "la fonction prédéfinie « arrangements »");
     refuse("predefinie_symbole", "dist √4\n", "la fonction prédéfinie « √ »");
-    refuse("fonction_imbriquee", "savir f():\n    savir g():\n        rendre 1\n    ci fine\nci fine\n", "niveau principal");
     // Valeurs par défaut que l'interpréteur ne vérifie pas, ou qui le
     // feraient échouer après d'autres.
     refuse("defaut_type_calcul", "savir f(n: entier <- 1 + 2):\n    rendre n\nci fine\ndist f()\n", "littéral de type « entier »");

@@ -52,6 +52,24 @@ Options :
   l'interpréteur ne la vérifie pas, la variable garderait une valeur d'un
   autre type, ou un entier trop grand pour 64 bits ; un paramètre sans
   valeur par défaut après un paramètre qui en a une.
+- **Fonctions comme valeurs** : une fonction du programme se range dans
+  une variable, une liste ou un dictionnaire, se passe en argument et se
+  rend (`quet g <- f`, `[f, g]`, `rendre f`) ; les **fonctions anonymes**
+  (`savir(x): x * 2`, ou à bloc : `quet f <- savir(x): … ci fine`) et les
+  fonctions **définies dans un bloc ou dans une fonction** sont des
+  valeurs créées à l'exécution. Comme dans l'interpréteur, une telle
+  fonction reçoit, à sa création, une **copie** des variables visibles
+  qu'elle emploie : une variable changée ensuite ne la change pas, mais
+  une liste ou un dictionnaire copié est le même objet, partagé. Une
+  valeur s'appelle par son nom (`g(1)`), ou après une expression
+  (`table["double"](21)`, `faire(3)(4)`) ; une variable qui ne contient
+  pas de fonction donne « 'entier' n'est pas appelable. ». Une variable
+  qui porte le nom d'une fonction prédéfinie est appelée si elle contient
+  une fonction, et la prédéfinie l'est sinon. Le type d'une fonction est
+  `savir`, elle s'affiche `<savir>`, et deux fonctions ne sont égales que
+  si c'est la même (`f == f`). Les erreurs de l'appel lui-même (trop
+  d'arguments, paramètre manquant ou de mauvais type) sont celles de
+  l'interpréteur, à la ligne de l'appel.
 - **Erreurs** : `assaier: … si damno e: … finalement: … ci fine`. Comme
   dans l'interpréteur, le corps a sa portée ; toute erreur va au
   `si damno` (un seul par bloc), où `e` reçoit son message, sans la ligne
@@ -98,6 +116,16 @@ Options :
   prédéfinie de même nom ; un nom ni défini ni prédéfini est, comme dans
   l'interpréteur, l'erreur « Fonction 'x' inconnue. » quand l'appel
   s'exécute.
+- **Fonctions qui prennent une fonction** : `filtrer`, `cartographier`
+  (`mapper`, `appliquer`, `aplat_transformer`), `reduire` (avec ou sans
+  valeur de départ), `partition`, `trier_par` et `trier(l, f)`,
+  `prendre_tant_que`, `grouper_par`, `compter_si`, `tout` (`tous`),
+  `aucun`, `certains` (`quelques`) — ces trois-là aussi sans fonction —,
+  `memoiser_auto` (`appliquer_memo`, `cache_appeler`), `si_alors`,
+  `repeter_appliquer`, `est_savir` ; `composer` et `currifier` donnent le
+  message de l'interpréteur. Comme dans l'interpréteur, elles parcourent
+  les éléments pris au départ, et une erreur de la fonction rappelée
+  arrête tout, avec sa ligne.
 - **Fonctions numériques** (celles que le module de mathématiques de
   l'interpréteur applique aux nombres ordinaires) : `sin`, `cos`, `tan`,
   `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
@@ -157,9 +185,9 @@ la sortie est un tuyau fermé (`./programme | head`).
 ### Pas encore pris en charge
 
 `archet`, `querre`, les autres fonctions prédéfinies (`sha256`,
-`arrangements`, `alea_poisson`…), les attributs (`objet.nom`), les fonctions anonymes, les
-fonctions définies dans un bloc, les fractions exactes, la mise en forme
-`{x:.2f}`, le shell. Le compilateur le dit, avec la ligne :
+`arrangements`, `alea_poisson`…), les attributs (`objet.nom`), les
+fractions exactes, la mise en forme `{x:.2f}`, le shell. Le compilateur le
+dit, avec la ligne :
 
 ```
 ✦ Compilation impossible — [prog.fari] Ligne 1 — la fonction prédéfinie « sha256 » : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »).
@@ -169,10 +197,13 @@ Les méthodes de texte qui appellent une fonction prédéfinie pas encore
 compilée (`t.titre()`, `t.regex_teste(m)`…), les **méthodes des entiers
 sans limite** (`n.est_premier()`…) et `intervalle` avec des textes, `∞`
 ou des entiers sans limite (intervalles musicaux comme
-`intervalle("3M")`, ensembles de nombres comme `intervalle(0, ∞)`) et
+`intervalle("3M")`, ensembles de nombres comme `intervalle(0, ∞)`),
 les résultats complexes des fonctions numériques (`racine(-4)`,
-`ln(-1)`, `asin(2)`, que l'interpréteur calcule en nombres complexes) ne
-sont pas encore pris en charge non plus. Le programme se compile (ce qui
+`ln(-1)`, `asin(2)`, que l'interpréteur calcule en nombres complexes),
+`somme(f, a, b)` (une série, du module de mathématiques),
+`partition("do ré mi")` (une partition musicale) et une prédéfinie pas
+encore compilée appelée par une variable de même nom qui ne contient pas
+de fonction ne sont pas encore pris en charge non plus. Le programme se compile (ce qui
 est fait dépend des valeurs, connues seulement à l'exécution), mais il
 s'arrête à cet appel avec un message clair et la ligne :
 
@@ -190,7 +221,7 @@ vidéo) ne sont pas compilés, et ce n'est pas prévu :
 
 - ils sont bien plus gros que la runtime : environ 39 000 lignes pour la
   science, 24 000 pour la musique, 13 000 pour les mathématiques et 12 000
-  pour les jeux, contre 4 100 pour la runtime et 1 200 pour `fari-commun`.
+  pour les jeux, contre 4 500 pour la runtime et 1 200 pour `fari-commun`.
   Les jeux reposent en plus sur de grosses bibliothèques (fenêtres, son,
   rendu). Les mettre dans le socle le rendrait aussi lourd que
   l'interpréteur ;
@@ -246,13 +277,27 @@ explique quoi changer :
 - une fonction ne lit, en plus de ses paramètres et de ses variables, que
   des variables **définies avant elle au niveau principal**. Elle en reçoit
   une copie, prise au moment de sa définition, comme dans l'interpréteur ;
+- une fonction anonyme, ou définie dans un bloc ou une fonction, ne lit,
+  en plus des siens, que des noms **visibles là où elle est créée** (elle
+  en reçoit une copie). Elle ne s'appelle pas elle-même par son nom :
+  l'interpréteur ne le trouverait que si le bloc qui l'a créée est encore
+  en cours. Une fonction qui s'appelle elle-même se définit au niveau
+  principal ;
 - une fonction qui affecte un nom qu'elle n'a pas déclaré
   (`z <- 1` sans `quet z`) n'est acceptée que si ce nom n'existe nulle part
-  ailleurs et que la fonction n'est pas récursive. Sinon, l'interpréteur
-  pourrait modifier la variable d'un appelant : il faut écrire `quet z <- 1` ;
-- une fonction est appelée **après sa définition**, appels indirects compris ;
-- une fonction est définie une seule fois, au niveau principal, et aucune
+  ailleurs et que la fonction ne peut pas être rappelée pendant qu'elle
+  s'exécute (récursion, ou appel d'une valeur fonction). Sinon,
+  l'interpréteur pourrait modifier la variable d'un appelant : il faut
+  écrire `quet z <- 1` ;
+- une fonction est appelée, ou employée comme valeur, **après sa
+  définition**, appels indirects compris ;
+- une fonction du niveau principal y est définie une seule fois, et aucune
   variable ne porte son nom ;
+- dans une fonction, un appel `longueur(l)` dont le nom est aussi celui
+  d'une variable ailleurs dans le programme (alors invisible ici) est
+  refusé si le programme a des valeurs fonctions : l'interpréteur
+  appellerait la variable d'une fonction appelante si elle en contenait
+  une ;
 - la condition d'un `in quant` ne lit pas une variable déclarée dans la
   boucle. L'interpréteur la verrait au tour suivant ;
 - une fonction qui lit un nom défini nulle part s'arrête, comme dans
@@ -282,8 +327,10 @@ socle (runtime fari-runtime en exécutable statique) + code du programme
 ```
 
 - **La runtime** (`crates/fari-runtime`) est petite et séparée de
-  l'interpréteur : environ 3 000 lignes, et pour seules dépendances
+  l'interpréteur : environ 4 500 lignes, et pour seules dépendances
   `num-bigint`, `num-integer`, `num-traits` (entiers sans limite),
+  `num-complex` (savoir, comme l'interpréteur, si un résultat serait
+  complexe), `libm` (le sinus et le cosinus de musl, en Rust),
   `indexmap` (la table ordonnée des dictionnaires, celle de
   l'interpréteur) et `fari-commun`, les calculs qu'elle partage avec
   l'interpréteur (le tri, les bornes des tranches, les méthodes, les
@@ -298,7 +345,10 @@ socle (runtime fari-runtime en exécutable statique) + code du programme
   services sont des mots de 64 bits ; une valeur rendue est écrite à une
   adresse reçue en premier paramètre, car les systèmes ne rendent pas une
   structure de 16 octets de la même façon (registres sous Linux, adresse
-  cachée sous Windows).
+  cachée sous Windows). Une fonction employée comme valeur a une **porte
+  d'entrée** produite par le compilateur : la runtime l'appelle (appel
+  d'une valeur, `filtrer`, `trier_par`…) avec les arguments, et la porte
+  les vérifie comme l'interpréteur avant d'appeler la fonction compilée.
 - **Le socle** est la runtime compilée une fois pour toutes en exécutable
   statique (musl sous Linux ; sous Windows, un `.exe` qui n'a besoin que
   des DLL du système ; sous macOS, lié à la seule bibliothèque du système),

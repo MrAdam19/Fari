@@ -23,7 +23,8 @@ const _: () = assert!(core::mem::size_of::<usize>() == 8);
 
 /// Version du contrat : un socle ne reçoit que du code produit pour la même.
 /// (2 : les valeurs rendues passent par une adresse, voir [`Genre`] ;
-/// 3 : les listes ; 4 : `assaier`, erreurs avec suggestion.)
+/// 3 : les listes ; 4 : `assaier`, erreurs avec suggestion, fonctions
+/// comme valeurs.)
 pub const VERSION: u32 = 4;
 
 // ─── Valeurs ──────────────────────────────────────────────────────────────
@@ -54,10 +55,26 @@ pub mod etiquette {
     pub const LISTE: u64 = 6;
     /// Charge : adresse d'un dictionnaire (disposition propre à la runtime).
     pub const DICT: u64 = 7;
+    /// Charge : adresse d'une fonction (sa [`super::Porte`], son nom, ses
+    /// copies des variables ; disposition propre à la runtime).
+    pub const FONCTION: u64 = 8;
     pub const PREMIER_OBJET: u64 = TEXTE;
     // Les objets (comptés par références) viennent après les valeurs simples.
-    const _: () = assert!(LISTE >= PREMIER_OBJET && GRAND >= PREMIER_OBJET && DICT >= PREMIER_OBJET);
+    const _: () = assert!(
+        LISTE >= PREMIER_OBJET && GRAND >= PREMIER_OBJET && DICT >= PREMIER_OBJET && FONCTION >= PREMIER_OBJET
+    );
 }
+
+/// Porte d'entrée d'une fonction employée comme valeur : le code généré en
+/// produit une par fonction, et la runtime l'appelle pour un appel indirect
+/// (`f(x)` où `f` est une variable, `filtrer(l, f)`…). Paramètres : le
+/// contexte, la fonction (étiquette, charge), l'adresse des arguments
+/// ([`Valeur`] consécutives, empruntées), leur nombre (au plus celui des
+/// paramètres : la runtime a vérifié), la ligne de l'appel (notée sur les
+/// erreurs de la porte elle-même : paramètre manquant, de mauvais type ;
+/// 0 : aucune), l'adresse où écrire le résultat. En cas d'échec, l'erreur
+/// est dans [`Contexte::erreur`] et rien n'est écrit.
+pub type Porte = unsafe extern "C" fn(*mut Contexte, u64, u64, *const Valeur, u64, u64, *mut Valeur);
 
 /// En-tête d'un texte, suivi de ses `longueur` octets UTF-8. Les textes écrits
 /// dans le programme sont des constantes du code généré, en lecture seule :
@@ -257,6 +274,21 @@ services! {
     /// Libère une erreur mise de côté (son adresse, retirée du contexte par
     /// le code généré pendant un `finalement`).
     OublierErreur(Mot) -> ();
+    /// Nouvelle fonction (valeur). Arguments : l'adresse de sa [`Porte`],
+    /// son nom (texte constant : « <lambda> » ou celui de la fonction), son
+    /// nombre de paramètres, l'adresse de ses copies des variables
+    /// ([`Valeur`] consécutives, empruntées : la fonction en prend une
+    /// référence), leur nombre.
+    Fermeture(Mot, Mot, Mot, Mot, Mot) -> (Valeur);
+    /// Copie numéro `i` (à partir de 0) des variables d'une fonction, avec
+    /// une référence de plus. Arguments : la fonction, `i`.
+    Capture(Valeur, Mot) -> (Valeur);
+    /// Appel d'une valeur. Arguments : la valeur, l'adresse des arguments
+    /// ([`Valeur`] consécutives, empruntées), leur nombre, la ligne de
+    /// l'appel (celle des erreurs de l'appel lui-même : valeur qui ne
+    /// s'appelle pas, trop d'arguments, paramètre manquant ou de mauvais
+    /// type ; 0 : aucune).
+    AppelValeur(Contexte, Valeur, Mot, Mot, Mot) -> (Valeur);
 }
 
 /// Fonctions prédéfinies des programmes compilés ([`Service::Predefinie`]).
@@ -349,6 +381,26 @@ pub mod predefinie {
         SystemeMachine,
         FariVersion,
         Horodatage,
+        // Fonctions qui en prennent une (elles la rappellent).
+        Filtrer,
+        Cartographier,
+        Reduire,
+        Partition,
+        TrierPar,
+        PrendreTantQue,
+        GrouperPar,
+        CompterSi,
+        Tout,
+        Aucun,
+        Certains,
+        Memoiser,
+        SiAlors,
+        RepeterAppliquer,
+        /// `composer`, `currifier` : toujours une erreur (le message les
+        /// remplace par des fonctions imbriquées).
+        Composer,
+        Currifier,
+        EstSavir,
     }
 
     use Fonction::*;
@@ -442,6 +494,24 @@ pub mod predefinie {
         ("systeme_machine", SystemeMachine), ("systeme_processeur", SystemeMachine),
         ("fari_version", FariVersion),
         ("timestamp", Horodatage),
+        ("filtrer", Filtrer),
+        ("cartographier", Cartographier), ("mapper", Cartographier), ("appliquer", Cartographier),
+        ("aplat_transformer", Cartographier),
+        ("reduire", Reduire),
+        ("partition", Partition),
+        ("trier_par", TrierPar),
+        ("prendre_tant_que", PrendreTantQue),
+        ("grouper_par", GrouperPar),
+        ("compter_si", CompterSi),
+        ("tout", Tout), ("tous", Tout),
+        ("aucun", Aucun),
+        ("certains", Certains), ("quelques", Certains),
+        ("memoiser_auto", Memoiser), ("appliquer_memo", Memoiser), ("cache_appeler", Memoiser),
+        ("si_alors", SiAlors),
+        ("repeter_appliquer", RepeterAppliquer),
+        ("composer", Composer),
+        ("currifier", Currifier),
+        ("est_savir", EstSavir),
     ];
 
     /// Numéro du nom `nom`, s'il est pris en charge.

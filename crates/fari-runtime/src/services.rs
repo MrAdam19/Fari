@@ -9,6 +9,7 @@ use fari_abi::{erreur as code_erreur, verification, Contexte, Valeur};
 
 use crate::dicts;
 use crate::entiers;
+use crate::fonctionnelles;
 use crate::listes;
 use crate::messages::{self, Lieu};
 use crate::objets;
@@ -55,6 +56,15 @@ pub unsafe fn lever_avec_indice(ctx: *mut Contexte, message: String, indice: Opt
         drop(Box::from_raw(ancienne as *mut Erreur));
     }
     (*ctx).erreur = Box::into_raw(Box::new(Erreur { message, ligne: None, indice })) as usize;
+}
+
+/// Range une erreur située à la ligne `ligne` (`FariError::at`).
+///
+/// # Safety
+/// `ctx` doit être le contexte du programme.
+pub unsafe fn lever_a_la_ligne(ctx: *mut Contexte, message: String, ligne: usize) {
+    lever(ctx, message);
+    ligne_erreur(ctx, ligne as u64);
 }
 
 /// Range l'échec d'une méthode ou d'une prédéfinie.
@@ -354,6 +364,11 @@ unsafe extern "C" fn elements(sortie: *mut Valeur, ctx: *mut Contexte, genre: u6
 
 unsafe extern "C" fn predefinie(sortie: *mut Valeur, ctx: *mut Contexte, numero: u64, args: u64, nb: u64, ligne: u64) {
     let args: &[Valeur] = if nb == 0 { &[] } else { std::slice::from_raw_parts(args as *const Valeur, nb as usize) };
+    // Celles qui rappellent une fonction ont besoin du contexte.
+    if let Some(f) = predefinies::fonctionnelle(numero, args) {
+        sortie.write(fonctionnelles::predefinie(ctx, f, args, ligne as usize).unwrap_or(valeur::NUL));
+        return;
+    }
     let v = match predefinies::appeler(numero, args, ligne as usize) {
         Ok(v) => v,
         Err(e) => {
@@ -395,6 +410,22 @@ unsafe extern "C" fn methode(sortie: *mut Valeur, ctx: *mut Contexte, oe: u64, o
     sortie.write(v);
 }
 
+unsafe extern "C" fn fermeture(sortie: *mut Valeur, code: u64, nom: u64, nb_params: u64, captures: u64, nb: u64) {
+    let captures: &[Valeur] = if nb == 0 { &[] } else { std::slice::from_raw_parts(captures as *const Valeur, nb as usize) };
+    sortie.write(objets::fonction(code as usize, nom, nb_params as usize, objets::copies(captures)));
+}
+
+unsafe extern "C" fn capture(sortie: *mut Valeur, e: u64, c: u64, i: u64) {
+    let v = objets::lire_fonction(val(e, c).charge).captures[i as usize];
+    objets::retenir(v);
+    sortie.write(v);
+}
+
+unsafe extern "C" fn appel_valeur(sortie: *mut Valeur, ctx: *mut Contexte, e: u64, c: u64, args: u64, nb: u64, ligne: u64) {
+    let args: &[Valeur] = if nb == 0 { &[] } else { std::slice::from_raw_parts(args as *const Valeur, nb as usize) };
+    sortie.write(fonctionnelles::appeler(ctx, val(e, c), args, ligne as usize).unwrap_or(valeur::NUL));
+}
+
 // ─── Table ────────────────────────────────────────────────────────────────
 
 /// Table des services, dans l'ordre de `fari_abi::Service`.
@@ -433,6 +464,9 @@ pub struct Table {
     pub contient: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> u64,
     pub prendre_erreur: unsafe extern "C" fn(*mut Valeur, *mut Contexte),
     pub oublier_erreur: unsafe extern "C" fn(u64),
+    pub fermeture: unsafe extern "C" fn(*mut Valeur, u64, u64, u64, u64, u64),
+    pub capture: unsafe extern "C" fn(*mut Valeur, u64, u64, u64),
+    pub appel_valeur: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64),
 }
 
 pub static TABLE: Table = Table {
@@ -469,6 +503,9 @@ pub static TABLE: Table = Table {
     contient,
     prendre_erreur: prendre_erreur_service,
     oublier_erreur,
+    fermeture,
+    capture,
+    appel_valeur,
 };
 
 /// Contexte neuf pour lancer un programme.
@@ -519,6 +556,9 @@ mod tests {
             (Service::Contient, offset_of!(Table, contient)),
             (Service::PrendreErreur, offset_of!(Table, prendre_erreur)),
             (Service::OublierErreur, offset_of!(Table, oublier_erreur)),
+            (Service::Fermeture, offset_of!(Table, fermeture)),
+            (Service::Capture, offset_of!(Table, capture)),
+            (Service::AppelValeur, offset_of!(Table, appel_valeur)),
         ];
         assert_eq!(decalages.len(), Service::TOUS.len());
         assert_eq!(std::mem::size_of::<Table>(), Service::TOUS.len() * 8);

@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use fari_ir as fir;
 use fir::{Constante, Fin, Instr, Lieu, SiEchec, Type};
 
-use super::analyse::{non_pris, Analyse, Erreur};
-use crate::ast::{AssignTarget, BinOp, CatchHandler, Expr, Stmt, UnOp};
+use super::analyse::{non_pris, Analyse, Erreur, Ou};
+use crate::ast::{AssignTarget, BinOp, CatchHandler, Expr, Param, Stmt, UnOp};
 use crate::typage::{est_statique, statique_de, Statique};
 
 /// Ce qu'une valeur doit être à un endroit annoté.
@@ -97,10 +97,10 @@ struct Boucle {
 /// Ce qu'une sortie anticipée (`rendre`, `cessar`, `avant`) doit faire en
 /// traversant un `assaier`.
 #[derive(Clone)]
-enum Final {
+enum Final<'p> {
     /// Le `finalement` d'un `assaier` englobant : son corps, et l'état au
     /// début de l'`assaier` (portées, boucles, où vont les erreurs).
-    Corps { corps: Vec<Stmt>, portees: usize, boucles: usize, cible: Option<fir::Bloc> },
+    Corps { corps: &'p [Stmt], portees: usize, boucles: usize, cible: Option<fir::Bloc> },
     /// Une erreur mise de côté pendant un `finalement` : à libérer si l'on
     /// en sort autrement qu'en la remettant.
     Oubli(fir::Local),
@@ -114,10 +114,23 @@ struct Partage<'a, 'p> {
     /// Par fonction : les variables du niveau principal qu'elle copie, et la
     /// variable globale où le programme les dépose à sa définition.
     captures: Vec<Vec<(String, u32)>>,
+    /// Par fonction employée comme valeur : sa porte d'entrée, et la
+    /// variable globale de son objet fonction (créé à sa définition).
+    objets: Vec<Option<(fir::FonctionId, u32)>>,
+    /// Fermetures déjà abaissées : leur porte et les noms qu'elles copient
+    /// (dans l'ordre de leurs copies).
+    fermetures: HashMap<usize, (fir::FonctionId, Vec<String>)>,
 }
 
-pub fn abaisser(programme: &[Stmt], analyse: &Analyse, fichier: &str) -> Result<fir::Module, Erreur> {
-    let mut s = Partage { m: fir::Module::default(), analyse, ids: Vec::new(), captures: vec![Vec::new(); analyse.fonctions.len()] };
+pub fn abaisser<'p>(programme: &'p [Stmt], analyse: &Analyse<'p>, fichier: &str) -> Result<fir::Module, Erreur> {
+    let mut s = Partage {
+        m: fir::Module::default(),
+        analyse,
+        ids: Vec::new(),
+        captures: vec![Vec::new(); analyse.fonctions.len()],
+        objets: vec![None; analyse.fonctions.len()],
+        fermetures: HashMap::new(),
+    };
     s.m.fichier = s.m.texte(fichier);
     // Fonctions : d'abord leurs signatures (pour les appels), puis leurs corps.
     for f in &analyse.fonctions {
@@ -130,6 +143,17 @@ pub fn abaisser(programme: &[Stmt], analyse: &Analyse, fichier: &str) -> Result<
         let retour = type_de_cible(cible_de(f.ret_type));
         let id = s.m.ajouter(fir::Fonction::nouvelle(f.nom, &params, Some(retour)));
         s.ids.push(id);
+    }
+    // Fonctions employées comme valeurs : une porte d'entrée et une
+    // variable globale pour leur objet.
+    for (i, f) in analyse.fonctions.iter().enumerate() {
+        if f.valeur_prise {
+            let cible = s.ids[i];
+            let porte = porte(&mut s, f.nom, f.params, cible, false)?;
+            let globale = s.m.globales;
+            s.m.globales += 1;
+            s.objets[i] = Some((porte, globale));
+        }
     }
     for i in 0..analyse.fonctions.len() {
         let corps = Corps::fonction(&mut s, i)?;
@@ -147,8 +171,10 @@ struct Corps<'s, 'a, 'p> {
     bloc: fir::Bloc,
     portees: Vec<HashMap<String, Var>>,
     boucles: Vec<Boucle>,
-    /// Fonction en cours (`None` : niveau principal).
-    fonction: Option<usize>,
+    /// Ce qui est abaissé : le niveau principal, une fonction, une fermeture.
+    ou: Ou,
+    /// Dans une fermeture : les noms qu'elle copie, dans l'ordre de ses copies.
+    copies: Vec<String>,
     /// Fin du corps sans `rendre` (et `cessar`/`avant` hors boucle).
     fin_implicite: Option<fir::Bloc>,
     /// Lectures des copies du niveau principal, placées en tête de la fonction.
@@ -160,7 +186,7 @@ struct Corps<'s, 'a, 'p> {
     cible_erreur: Option<fir::Bloc>,
     /// Les `finalement` traversés par une sortie anticipée, du plus
     /// extérieur au plus intérieur.
-    finaux: Vec<Final>,
+    finaux: Vec<Final<'p>>,
     /// Au niveau principal : position de l'instruction en cours parmi
     /// celles du niveau principal.
     position: usize,
@@ -177,13 +203,14 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
         let corps_ast = info.corps;
         let info_ligne = info.ligne;
-        let mut c = Corps {
+        let c = Corps {
             s,
             f,
             bloc: fir::Bloc(0),
             portees: vec![params],
             boucles: Vec::new(),
-            fonction: Some(i),
+            ou: Ou::Fonction(i),
+            copies: Vec::new(),
             fin_implicite: None,
             prologue: Vec::new(),
             ligne: info.ligne,
@@ -191,12 +218,48 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             finaux: Vec::new(),
             position: 0,
         };
+        c.corps_de_fonction(corps_ast, info_ligne)
+    }
+
+    /// Fermeture `k`, qui copie les variables `copies` : son premier
+    /// paramètre (caché) est la fonction elle-même, d'où elle lit ses copies.
+    fn fermeture(s: &'s mut Partage<'a, 'p>, k: usize, id: fir::FonctionId, copies: Vec<String>) -> Result<fir::Fonction, Erreur> {
+        let info = &s.analyse.fermetures[k];
+        let f = s.m.fonctions[id.0 as usize].clone();
+        let mut params = HashMap::new();
+        for (n, p) in info.params.iter().enumerate() {
+            let typee = p.type_ann.as_deref().filter(|t| est_statique(t)).map(|t| statique_de(Some(t)));
+            params.insert(p.name.clone(), Var { local: fir::Local(n as u32 + 1), typee });
+        }
+        let (corps_ast, ligne) = (info.corps, info.ligne);
+        let c = Corps {
+            s,
+            f,
+            bloc: fir::Bloc(0),
+            portees: vec![params],
+            boucles: Vec::new(),
+            ou: Ou::Fermeture(k),
+            copies,
+            fin_implicite: None,
+            prologue: Vec::new(),
+            ligne,
+            cible_erreur: None,
+            finaux: Vec::new(),
+            position: 0,
+        };
+        c.corps_de_fonction(corps_ast, ligne)
+    }
+
+    /// Corps d'une fonction ou d'une fermeture : valeurs par défaut,
+    /// instructions, fin sans `rendre`.
+    fn corps_de_fonction(self, corps_ast: &'p [Stmt], ligne: usize) -> Result<fir::Fonction, Erreur> {
+        let mut c = self;
         let fin = c.f.bloc();
         c.fin_implicite = Some(fin);
-        if a_des_defauts(&c.s.analyse.fonctions[i]) {
+        if c.params().iter().any(|p| p.default.is_some()) {
             c.valeurs_par_defaut()?;
         }
-        c.ligne = info_ligne;
+        c.ligne = ligne;
         c.bloc_ast(corps_ast)?;
         c.terminer(Fin::Saut(fin));
         // Fin sans `rendre` : nul, vérifié si la fonction est typée (erreur
@@ -212,14 +275,15 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         Ok(f)
     }
 
-    fn principale(s: &'s mut Partage<'a, 'p>, programme: &[Stmt]) -> Result<fir::Fonction, Erreur> {
+    fn principale(s: &'s mut Partage<'a, 'p>, programme: &'p [Stmt]) -> Result<fir::Fonction, Erreur> {
         let mut c = Corps {
             s,
             f: fir::Fonction::nouvelle("principale", &[], None),
             bloc: fir::Bloc(0),
             portees: vec![HashMap::new()],
             boucles: Vec::new(),
-            fonction: None,
+            ou: Ou::Principal,
+            copies: Vec::new(),
             fin_implicite: None,
             prologue: Vec::new(),
             ligne: 0,
@@ -239,6 +303,15 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                         "incohérence interne : « {nom} », copiée par « {name} », est introuvable")))?;
                     let d = c.en_dyn(Val { local: var.local, temporaire: false, entier: None });
                     c.emettre(Instr::EcrireGlobale { globale: g, src: d.local });
+                }
+                // Employée comme valeur : son objet fonction (un seul : `f == f`).
+                if let Some((porte, g)) = c.s.objets[f] {
+                    let info = &c.s.analyse.fonctions[f];
+                    let (nom, nb_params) = (info.nom, info.params.len() as u32);
+                    let nom = c.texte(nom);
+                    let dst = c.f.local(Type::Dyn);
+                    c.emettre(Instr::Fermeture { dst, porte, nom, nb_params, captures: Vec::new() });
+                    c.emettre(Instr::EcrireGlobale { globale: g, src: dst });
                 }
             } else {
                 c.stmt(st)?;
@@ -364,11 +437,30 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         Val::temp(dst)
     }
 
+    /// Paramètres de la fonction (ou fermeture) en cours.
+    fn params(&self) -> &'p [Param] {
+        match self.ou {
+            Ou::Fonction(f) => self.s.analyse.fonctions[f].params,
+            Ou::Fermeture(k) => self.s.analyse.fermetures[k].params,
+            Ou::Principal => &[],
+        }
+    }
+
+    /// Premier local des paramètres : 1 dans une fermeture (après la
+    /// fonction elle-même).
+    fn premier_parametre(&self) -> u32 {
+        matches!(self.ou, Ou::Fermeture(_)) as u32
+    }
+
     /// Résultat rendu par la fonction en cours, vérifié selon `rend …`.
     fn retour(&mut self, v: Val) -> Result<Val, Erreur> {
-        let info = &self.s.analyse.fonctions[self.fonction.expect("fonction")];
-        let (nom, ret) = (info.nom, info.ret_type);
-        let lieu = Lieu::Retour { fonction: self.texte(nom) };
+        let ret = match self.ou {
+            Ou::Fonction(f) => self.s.analyse.fonctions[f].ret_type,
+            Ou::Fermeture(k) => self.s.analyse.fermetures[k].ret_type,
+            Ou::Principal => None,
+        };
+        let nom = self.s.analyse.nom_de(self.ou).to_string();
+        let lieu = Lieu::Retour { fonction: self.texte(&nom) };
         let echec = self.echec();
         Ok(self.convertir(v, cible_de(ret), lieu, echec))
     }
@@ -379,21 +471,31 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         self.portees.iter().rev().find_map(|p| p.get(nom).copied())
     }
 
-    /// Variable lue ou affectée : liée dans la fonction, ou copie d'une
-    /// variable du niveau principal définie avant la fonction.
+    /// Variable lue ou affectée : liée dans la fonction ; ou copie d'une
+    /// variable du niveau principal définie avant la fonction ; ou, dans une
+    /// fermeture, copie d'une variable visible à sa création.
     fn chercher(&mut self, nom: &str) -> Option<Var> {
         if let Some(v) = self.lexical(nom) {
             return Some(v);
         }
-        let f = self.fonction?;
-        if !self.s.analyse.fonctions[f].liees_avant.contains(nom) {
-            return None;
-        }
-        let g = self.s.m.globales;
-        self.s.m.globales += 1;
-        self.s.captures[f].push((nom.to_string(), g));
+        let lecture = match self.ou {
+            Ou::Principal => return None,
+            Ou::Fonction(f) => {
+                if !self.s.analyse.fonctions[f].liees_avant.contains(nom) {
+                    return None;
+                }
+                let g = self.s.m.globales;
+                self.s.m.globales += 1;
+                self.s.captures[f].push((nom.to_string(), g));
+                Ok(g)
+            }
+            Ou::Fermeture(_) => Err(self.copies.iter().position(|c| c == nom)? as u32),
+        };
         let local = self.f.local(Type::Dyn);
-        self.prologue.push(Instr::LireGlobale { dst: local, globale: g });
+        self.prologue.push(match lecture {
+            Ok(globale) => Instr::LireGlobale { dst: local, globale },
+            Err(indice) => Instr::Capture { dst: local, fonction: fir::Local(0), indice },
+        });
         let var = Var { local, typee: None };
         self.portees[0].insert(nom.to_string(), var);
         Some(var)
@@ -421,13 +523,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// prend celle de l'appel). Le dernier paramètre (caché) est le nombre
     /// d'arguments reçus.
     fn valeurs_par_defaut(&mut self) -> Result<(), Erreur> {
-        let f = self.fonction.expect("fonction");
-        let params: Vec<(String, Option<Expr>)> =
-            self.s.analyse.fonctions[f].params.iter().map(|p| (p.name.clone(), p.default.clone())).collect();
-        let recus = fir::Local(params.len() as u32);
+        let params = self.params();
+        let recus = fir::Local(params.len() as u32 + self.premier_parametre());
         self.ligne = 0;
-        for (i, (nom, defaut)) in params.iter().enumerate() {
-            let Some(defaut) = defaut else { continue };
+        for (i, p) in params.iter().enumerate() {
+            let (nom, Some(defaut)) = (&p.name, &p.default) else { continue };
             let rang = self.constante(Constante::Entier(i as i64), Type::Entier);
             let donne = self.f.local(Type::Bool);
             self.emettre(Instr::Comparer { dst: donne, op: fir::Cmp::Inferieur, a: rang.local, b: recus });
@@ -435,9 +535,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             self.terminer(Fin::Si { cond: donne, alors: suite, sinon: calculer });
             self.aller(calculer);
             // Ce paramètre et les suivants ne sont pas encore liés : un tel
-            // nom est la copie d'une variable du niveau principal.
+            // nom est la copie d'une variable du niveau principal (ou, dans
+            // une fermeture, d'une variable visible à sa création).
             let caches: Vec<(String, Var)> =
-                params[i..].iter().filter_map(|(n, _)| self.portees[0].remove(n).map(|v| (n.clone(), v))).collect();
+                params[i..].iter().filter_map(|q| self.portees[0].remove(&q.name).map(|v| (q.name.clone(), v))).collect();
             let r = self.expr(defaut);
             for (n, v) in caches {
                 self.portees[0].insert(n, v);
@@ -462,13 +563,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// premier `si damno`, où `e` est son message (sans ligne ni
     /// suggestion) ; `finalement` s'exécute à toute sortie, et une erreur,
     /// un `rendre` ou un `cessar` venus de lui l'emportent.
-    fn assaier(&mut self, corps: &[Stmt], traitement: Option<&CatchHandler>, fin: Option<&[Stmt]>, ligne: usize) -> Result<(), Erreur> {
+    fn assaier(&mut self, corps: &'p [Stmt], traitement: Option<&'p CatchHandler>, fin: Option<&'p [Stmt]>, ligne: usize) -> Result<(), Erreur> {
         let exterieure = self.cible_erreur;
         let (capture, suite) = (self.f.bloc(), self.f.bloc());
         let profondeur = self.finaux.len();
         if let Some(fin) = fin {
             self.finaux.push(Final::Corps {
-                corps: fin.to_vec(),
+                corps: fin,
                 portees: self.portees.len(),
                 boucles: self.boucles.len(),
                 cible: exterieure,
@@ -540,7 +641,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let boucles = self.boucles.split_off(boucles);
         let cible = std::mem::replace(&mut self.cible_erreur, cible);
         let ligne = self.ligne;
-        let r = self.sous_bloc(&corps);
+        let r = self.sous_bloc(corps);
         self.ligne = ligne;
         self.cible_erreur = cible;
         self.boucles.extend(boucles);
@@ -580,14 +681,14 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         Ok(())
     }
 
-    fn sous_bloc(&mut self, b: &[Stmt]) -> Result<(), Erreur> {
+    fn sous_bloc(&mut self, b: &'p [Stmt]) -> Result<(), Erreur> {
         self.portees.push(HashMap::new());
         let r = self.bloc_ast(b);
         self.portees.pop();
         r
     }
 
-    fn bloc_ast(&mut self, b: &[Stmt]) -> Result<(), Erreur> {
+    fn bloc_ast(&mut self, b: &'p [Stmt]) -> Result<(), Erreur> {
         for s in b {
             self.stmt(s)?;
         }
@@ -596,7 +697,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     // ─── Instructions ─────────────────────────────────────────────────────
 
-    fn stmt(&mut self, s: &Stmt) -> Result<(), Erreur> {
+    fn stmt(&mut self, s: &'p Stmt) -> Result<(), Erreur> {
         self.ligne = s.line();
         match s {
             Stmt::Print { expr, .. } => {
@@ -704,7 +805,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     Some(e) => Some(self.expr(e)?),
                     None => None,
                 };
-                if self.fonction.is_none() {
+                if self.ou == Ou::Principal {
                     // `rendre` au niveau principal : fin du programme.
                     self.sortir_des_assaier(0)?;
                     self.terminer(Fin::Rendre(None));
@@ -749,6 +850,16 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     }
                 }
             }
+            // Dans un bloc ou une fonction (celles du niveau principal sont
+            // traitées par `principale`) : une fermeture, liée à son nom dans
+            // la portée en cours, comme `set_local` dans l'interpréteur.
+            Stmt::FuncDef { name, .. } => {
+                if self.portees.last().and_then(|p| p.get(name.as_str())).is_some_and(|v| v.typee.is_some()) {
+                    return Err(non_pris(self.ligne, &format!("la fonction « {name} » qui remplace une variable typée")));
+                }
+                let v = self.creer_fermeture(s as *const Stmt as usize)?;
+                self.lier(name, Var { local: v.local, typee: None });
+            }
             autre => {
                 return Err(Erreur::nouvelle(autre.line(), "incohérence interne : instruction non vérifiée par l'analyse"));
             }
@@ -773,13 +884,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             None => {
                 // Nom inconnu : nouvelle variable dans le bloc courant.
-                if let Some(f) = self.fonction {
-                    if !self.s.analyse.ecriture_libre_permise(f, nom) {
-                        let fonction = self.s.analyse.fonctions[f].nom;
-                        return Err(Erreur::nouvelle(self.ligne, format!(
-                            "« {fonction} » affecte « {nom} » sans l'avoir déclarée : dans l'interpréteur, cela peut modifier \
-                             la variable d'une fonction appelante. Déclarez-la dans la fonction (« quet {nom} <- … »).")));
-                    }
+                if self.ou != Ou::Principal && !self.s.analyse.ecriture_libre_permise(self.ou, nom) {
+                    let fonction = self.s.analyse.nom_de(self.ou);
+                    return Err(Erreur::nouvelle(self.ligne, format!(
+                        "« {fonction} » affecte « {nom} » sans l'avoir déclarée : dans l'interpréteur, cela peut modifier \
+                         la variable d'une fonction appelante. Déclarez-la dans la fonction (« quet {nom} <- … »).")));
                 }
                 let d = self.en_dyn(v);
                 let local = self.local_variable(d);
@@ -790,7 +899,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// `obj[index] <- v` (`v` déjà évaluée) : l'index, puis l'objet.
-    fn affecter_index(&mut self, obj: &Expr, index: &Expr, v: Val) -> Result<(), Erreur> {
+    fn affecter_index(&mut self, obj: &'p Expr, index: &'p Expr, v: Val) -> Result<(), Erreur> {
         let i = self.expr(index)?;
         let i = self.en_dyn(i);
         let o = self.expr(obj)?;
@@ -804,7 +913,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// Après une écriture dans un texte (qui ne change pas) : le texte
     /// modifié, s'il y en a un (`texte` n'est pas nul), est réaffecté à la
     /// cible `obj`, comme dans l'interpréteur (qui en réévalue l'index).
-    fn reaffecter_texte(&mut self, obj: &Expr, texte: fir::Local, message: &str) -> Result<(), Erreur> {
+    fn reaffecter_texte(&mut self, obj: &'p Expr, texte: fir::Local, message: &str) -> Result<(), Erreur> {
         let nul = self.f.local(Type::Bool);
         self.emettre(Instr::EstNul { dst: nul, src: texte });
         let (reaffecter, suite) = (self.f.bloc(), self.f.bloc());
@@ -825,7 +934,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// Borne d'une tranche ; absente : nul.
-    fn borne_tranche(&mut self, e: Option<&Expr>) -> Result<fir::Local, Erreur> {
+    fn borne_tranche(&mut self, e: Option<&'p Expr>) -> Result<fir::Local, Erreur> {
         Ok(match e {
             Some(e) => {
                 let v = self.expr(e)?;
@@ -837,7 +946,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// La condition d'un `in quant` est évaluée avant que la portée de la
     /// boucle ne soit vidée : elle ne doit pas lire un nom que le corps lie.
-    fn verifier_condition(&mut self, cond: &Expr, corps: &[Stmt], ligne: usize) -> Result<(), Erreur> {
+    fn verifier_condition(&mut self, cond: &'p Expr, corps: &'p [Stmt], ligne: usize) -> Result<(), Erreur> {
         let mut lus = Vec::new();
         noms_lus(cond, &mut lus);
         for s in corps {
@@ -856,7 +965,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// `de var <- debut jusques a fin [pas p]`.
-    fn de(&mut self, var: &str, debut: &Expr, fin: &Expr, pas: Option<&Expr>, corps: &[Stmt], ligne: usize) -> Result<(), Erreur> {
+    fn de(&mut self, var: &str, debut: &'p Expr, fin: &'p Expr, pas: Option<&'p Expr>, corps: &'p [Stmt], ligne: usize) -> Result<(), Erreur> {
         let d = self.borne(debut, fir::Borne::Debut, ligne)?;
         let f = self.borne(fin, fir::Borne::Fin, ligne)?;
         let p = match pas {
@@ -916,7 +1025,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// `por cadhuna a[, b…] in valeur:` — comme l'interpréteur : sur les
     /// éléments pris au départ, variables neuves à chaque tour.
-    fn por_cadhuna(&mut self, vars: &[String], iterable: &Expr, corps: &[Stmt], ligne: usize) -> Result<(), Erreur> {
+    fn por_cadhuna(&mut self, vars: &[String], iterable: &'p Expr, corps: &'p [Stmt], ligne: usize) -> Result<(), Erreur> {
         self.ligne = ligne;
         // Plusieurs variables : les paires `[clé, valeur]` d'un dictionnaire.
         let genre = if vars.len() > 1 { fir::Iteration::Paires } else { fir::Iteration::Simple };
@@ -951,7 +1060,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// `[expr por cadhuna var in valeur si cond]` ou
     /// `{cle: valeur por cadhuna var in valeur si cond}`.
-    fn comprehension(&mut self, produit: Produit, var: &str, iterable: &Expr, cond: Option<&Expr>) -> Result<Val, Erreur> {
+    fn comprehension(&mut self, produit: Produit<'p>, var: &str, iterable: &'p Expr, cond: Option<&'p Expr>) -> Result<Val, Erreur> {
         // Le résultat, avant le parcours (rien ne l'observe).
         let resultat = self.f.local(Type::Dyn);
         match produit {
@@ -968,7 +1077,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         Ok(Val::temp(resultat))
     }
 
-    fn comprehension_tour(&mut self, produit: Produit, cond: Option<&Expr>, resultat: fir::Local, suivant: fir::Bloc) -> Result<(), Erreur> {
+    fn comprehension_tour(&mut self, produit: Produit<'p>, cond: Option<&'p Expr>, resultat: fir::Local, suivant: fir::Bloc) -> Result<(), Erreur> {
         if let Some(c) = cond {
             let c = self.expr(c)?;
             let garder = self.verite(c);
@@ -992,7 +1101,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// Clé et valeur d'une entrée de dictionnaire : la clé est mise en
     /// texte aussitôt, avant la valeur (comme l'interpréteur).
-    fn paire(&mut self, cle: &Expr, valeur: &Expr) -> Result<(fir::Local, fir::Local), Erreur> {
+    fn paire(&mut self, cle: &'p Expr, valeur: &'p Expr) -> Result<(fir::Local, fir::Local), Erreur> {
         let k = self.expr(cle)?;
         let k = self.en_dyn(k);
         let k = if matches!(cle, Expr::Str(_)) {
@@ -1009,7 +1118,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// Début d'un parcours : la valeur, ses éléments (une liste neuve, comme
     /// l'interpréteur qui les copie au départ), puis le test de chaque tour.
     /// Le bloc courant devient le corps d'un tour, où `element` est l'élément.
-    fn parcours_ouvrir(&mut self, iterable: &Expr, genre: fir::Iteration) -> Result<Parcours, Erreur> {
+    fn parcours_ouvrir(&mut self, iterable: &'p Expr, genre: fir::Iteration) -> Result<Parcours, Erreur> {
         let ligne = self.ligne;
         let v = self.expr(iterable)?;
         self.ligne = ligne;
@@ -1050,7 +1159,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// Borne de boucle en entier.
-    fn borne(&mut self, e: &Expr, borne: fir::Borne, ligne: usize) -> Result<Val, Erreur> {
+    fn borne(&mut self, e: &'p Expr, borne: fir::Borne, ligne: usize) -> Result<Val, Erreur> {
         self.ligne = ligne;
         let v = self.expr(e)?;
         if self.type_de(v.local) == Type::Entier {
@@ -1065,7 +1174,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     // ─── Expressions ──────────────────────────────────────────────────────
 
-    fn expr(&mut self, e: &Expr) -> Result<Val, Erreur> {
+    fn expr(&mut self, e: &'p Expr) -> Result<Val, Erreur> {
         Ok(match e {
             Expr::Null => self.constante(Constante::Nul, Type::Dyn),
             Expr::Bool(b) => self.constante(Constante::Bool(*b), Type::Bool),
@@ -1081,10 +1190,28 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.emettre(Instr::GrandLitteral { dst, texte });
                 Val::temp(dst)
             }
-            Expr::Ident(nom) => match self.chercher(nom) {
-                Some(var) => Val { local: var.local, temporaire: false, entier: None },
-                None => return self.nom_absent(nom),
-            },
+            Expr::Ident(nom) => {
+                // Fonction du niveau principal : son objet, créé à sa définition.
+                if let Some(&f) = self.s.analyse.index.get(nom.as_str()) {
+                    let (_, g) = self.s.objets[f].ok_or_else(|| self.incoherence())?;
+                    let dst = self.f.local(Type::Dyn);
+                    self.emettre(Instr::LireGlobale { dst, globale: g });
+                    return Ok(Val::temp(dst));
+                }
+                match self.chercher(nom) {
+                    Some(var) => Val { local: var.local, temporaire: false, entier: None },
+                    None => return self.nom_absent(nom),
+                }
+            }
+            Expr::Lambda { .. } => self.creer_fermeture(e as *const Expr as usize)?,
+            Expr::CallExpr { callee, args, line } => {
+                // Comme l'interpréteur : la valeur, puis les arguments.
+                let ligne_appel = if *line > 0 { *line } else { self.ligne };
+                let f = self.expr(callee)?;
+                let f = self.en_dyn(f);
+                let valeurs = self.arguments(args)?;
+                self.appel_valeur(f.local, valeurs, ligne_appel)
+            }
             Expr::EntierBin { op, left, right } => {
                 let a = self.expr(left)?;
                 let b = self.expr(right)?;
@@ -1258,19 +1385,23 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         // définies (et, dans une fonction, les variables du niveau principal
         // liées avant elle).
         let mut sures: Vec<&str> = self.portees.iter().flat_map(|p| p.keys().map(String::as_str)).collect();
-        let limite = match self.fonction {
-            Some(f) => a.fonctions[f].indice + 1,
-            None => self.position,
-        };
-        sures.extend(a.fonctions.iter().filter(|g| g.indice < limite).map(|g| g.nom));
-        let Some(f) = self.fonction else {
-            return Ok(crate::error::suggest(nom, sures));
-        };
-        sures.extend(a.fonctions[f].liees_avant.iter().copied());
+        match self.ou {
+            Ou::Principal => {
+                sures.extend(a.fonctions.iter().filter(|g| g.indice < self.position).map(|g| g.nom));
+                return Ok(crate::error::suggest(nom, sures));
+            }
+            Ou::Fonction(f) => {
+                let limite = a.fonctions[f].indice + 1;
+                sures.extend(a.fonctions.iter().filter(|g| g.indice < limite).map(|g| g.nom));
+                sures.extend(a.fonctions[f].liees_avant.iter().copied());
+            }
+            // Ses copies sont visibles ; les fonctions, selon l'appel.
+            Ou::Fermeture(_) => sures.extend(self.copies.iter().map(String::as_str)),
+        }
         let sure = crate::error::suggest(nom, sures.iter().copied());
         let possibles = sures.iter().copied().chain(a.noms_lies()).chain(a.fonctions.iter().map(|g| g.nom));
         if crate::error::suggest(nom, possibles) != sure {
-            let fonction = a.fonctions[f].nom;
+            let fonction = a.nom_de(self.ou);
             return Err(Erreur::nouvelle(self.ligne, format!(
                 "« {fonction} » lit « {nom} », qui n'est définie nulle part : l'interpréteur s'arrêterait sur « Variable \
                  '{nom}' inconnue. », avec une suggestion qui dépend des variables de la fonction appelante (portée \
@@ -1280,16 +1411,37 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     fn nom_inconnu(&self, nom: &str) -> Erreur {
-        match self.fonction {
-            Some(f) => {
+        match self.ou {
+            Ou::Fonction(f) => {
                 let fonction = self.s.analyse.fonctions[f].nom;
                 Erreur::nouvelle(self.ligne, format!(
                     "« {fonction} » lit « {nom} », qui n'est ni un de ses paramètres, ni une de ses variables, ni une variable \
                      définie avant elle au niveau principal : dans l'interpréteur, elle prendrait celle d'une fonction \
                      appelante. Passez « {nom} » en paramètre."))
             }
-            None => Erreur::nouvelle(self.ligne, format!("« {nom} » n'est pas définie à cet endroit.")),
+            Ou::Fermeture(k) => {
+                if let Some(e) = self.elle_meme(nom) {
+                    return e;
+                }
+                Erreur::nouvelle(self.ligne, format!(
+                    "« {} » lit « {nom} », qui n'est ni un de ses paramètres, ni une de ses variables, ni une variable \
+                     visible là où elle est créée : dans l'interpréteur, elle prendrait celle d'une fonction appelante \
+                     (portée dynamique). Définissez « {nom} » avant de créer la fonction, ou passez-la en paramètre.",
+                    self.s.analyse.fermetures[k].nom))
+            }
+            Ou::Principal => Erreur::nouvelle(self.ligne, format!("« {nom} » n'est pas définie à cet endroit.")),
         }
+    }
+
+    /// Dans une fermeture, `nom` est-il son propre nom (`savir nom(…)` dans un
+    /// bloc, ou variable qui la reçoit) ? Il n'est pas visible dans son corps.
+    fn elle_meme(&self, nom: &str) -> Option<Erreur> {
+        let Ou::Fermeture(k) = self.ou else { return None };
+        let info = &self.s.analyse.fermetures[k];
+        ((info.nommee && info.nom == nom) || info.variable == Some(nom)).then(|| Erreur::nouvelle(self.ligne, format!(
+            "« {nom} » s'emploie elle-même : définie dans un bloc, dans une fonction ou comme valeur d'une variable, son \
+             nom n'est trouvé par l'interpréteur que si le bloc qui la crée est encore en cours (portée dynamique). \
+             Définissez-la au niveau principal (« savir {nom}(…) »).")))
     }
 
     fn binop(&mut self, op: &BinOp, a: Val, b: Val) -> Result<Val, Erreur> {
@@ -1364,7 +1516,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// `a et b`, `a ou b` : court-circuit, résultat booléen.
-    fn et_ou(&mut self, et: bool, gauche: &Expr, droite: &Expr) -> Result<Val, Erreur> {
+    fn et_ou(&mut self, et: bool, gauche: &'p Expr, droite: &'p Expr) -> Result<Val, Erreur> {
         let dst = self.f.local(Type::Bool);
         let a = self.expr(gauche)?;
         let a = self.verite(a);
@@ -1384,7 +1536,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// `c ? a : b` (`a si c autrement b`).
-    fn ternaire(&mut self, cond: &Expr, a: &Expr, b: &Expr) -> Result<Val, Erreur> {
+    fn ternaire(&mut self, cond: &'p Expr, a: &'p Expr, b: &'p Expr) -> Result<Val, Erreur> {
         let c = self.expr(cond)?;
         let c = self.verite(c);
         let (ba, bb, fin) = (self.f.bloc(), self.f.bloc(), self.f.bloc());
@@ -1409,38 +1561,23 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         Ok(Val::temp(dst))
     }
 
-    /// `dist(a, b…)` (et ses synonymes) : les textes des valeurs séparés par
-    /// une espace, puis un saut de ligne ; rend nul.
-    /// Fonction prédéfinie : ses arguments, dans l'ordre, puis l'appel à la
-    /// runtime. Un nom inconnu (ni du programme ni prédéfini, voir l'analyse)
-    /// est l'erreur de l'interpréteur, avec la même suggestion.
-    fn predefinie(&mut self, nom: &str, args: &[Expr], ligne_appel: usize) -> Result<Val, Erreur> {
+    /// Arguments d'un appel, dans l'ordre, en valeurs dynamiques.
+    fn arguments(&mut self, args: &'p [Expr]) -> Result<Vec<fir::Local>, Erreur> {
         let mut valeurs = Vec::with_capacity(args.len());
         for a in args {
             let v = self.expr(a)?;
             valeurs.push(self.en_dyn(v).local);
         }
+        Ok(valeurs)
+    }
+
+    /// Fonction prédéfinie (nom sans variable visible) : ses arguments, dans
+    /// l'ordre, puis l'appel à la runtime. Un nom inconnu (ni du programme
+    /// ni prédéfini, voir l'analyse) est l'erreur de l'interpréteur, avec la
+    /// même suggestion.
+    fn predefinie(&mut self, nom: &str, args: &'p [Expr], ligne_appel: usize) -> Result<Val, Erreur> {
+        let valeurs = self.arguments(args)?;
         let Some(fonction) = fari_abi::predefinie::numero(nom) else {
-            // Une variable appelée comme une fonction : l'erreur de
-            // l'interpréteur cite le type de sa valeur.
-            if let Some(var) = self.chercher(nom) {
-                let v = self.en_dyn(Val { local: var.local, temporaire: false, entier: None });
-                let type_de = fari_abi::predefinie::numero("type").expect("« type » est prédéfinie");
-                let t = self.f.local(Type::Dyn);
-                let echec = self.echec_a(ligne_appel);
-                self.emettre(Instr::Predefinie { dst: t, fonction: type_de as u32, args: vec![v.local], ligne: ligne_appel as u32, echec });
-                let debut = self.texte("'");
-                let debut = self.constante(Constante::Texte(debut), Type::Dyn).local;
-                let fin = self.texte("' n'est pas appelable.");
-                let fin = self.constante(Constante::Texte(fin), Type::Dyn).local;
-                let milieu = self.f.local(Type::Dyn);
-                self.emettre(Instr::OpDyn { dst: milieu, op: fir::OpDyn::Ajouter, a: debut, b: t, echec });
-                let message = self.f.local(Type::Dyn);
-                self.emettre(Instr::OpDyn { dst: message, op: fir::OpDyn::Ajouter, a: milieu, b: fin, echec });
-                self.emettre(Instr::LeverValeur { src: message, echec });
-                self.terminer(Fin::Inaccessible);
-                return Ok(self.valeur_morte(Type::Dyn));
-            }
             // Liée ailleurs dans le programme : selon l'exécution,
             // l'interpréteur la trouverait ou non (portée dynamique).
             if self.s.analyse.est_liee(nom) {
@@ -1448,27 +1585,94 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     "« {nom} » est appelée comme une fonction, mais c'est une variable du programme qui n'est pas définie \
                      à cet endroit.")));
             }
+            if super::analyse::predefinie_connue(nom) {
+                return Err(non_pris(ligne_appel, &format!("la fonction prédéfinie « {nom} »")));
+            }
             let message = self.texte(&format!("Fonction '{nom}' inconnue."));
             let siennes = self.s.analyse.fonctions.iter().map(|f| f.nom);
-            let candidats = crate::builtins::noms().iter().copied().chain(siennes);
-            let indice = crate::error::suggest(nom, candidats).map(|s| self.texte(&s));
+            let candidats: Vec<&str> = crate::builtins::noms().iter().copied().chain(siennes).collect();
+            let suggestion = crate::error::suggest(nom, candidats.iter().copied());
+            // Les variables qui contiennent des fonctions sont aussi candidates.
+            if self.s.analyse.valeurs_fonctions
+                && crate::error::suggest(nom, candidats.iter().copied().chain(self.s.analyse.noms_lies())) != suggestion
+            {
+                return Err(Erreur::nouvelle(ligne_appel, format!(
+                    "« {nom} » n'est ni une fonction du programme ni une prédéfinie : l'interpréteur s'arrêterait sur \
+                     « Fonction '{nom}' inconnue. », avec une suggestion qui dépend des variables qui contiennent des \
+                     fonctions. Vérifiez ce nom.")));
+            }
+            let indice = suggestion.map(|s| self.texte(&s));
             let echec = self.echec_a(ligne_appel);
             self.emettre(Instr::Lever { erreur: fir::Erreur::Message { message, indice }, echec });
             self.terminer(Fin::Inaccessible);
             return Ok(self.valeur_morte(Type::Dyn));
         };
+        Ok(self.predefinie_numero(fonction as u32, valeurs, ligne_appel))
+    }
+
+    fn predefinie_numero(&mut self, fonction: u32, args: Vec<fir::Local>, ligne_appel: usize) -> Val {
         let dst = self.f.local(Type::Dyn);
         let echec = self.echec();
-        self.emettre(Instr::Predefinie { dst, fonction: fonction as u32, args: valeurs, ligne: ligne_appel as u32, echec });
+        self.emettre(Instr::Predefinie { dst, fonction, args, ligne: ligne_appel as u32, echec });
+        Val::temp(dst)
+    }
+
+    /// Appel d'une valeur : une erreur de l'appel lui-même est notée à la
+    /// ligne de l'appel ; une erreur sans ligne venue du corps, à celle de
+    /// l'instruction (comme `call_user_func`).
+    fn appel_valeur(&mut self, fonction: fir::Local, args: Vec<fir::Local>, ligne_appel: usize) -> Val {
+        let dst = self.f.local(Type::Dyn);
+        let echec = self.echec();
+        self.emettre(Instr::AppelValeur { dst, fonction, args, ligne: ligne_appel as u32, echec });
+        Val::temp(dst)
+    }
+
+    /// Fermeture créée ici (`savir(x): …`, ou `savir nom(…)` dans un bloc) :
+    /// ses copies des variables visibles qu'elle emploie, prises maintenant.
+    fn creer_fermeture(&mut self, adresse: usize) -> Result<Val, Erreur> {
+        let k = self.s.analyse.fermeture(adresse)
+            .ok_or_else(|| Erreur::nouvelle(self.ligne, "incohérence interne : fonction non vue par l'analyse"))?;
+        let info = &self.s.analyse.fermetures[k];
+        let (nom, params, corps) = (info.nom, info.params, info.corps);
+        // Abaissée une seule fois (un `finalement` est copié à chaque sortie).
+        let deja = self.s.fermetures.get(&k).cloned();
+        let copies = match &deja {
+            Some((_, copies)) => copies.clone(),
+            None => {
+                let mut noms = Vec::new();
+                noms_employes(params, corps, &mut noms);
+                noms.into_iter().filter(|n| self.chercher(n).is_some()).collect()
+            }
+        };
+        let mut valeurs = Vec::with_capacity(copies.len());
+        for n in &copies {
+            let var = self.chercher(n)
+                .ok_or_else(|| Erreur::nouvelle(self.ligne, format!("incohérence interne : « {n} » n'est plus visible")))?;
+            valeurs.push(self.en_dyn(Val { local: var.local, temporaire: false, entier: None }).local);
+        }
+        let porte = match deja {
+            Some((porte, _)) => porte,
+            None => {
+                let porte = abaisser_fermeture(&mut *self.s, k, copies.clone())?;
+                self.s.fermetures.insert(k, (porte, copies));
+                porte
+            }
+        };
+        let nom = self.texte(nom);
+        let dst = self.f.local(Type::Dyn);
+        self.emettre(Instr::Fermeture { dst, porte, nom, nb_params: params.len() as u32, captures: valeurs });
         Ok(Val::temp(dst))
     }
 
-    fn affichage(&mut self, args: &[Expr]) -> Result<Val, Erreur> {
-        let mut valeurs = Vec::with_capacity(args.len());
-        for a in args {
-            let v = self.expr(a)?;
-            valeurs.push(self.en_dyn(v));
-        }
+    /// `dist(a, b…)` (et ses synonymes) : les textes des valeurs séparés par
+    /// une espace, puis un saut de ligne ; rend nul.
+    fn affichage(&mut self, args: &'p [Expr]) -> Result<Val, Erreur> {
+        let valeurs = self.arguments(args)?;
+        Ok(self.affichage_de(valeurs))
+    }
+
+    fn affichage_de(&mut self, valeurs: Vec<fir::Local>) -> Val {
+        let valeurs: Vec<Val> = valeurs.into_iter().map(|local| Val { local, temporaire: false, entier: None }).collect();
         let ligne = match valeurs.len() {
             0 => {
                 let t = self.texte("");
@@ -1499,13 +1703,68 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         };
         let echec = self.echec();
         self.emettre(Instr::Afficher { src: ligne.local, echec });
-        Ok(self.constante(Constante::Nul, Type::Dyn))
+        self.constante(Constante::Nul, Type::Dyn)
     }
 
-    /// Appel d'une fonction du programme.
-    fn appel(&mut self, nom: &str, args: &[Expr], ligne_appel: usize) -> Result<Val, Erreur> {
+    /// `nom(args…)` où `nom` est une variable visible et une prédéfinie :
+    /// la valeur de la variable si c'est une fonction, sinon la prédéfinie.
+    fn appel_variable_ou_predefinie(&mut self, nom: &str, fonction: fir::Local, valeurs: Vec<fir::Local>, ligne_appel: usize) -> Val {
+        let est_savir = fari_abi::predefinie::numero("est_savir").expect("« est_savir » est prédéfinie") as u32;
+        let t = self.predefinie_numero(est_savir, vec![fonction], ligne_appel);
+        let oui = self.verite(t);
+        let dst = self.f.local(Type::Dyn);
+        let (appeler, sinon, fin) = (self.f.bloc(), self.f.bloc(), self.f.bloc());
+        self.terminer(Fin::Si { cond: oui.local, alors: appeler, sinon });
+        self.aller(appeler);
+        let r = self.appel_valeur(fonction, valeurs.clone(), ligne_appel);
+        self.emettre(Instr::Copier { dst, src: r.local });
+        self.terminer(Fin::Saut(fin));
+        self.aller(sinon);
+        if super::analyse::est_affichage(nom) {
+            let r = self.affichage_de(valeurs);
+            self.emettre(Instr::Copier { dst, src: r.local });
+        } else if let Some(n) = fari_abi::predefinie::numero(nom) {
+            let r = self.predefinie_numero(n as u32, valeurs, ligne_appel);
+            self.emettre(Instr::Copier { dst, src: r.local });
+        } else {
+            let echec = self.echec_a(ligne_appel);
+            self.lever_message(&format!(
+                "la fonction prédéfinie « {nom} » : pas encore prise en charge par les programmes compilés (l'interpréteur \
+                 l'exécute : « fari programme.fari »)."), echec);
+        }
+        self.terminer(Fin::Saut(fin));
+        self.aller(fin);
+        Val::temp(dst)
+    }
+
+    /// `nom(args…)`, comme `call_function` dans l'interpréteur : une
+    /// fonction du programme ; une variable dont la valeur est une fonction ;
+    /// sinon, une prédéfinie.
+    fn appel(&mut self, nom: &str, args: &'p [Expr], ligne_appel: usize) -> Result<Val, Erreur> {
         let Some(&f) = self.s.analyse.index.get(nom) else {
-            if super::analyse::est_affichage(nom) {
+            let affichage = super::analyse::est_affichage(nom);
+            let numero = fari_abi::predefinie::numero(nom);
+            if let Some(var) = self.chercher(nom) {
+                let valeurs = self.arguments(args)?;
+                let fonction = self.en_dyn(Val { local: var.local, temporaire: false, entier: None }).local;
+                if !affichage && numero.is_none() && !super::analyse::predefinie_connue(nom) {
+                    return Ok(self.appel_valeur(fonction, valeurs, ligne_appel));
+                }
+                return Ok(self.appel_variable_ou_predefinie(nom, fonction, valeurs, ligne_appel));
+            }
+            // Dans une fonction, l'interpréteur prendrait la variable de ce
+            // nom d'une fonction appelante, qui peut contenir une fonction.
+            if self.ou != Ou::Principal && self.s.analyse.valeurs_fonctions && self.s.analyse.est_liee(nom) {
+                if let Some(e) = self.elle_meme(nom) {
+                    return Err(e);
+                }
+                let fonction = self.s.analyse.nom_de(self.ou);
+                return Err(Erreur::nouvelle(ligne_appel, format!(
+                    "« {fonction} » appelle « {nom} », qui est aussi une variable du programme, invisible ici : dans \
+                     l'interpréteur, si une fonction appelante en a une qui contient une fonction, c'est elle qui serait \
+                     appelée (portée dynamique). Renommez la variable.")));
+            }
+            if affichage {
                 return self.affichage(args);
             }
             return self.predefinie(nom, args, ligne_appel);
@@ -1548,6 +1807,245 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let echec = self.echec();
         self.emettre(Instr::Appel { dst: Some(dst), fonction: self.s.ids[f], args: arguments, echec });
         Ok(Val::temp(dst))
+    }
+}
+
+/// Abaisse la fermeture `k` (qui copie les variables `copies`) ; rend sa
+/// porte d'entrée.
+fn abaisser_fermeture(s: &mut Partage<'_, '_>, k: usize, copies: Vec<String>) -> Result<fir::FonctionId, Erreur> {
+    let info = &s.analyse.fermetures[k];
+    let (nom, params) = (info.nom, info.params);
+    let mut types = vec![Type::Dyn];
+    types.extend(params.iter().map(|p| type_de_cible(cible_de(p.type_ann.as_deref()))));
+    if params.iter().any(|p| p.default.is_some()) {
+        types.push(Type::Entier);
+    }
+    let retour = type_de_cible(cible_de(info.ret_type));
+    let id = s.m.ajouter(fir::Fonction::nouvelle(nom, &types, Some(retour)));
+    let corps = Corps::fermeture(s, k, id, copies)?;
+    s.m.fonctions[id.0 as usize] = corps;
+    porte(s, nom, params, id, true)
+}
+
+/// Porte d'entrée d'une fonction employée comme valeur (`fari_abi::Porte`) :
+/// elle lit les arguments reçus et les vérifie comme `call_user_func`
+/// (paramètre manquant, de mauvais type : erreur à la ligne de l'appel),
+/// appelle la fonction `cible` (avec, pour une fermeture, la fonction
+/// elle-même), et écrit son résultat. « Trop d'arguments » est vérifié par
+/// la runtime avant.
+fn porte<'p>(s: &mut Partage<'_, 'p>, nom: &str, params: &'p [Param], cible: fir::FonctionId, fermeture: bool) -> Result<fir::FonctionId, Erreur> {
+    let types = [Type::Dyn, Type::Entier, Type::Entier, Type::Entier, Type::Entier];
+    let (fonction, args, recus, ligne, sortie) = (fir::Local(0), fir::Local(1), fir::Local(2), fir::Local(3), fir::Local(4));
+    let retour = s.m.fonctions[cible.0 as usize].retour.unwrap_or(Type::Dyn);
+    let mut c = Corps {
+        s,
+        f: fir::Fonction::nouvelle(format!("porte {nom}"), &types, None),
+        bloc: fir::Bloc(0),
+        portees: vec![HashMap::new()],
+        boucles: Vec::new(),
+        ou: Ou::Principal,
+        copies: Vec::new(),
+        fin_implicite: None,
+        prologue: Vec::new(),
+        ligne: 0,
+        cible_erreur: None,
+        finaux: Vec::new(),
+        position: 0,
+    };
+    // Les erreurs de la porte prennent la ligne de l'appel.
+    let erreur = c.f.bloc();
+    let echec = SiEchec { ligne: 0, vers: Some(erreur) };
+    let nom_texte = c.texte(nom);
+    let mut arguments = Vec::with_capacity(params.len() + 2);
+    if fermeture {
+        arguments.push(fonction);
+    }
+    for (i, p) in params.iter().enumerate() {
+        let cible_p = cible_de(p.type_ann.as_deref());
+        let local = c.f.local(type_de_cible(cible_p));
+        let rang = c.constante(Constante::Entier(i as i64), Type::Entier);
+        let donne = c.f.local(Type::Bool);
+        c.emettre(Instr::Comparer { dst: donne, op: fir::Cmp::Inferieur, a: rang.local, b: recus });
+        let (lire, absent, suite) = (c.f.bloc(), c.f.bloc(), c.f.bloc());
+        c.terminer(Fin::Si { cond: donne, alors: lire, sinon: absent });
+        c.aller(lire);
+        let v = c.f.local(Type::Dyn);
+        c.emettre(Instr::LireArgument { dst: v, adresse: args, indice: i as u32 });
+        let lieu = Lieu::Parametre { fonction: nom_texte, parametre: c.texte(&p.name) };
+        let v = c.convertir(Val::temp(v), cible_p, lieu, echec);
+        c.emettre(Instr::Copier { dst: local, src: v.local });
+        c.terminer(Fin::Saut(suite));
+        c.aller(absent);
+        if p.default.is_some() {
+            // Calculée par la fonction (les suivantes en ont aussi une).
+            let morte = c.valeur_morte(type_de_cible(cible_p));
+            c.emettre(Instr::Copier { dst: local, src: morte.local });
+            c.terminer(Fin::Saut(suite));
+        } else {
+            // Les paramètres d'avant ont un argument : `i` en ont reçu un.
+            c.lever_message(&format!("'{nom}' : paramètre '{}' manquant (attendu {}, reçu {i}).", p.name, params.len()), echec);
+        }
+        c.aller(suite);
+        arguments.push(local);
+    }
+    if params.iter().any(|p| p.default.is_some()) {
+        arguments.push(recus);
+    }
+    let r = c.f.local(retour);
+    c.emettre(Instr::Appel { dst: Some(r), fonction: cible, args: arguments, echec: SiEchec::remonter(0) });
+    let d = c.en_dyn(Val::temp(r));
+    c.emettre(Instr::EcrireResultat { adresse: sortie, src: d.local });
+    c.terminer(Fin::Rendre(None));
+    c.aller(erreur);
+    c.emettre(Instr::NoterLigne { ligne });
+    c.emettre(Instr::Echouer { echec: SiEchec::remonter(0) });
+    c.terminer(Fin::Inaccessible);
+    let f = c.f;
+    Ok(s.m.ajouter(f))
+}
+
+/// Noms qu'une fonction emploie (lus, affectés, appelés), dans ses valeurs
+/// par défaut, son corps et les fonctions qu'elle crée : ceux qui sont
+/// visibles à sa création sont copiés.
+fn noms_employes(params: &[Param], corps: &[Stmt], sortie: &mut Vec<String>) {
+    for p in params {
+        if let Some(d) = &p.default {
+            noms_employes_expr(d, sortie);
+        }
+    }
+    for s in corps {
+        noms_employes_stmt(s, sortie);
+    }
+}
+
+fn ajouter_nom(nom: &str, sortie: &mut Vec<String>) {
+    if !sortie.iter().any(|n| n == nom) {
+        sortie.push(nom.to_string());
+    }
+}
+
+fn noms_employes_stmt(s: &Stmt, sortie: &mut Vec<String>) {
+    let bloc = |b: &[Stmt], sortie: &mut Vec<String>| b.iter().for_each(|s| noms_employes_stmt(s, sortie));
+    match s {
+        Stmt::Print { expr, .. } | Stmt::Raise { expr, .. } | Stmt::Expr { expr, .. } => noms_employes_expr(expr, sortie),
+        Stmt::VarDecl { value: Some(v), .. } => noms_employes_expr(v, sortie),
+        Stmt::Assign { target, value, .. } => {
+            noms_employes_expr(value, sortie);
+            match target {
+                AssignTarget::Variable(n) => ajouter_nom(n, sortie),
+                AssignTarget::Index { obj, index } => {
+                    noms_employes_expr(obj, sortie);
+                    noms_employes_expr(index, sortie);
+                }
+                AssignTarget::Slice { obj, start, end, step } => {
+                    noms_employes_expr(obj, sortie);
+                    for e in [start, end, step].into_iter().flatten() {
+                        noms_employes_expr(e, sortie);
+                    }
+                }
+                AssignTarget::Attribute { obj, .. } => noms_employes_expr(obj, sortie),
+            }
+        }
+        Stmt::If { branches, else_body, .. } => {
+            for (c, b) in branches {
+                noms_employes_expr(c, sortie);
+                bloc(b, sortie);
+            }
+            if let Some(b) = else_body {
+                bloc(b, sortie);
+            }
+        }
+        Stmt::While { cond, body, .. } => {
+            noms_employes_expr(cond, sortie);
+            bloc(body, sortie);
+        }
+        Stmt::ForRange { start, end, step, body, .. } => {
+            noms_employes_expr(start, sortie);
+            noms_employes_expr(end, sortie);
+            if let Some(p) = step {
+                noms_employes_expr(p, sortie);
+            }
+            bloc(body, sortie);
+        }
+        Stmt::ForEach { iter_expr, body, .. } => {
+            noms_employes_expr(iter_expr, sortie);
+            bloc(body, sortie);
+        }
+        Stmt::FuncDef { params, body, .. } => noms_employes(params, body, sortie),
+        Stmt::Return { value: Some(v), .. } => noms_employes_expr(v, sortie),
+        Stmt::Try { body, handlers, finally_body, .. } => {
+            bloc(body, sortie);
+            for h in handlers {
+                bloc(&h.body, sortie);
+            }
+            if let Some(b) = finally_body {
+                bloc(b, sortie);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn noms_employes_expr(e: &Expr, sortie: &mut Vec<String>) {
+    let tous = |v: &[Expr], sortie: &mut Vec<String>| v.iter().for_each(|e| noms_employes_expr(e, sortie));
+    match e {
+        Expr::Ident(n) => ajouter_nom(n, sortie),
+        Expr::Call { name, args, .. } => {
+            ajouter_nom(name, sortie);
+            tous(args, sortie);
+        }
+        Expr::CallExpr { callee, args, .. } => {
+            noms_employes_expr(callee, sortie);
+            tous(args, sortie);
+        }
+        Expr::Lambda { params, body, .. } => noms_employes(params, body, sortie),
+        Expr::BinOp { left, right, .. } | Expr::EntierBin { left, right, .. } => {
+            noms_employes_expr(left, sortie);
+            noms_employes_expr(right, sortie);
+        }
+        Expr::UnaryOp { expr, .. } | Expr::EntierNeg(expr) => noms_employes_expr(expr, sortie),
+        Expr::Ternary { cond, then_val, else_val } => {
+            noms_employes_expr(cond, sortie);
+            noms_employes_expr(then_val, sortie);
+            noms_employes_expr(else_val, sortie);
+        }
+        Expr::List(v) => tous(v, sortie),
+        Expr::Index { obj, index } => {
+            noms_employes_expr(obj, sortie);
+            noms_employes_expr(index, sortie);
+        }
+        Expr::Slice { obj, start, end, step } => {
+            noms_employes_expr(obj, sortie);
+            for e in [start, end, step].into_iter().flatten() {
+                noms_employes_expr(e, sortie);
+            }
+        }
+        Expr::MethodCall { obj, args, .. } => {
+            noms_employes_expr(obj, sortie);
+            tous(args, sortie);
+        }
+        Expr::Dict(paires) => {
+            for (k, v) in paires {
+                noms_employes_expr(k, sortie);
+                noms_employes_expr(v, sortie);
+            }
+        }
+        Expr::ListComp { expr, iter, cond, .. } => {
+            noms_employes_expr(iter, sortie);
+            noms_employes_expr(expr, sortie);
+            if let Some(c) = cond {
+                noms_employes_expr(c, sortie);
+            }
+        }
+        Expr::DictComp { key, val, iter, cond, .. } => {
+            noms_employes_expr(iter, sortie);
+            noms_employes_expr(key, sortie);
+            noms_employes_expr(val, sortie);
+            if let Some(c) = cond {
+                noms_employes_expr(c, sortie);
+            }
+        }
+        _ => {}
     }
 }
 
