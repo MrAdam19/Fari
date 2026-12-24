@@ -55,12 +55,17 @@ pub fn base64_decode(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 /// Hasard du système, pas celui de `aleatoire_graine` : un mot de passe ne
 /// doit pas être reproductible.
-pub fn generer_mdp(args: Vec<Value>, _line: usize) -> FariResult<Value> {
+pub fn generer_mdp(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use rand::Rng;
-    let len = args.first().and_then(|v| v.to_int()).unwrap_or(16) as usize;
+    let len = args.first().and_then(|v| v.to_int()).unwrap_or(16);
+    let len = usize::try_from(len)
+        .map_err(|_| FariError::at(format!("generer_mot_de_passe(): longueur négative ({len})."), line))?;
     let charset = args.get(1).map(|v| v.to_display())
         .unwrap_or_else(|| "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*".to_string());
     let chars: Vec<char> = charset.chars().collect();
+    if chars.is_empty() {
+        return Err(FariError::at("generer_mot_de_passe(): jeu de caractères vide.", line));
+    }
     let mut rng = rand::thread_rng();
     let pwd: String = (0..len).map(|_| chars[rng.gen_range(0..chars.len())]).collect();
     Ok(Value::Str(pwd))
@@ -289,8 +294,13 @@ pub fn env_var(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     Ok(std::env::var(&name).map(Value::Str).unwrap_or(Value::Null))
 }
 
+/// Toutes les variables d'environnement. Une variable dont le nom ou la
+/// valeur n'est pas en UTF-8 est laissée de côté (`variable_systeme` la rend
+/// `nul`), comme dans les programmes compilés.
 pub fn env_tout(_line: usize) -> FariResult<Value> {
-    let m: IndexMap<String, Value> = std::env::vars().map(|(k, v)| (k, Value::Str(v))).collect();
+    let m: IndexMap<String, Value> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, Value::Str(v.into_string().ok()?))))
+        .collect();
     Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
 

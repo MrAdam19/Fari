@@ -1905,6 +1905,23 @@ fn valeurs_par_defaut() {
         "savir f(n: entier <- 3) rend entier:\n    rendre n + 1\nci fine\ndist(f(), f(10))\nsavir g(r: reel <- 1.5, t: texte <- \"x\", b: bool <- vrai, m: entier <- -4):\n    rendre [r, t, b, m]\nci fine\ndist g()\ndist g(2.5, \"y\")\ndist f(\"a\")\n",
         "4 11\n[1.5, \"x\", vrai, -4]\n[2.5, \"y\", vrai, -4]\n",
         "✦ Sagrament rompu — [prog.fari] Ligne 10 — 'f' : argument 'n' — type 'entier' attendu, reçu 'texte' (valeur : a).");
+    // Valeur par défaut d'un paramètre annoté : vérifiée comme un argument,
+    // à la ligne de l'appel.
+    identique("defaut_type_calcul",
+        "savir f(n: entier <- 1 + 2, t: texte <- \"a{n}\") rend texte:\n    rendre t * n\nci fine\ndist f()\ndist f(2)\n",
+        "a3a3a3\na2a2\n");
+    erreur("defaut_type_autre",
+        "savir f(n: reel <- 1):\n    rendre n\nci fine\ndist 0\ndist f(2.5)\ndist f()\n",
+        "0\n2.5\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 6 — 'f' : valeur par défaut de 'n' — type 'reel' attendu, reçu 'entier' (valeur : 1).");
+    erreur("defaut_trop_grand",
+        "savir f(n: entier <- 99999999999999999999):\n    rendre n\nci fine\ndist f(1)\ndist f()\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — 'f' : valeur par défaut de 'n' — entier de 64 bits attendu, reçu un entier trop grand (valeur : 99999999999999999999).");
+    erreur("defaut_type_calcule_faux",
+        "savir g():\n    rendre \"x\"\nci fine\nsavir f(a, n: entier <- g()):\n    rendre n\nci fine\nassaier:\n    dist f(1)\nsi damno e:\n    dist(\"attrapée :\", e)\nci fine\ndist f(1, 2)\ndist f(1)\n",
+        "attrapée : 'f' : valeur par défaut de 'n' — type 'entier' attendu, reçu 'texte' (valeur : x).\n2\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 13 — 'f' : valeur par défaut de 'n' — type 'entier' attendu, reçu 'texte' (valeur : x).");
     identique("defaut_appel",
         "savir cinq():\n    dist \"cinq appelée\"\n    rendre 5\nci fine\nsavir f(a <- cinq()):\n    rendre a\nci fine\ndist f()\ndist f(1)\n",
         "cinq appelée\n5\n1\n");
@@ -2408,11 +2425,6 @@ fn hors_du_sous_ensemble() {
     refuse("predefinie", "dist sha256(\"a\")\n", "la fonction prédéfinie « sha256 »");
     refuse("predefinie_maths", "dist arrangements(5, 2)\n", "la fonction prédéfinie « arrangements »");
     refuse("predefinie_symbole", "dist √4\n", "la fonction prédéfinie « √ »");
-    // Valeurs par défaut que l'interpréteur ne vérifie pas, ou qui le
-    // feraient échouer après d'autres.
-    refuse("defaut_type_calcul", "savir f(n: entier <- 1 + 2):\n    rendre n\nci fine\ndist f()\n", "littéral de type « entier »");
-    refuse("defaut_type_autre", "savir f(n: reel <- 1):\n    rendre n\nci fine\ndist f()\n", "littéral de type « reel »");
-    refuse("defaut_trop_grand", "savir f(n: entier <- 99999999999999999999):\n    rendre n\nci fine\ndist f()\n", "valeur par défaut trop grande");
     refuse("defaut_avant_obligatoire", "savir f(a <- 1, b):\n    rendre a\nci fine\ndist f(1, 2)\n", "sans valeur par défaut, après « a »");
     refuse("double", "savir f():\n    rendre 1\nci fine\nsavir f():\n    rendre 2\nci fine\n", "déjà définie");
 }

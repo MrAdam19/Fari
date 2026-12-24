@@ -225,7 +225,7 @@ impl Completer for Aide {
         if let Some(v) = brut.strip_prefix("${").or_else(|| brut.strip_prefix('$')) {
             let accolade = brut.starts_with("${");
             let mut vars: BTreeSet<String> = etat.fari.keys().filter(|k| k.starts_with(v)).cloned().collect();
-            vars.extend(std::env::vars().map(|(k, _)| k).filter(|k| k.starts_with(v)));
+            vars.extend(std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()).filter(|k| k.starts_with(v)));
             let start = debut + brut.len() - v.len();
             let paires = vars.into_iter().map(|n| Pair {
                 display: n.clone(),

@@ -46,12 +46,10 @@ Options :
   à chaque appel, dans l'ordre des paramètres, par la fonction appelée : elle
   voit les paramètres précédents et les variables du niveau principal
   définies avant la fonction (leur valeur à la définition) ; une erreur
-  sans ligne prend celle de l'appel. Deux cas sont refusés : pour un
-  paramètre typé (`entier`, `reel`, `bool`, `texte`), une valeur par défaut
-  autre qu'un littéral de ce type (ou qu'un texte interpolé pour `texte`) :
-  l'interpréteur ne la vérifie pas, la variable garderait une valeur d'un
-  autre type, ou un entier trop grand pour 64 bits ; un paramètre sans
-  valeur par défaut après un paramètre qui en a une.
+  sans ligne prend celle de l'appel. Pour un paramètre annoté, elle est
+  vérifiée comme un argument (« 'f' : valeur par défaut de 'n' — type
+  'entier' attendu… »). Un paramètre sans valeur par défaut après un
+  paramètre qui en a une est refusé.
 - **Fonctions comme valeurs** : une fonction du programme se range dans
   une variable, une liste ou un dictionnaire, se passe en argument et se
   rend (`quet g <- f`, `[f, g]`, `rendre f`) ; les **fonctions anonymes**

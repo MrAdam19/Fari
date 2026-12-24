@@ -574,6 +574,8 @@ pub mod verification {
     pub const VARIABLE: u64 = 2 << 8;
     /// Valeur rendue par une fonction typée (nom : la fonction).
     pub const RETOUR: u64 = 3 << 8;
+    /// Valeur par défaut d'un paramètre annoté (noms : fonction, paramètre).
+    pub const DEFAUT: u64 = 4 << 8;
 }
 
 /// Codes de [`Service::Lever`] : `genre | detail << 8`.

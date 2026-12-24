@@ -206,3 +206,64 @@ fn croix_cite_son_operateur() {
     assert!(out.contains("Opération '×' invalide entre liste et liste"), "{}", out);
     assert_eq!(run("dist 3 × 4\n").trim(), "12");
 }
+
+#[test]
+fn generer_mot_de_passe_jeu_vide_ou_longueur_negative() {
+    // Un jeu de caractères vide faisait paniquer l'interpréteur ; une
+    // longueur négative devenait un nombre immense.
+    let out = run("dist 0\ndist generer_mot_de_passe(8, \"\")\n");
+    assert!(out.contains("Ligne 2 — generer_mot_de_passe(): jeu de caractères vide."), "{}", out);
+    assert!(!out.contains("panicked"), "{}", out);
+    let out = run("dist generer_mot_de_passe(-1)\n");
+    assert!(out.contains("Ligne 1 — generer_mot_de_passe(): longueur négative (-1)."), "{}", out);
+    assert_eq!(run("dist generer_mot_de_passe(5, \"a\")\ndist longueur(generer_mot_de_passe(12))\n").trim(), "aaaaa\n12");
+}
+
+/// Une variable d'environnement qui n'est pas en UTF-8 faisait paniquer
+/// `env_obtenir_tout` ; elle est laissée de côté, comme `variable_systeme`
+/// la rend `nul` (et comme dans les programmes compilés).
+#[cfg(unix)]
+#[test]
+fn env_obtenir_tout_variable_non_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::env::temp_dir().join(format!("fari_errmsg_env_{}.fari", std::process::id()));
+    std::fs::write(&path, "quet d <- env_obtenir_tout()\n\
+                           dist(d[\"FARI_ESSAI_OK\"], \"FARI_ESSAI_MAUVAIS\" in d, variable_systeme(\"FARI_ESSAI_MAUVAIS\"))\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_fari"))
+        .arg(&path)
+        .env("FARI_ESSAI_OK", "oui")
+        .env("FARI_ESSAI_MAUVAIS", std::ffi::OsStr::from_bytes(b"\xff\xfe"))
+        .output()
+        .expect("lancement de fari");
+    let _ = std::fs::remove_file(&path);
+    let sortie = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{}{}", sortie, String::from_utf8_lossy(&output.stderr));
+    assert_eq!(sortie.trim(), "oui faux nul");
+}
+
+#[test]
+fn valeur_par_defaut_typee_verifiee() {
+    // Comme un argument : même vérification, à la ligne de l'appel.
+    let out = run("savir f(n: entier <- \"x\"):\n    rendre n\nci fine\ndist f(2)\ndist f()\n");
+    assert!(out.starts_with("2\n"), "{}", out);
+    assert!(out.contains("Ligne 5 — 'f' : valeur par défaut de 'n' — type 'entier' attendu, reçu 'texte' (valeur : x)."), "{}", out);
+    let out = run("savir f(n: entier <- 2 ** 70):\n    rendre n\nci fine\ndist f()\n");
+    assert!(out.contains("Ligne 4 — 'f' : valeur par défaut de 'n' — entier de 64 bits attendu, reçu un entier trop grand"), "{}", out);
+    let out = run("savir f(l: liste <- 5):\n    rendre l\nci fine\nassaier:\n    dist f()\nsi damno e:\n    dist e\nci fine\n");
+    assert_eq!(out.trim(), "'f' : valeur par défaut de 'l' — type 'liste' attendu, reçu 'entier' (valeur : 5).");
+    assert_eq!(run("savir f(x: reel <- 1.5, t: texte <- \"a{1}\"):\n    rendre [x, t]\nci fine\ndist f()\n").trim(), "[1.5, \"a1\"]");
+    // Un entier n'est pas un réel, pas plus qu'en argument.
+    let out = run("savir f(x: reel <- 1):\n    rendre x\nci fine\ndist f()\n");
+    assert!(out.contains("Ligne 4 — 'f' : valeur par défaut de 'x' — type 'reel' attendu, reçu 'entier' (valeur : 1)."), "{}", out);
+}
+
+#[test]
+fn bloc_sans_ci_fine() {
+    // Le bloc avalait toute la suite du fichier (ici, `dist 3` n'était
+    // exécuté que si `a` était vrai).
+    let out = run("quet a <- faux\nsi a:\n    dist 1\ndist 3\n");
+    assert!(out.contains("Ligne 2 — bloc sans « ci fine » : il irait jusqu'à la fin du fichier."), "{}", out);
+    assert!(!out.starts_with('3'), "{}", out);
+    let out = run("savir f():\n    si vrai:\n        dist 1\nci fine\ndist 2\n");
+    assert!(out.contains("Ligne 1 — bloc sans « ci fine »"), "{}", out);
+}

@@ -212,6 +212,7 @@ unsafe fn lieu<'a>(code: u64, noms: u64) -> Lieu<'a> {
     match code & !0xff {
         verification::PARAMETRE => Lieu::Parametre { fonction: a, parametre: b },
         verification::RETOUR => Lieu::Retour { fonction: a },
+        verification::DEFAUT => Lieu::Defaut { fonction: a, parametre: b },
         _ => Lieu::Variable { nom: a },
     }
 }

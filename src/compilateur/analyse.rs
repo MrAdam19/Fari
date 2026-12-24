@@ -222,17 +222,13 @@ fn rappelle_une_fonction(nom: &str, nb_args: usize) -> bool {
     }
 }
 
-/// Paramètres d'une fonction : valeurs par défaut en dernier et compilables,
-/// noms distincts.
+/// Paramètres d'une fonction : valeurs par défaut en dernier, noms distincts.
 fn verifier_params(params: &[Param], ligne: usize) -> Result<(), Erreur> {
     let mut vus = HashSet::new();
     let mut avec_defaut: Option<&str> = None;
     for p in params {
         match &p.default {
-            Some(d) => {
-                avec_defaut = Some(&p.name);
-                defaut_compilable(p, d, ligne)?;
-            }
+            Some(_) => avec_defaut = Some(&p.name),
             None => {
                 if let Some(autre) = avec_defaut {
                     return Err(non_pris(ligne, &format!(
@@ -390,47 +386,6 @@ pub fn analyser(programme: &[Stmt]) -> Result<Analyse<'_>, Erreur> {
         valeurs_fonctions: a.valeurs_fonctions,
         liaisons: a.liaisons,
     })
-}
-
-/// Valeur par défaut d'un paramètre d'un type statique (`entier`, `reel`,
-/// `bool`, `texte`) : l'interpréteur ne la vérifie pas, et la variable
-/// garderait une valeur d'un autre type. La compilation demande donc un
-/// littéral de ce type exactement.
-fn defaut_compilable(p: &Param, d: &Expr, ligne: usize) -> Result<(), Erreur> {
-    let Some(t) = p.type_ann.as_deref().filter(|t| crate::typage::est_statique(t)) else { return Ok(()) };
-    let litteral = |e: &Expr| match e {
-        Expr::Int(_) => Some("entier"),
-        Expr::Float(_) => Some("reel"),
-        Expr::Bool(_) => Some("bool"),
-        _ => None,
-    };
-    // `"x{n}"` est `"x" + n` : un texte plus n'importe quelle valeur
-    // donne un texte.
-    fn texte_en_tete(e: &Expr) -> bool {
-        match e {
-            Expr::Str(_) => true,
-            Expr::BinOp { op: BinOp::Add, left, .. } => texte_en_tete(left),
-            _ => false,
-        }
-    }
-    let (signe, nu) = match d {
-        Expr::UnaryOp { op: crate::ast::UnOp::Neg, expr } | Expr::EntierNeg(expr) => (true, &**expr),
-        e => (false, e),
-    };
-    let genre = match nu {
-        _ if !signe && texte_en_tete(nu) => Some("texte"),
-        e => litteral(e).filter(|g| !signe || matches!(*g, "entier" | "reel")),
-    };
-    if t == "entier" && matches!(nu, Expr::Exact(n) if !n.contains('/')) {
-        return Err(non_pris(ligne, &format!(
-            "pour le paramètre « {} », typé « entier » (64 bits), une valeur par défaut trop grande", p.name)));
-    }
-    match genre {
-        Some(g) if g == t => Ok(()),
-        _ => Err(non_pris(ligne, &format!(
-            "pour le paramètre typé « {} », une valeur par défaut autre qu'un littéral de type « {t} » \
-             (l'interpréteur ne la vérifie pas)", p.name))),
-    }
 }
 
 fn s_nom(s: &Stmt) -> &str {

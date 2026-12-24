@@ -180,7 +180,10 @@ fn exit(interp: &mut Interpreter, args: &[String], es: &mut Es) -> FariResult<i3
 
 fn export(interp: &mut Interpreter, args: &[String], es: &mut Es) -> FariResult<i32> {
     if args.len() == 1 || args[1..].iter().all(|a| a == "-p") {
-        let mut vars: Vec<(String, String)> = std::env::vars().collect();
+        // Nom ou valeur qui n'est pas en UTF-8 : affiché avec « � ».
+        let mut vars: Vec<(String, String)> = std::env::vars_os()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
+            .collect();
         vars.sort();
         for (k, v) in vars {
             dire!(es, "export {}={}", k, citer(&v));

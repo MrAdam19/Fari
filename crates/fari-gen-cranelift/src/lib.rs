@@ -168,6 +168,7 @@ impl Generateur<'_> {
             fir::Lieu::Parametre { fonction, parametre } => (verification::PARAMETRE, format!("{}\0{}", t(fonction), t(parametre))),
             fir::Lieu::Variable { nom } => (verification::VARIABLE, t(nom).to_string()),
             fir::Lieu::Retour { fonction } => (verification::RETOUR, t(fonction).to_string()),
+            fir::Lieu::Defaut { fonction, parametre } => (verification::DEFAUT, format!("{}\0{}", t(fonction), t(parametre))),
         };
         if let Some(id) = self.noms.get(&noms) {
             return Ok((categorie, *id));

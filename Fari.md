@@ -208,9 +208,10 @@ régression pour chaque fonctionnalité/correction (dans
   stable de `crates/fari-commun`) ; annotation `liste` / `dict` sans type
   d'éléments (`liste[entier]` : pas encore pris en charge)
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
-  `si cond: body`)
+  `si cond: body`) : un bloc que la fin du fichier atteint avant son
+  `ci fine` est une erreur de syntaxe
 - Types optionnels sur paramètres : `savir carre(x: entier): x * x`
-  (opt-in, vérifié à l'appel)
+  (opt-in, vérifié à l'appel, valeur par défaut comprise)
 - Sous-ensemble typé : `quet n: entier <- 0` (vérifié à chaque
   affectation ; aussi `reel`, `bool`, `texte`), `savir f(n: entier) rend
   entier:` (résultat vérifié) ; un calcul entre `entier` typés tient sur

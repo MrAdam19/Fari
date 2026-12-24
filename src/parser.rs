@@ -7,7 +7,7 @@
 //! suivis de `<-`, ce sont des variables comme les autres.
 
 use crate::ast::*;
-use crate::error::FariResult;
+use crate::error::{FariError, FariResult};
 use crate::expr;
 use crate::lexer::{is_command, lex, Tok, Token};
 
@@ -32,8 +32,11 @@ pub fn parse_dans(src: &str, session: &mut crate::typage::Session) -> FariResult
 pub fn block_left_open(src: &str) -> FariResult<bool> {
     let toks = lex(src);
     let mut parser = Parser::new(src, &toks, 1, 0);
-    parser.program()?;
-    Ok(parser.left_open)
+    match parser.program() {
+        Ok(_) => Ok(false),
+        Err(_) if parser.left_open => Ok(true),
+        Err(e) => Err(e),
+    }
 }
 
 /// Le mode interactif doit-il lire une ligne de plus ? Bloc sans `ci fine`,
@@ -179,16 +182,21 @@ impl<'t> Parser<'t> {
         if self.at_line_end() { Ok(()) } else { Err(self.unexpected()) }
     }
 
-    /// Instructions jusqu'à `ci fine`, `stop` ou la fin du fichier (laissés en
-    /// place). Un `ci fine` manquant en fin de fichier est toléré.
+    /// Instructions jusqu'à `ci fine` ou `stop` (laissés en place). La fin du
+    /// fichier avant `ci fine` est une erreur : le bloc avalerait toute la
+    /// suite du fichier.
     fn block(&mut self, stop: Stop) -> FariResult<Vec<Stmt>> {
         let outer = std::mem::replace(&mut self.stop, stop);
+        // Ligne de l'en-tête (le jeton avant la fin de ligne).
+        let debut = self.toks[self.pos.saturating_sub(1)].line;
         let body = self.nested(|p| {
             let mut out = Vec::new();
             loop {
                 while p.eat(&Tok::Newline) {}
-                if *p.peek() == Tok::Eof || p.block_end().is_some() || p.at_stop(stop) {
-                    p.left_open |= *p.peek() == Tok::Eof;
+                if *p.peek() == Tok::Eof {
+                    return Err(p.non_ferme(debut));
+                }
+                if p.block_end().is_some() || p.at_stop(stop) {
                     return Ok(out);
                 }
                 out.push(p.statement()?);
@@ -212,6 +220,13 @@ impl<'t> Parser<'t> {
         let (body, inline) = self.body(Stop::Nothing)?;
         if !inline { self.close(); }
         Ok(body)
+    }
+
+    /// Bloc ouvert ligne `debut` que la fin du fichier atteint avant son
+    /// `ci fine` (le mode interactif attend alors la suite).
+    fn non_ferme(&mut self, debut: usize) -> FariError {
+        self.left_open = true;
+        FariError::at("bloc sans « ci fine » : il irait jusqu'à la fin du fichier. Fermez-le par « ci fine ».", debut)
     }
 
     fn close(&mut self) {
@@ -606,7 +621,9 @@ impl<'t> Parser<'t> {
                 else_body = Some(body);
             }
         }
-        self.left_open |= self.block_end().is_none();
+        if self.block_end().is_none() {
+            return Err(self.non_ferme(line));
+        }
         self.close();
         Ok(Stmt::If { branches, else_body, line })
     }
@@ -644,10 +661,12 @@ impl<'t> Parser<'t> {
                 break;
             }
         }
-        if *self.peek() != Tok::Eof && self.block_end().is_none() {
+        if *self.peek() == Tok::Eof {
+            return Err(self.non_ferme(line));
+        }
+        if self.block_end().is_none() {
             return Err(self.err("assaier : « ci fine » attendu"));
         }
-        self.left_open |= self.block_end().is_none();
         self.close();
         Ok(Stmt::Try { body, handlers, finally_body, line })
     }
@@ -1063,9 +1082,28 @@ mod tests {
     }
 
     #[test]
-    fn ci_fine_manquant_ou_en_trop_tolere() {
-        shape("si a:\n dist 1", "si[dist]");
+    fn ci_fine_en_trop_tolere() {
         shape("dist 1\nci fine\nfin\ndist 2", "dist dist");
+    }
+
+    /// Un bloc que la fin du fichier atteint avant son `ci fine` avalerait
+    /// toute la suite : erreur, à la ligne de son en-tête.
+    #[test]
+    fn ci_fine_manquant_refuse() {
+        for (src, ligne) in [
+            ("si a:\n dist 1", 1),
+            ("dist 0\nsavir f():\n si a:\n  dist 1\n ci fine\n dist 2\ndist 3", 2),
+            ("si a:\n dist 1\naltresi:\n dist 2", 3),
+            ("selon a:\n cas 1: dist 1", 1),
+            ("dist 0\nassaier:\n dist 1\nsi damno e: dist 2", 2),
+            ("quet f <- savir(x):\n rendre x", 1),
+            ("archet A:\n savir m(soi): 1", 1),
+            ("in quant x:\n por cadhuna y in l:\n  dist y\nci fine", 1),
+        ] {
+            let e = program(src).expect_err(src);
+            assert!(e.message.contains("bloc sans « ci fine »"), "{src} : {}", e.message);
+            assert_eq!(e.line, Some(ligne), "{src}");
+        }
     }
 
     #[test]
@@ -1098,8 +1136,9 @@ mod tests {
                      "si a:\nsi damno", "por cadhuna x in l: ", "si a:\naltresi:\n"] {
             let _ = program(&head.repeat(3000));
         }
-        assert!(program(&"si a:\n".repeat(3000)).is_err());
-        assert!(program(&"si a:\n".repeat(50)).is_ok());
+        let ferme = |n: usize| format!("{}{}", "si a:\n".repeat(n), "ci fine\n".repeat(n));
+        assert!(program(&ferme(3000)).is_err());
+        assert!(program(&ferme(50)).is_ok());
         // Beaucoup d'`altresi si` à la suite n'est pas une imbrication.
         assert!(program(&format!("si a:\n dist 1\n{}ci fine", "altresi si b:\n dist 2\n".repeat(2000))).is_ok());
     }

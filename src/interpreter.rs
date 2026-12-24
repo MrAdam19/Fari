@@ -1205,6 +1205,18 @@ impl Interpreter {
         Err(FariError::new(messages::mauvais_type(lieu, attendu, val.type_name(), &val.to_display())))
     }
 
+    /// Valeur par défaut du paramètre numéro `i`, calculée dans le cadre de
+    /// la fonction appelée, et vérifiée comme un argument si le paramètre
+    /// est annoté (erreur à la ligne de l'appel).
+    fn valeur_par_defaut(&mut self, func: &FariFunc, i: usize, expr: &Expr, line: usize) -> FariResult<Value> {
+        let v = self.eval_expr(expr)?;
+        if let Some(Some(t)) = func.param_types.get(i) {
+            let lieu = Lieu::Defaut { fonction: &func.name, parametre: &func.params[i] };
+            self.verifier_type(lieu, t, &v).map_err(|e| e.with_line(line))?;
+        }
+        Ok(v)
+    }
+
     /// Lie un paramètre dans le cadre de la fonction ; typé s'il est annoté
     /// d'un type statique (`entier`, `reel`, `bool`, `texte`).
     fn lier_parametre(&mut self, param: &str, t: Option<&str>, val: Value) {
@@ -1259,7 +1271,7 @@ impl Interpreter {
                 v
             } else if let Some(default_expr) = func.defaults.get(param) {
                 let expr = default_expr.clone();
-                match self.eval_expr(&expr) {
+                match self.valeur_par_defaut(func, i, &expr, line) {
                     Ok(v) => v,
                     Err(e) => {
                         self.env.pop_fn();
@@ -1309,7 +1321,7 @@ impl Interpreter {
             }
                 else if let Some(d) = func.defaults.get(param) {
                     let e = d.clone();
-                    match self.eval_expr(&e) {
+                    match self.valeur_par_defaut(func, i, &e, line) {
                         Ok(v) => v,
                         Err(err) => {
                             self.env.pop_fn();

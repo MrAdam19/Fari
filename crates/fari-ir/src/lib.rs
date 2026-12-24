@@ -231,6 +231,8 @@ pub enum Lieu {
     Parametre { fonction: Texte, parametre: Texte },
     Variable { nom: Texte },
     Retour { fonction: Texte },
+    /// Valeur par défaut d'un paramètre annoté.
+    Defaut { fonction: Texte, parametre: Texte },
 }
 
 /// Erreurs levées directement par le programme.
@@ -496,7 +498,7 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
         _ => Ok(()),
     };
     let lieu = |l: Lieu| match l {
-        Lieu::Parametre { fonction, parametre } => texte(fonction).and(texte(parametre)),
+        Lieu::Parametre { fonction, parametre } | Lieu::Defaut { fonction, parametre } => texte(fonction).and(texte(parametre)),
         Lieu::Variable { nom } => texte(nom),
         Lieu::Retour { fonction } => texte(fonction),
     };

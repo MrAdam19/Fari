@@ -23,6 +23,8 @@ pub enum Lieu<'a> {
     Variable { nom: &'a str },
     /// Résultat d'une fonction typée (`savir f() rend entier`).
     Retour { fonction: &'a str },
+    /// Valeur par défaut d'un paramètre annoté (`savir f(n: entier <- …)`).
+    Defaut { fonction: &'a str, parametre: &'a str },
 }
 
 /// Valeur d'un mauvais type. `recu` : nom du type reçu, `valeur` : son affichage.
@@ -34,6 +36,8 @@ pub fn mauvais_type(lieu: Lieu, attendu: &str, recu: &str, valeur: &str) -> Stri
             "Variable '{nom}' : type '{attendu}' attendu, reçu '{recu}' (valeur : {valeur})."),
         Lieu::Retour { fonction } => format!(
             "'{fonction}' doit rendre '{attendu}', a rendu '{recu}' (valeur : {valeur})."),
+        Lieu::Defaut { fonction, parametre } => format!(
+            "'{fonction}' : valeur par défaut de '{parametre}' — type '{attendu}' attendu, reçu '{recu}' (valeur : {valeur})."),
     }
 }
 
@@ -46,5 +50,7 @@ pub fn entier_trop_grand(lieu: Lieu, valeur: &str) -> String {
             "Variable '{nom}' : entier de 64 bits attendu, reçu un entier trop grand (valeur : {valeur})."),
         Lieu::Retour { fonction } => format!(
             "'{fonction}' doit rendre un entier de 64 bits, a rendu un entier trop grand (valeur : {valeur})."),
+        Lieu::Defaut { fonction, parametre } => format!(
+            "'{fonction}' : valeur par défaut de '{parametre}' — entier de 64 bits attendu, reçu un entier trop grand (valeur : {valeur})."),
     }
 }

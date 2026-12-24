@@ -545,7 +545,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             let v = r?;
             let var = self.portees[0][nom.as_str()];
-            let v = if self.type_de(var.local) == Type::Dyn { self.en_dyn(v) } else { v };
+            // Vérifiée comme un argument si le paramètre est annoté (erreur à
+            // la ligne de l'appel, comme dans l'interpréteur).
+            let a = self.s.analyse;
+            let lieu = Lieu::Defaut { fonction: self.texte(a.nom_de(self.ou)), parametre: self.texte(nom) };
+            let echec = self.echec();
+            let v = self.convertir(v, cible_de(p.type_ann.as_deref()), lieu, echec);
             if self.type_de(v.local) != self.type_de(var.local) {
                 return Err(self.incoherence());
             }

@@ -141,6 +141,25 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 - **`aleatoire_uniforme(a, a)`** rend `a` ; la bibliothèque de Rust
   paniquait (« cannot sample empty range »).
 - **`[1, 0, 0] × [0, 1, 0]`** : l'erreur cite « × », plus « * ».
+- **Bloc sans `ci fine`** : un bloc que la fin du fichier atteint avant son
+  `ci fine` est une erreur de syntaxe, à la ligne de son en-tête (« bloc
+  sans « ci fine » : il irait jusqu'à la fin du fichier »). Avant, il
+  avalait en silence toute la suite du fichier : un `dist` placé après un
+  `si` non fermé ne s'exécutait que si la condition était vraie. Le mode
+  interactif attend toujours la suite d'un bloc ouvert.
+- **Valeur par défaut d'un paramètre annoté** vérifiée comme un argument :
+  « 'f' : valeur par défaut de 'n' — type 'entier' attendu, reçu 'texte'
+  (valeur : x). », à la ligne de l'appel. Avant, `savir f(n: entier <-
+  "x")` donnait un texte dans une variable `entier`. Dans les programmes
+  compilés, la même vérification remplace le refus de compiler une valeur
+  par défaut qui n'était pas un littéral du type.
+- **`generer_mot_de_passe(n, "")`** : « jeu de caractères vide » au lieu
+  d'un plantage ; une longueur négative est une erreur (elle devenait un
+  nombre immense).
+- **`env_obtenir_tout()`** ne plante plus sur une variable
+  d'environnement qui n'est pas en UTF-8 : elle est laissée de côté
+  (`variable_systeme` la rend `nul`), comme dans les programmes compilés.
+  Même correction pour `export` et la complétion des `$VAR` du shell.
 
 ### Listes, dictionnaires, fonctions prédéfinies et méthodes de texte compilés
 

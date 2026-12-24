@@ -186,8 +186,8 @@ pub unsafe fn appeler(fonction: Fonction, nom: &str, args: &[Valeur], ligne: usi
             Ok(valeur::booleen(std::env::var(&nom).is_ok()))
         }
         Fonction::EnvTout => {
-            // L'interpréteur s'arrête sur une variable qui n'est pas en
-            // UTF-8 (`std::env::vars`) ; ici, elle est laissée de côté.
+            // Comme dans l'interpréteur, une variable qui n'est pas en
+            // UTF-8 est laissée de côté (`variable_systeme` la rend nul).
             let entrees: IndexMap<String, Valeur> = std::env::vars_os()
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, objets::texte(&v.into_string().ok()?))))
                 .collect();
