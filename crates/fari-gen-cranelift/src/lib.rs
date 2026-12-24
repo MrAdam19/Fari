@@ -94,8 +94,12 @@ struct Generateur<'m> {
 #[derive(Clone, Copy)]
 enum Rep {
     Un(Variable, ir::Type),
-    /// Étiquette, charge.
-    Dyn(Variable, Variable),
+    /// Étiquette puis charge, dans deux mots sur la pile. En mémoire, pas en
+    /// variables SSA : le bloc de sortie libère tous les locaux Dyn, et des
+    /// variables lui seraient passées en arguments par chaque saut (un par
+    /// ligne qui peut échouer), soit un code proportionnel au nombre de
+    /// lignes multiplié par le nombre de locaux.
+    Dyn(ir::StackSlot),
 }
 
 fn type_cl(t: fir::Type) -> Vec<ir::Type> {
@@ -302,7 +306,7 @@ impl<'f> Corps<'f> {
         let mut reps = Vec::with_capacity(f.locaux.len());
         for t in &f.locaux {
             reps.push(match t {
-                fir::Type::Dyn => Rep::Dyn(b.declare_var(types::I64), b.declare_var(types::I64)),
+                fir::Type::Dyn => Rep::Dyn(b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, 16, 3))),
                 autre => {
                     let ty = type_cl(*autre)[0];
                     Rep::Un(b.declare_var(ty), ty)
@@ -323,9 +327,9 @@ impl<'f> Corps<'f> {
             if n < f.nb_params as usize {
                 match rep {
                     Rep::Un(v, _) => b.def_var(*v, params[p]),
-                    Rep::Dyn(e, c) => {
-                        b.def_var(*e, params[p]);
-                        b.def_var(*c, params[p + 1]);
+                    Rep::Dyn(zone) => {
+                        b.ins().stack_store(types::I64, params[p], *zone, 0);
+                        b.ins().stack_store(types::I64, params[p + 1], *zone, 8);
                         // La fonction possède sa copie de l'argument.
                         corps.retenir(b, params[p], params[p + 1]);
                         p += 1;
@@ -338,10 +342,10 @@ impl<'f> Corps<'f> {
                         let z = zero(b, *ty);
                         b.def_var(*v, z);
                     }
-                    Rep::Dyn(e, c) => {
+                    Rep::Dyn(zone) => {
                         let z = b.ins().iconst(types::I64, 0);
-                        b.def_var(*e, z);
-                        b.def_var(*c, z);
+                        b.ins().stack_store(types::I64, z, *zone, 0);
+                        b.ins().stack_store(types::I64, z, *zone, 8);
                     }
                 }
             }
@@ -353,7 +357,7 @@ impl<'f> Corps<'f> {
     fn val(&self, b: &mut FunctionBuilder, l: fir::Local) -> Vec<ir::Value> {
         match self.reps[l.0 as usize] {
             Rep::Un(v, _) => vec![b.use_var(v)],
-            Rep::Dyn(e, c) => vec![b.use_var(e), b.use_var(c)],
+            Rep::Dyn(zone) => vec![b.ins().stack_load(types::I64, types::I64, zone, 0), b.ins().stack_load(types::I64, types::I64, zone, 8)],
         }
     }
 
@@ -380,9 +384,9 @@ impl<'f> Corps<'f> {
         let (ae, ac) = self.dyn_(b, l);
         self.relacher(b, ae, ac);
         match self.reps[l.0 as usize] {
-            Rep::Dyn(ve, vc) => {
-                b.def_var(ve, e);
-                b.def_var(vc, c);
+            Rep::Dyn(zone) => {
+                b.ins().stack_store(types::I64, e, zone, 0);
+                b.ins().stack_store(types::I64, c, zone, 8);
             }
             Rep::Un(..) => unreachable!("local typé écrit comme Dyn"),
         }

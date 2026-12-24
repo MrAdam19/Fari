@@ -228,6 +228,17 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   les valeurs par défaut), interprétés puis compilés pour Linux x86-64,
   ARM64 (qemu) et Windows (Wine), et les refus restants.
 
+### Code compilé proportionnel au programme
+
+- Le code machine d'une fonction grossissait comme le carré de sa
+  longueur : chaque ligne qui peut échouer saute au bloc de sortie, qui
+  libère tous les locaux `Dyn`, et Cranelift faisait passer chacun d'eux
+  en argument de chaque saut. Les locaux `Dyn` sont désormais rangés sur
+  la pile (deux mots chacun) au lieu d'être des variables SSA ; les locaux
+  typés restent dans les registres. Pour 40 lignes au niveau principal :
+  122 Ko de code au lieu de 640 Ko, compilés en 1,9 s au lieu de 11 s
+  (`fari` de développement) ; vitesse d'exécution inchangée.
+
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 
 ### Programmes autonomes
