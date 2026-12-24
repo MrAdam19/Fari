@@ -402,6 +402,30 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let v = self.expr(value)?;
                 self.affecter(name, v)?;
             }
+            Stmt::Assign { target: AssignTarget::Index { obj, index }, value, .. } => {
+                // Comme l'interpréteur : la valeur, puis l'index, puis l'objet.
+                let v = self.expr(value)?;
+                let v = self.en_dyn(v);
+                self.affecter_index(obj, index, v)?;
+            }
+            Stmt::Assign { target: AssignTarget::Slice { obj, start, end, step }, value, .. } => {
+                // La valeur, mise en éléments avant tout le reste ; puis
+                // l'objet et les bornes.
+                let v = self.expr(value)?;
+                let v = self.en_dyn(v);
+                let echec = self.echec();
+                let elements = self.f.local(Type::Dyn);
+                self.emettre(Instr::Elements { dst: elements, src: v.local, echec });
+                let o = self.expr(obj)?;
+                let o = self.en_dyn(o);
+                let debut = self.borne_tranche(start.as_ref())?;
+                let fin = self.borne_tranche(end.as_ref())?;
+                let pas = self.borne_tranche(step.as_ref())?;
+                let texte = self.f.local(Type::Dyn);
+                self.emettre(Instr::TrancheEcrire { texte, objet: o.local, debut, fin, pas, elements, echec });
+                self.reaffecter_texte(obj, texte,
+                    "Affectation de tranche sur texte : cible non réassignable (variable, index ou attribut attendu).")?;
+            }
             Stmt::If { branches, else_body, line } => {
                 let fin = self.f.bloc();
                 for (cond, corps) in branches {
@@ -510,6 +534,52 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
         }
         Ok(())
+    }
+
+    /// `obj[index] <- v` (`v` déjà évaluée) : l'index, puis l'objet.
+    fn affecter_index(&mut self, obj: &Expr, index: &Expr, v: Val) -> Result<(), Erreur> {
+        let i = self.expr(index)?;
+        let i = self.en_dyn(i);
+        let o = self.expr(obj)?;
+        let o = self.en_dyn(o);
+        let texte = self.f.local(Type::Dyn);
+        let echec = self.echec();
+        self.emettre(Instr::IndexerEcrire { texte, objet: o.local, index: i.local, valeur: v.local, echec });
+        self.reaffecter_texte(obj, texte, "Affectation dans un texte : cible non réassignable (variable, index ou attribut attendu).")
+    }
+
+    /// Après une écriture dans un texte (qui ne change pas) : le texte
+    /// modifié, s'il y en a un (`texte` n'est pas nul), est réaffecté à la
+    /// cible `obj`, comme dans l'interpréteur (qui en réévalue l'index).
+    fn reaffecter_texte(&mut self, obj: &Expr, texte: fir::Local, message: &str) -> Result<(), Erreur> {
+        let nul = self.f.local(Type::Bool);
+        self.emettre(Instr::EstNul { dst: nul, src: texte });
+        let (reaffecter, suite) = (self.f.bloc(), self.f.bloc());
+        self.terminer(Fin::Si { cond: nul, alors: suite, sinon: reaffecter });
+        self.aller(reaffecter);
+        let t = Val { local: texte, temporaire: false, entier: None };
+        match obj {
+            Expr::Ident(nom) => self.affecter(nom, t)?,
+            Expr::Index { obj, index } => self.affecter_index(obj, index, t)?,
+            _ => {
+                let echec = self.echec();
+                self.lever_message(message, echec);
+            }
+        }
+        self.terminer(Fin::Saut(suite));
+        self.aller(suite);
+        Ok(())
+    }
+
+    /// Borne d'une tranche ; absente : nul.
+    fn borne_tranche(&mut self, e: Option<&Expr>) -> Result<fir::Local, Erreur> {
+        Ok(match e {
+            Some(e) => {
+                let v = self.expr(e)?;
+                self.en_dyn(v).local
+            }
+            None => self.constante(Constante::Nul, Type::Dyn).local,
+        })
     }
 
     /// La condition d'un `in quant` est évaluée avant que la portée de la
@@ -692,6 +762,51 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Expr::Call { name, args, line } => {
                 let ligne_appel = if *line > 0 { *line } else { self.ligne };
                 self.appel(name, args, ligne_appel)?
+            }
+            Expr::List(elements) => {
+                let mut locaux = Vec::with_capacity(elements.len());
+                for e in elements {
+                    let v = self.expr(e)?;
+                    locaux.push(self.en_dyn(v).local);
+                }
+                let dst = self.f.local(Type::Dyn);
+                self.emettre(Instr::Liste { dst, elements: locaux });
+                Val::temp(dst)
+            }
+            Expr::Index { obj, index } => {
+                let o = self.expr(obj)?;
+                let o = self.en_dyn(o);
+                let i = self.expr(index)?;
+                let i = self.en_dyn(i);
+                let dst = self.f.local(Type::Dyn);
+                let echec = self.echec();
+                self.emettre(Instr::Indexer { dst, objet: o.local, index: i.local, echec });
+                Val::temp(dst)
+            }
+            Expr::Slice { obj, start, end, step } => {
+                let o = self.expr(obj)?;
+                let o = self.en_dyn(o);
+                let debut = self.borne_tranche(start.as_deref())?;
+                let fin = self.borne_tranche(end.as_deref())?;
+                let pas = self.borne_tranche(step.as_deref())?;
+                let dst = self.f.local(Type::Dyn);
+                let echec = self.echec();
+                self.emettre(Instr::Tranche { dst, objet: o.local, debut, fin, pas, echec });
+                Val::temp(dst)
+            }
+            Expr::MethodCall { obj, method, args, line } => {
+                let o = self.expr(obj)?;
+                let o = self.en_dyn(o);
+                let mut valeurs = Vec::with_capacity(args.len());
+                for a in args {
+                    let v = self.expr(a)?;
+                    valeurs.push(self.en_dyn(v).local);
+                }
+                let nom = self.texte(method);
+                let dst = self.f.local(Type::Dyn);
+                let echec = self.echec();
+                self.emettre(Instr::Methode { dst, objet: o.local, nom, args: valeurs, ligne: *line as u32, echec });
+                Val::temp(dst)
             }
             _ => return Err(Erreur::nouvelle(self.ligne, "incohérence interne : expression non vérifiée par l'analyse")),
         })
@@ -916,7 +1031,21 @@ fn noms_lus<'e>(e: &'e Expr, sortie: &mut Vec<&'e str>) {
             noms_lus(then_val, sortie);
             noms_lus(else_val, sortie);
         }
-        Expr::Call { args, .. } => args.iter().for_each(|a| noms_lus(a, sortie)),
+        Expr::Call { args, .. } | Expr::List(args) => args.iter().for_each(|a| noms_lus(a, sortie)),
+        Expr::Index { obj, index } => {
+            noms_lus(obj, sortie);
+            noms_lus(index, sortie);
+        }
+        Expr::Slice { obj, start, end, step } => {
+            noms_lus(obj, sortie);
+            for e in [start, end, step].into_iter().flatten() {
+                noms_lus(e, sortie);
+            }
+        }
+        Expr::MethodCall { obj, args, .. } => {
+            noms_lus(obj, sortie);
+            args.iter().for_each(|a| noms_lus(a, sortie));
+        }
         _ => {}
     }
 }

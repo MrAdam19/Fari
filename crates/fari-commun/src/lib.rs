@@ -10,4 +10,5 @@
 
 extern crate alloc;
 
+pub mod tranche;
 pub mod tri;

@@ -1,10 +1,11 @@
-//! Objets comptés par références : textes et entiers sans limite.
+//! Objets comptés par références : textes, entiers sans limite et listes.
 //!
 //! Le premier mot d'un objet est son compte de références. Un compte qui a le
 //! bit [`IMMORTEL`] est celui d'une constante du code généré (en lecture
 //! seule) : on n'y touche jamais.
 
 use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
+use std::cell::UnsafeCell;
 use std::sync::atomic::{fence, AtomicUsize, Ordering};
 
 use fari_abi::{etiquette, EnTeteTexte, Valeur, IMMORTEL};
@@ -16,6 +17,71 @@ use num_traits::ToPrimitive;
 struct ObjGrand {
     compte: AtomicUsize,
     n: BigInt,
+}
+
+/// Liste : chacun de ses éléments lui appartient (une référence chacun).
+///
+/// Un programme compilé n'a qu'un fil : les éléments se lisent et se
+/// modifient sans verrou. Une liste peut se contenir elle-même ; elle reste
+/// alors en mémoire (comptage de références seul, voir COMPILATION.md).
+#[repr(C)]
+pub struct ObjListe {
+    compte: AtomicUsize,
+    elements: UnsafeCell<Vec<Valeur>>,
+}
+
+impl ObjListe {
+    /// Éléments (empruntés).
+    ///
+    /// # Safety
+    /// Aucune modification de la liste pendant l'emprunt.
+    pub unsafe fn elements(&self) -> &Vec<Valeur> {
+        &*self.elements.get()
+    }
+
+    /// Éléments, à modifier : les valeurs retirées sont à relâcher, les
+    /// valeurs ajoutées à retenir.
+    ///
+    /// # Safety
+    /// Aucun autre emprunt des éléments pendant celui-ci.
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn elements_mut(&self) -> &mut Vec<Valeur> {
+        &mut *self.elements.get()
+    }
+
+    /// Identité de la liste (son adresse).
+    pub fn adresse(&self) -> usize {
+        self as *const ObjListe as usize
+    }
+}
+
+impl std::fmt::Debug for ObjListe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "liste@{:#x}", self.adresse())
+    }
+}
+
+/// Nouvelle liste (compte : 1), qui prend les références de `elements`.
+pub fn liste(elements: Vec<Valeur>) -> Valeur {
+    let o = Box::new(ObjListe { compte: AtomicUsize::new(1), elements: UnsafeCell::new(elements) });
+    Valeur { etiquette: etiquette::LISTE, charge: Box::into_raw(o) as u64 }
+}
+
+/// # Safety
+/// `charge` doit être l'adresse d'une liste vivante.
+pub unsafe fn lire_liste<'a>(charge: u64) -> &'a ObjListe {
+    &*(charge as *const ObjListe)
+}
+
+/// Copies des valeurs, chacune retenue.
+///
+/// # Safety
+/// Des valeurs valides.
+pub unsafe fn copies(valeurs: &[Valeur]) -> Vec<Valeur> {
+    for v in valeurs {
+        retenir(*v);
+    }
+    valeurs.to_vec()
 }
 
 const TAILLE_EN_TETE: usize = std::mem::size_of::<EnTeteTexte>();
@@ -111,6 +177,46 @@ pub unsafe fn relacher(v: Valeur) {
         return;
     }
     fence(Ordering::Acquire);
+    if v.etiquette != etiquette::LISTE {
+        liberer(v);
+        return;
+    }
+    // Une liste libérée relâche ses éléments sans récursion : une liste
+    // imbriquée très profondément ne fait pas déborder la pile.
+    let mut a_relacher = prendre_elements(v);
+    while let Some(e) = a_relacher.pop() {
+        if !dernier_relachement(e) {
+            continue;
+        }
+        if e.etiquette == etiquette::LISTE {
+            a_relacher.append(&mut prendre_elements(e));
+        } else {
+            liberer(e);
+        }
+    }
+}
+
+/// Retire une référence ; vrai si c'était la dernière (l'objet est à libérer).
+unsafe fn dernier_relachement(v: Valeur) -> bool {
+    if !est_objet(v) {
+        return false;
+    }
+    let c = compte(v);
+    if c.load(Ordering::Relaxed) & IMMORTEL != 0 || c.fetch_sub(1, Ordering::Release) != 1 {
+        return false;
+    }
+    fence(Ordering::Acquire);
+    true
+}
+
+/// Libère une liste sans référence et rend ses éléments (à relâcher).
+unsafe fn prendre_elements(v: Valeur) -> Vec<Valeur> {
+    let o = Box::from_raw(v.charge as *mut ObjListe);
+    o.elements.into_inner()
+}
+
+/// Libère un objet qui n'est pas une liste et n'a plus de référence.
+unsafe fn liberer(v: Valeur) {
     match v.etiquette {
         etiquette::TEXTE => {
             let t = v.charge as *mut EnTeteTexte;
@@ -151,6 +257,28 @@ mod tests {
             relacher(v);
             relacher(v);
             assert_eq!(lire_texte(v.charge), "abc");
+        }
+    }
+
+    #[test]
+    fn liste_profonde_liberee_sans_recursion() {
+        // Un million de niveaux : une libération récursive déborderait la pile.
+        let mut v = liste(vec![texte("fond")]);
+        for _ in 0..1_000_000 {
+            v = liste(vec![v, grand(BigInt::from(i64::MAX) * 2)]);
+        }
+        unsafe { relacher(v) };
+    }
+
+    #[test]
+    fn liste_partagee() {
+        let t = texte("x");
+        let l = liste(vec![t]);
+        unsafe {
+            retenir(t);
+            relacher(l);
+            assert_eq!(lire_texte(t.charge), "x");
+            relacher(t);
         }
     }
 

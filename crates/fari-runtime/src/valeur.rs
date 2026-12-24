@@ -1,10 +1,13 @@
 //! Lecture des valeurs dynamiques, affichage, vérité.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
+
 use fari_abi::{etiquette, Valeur};
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
-use crate::objets;
+use crate::objets::{self, ObjListe};
 
 /// Vue d'une valeur (empruntée).
 #[derive(Clone, Copy, Debug)]
@@ -15,6 +18,7 @@ pub enum V<'a> {
     Reel(f64),
     Texte(&'a str),
     Grand(&'a BigInt),
+    Liste(&'a ObjListe),
 }
 
 /// # Safety
@@ -26,6 +30,7 @@ pub unsafe fn vue<'a>(v: Valeur) -> V<'a> {
         etiquette::REEL => V::Reel(f64::from_bits(v.charge)),
         etiquette::TEXTE => V::Texte(objets::lire_texte(v.charge)),
         etiquette::GRAND => V::Grand(objets::lire_grand(v.charge)),
+        etiquette::LISTE => V::Liste(objets::lire_liste(v.charge)),
         _ => V::Nul,
     }
 }
@@ -53,6 +58,7 @@ impl V<'_> {
             V::Entier(_) | V::Grand(_) => "entier",
             V::Reel(_) => "reel",
             V::Texte(_) => "texte",
+            V::Liste(_) => "liste",
         }
     }
 
@@ -66,6 +72,28 @@ impl V<'_> {
             V::Reel(f) => afficher_reel(*f),
             V::Texte(s) => s.to_string(),
             V::Grand(n) => n.to_string(),
+            V::Liste(l) => afficher_liste(l),
+        }
+    }
+
+    /// Texte d'un élément de liste (`Value::to_repr`) : un texte entre
+    /// guillemets.
+    pub fn repr(&self) -> String {
+        match self {
+            V::Texte(s) => format!("\"{}\"", s.replace('"', "\\\"")),
+            _ => self.afficher(),
+        }
+    }
+
+    /// `Value::to_int` : réel tronqué, texte lu, booléen 0 ou 1.
+    pub fn en_entier(&self) -> Option<i64> {
+        match self {
+            V::Entier(n) => Some(*n),
+            V::Reel(f) => Some(*f as i64),
+            V::Texte(s) => s.trim().parse::<i64>().ok().or_else(|| s.trim().parse::<f64>().ok().map(|f| f as i64)),
+            V::Bool(b) => Some(*b as i64),
+            V::Grand(n) => n.to_i64(),
+            V::Nul | V::Liste(_) => None,
         }
     }
 
@@ -78,6 +106,7 @@ impl V<'_> {
             V::Reel(f) => *f != 0.0,
             V::Texte(s) => !s.is_empty(),
             V::Grand(_) => true,
+            V::Liste(l) => unsafe { !l.elements().is_empty() },
         }
     }
 
@@ -89,9 +118,36 @@ impl V<'_> {
             V::Texte(s) => s.trim().parse::<f64>().ok(),
             V::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
             V::Grand(n) => Some(grand_vers_reel(n)),
-            V::Nul => None,
+            V::Nul | V::Liste(_) => None,
         }
     }
+}
+
+thread_local! {
+    /// Listes dont l'affichage est en cours (de l'extérieur vers l'intérieur).
+    /// Un ensemble : une liste imbriquée très profondément s'affiche en un
+    /// temps proportionnel à sa taille.
+    static AFFICHAGES: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+}
+
+/// `[1, "a", [2]]` ; une liste déjà en cours d'affichage plus haut (elle se
+/// contient elle-même) s'affiche `[...]`, comme dans l'interpréteur.
+fn afficher_liste(l: &ObjListe) -> String {
+    let id = l.adresse();
+    if !AFFICHAGES.with(|a| a.borrow_mut().insert(id)) {
+        return "[...]".to_string();
+    }
+    struct Garde(usize);
+    impl Drop for Garde {
+        fn drop(&mut self) {
+            AFFICHAGES.with(|a| a.borrow_mut().remove(&self.0));
+        }
+    }
+    let _garde = Garde(id);
+    // SAFETY : afficher ne modifie aucune liste.
+    let elements = unsafe { l.elements() };
+    let textes: Vec<String> = elements.iter().map(|e| unsafe { vue(*e) }.repr()).collect();
+    format!("[{}]", textes.join(", "))
 }
 
 /// `nombre::grand_vers_f64`.

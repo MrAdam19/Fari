@@ -668,15 +668,10 @@ impl Interpreter {
                 match container {
                     Value::List(l) => {
                         let mut list = l.0.verrou();
-                        let len = list.len() as i64;
                         // Bornes identiques à la lecture (base-1 positif, fin
                         // inclusive ; négatif standard).
-                        let si = sv.as_ref().and_then(|v| v.to_int())
-                            .map(|n| if n >= 0 { (n - 1).max(0) } else { (len + n).max(0) } as usize)
-                            .unwrap_or(0);
-                        let ei = ev.as_ref().and_then(|v| v.to_int())
-                            .map(|n| if n >= 0 { n.min(len) } else { (len + n + 1).max(0) } as usize)
-                            .unwrap_or(len as usize);
+                        let (si, ei) = fari_commun::tranche::bornes_affectation(
+                            list.len(), sv.as_ref().and_then(|v| v.to_int()), ev.as_ref().and_then(|v| v.to_int()));
                         if st == 1 {
                             // Splice simple : le remplacement peut changer la taille.
                             let lo = si.min(list.len());
@@ -685,12 +680,7 @@ impl Interpreter {
                         } else {
                             // Tranche étendue : indices ciblés dans le même ordre
                             // que la lecture ; taille du remplacement imposée.
-                            let indices: Vec<usize> = if st > 0 {
-                                (si..ei.min(len as usize)).step_by(st as usize).collect()
-                            } else {
-                                let hi = ei.saturating_sub(1);
-                                (si..=hi).rev().step_by((-st) as usize).collect()
-                            };
+                            let indices = fari_commun::tranche::indices_affectation(list.len(), si, ei, st);
                             if indices.len() != repl.len() {
                                 return Err(FariError::at(
                                     format!("Affectation de tranche étendue (pas {}): {} élément(s) attendu(s), {} fourni(s).",
@@ -712,13 +702,8 @@ impl Interpreter {
                         // `obj.champ[a..b] <- v`) puisque `do_assign` s'appelle
                         // récursivement sur la cible de `obj`.
                         let mut new_chars: Vec<char> = s.chars().collect();
-                        let len = new_chars.len() as i64;
-                        let si = sv.as_ref().and_then(|v| v.to_int())
-                            .map(|n| if n >= 0 { (n - 1).max(0) } else { (len + n).max(0) } as usize)
-                            .unwrap_or(0);
-                        let ei = ev.as_ref().and_then(|v| v.to_int())
-                            .map(|n| if n >= 0 { n.min(len) } else { (len + n + 1).max(0) } as usize)
-                            .unwrap_or(len as usize);
+                        let (si, ei) = fari_commun::tranche::bornes_affectation(
+                            new_chars.len(), sv.as_ref().and_then(|v| v.to_int()), ev.as_ref().and_then(|v| v.to_int()));
                         if st == 1 {
                             // Splice simple : le remplacement (aplati en caractères,
                             // comme la lecture d'une tranche texte) peut changer la
@@ -731,12 +716,7 @@ impl Interpreter {
                             new_chars.splice(lo..hi, repl_chars);
                         } else {
                             // Tranche étendue : un caractère par indice ciblé, taille imposée.
-                            let indices: Vec<usize> = if st > 0 {
-                                (si..ei.min(len as usize)).step_by(st as usize).collect()
-                            } else {
-                                let hi = ei.saturating_sub(1);
-                                (si..=hi).rev().step_by((-st) as usize).collect()
-                            };
+                            let indices = fari_commun::tranche::indices_affectation(new_chars.len(), si, ei, st);
                             if indices.len() != repl.len() {
                                 return Err(FariError::at(
                                     format!("Affectation de tranche étendue sur texte (pas {}): {} caractère(s) attendu(s), {} fourni(s).",
@@ -1669,19 +1649,8 @@ pub fn contient(elements: &[Value], x: &Value) -> FariResult<bool> {
     Ok(false)
 }
 
-/// Positions (à partir de 0) prises par la tranche `[debut..fin]` (bornes
-/// comprises, à partir de 1, négatives depuis la fin) avec le pas `pas`
-/// (non nul ; négatif : de la fin vers le début).
+/// Positions (à partir de 0) prises par la tranche `[debut..fin]` (voir
+/// `fari_commun::tranche`, commun avec les programmes compilés).
 fn indices_tranche(len: usize, debut: Option<i64>, fin: Option<i64>, pas: i64) -> Vec<usize> {
-    let n = len as i64;
-    let si = debut.map(|d| if d >= 0 { (d - 1).max(0) } else { (n + d).max(0) }).unwrap_or(0).min(n) as usize;
-    let ei = fin.map(|f| if f >= 0 { f.min(n) } else { (n + f + 1).max(0) }).unwrap_or(n) as usize;
-    if si >= ei {
-        return Vec::new();
-    }
-    if pas > 0 {
-        (si..ei).step_by(pas as usize).collect()
-    } else {
-        (si..ei).rev().step_by(pas.unsigned_abs() as usize).collect()
-    }
+    fari_commun::tranche::indices(len, debut, fin, pas)
 }

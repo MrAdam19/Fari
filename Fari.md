@@ -69,7 +69,7 @@ régression pour chaque fonctionnalité/correction (dans
   `crates/fari-runtime` (runtime + binaire `fari-socle`, profil `socle`,
   cible musl), `crates/fari-abi` (contrat), `crates/fari-commun`
   (calculs sur des types simples partagés par l'interpréteur et la
-  runtime, ex. le tri). Voir `COMPILATION.md`
+  runtime : le tri, les bornes des tranches). Voir `COMPILATION.md`
 - `paquet.rs` — programmes autonomes : copie de l'exécutable + script,
   modules (`querre`, cherchés dans les blocs imbriqués) et fichiers
   (`--avec`) + fin de 24 octets (taille, signature) ; `querre` lit d'abord
@@ -299,7 +299,8 @@ chimie, physique, biologie, astronomie, données, capteurs), texte
 sur plusieurs lignes). Outils du dépôt écrits en Fari (`outils/`), dont
 `telecharger_sources.fari` qui rapatrie toutes les sources des tables.
 Compilation native (`fari compiler`, non publiée) : sous-ensemble
-(arithmétique, variables, conditions, boucles, fonctions) en exécutable
+(arithmétique, variables, conditions, boucles, fonctions, listes,
+indexation des textes) en exécutable
 statique sans interpréteur, pour Linux x86-64 et ARM64, Windows x86-64 et
 macOS ARM64 et x86-64 ;
 sous-ensemble typé (`quet x: entier`, `rend entier`, entiers typés

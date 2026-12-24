@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use fari_abi::{erreur as code_erreur, verification, Contexte, Valeur};
 
 use crate::entiers;
+use crate::listes;
 use crate::messages::{self, Lieu};
 use crate::objets;
 use crate::operations;
@@ -243,20 +244,8 @@ unsafe extern "C" fn puissance_entiere(ctx: *mut Contexte, a: u64, b: u64) -> u6
     }
 }
 
-/// `Value::to_int` de l'interpréteur, pour les bornes d'une boucle.
-fn en_entier(v: V) -> Option<i64> {
-    match v {
-        V::Entier(n) => Some(n),
-        V::Reel(f) => Some(f as i64),
-        V::Texte(s) => s.trim().parse::<i64>().ok().or_else(|| s.trim().parse::<f64>().ok().map(|f| f as i64)),
-        V::Bool(b) => Some(b as i64),
-        V::Grand(n) => num_traits::ToPrimitive::to_i64(n),
-        V::Nul => None,
-    }
-}
-
 unsafe extern "C" fn borne_boucle(ctx: *mut Contexte, quelle: u64, e: u64, c: u64) -> u64 {
-    match en_entier(vue(val(e, c))) {
+    match vue(val(e, c)).en_entier() {
         Some(n) => n as u64,
         None => {
             lever(ctx, match quelle {
@@ -275,6 +264,58 @@ unsafe extern "C" fn initialiser(ctx: *mut Contexte, fichier: u64, nb_globales: 
         let globales = vec![valeur::NUL; nb_globales as usize].into_boxed_slice();
         (*ctx).globales = Box::leak(globales).as_mut_ptr();
     }
+}
+
+// ─── Listes ───────────────────────────────────────────────────────────────
+
+unsafe extern "C" fn liste_nouvelle(sortie: *mut Valeur, place: u64) {
+    sortie.write(objets::liste(Vec::with_capacity(place.min(1 << 20) as usize)));
+}
+
+unsafe extern "C" fn liste_ajouter(le: u64, lc: u64, e: u64, c: u64) {
+    let v = val(e, c);
+    objets::retenir(v);
+    objets::lire_liste(val(le, lc).charge).elements_mut().push(v);
+}
+
+unsafe extern "C" fn indexer(sortie: *mut Valeur, ctx: *mut Contexte, oe: u64, oc: u64, ie: u64, ic: u64) {
+    sortie.write(rendre(ctx, listes::indexer(val(oe, oc), val(ie, ic))));
+}
+
+unsafe extern "C" fn indexer_ecrire(sortie: *mut Valeur, ctx: *mut Contexte, oe: u64, oc: u64, ie: u64, ic: u64, ve: u64, vc: u64) {
+    sortie.write(rendre(ctx, listes::indexer_ecrire(val(oe, oc), val(ie, ic), val(ve, vc))));
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn tranche(sortie: *mut Valeur, ctx: *mut Contexte, oe: u64, oc: u64, de: u64, dc: u64, fe: u64, fc: u64, pe: u64, pc: u64) {
+    sortie.write(rendre(ctx, listes::tranche(val(oe, oc), val(de, dc), val(fe, fc), val(pe, pc))));
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn tranche_ecrire(
+    sortie: *mut Valeur, ctx: *mut Contexte, oe: u64, oc: u64, de: u64, dc: u64, fe: u64, fc: u64, pe: u64, pc: u64, re: u64, rc: u64,
+) {
+    sortie.write(rendre(ctx, listes::tranche_ecrire(val(oe, oc), val(de, dc), val(fe, fc), val(pe, pc), val(re, rc))));
+}
+
+unsafe extern "C" fn elements(sortie: *mut Valeur, ctx: *mut Contexte, e: u64, c: u64) {
+    sortie.write(rendre(ctx, listes::elements(val(e, c))));
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn methode(sortie: *mut Valeur, ctx: *mut Contexte, oe: u64, oc: u64, nom: u64, args: u64, nb: u64, ligne: u64) {
+    let args: &[Valeur] = if nb == 0 { &[] } else { std::slice::from_raw_parts(args as *const Valeur, nb as usize) };
+    let v = match listes::methode(val(oe, oc), texte_constant(nom), args, ligne as usize) {
+        Ok(v) => v,
+        Err(listes::Echec { message, ligne }) => {
+            lever(ctx, message);
+            if let Some(l) = ligne {
+                ligne_erreur(ctx, l as u64);
+            }
+            valeur::NUL
+        }
+    };
+    sortie.write(v);
 }
 
 // ─── Table ────────────────────────────────────────────────────────────────
@@ -299,6 +340,14 @@ pub struct Table {
     pub puissance_entiere: unsafe extern "C" fn(*mut Contexte, u64, u64) -> u64,
     pub initialiser: unsafe extern "C" fn(*mut Contexte, u64, u64),
     pub borne_boucle: unsafe extern "C" fn(*mut Contexte, u64, u64, u64) -> u64,
+    pub liste_nouvelle: unsafe extern "C" fn(*mut Valeur, u64),
+    pub liste_ajouter: unsafe extern "C" fn(u64, u64, u64, u64),
+    pub indexer: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64),
+    pub indexer_ecrire: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64),
+    pub tranche: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64, u64, u64),
+    pub tranche_ecrire: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64),
+    pub elements: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64),
+    pub methode: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64),
 }
 
 pub static TABLE: Table = Table {
@@ -319,6 +368,14 @@ pub static TABLE: Table = Table {
     puissance_entiere,
     initialiser,
     borne_boucle,
+    liste_nouvelle,
+    liste_ajouter,
+    indexer,
+    indexer_ecrire,
+    tranche,
+    tranche_ecrire,
+    elements,
+    methode,
 };
 
 /// Contexte neuf pour lancer un programme.
@@ -353,6 +410,14 @@ mod tests {
             (Service::PuissanceEntiere, offset_of!(Table, puissance_entiere)),
             (Service::Initialiser, offset_of!(Table, initialiser)),
             (Service::BorneBoucle, offset_of!(Table, borne_boucle)),
+            (Service::ListeNouvelle, offset_of!(Table, liste_nouvelle)),
+            (Service::ListeAjouter, offset_of!(Table, liste_ajouter)),
+            (Service::Indexer, offset_of!(Table, indexer)),
+            (Service::IndexerEcrire, offset_of!(Table, indexer_ecrire)),
+            (Service::Tranche, offset_of!(Table, tranche)),
+            (Service::TrancheEcrire, offset_of!(Table, tranche_ecrire)),
+            (Service::Elements, offset_of!(Table, elements)),
+            (Service::Methode, offset_of!(Table, methode)),
         ];
         assert_eq!(decalages.len(), Service::TOUS.len());
         assert_eq!(std::mem::size_of::<Table>(), Service::TOUS.len() * 8);

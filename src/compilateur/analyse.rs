@@ -234,7 +234,18 @@ impl<'p> Analyseur<'p> {
                 self.expr(value, ligne, appelant)?;
                 match target {
                     AssignTarget::Variable(n) => self.lier(n, ou, ligne),
-                    _ => Err(non_pris(ligne, "l'affectation à un élément, une tranche ou un attribut")),
+                    AssignTarget::Index { obj, index } => {
+                        self.expr(index, ligne, appelant)?;
+                        self.expr(obj, ligne, appelant)
+                    }
+                    AssignTarget::Slice { obj, start, end, step } => {
+                        self.expr(obj, ligne, appelant)?;
+                        for e in [start, end, step].into_iter().flatten() {
+                            self.expr(e, ligne, appelant)?;
+                        }
+                        Ok(())
+                    }
+                    AssignTarget::Attribute { attr, .. } => Err(non_pris(ligne, &format!("l'affectation à l'attribut « .{attr} »"))),
                 }
             }
             Stmt::If { branches, else_body, .. } => {
@@ -315,12 +326,33 @@ impl<'p> Analyseur<'p> {
                 }
                 Ok(())
             }
-            Expr::List(_) => Err(non_pris(ligne, "les listes")),
+            Expr::List(elements) => {
+                for e in elements {
+                    self.expr(e, ligne, appelant)?;
+                }
+                Ok(())
+            }
+            Expr::Index { obj, index } => {
+                self.expr(obj, ligne, appelant)?;
+                self.expr(index, ligne, appelant)
+            }
+            Expr::Slice { obj, start, end, step } => {
+                self.expr(obj, ligne, appelant)?;
+                for e in [start, end, step].into_iter().flatten() {
+                    self.expr(e, ligne, appelant)?;
+                }
+                Ok(())
+            }
+            Expr::MethodCall { obj, args, .. } => {
+                self.expr(obj, ligne, appelant)?;
+                for a in args {
+                    self.expr(a, ligne, appelant)?;
+                }
+                Ok(())
+            }
             Expr::Dict(_) => Err(non_pris(ligne, "les dictionnaires")),
             Expr::CallExpr { .. } => Err(non_pris(ligne, "l'appel d'une valeur")),
             Expr::New { .. } => Err(non_pris(ligne, "« nouveau »")),
-            Expr::MethodCall { method, .. } => Err(non_pris(ligne, &format!("la méthode « .{method}() »"))),
-            Expr::Index { .. } | Expr::Slice { .. } => Err(non_pris(ligne, "l'indexation « x[…] »")),
             Expr::Attr { attr, .. } => Err(non_pris(ligne, &format!("l'attribut « .{attr} »"))),
             Expr::Lambda { .. } => Err(non_pris(ligne, "les fonctions anonymes")),
             Expr::ListComp { .. } | Expr::DictComp { .. } => Err(non_pris(ligne, "les compréhensions")),

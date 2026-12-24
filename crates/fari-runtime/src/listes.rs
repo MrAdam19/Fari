@@ -1,0 +1,523 @@
+//! Listes et textes indexés : les règles de l'interpréteur
+//! (`Value::index_get`, `index_set`, tranches, `list_method`, égalité et
+//! ordre des listes), reprises pour les valeurs d'un programme compilé.
+//!
+//! Les valeurs reçues sont empruntées ; une valeur rendue appartient à
+//! l'appelant. Un programme compilé n'a qu'un fil et aucun code du programme
+//! ne tourne pendant ces fonctions : une liste ne change pas pendant qu'on la
+//! parcourt (elle peut néanmoins se contenir elle-même).
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+
+use fari_abi::Valeur;
+use fari_commun::tranche;
+
+use crate::objets::{self, ObjListe};
+use crate::operations;
+use crate::valeur::{self, vue, NUL, V};
+
+pub type Resultat = Result<Valeur, String>;
+
+/// Message d'une comparaison qui ne finirait pas (deux structures
+/// circulaires distinctes), comme dans l'interpréteur.
+pub const STRUCTURE_CIRCULAIRE: &str = "Comparaison impossible : structure circulaire";
+
+// ─── Égalité et ordre ─────────────────────────────────────────────────────
+
+thread_local! {
+    /// Paires de listes en cours de comparaison (égalité ou ordre). Un
+    /// ensemble : une liste imbriquée très profondément se compare en un
+    /// temps proportionnel à sa profondeur.
+    static COMPARAISONS: RefCell<HashSet<(usize, usize)>> = RefCell::new(HashSet::new());
+}
+
+/// Compare deux listes distinctes : si la même paire est déjà en cours de
+/// comparaison plus haut, la comparaison tournerait sans fin.
+fn comparer_listes<R>(a: &ObjListe, b: &ObjListe, comparer: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    let paire = (a.adresse(), b.adresse());
+    if !COMPARAISONS.with(|c| c.borrow_mut().insert(paire)) {
+        return Err(STRUCTURE_CIRCULAIRE.to_string());
+    }
+    struct Garde((usize, usize));
+    impl Drop for Garde {
+        fn drop(&mut self) {
+            COMPARAISONS.with(|c| c.borrow_mut().remove(&self.0));
+        }
+    }
+    let _garde = Garde(paire);
+    comparer()
+}
+
+/// `a == b` entre listes : élément par élément ; la même liste est égale à
+/// elle-même sans rien parcourir.
+pub fn egal(a: &ObjListe, b: &ObjListe) -> Result<bool, String> {
+    if a.adresse() == b.adresse() {
+        return Ok(true);
+    }
+    comparer_listes(a, b, || unsafe {
+        let (x, y) = (a.elements(), b.elements());
+        if x.len() != y.len() {
+            return Ok(false);
+        }
+        for (u, w) in x.iter().zip(y) {
+            if !operations::egal(vue(*u), vue(*w))? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })
+}
+
+/// `a < b` entre listes : ordre lexicographique ; une liste n'est pas
+/// inférieure à elle-même.
+pub fn inferieur(a: &ObjListe, b: &ObjListe) -> Result<bool, String> {
+    if a.adresse() == b.adresse() {
+        return Ok(false);
+    }
+    comparer_listes(a, b, || unsafe {
+        let (x, y) = (a.elements(), b.elements());
+        for (u, w) in x.iter().zip(y) {
+            if operations::egal(vue(*u), vue(*w))? {
+                continue;
+            }
+            return operations::inferieur(vue(*u), vue(*w));
+        }
+        Ok(x.len() < y.len())
+    })
+}
+
+/// Position du premier élément égal à `v` (comparaison de `==`).
+unsafe fn position(l: &ObjListe, v: Valeur) -> Result<Option<usize>, String> {
+    for (i, x) in l.elements().iter().enumerate() {
+        if operations::egal(vue(*x), vue(v))? {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
+}
+
+// ─── Indexation ───────────────────────────────────────────────────────────
+
+/// Position (à partir de 0, négative si hors de la liste) de l'index `n`
+/// (à partir de 1, négatif depuis la fin).
+fn position_index(n: i64, longueur: usize) -> i64 {
+    if n < 0 {
+        longueur as i64 + n
+    } else {
+        n - 1
+    }
+}
+
+/// `objet[index]`.
+///
+/// # Safety
+/// Des valeurs valides.
+pub unsafe fn indexer(objet: Valeur, index: Valeur) -> Resultat {
+    let (o, i) = (vue(objet), vue(index));
+    match o {
+        V::Liste(l) => {
+            let n = i.en_entier().ok_or("Index doit être un entier")?;
+            let elements = l.elements();
+            match elements.get(position_index(n, elements.len()) as usize) {
+                Some(v) => {
+                    objets::retenir(*v);
+                    Ok(*v)
+                }
+                None => Err(format!("Index {} hors bornes.", i.afficher())),
+            }
+        }
+        V::Texte(s) => {
+            let n = i.en_entier().ok_or("Index doit être un entier")?;
+            let caracteres: Vec<char> = s.chars().collect();
+            caracteres
+                .get(position_index(n, caracteres.len()) as usize)
+                .map(|c| objets::texte(c.encode_utf8(&mut [0; 4])))
+                .ok_or_else(|| format!("Index {} hors bornes.", i.afficher()))
+        }
+        _ => Err(format!("'{}' n'est pas indexable.", o.type_nom())),
+    }
+}
+
+/// `objet[index] <- valeur`. Rend nul, ou, pour un texte (qui ne change
+/// pas), le texte modifié : le programme le réaffecte à la cible.
+///
+/// # Safety
+/// Des valeurs valides.
+pub unsafe fn indexer_ecrire(objet: Valeur, index: Valeur, valeur: Valeur) -> Resultat {
+    let (o, i) = (vue(objet), vue(index));
+    match o {
+        V::Texte(s) => {
+            let n = i.en_entier().ok_or("Index doit être un entier")?;
+            let mut caracteres: Vec<char> = s.chars().collect();
+            let p = position_index(n, caracteres.len());
+            if p < 0 || p >= caracteres.len() as i64 {
+                return Err(format!("Index {n} hors bornes (longueur {}).", caracteres.len()));
+            }
+            let p = p as usize;
+            caracteres.splice(p..=p, vue(valeur).afficher().chars());
+            Ok(objets::texte(&caracteres.into_iter().collect::<String>()))
+        }
+        V::Liste(l) => {
+            let n = i.en_entier().ok_or("Index doit être un entier")?;
+            let elements = l.elements_mut();
+            let longueur = elements.len();
+            let Some(place) = elements.get_mut(position_index(n, longueur) as usize) else {
+                return Err(format!("Index {} hors bornes (longueur {longueur}).", i.afficher()));
+            };
+            objets::retenir(valeur);
+            let ancienne = std::mem::replace(place, valeur);
+            objets::relacher(ancienne);
+            Ok(NUL)
+        }
+        _ => Err(format!("'{}' n'est pas indexable.", o.type_nom())),
+    }
+}
+
+// ─── Tranches ─────────────────────────────────────────────────────────────
+
+/// Pas d'une tranche : 1 s'il est absent ou n'est pas un entier ; zéro est
+/// une erreur.
+fn pas_de(pas: V) -> Result<i64, String> {
+    match pas.en_entier().unwrap_or(1) {
+        0 => Err("Tranche: le pas ne peut pas être zéro.".to_string()),
+        p => Ok(p),
+    }
+}
+
+/// `objet[debut..fin pas p]` (une borne absente vaut nul).
+///
+/// # Safety
+/// Des valeurs valides.
+pub unsafe fn tranche(objet: Valeur, debut: Valeur, fin: Valeur, pas: Valeur) -> Resultat {
+    let o = vue(objet);
+    let pas = pas_de(vue(pas))?;
+    let (debut, fin) = (vue(debut).en_entier(), vue(fin).en_entier());
+    match o {
+        V::Liste(l) => {
+            let elements = l.elements();
+            let choisis: Vec<Valeur> = tranche::indices(elements.len(), debut, fin, pas).into_iter().map(|i| elements[i]).collect();
+            Ok(objets::liste(objets::copies(&choisis)))
+        }
+        V::Texte(s) => {
+            let caracteres: Vec<char> = s.chars().collect();
+            let t: String = tranche::indices(caracteres.len(), debut, fin, pas).into_iter().map(|i| caracteres[i]).collect();
+            Ok(objets::texte(&t))
+        }
+        _ => Err(format!("'{}' ne supporte pas le slicing [..].", o.type_nom())),
+    }
+}
+
+/// Éléments d'une valeur itérable, dans une liste neuve.
+///
+/// # Safety
+/// Une valeur valide.
+pub unsafe fn elements(v: Valeur) -> Resultat {
+    match vue(v) {
+        V::Liste(l) => Ok(objets::liste(objets::copies(l.elements()))),
+        V::Texte(s) => Ok(objets::liste(s.chars().map(|c| objets::texte(c.encode_utf8(&mut [0; 4]))).collect())),
+        autre => Err(format!("'{}' n'est pas itérable.", autre.type_nom())),
+    }
+}
+
+/// `objet[debut..fin pas p] <- …` ; `remplacement` : la liste rendue par
+/// [`elements`]. Rend nul, ou le texte modifié (comme [`indexer_ecrire`]).
+///
+/// # Safety
+/// Des valeurs valides ; `remplacement` est une liste.
+pub unsafe fn tranche_ecrire(objet: Valeur, debut: Valeur, fin: Valeur, pas: Valeur, remplacement: Valeur) -> Resultat {
+    let o = vue(objet);
+    let pas = pas_de(vue(pas))?;
+    let (debut, fin) = (vue(debut).en_entier(), vue(fin).en_entier());
+    let V::Liste(r) = vue(remplacement) else {
+        return Err("tranche : éléments attendus".to_string());
+    };
+    let remplacement = r.elements();
+    match o {
+        V::Liste(l) => {
+            let (si, ei) = tranche::bornes_affectation(l.elements().len(), debut, fin);
+            let anciens: Vec<Valeur> = if pas == 1 {
+                let elements = l.elements_mut();
+                let lo = si.min(elements.len());
+                let hi = ei.min(elements.len()).max(lo);
+                elements.splice(lo..hi, objets::copies(remplacement)).collect()
+            } else {
+                let indices = tranche::indices_affectation(l.elements().len(), si, ei, pas);
+                if indices.len() != remplacement.len() {
+                    return Err(format!(
+                        "Affectation de tranche étendue (pas {}): {} élément(s) attendu(s), {} fourni(s).",
+                        pas, indices.len(), remplacement.len()));
+                }
+                let elements = l.elements_mut();
+                let mut anciens = Vec::new();
+                for (i, v) in indices.into_iter().zip(remplacement) {
+                    if i < elements.len() {
+                        objets::retenir(*v);
+                        anciens.push(std::mem::replace(&mut elements[i], *v));
+                    }
+                }
+                anciens
+            };
+            for a in anciens {
+                objets::relacher(a);
+            }
+            Ok(NUL)
+        }
+        V::Texte(s) => {
+            let mut caracteres: Vec<char> = s.chars().collect();
+            let (si, ei) = tranche::bornes_affectation(caracteres.len(), debut, fin);
+            if pas == 1 {
+                let nouveaux: Vec<char> = remplacement.iter().flat_map(|v| vue(*v).afficher().chars().collect::<Vec<_>>()).collect();
+                let lo = si.min(caracteres.len());
+                let hi = ei.min(caracteres.len()).max(lo);
+                caracteres.splice(lo..hi, nouveaux);
+            } else {
+                let indices = tranche::indices_affectation(caracteres.len(), si, ei, pas);
+                if indices.len() != remplacement.len() {
+                    return Err(format!(
+                        "Affectation de tranche étendue sur texte (pas {}): {} caractère(s) attendu(s), {} fourni(s).",
+                        pas, indices.len(), remplacement.len()));
+                }
+                for (i, v) in indices.into_iter().zip(remplacement) {
+                    let c = vue(*v).afficher().chars().next().unwrap_or('\0');
+                    if i < caracteres.len() {
+                        caracteres[i] = c;
+                    }
+                }
+            }
+            Ok(objets::texte(&caracteres.into_iter().collect::<String>()))
+        }
+        _ => Err(format!("Affectation de tranche non supportée sur '{}' (listes et texte sont assignables).", o.type_nom())),
+    }
+}
+
+// ─── Méthodes ─────────────────────────────────────────────────────────────
+
+/// Échec d'une méthode : le message et, s'il y en a une, la ligne de
+/// l'appel (sinon, celle de l'instruction).
+pub struct Echec {
+    pub message: String,
+    pub ligne: Option<usize>,
+}
+
+impl From<String> for Echec {
+    fn from(message: String) -> Echec {
+        Echec { message, ligne: None }
+    }
+}
+
+impl From<&str> for Echec {
+    fn from(message: &str) -> Echec {
+        Echec { message: message.to_string(), ligne: None }
+    }
+}
+
+/// `objet.nom(args…)` ; `ligne` : celle de l'appel.
+///
+/// # Safety
+/// Des valeurs valides.
+pub unsafe fn methode(objet: Valeur, nom: &str, args: &[Valeur], ligne: usize) -> Result<Valeur, Echec> {
+    let o = vue(objet);
+    match o {
+        V::Liste(l) => methode_liste(l, nom, args).map_err(Echec::from),
+        V::Texte(_) | V::Grand(_) => Err(Echec::from(format!(
+            "la méthode « .{nom}() » d'un {} : pas encore prise en charge par les programmes compilés \
+             (l'interpréteur l'exécute : « fari programme.fari »).",
+            if matches!(o, V::Texte(_)) { "texte" } else { "entier sans limite" }))),
+        _ => Err(Echec {
+            message: format!("Méthode '.{nom}()' indisponible sur '{}'.", o.type_nom()),
+            ligne: (ligne > 0).then_some(ligne),
+        }),
+    }
+}
+
+/// `list_method` de l'interpréteur.
+unsafe fn methode_liste(l: &ObjListe, nom: &str, args: &[Valeur]) -> Resultat {
+    let premier = || args.first().copied().unwrap_or(NUL);
+    let entier_arg = |i: usize| args.get(i).and_then(|v| vue(*v).en_entier());
+    match nom {
+        "ajouter" | "append" => {
+            let v = premier();
+            objets::retenir(v);
+            l.elements_mut().push(v);
+            Ok(NUL)
+        }
+        "inserer" | "insert" => {
+            let i = entier_arg(0).unwrap_or(1).wrapping_sub(1);
+            let v = args.get(1).copied().unwrap_or(NUL);
+            let i = i.max(0) as usize;
+            objets::retenir(v);
+            let elements = l.elements_mut();
+            if i >= elements.len() {
+                elements.push(v);
+            } else {
+                elements.insert(i, v);
+            }
+            Ok(NUL)
+        }
+        "retirer" | "remove" => {
+            if let Some(p) = position(l, premier())? {
+                let retire = l.elements_mut().remove(p);
+                objets::relacher(retire);
+            }
+            Ok(NUL)
+        }
+        "pop" | "depiler" => {
+            let i = entier_arg(0);
+            let elements = l.elements_mut();
+            if elements.is_empty() {
+                return Err("pop(): liste vide.".to_string());
+            }
+            let p = match i {
+                Some(n) => {
+                    let p = n.wrapping_sub(1);
+                    if p < 0 || p as usize >= elements.len() {
+                        return Err(format!("pop(): indice {} hors limites (liste de {} élément(s)).", n, elements.len()));
+                    }
+                    p as usize
+                }
+                None => elements.len() - 1,
+            };
+            // La référence de la liste passe à l'appelant.
+            Ok(elements.remove(p))
+        }
+        "trier" | "sort" => {
+            // Éléments incomparables : l'erreur de « < », et la liste reste
+            // telle quelle. Même tri (et mêmes comparaisons) que l'interpréteur.
+            let copie = l.elements().clone();
+            let triee = fari_commun::tri::trier(copie, &mut |a: &Valeur, b: &Valeur| operations::inferieur(vue(*a), vue(*b)))?;
+            *l.elements_mut() = triee;
+            Ok(NUL)
+        }
+        "inverser" | "reverse" => {
+            l.elements_mut().reverse();
+            Ok(NUL)
+        }
+        "longueur" | "len" => Ok(valeur::entier(l.elements().len() as i64)),
+        "contient" | "contains" => Ok(valeur::booleen(position(l, premier())?.is_some())),
+        "vider" | "clear" => {
+            let anciens = std::mem::take(l.elements_mut());
+            for a in anciens {
+                objets::relacher(a);
+            }
+            Ok(NUL)
+        }
+        "copier" | "copy" => Ok(objets::liste(objets::copies(l.elements()))),
+        "index" | "trouver" => Ok(valeur::entier(match position(l, premier())? {
+            Some(i) => i as i64 + 1,
+            None => -1,
+        })),
+        "compter" | "count" => {
+            let v = premier();
+            let mut n = 0;
+            for x in l.elements() {
+                if operations::egal(vue(*x), vue(v))? {
+                    n += 1;
+                }
+            }
+            Ok(valeur::entier(n))
+        }
+        "etendre" | "extend" => {
+            if let Some(V::Liste(autre)) = args.first().map(|a| vue(*a)) {
+                let ajout = objets::copies(autre.elements());
+                l.elements_mut().extend(ajout);
+            }
+            Ok(NUL)
+        }
+        "premier" | "head" => match l.elements().first() {
+            Some(v) => {
+                objets::retenir(*v);
+                Ok(*v)
+            }
+            None => Err("premier(): liste vide.".to_string()),
+        },
+        "dernier" | "last" => match l.elements().last() {
+            Some(v) => {
+                objets::retenir(*v);
+                Ok(*v)
+            }
+            None => Err("dernier(): liste vide.".to_string()),
+        },
+        "sous_liste" | "slice" => {
+            let a = entier_arg(0).unwrap_or(1) as usize;
+            let elements = l.elements();
+            let b = entier_arg(1).unwrap_or(elements.len() as i64) as usize;
+            let debut = a.saturating_sub(1).min(elements.len());
+            let fin = b.min(elements.len()).max(debut);
+            Ok(objets::liste(objets::copies(&elements[debut..fin])))
+        }
+        "joindre" | "join" => {
+            let separateur = args.first().map(|v| vue(*v).afficher()).unwrap_or_default();
+            let textes: Vec<String> = l.elements().iter().map(|v| vue(*v).afficher()).collect();
+            Ok(objets::texte(&textes.join(&separateur)))
+        }
+        _ => Err(format!("Méthode '{nom}' inconnue sur liste.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe fn liste_circulaire() -> Valeur {
+        let l = objets::liste(vec![valeur::entier(1)]);
+        objets::retenir(l);
+        objets::lire_liste(l.charge).elements_mut().push(l);
+        l
+    }
+
+    #[test]
+    fn affichage_et_comparaison_circulaires() {
+        unsafe {
+            let (a, b) = (liste_circulaire(), liste_circulaire());
+            assert_eq!(vue(a).afficher(), "[1, [...]]");
+            assert_eq!(operations::egal(vue(a), vue(a)), Ok(true));
+            assert_eq!(operations::inferieur(vue(a), vue(a)), Ok(false));
+            assert_eq!(operations::egal(vue(a), vue(b)).unwrap_err(), STRUCTURE_CIRCULAIRE);
+            assert_eq!(operations::inferieur(vue(a), vue(b)).unwrap_err(), STRUCTURE_CIRCULAIRE);
+            // La comparaison finit sans parcourir le cycle : réponse normale.
+            let c = objets::liste(vec![valeur::entier(1), valeur::entier(2)]);
+            assert_eq!(operations::egal(vue(a), vue(c)), Ok(false));
+            // Une liste circulaire reste en mémoire (comptage de références seul).
+            objets::relacher(a);
+            objets::relacher(b);
+            objets::relacher(c);
+        }
+    }
+
+    #[test]
+    fn imbrication_profonde() {
+        // Bien plus profond que ce que l'interpréteur affiche ou compare.
+        unsafe fn profonde(n: usize) -> Valeur {
+            let mut v = objets::liste(Vec::new());
+            for _ in 0..n {
+                v = objets::liste(vec![v]);
+            }
+            v
+        }
+        let fil = std::thread::Builder::new().stack_size(256 << 20).spawn(|| unsafe {
+            let (a, b) = (profonde(100_000), profonde(100_000));
+            assert_eq!(operations::egal(vue(a), vue(b)), Ok(true));
+            assert_eq!(vue(a).afficher().len(), 200_002);
+            objets::relacher(a);
+            objets::relacher(b);
+        });
+        fil.unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn methodes_et_tranches() {
+        unsafe {
+            let l = objets::liste(vec![valeur::entier(3), valeur::entier(1), valeur::entier(2)]);
+            methode(l, "trier", &[], 1).ok().unwrap();
+            assert_eq!(vue(l).afficher(), "[1, 2, 3]");
+            let t = tranche(l, NUL, NUL, valeur::entier(-1)).unwrap();
+            assert_eq!(vue(t).afficher(), "[3, 2, 1]");
+            let e = methode(valeur::entier(5), "ajouter", &[], 7).err().unwrap();
+            assert_eq!((e.message.as_str(), e.ligne), ("Méthode '.ajouter()' indisponible sur 'entier'.", Some(7)));
+            assert_eq!(indexer(l, valeur::entier(4)).unwrap_err(), "Index 4 hors bornes.");
+            objets::relacher(t);
+            objets::relacher(l);
+        }
+    }
+}

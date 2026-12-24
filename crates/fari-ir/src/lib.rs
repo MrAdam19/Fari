@@ -293,6 +293,25 @@ pub enum Instr {
     /// l'interpréteur : réel tronqué, texte lu, booléen 0 ou 1) ; une valeur
     /// qui ne s'y prête pas est une erreur propre à la borne.
     BorneDe { dst: Local, src: Local, borne: Borne, echec: SiEchec },
+    /// Liste neuve des valeurs (`Dyn`) données, dans l'ordre.
+    Liste { dst: Local, elements: Vec<Local> },
+    /// `objet[index]`.
+    Indexer { dst: Local, objet: Local, index: Local, echec: SiEchec },
+    /// `objet[index] <- valeur`. Un texte ne change pas : `texte` reçoit le
+    /// texte modifié, à réaffecter à la cible ; sinon nul.
+    IndexerEcrire { texte: Local, objet: Local, index: Local, valeur: Local, echec: SiEchec },
+    /// `objet[debut..fin pas p]` ; une borne absente est nul.
+    Tranche { dst: Local, objet: Local, debut: Local, fin: Local, pas: Local, echec: SiEchec },
+    /// `objet[debut..fin pas p] <- …` ; `elements` : la liste rendue par
+    /// [`Instr::Elements`]. `texte` : comme pour [`Instr::IndexerEcrire`].
+    TrancheEcrire { texte: Local, objet: Local, debut: Local, fin: Local, pas: Local, elements: Local, echec: SiEchec },
+    /// Éléments d'une valeur itérable, dans une liste neuve.
+    Elements { dst: Local, src: Local, echec: SiEchec },
+    /// `objet.nom(args…)` ; `ligne` : celle de l'appel (pour l'erreur d'une
+    /// méthode indisponible).
+    Methode { dst: Local, objet: Local, nom: Texte, args: Vec<Local>, ligne: u32, echec: SiEchec },
+    /// `src` (`Dyn`) est-il nul ? (`dst` : `Bool`).
+    EstNul { dst: Local, src: Local },
 }
 
 /// Quelle borne d'une boucle `de … jusques a`.
@@ -313,7 +332,9 @@ impl Instr {
             | DivEntiers { dst, .. } | OpReel { dst, .. } | NegReel { dst, .. } | Comparer { dst, .. }
             | Non { dst, .. } | Verite { dst, .. } | OpDyn { dst, .. } | ComparerDyn { dst, .. }
             | NegDyn { dst, .. } | EnTexte { dst, .. } | LireGlobale { dst, .. } | AjouterVerifie { dst, .. }
-            | BorneDe { dst, .. } => Some(*dst),
+            | BorneDe { dst, .. } | Liste { dst, .. } | Indexer { dst, .. } | Tranche { dst, .. } | Elements { dst, .. }
+            | Methode { dst, .. } | EstNul { dst, .. } => Some(*dst),
+            IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } => None,
         }
@@ -326,7 +347,8 @@ impl Instr {
             Deballer { echec, .. } | Verifier { echec, .. } | OpEntier { echec, .. } | NegEntier { echec, .. }
             | DivEntiers { echec, .. } | OpReel { echec, .. } | OpDyn { echec, .. } | ComparerDyn { echec, .. }
             | NegDyn { echec, .. } | Afficher { echec, .. } | Appel { echec, .. } | Lever { echec, .. }
-            | LeverValeur { echec, .. } | BorneDe { echec, .. } => Some(*echec),
+            | LeverValeur { echec, .. } | BorneDe { echec, .. } | Indexer { echec, .. } | IndexerEcrire { echec, .. }
+            | Tranche { echec, .. } | TrancheEcrire { echec, .. } | Elements { echec, .. } | Methode { echec, .. } => Some(*echec),
             _ => None,
         }
     }
@@ -340,7 +362,9 @@ impl Instr {
             Constante { val, .. } => matches!(val, self::Constante::Nul | self::Constante::Texte(_)),
             GrandLitteral { .. } | Emballer { .. } | Deballer { .. } | Verifier { .. } | Verite { .. }
             | OpDyn { .. } | ComparerDyn { .. } | NegDyn { .. } | EnTexte { .. } | Afficher { .. }
-            | LireGlobale { .. } | EcrireGlobale { .. } | LeverValeur { .. } | BorneDe { .. } => true,
+            | LireGlobale { .. } | EcrireGlobale { .. } | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
+            | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. } | TrancheEcrire { .. } | Elements { .. }
+            | Methode { .. } | EstNul { .. } => true,
             // Copier un Dyn compte une référence ; les erreurs passent par la runtime.
             _ => false,
         }
@@ -482,6 +506,33 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         est(*deborde, Bool, "addition vérifiée")
                     }
                     Instr::BorneDe { dst, src, .. } => { est(*src, Dyn, "borne")?; est(*dst, Entier, "borne") }
+                    Instr::Liste { dst, elements } => {
+                        for e in elements { est(*e, Dyn, "élément de liste")?; }
+                        est(*dst, Dyn, "liste")
+                    }
+                    Instr::Indexer { dst, objet, index, .. } => {
+                        est(*objet, Dyn, "indexer")?; est(*index, Dyn, "indexer")?; est(*dst, Dyn, "indexer")
+                    }
+                    Instr::IndexerEcrire { texte: t, objet, index, valeur, .. } => {
+                        est(*objet, Dyn, "indexer")?; est(*index, Dyn, "indexer")?; est(*valeur, Dyn, "indexer")?;
+                        est(*t, Dyn, "indexer")
+                    }
+                    Instr::Tranche { dst, objet, debut, fin, pas, .. } => {
+                        for l in [objet, debut, fin, pas, dst] { est(*l, Dyn, "tranche")?; }
+                        Ok(())
+                    }
+                    Instr::TrancheEcrire { texte: t, objet, debut, fin, pas, elements, .. } => {
+                        for l in [objet, debut, fin, pas, elements, t] { est(*l, Dyn, "tranche")?; }
+                        Ok(())
+                    }
+                    Instr::Elements { dst, src, .. } => { est(*src, Dyn, "éléments")?; est(*dst, Dyn, "éléments") }
+                    Instr::Methode { dst, objet, nom, args, .. } => {
+                        texte(*nom)?;
+                        est(*objet, Dyn, "méthode")?;
+                        for a in args { est(*a, Dyn, "argument de méthode")?; }
+                        est(*dst, Dyn, "méthode")
+                    }
+                    Instr::EstNul { dst, src } => { est(*src, Dyn, "est nul")?; est(*dst, Bool, "est nul") }
                 }
             })();
             r.map_err(ctx)?;
@@ -582,6 +633,26 @@ impl fmt::Display for AffInstr<'_> {
             Instr::LeverValeur { src, echec } => write!(f, "lever {}{}", v(src), e(echec)),
             Instr::AjouterVerifie { dst, deborde, a, b } => write!(f, "{}, {} = {} +? {}", v(dst), v(deborde), v(a), v(b)),
             Instr::BorneDe { dst, src, borne, echec } => write!(f, "{} = borne {borne:?} {}{}", v(dst), v(src), e(echec)),
+            Instr::Liste { dst, elements } => {
+                let el: Vec<String> = elements.iter().map(v).collect();
+                write!(f, "{} = [{}]", v(dst), el.join(", "))
+            }
+            Instr::Indexer { dst, objet, index, echec } => write!(f, "{} = {}[{}]{}", v(dst), v(objet), v(index), e(echec)),
+            Instr::IndexerEcrire { texte, objet, index, valeur, echec } => {
+                write!(f, "{} = {}[{}] <- {}{}", v(texte), v(objet), v(index), v(valeur), e(echec))
+            }
+            Instr::Tranche { dst, objet, debut, fin, pas, echec } => {
+                write!(f, "{} = {}[{}..{} pas {}]{}", v(dst), v(objet), v(debut), v(fin), v(pas), e(echec))
+            }
+            Instr::TrancheEcrire { texte, objet, debut, fin, pas, elements, echec } => {
+                write!(f, "{} = {}[{}..{} pas {}] <- {}{}", v(texte), v(objet), v(debut), v(fin), v(pas), v(elements), e(echec))
+            }
+            Instr::Elements { dst, src, echec } => write!(f, "{} = éléments {}{}", v(dst), v(src), e(echec)),
+            Instr::Methode { dst, objet, nom, args, ligne, echec } => {
+                let args: Vec<String> = args.iter().map(v).collect();
+                write!(f, "{} = {}.t{}({}) ligne {ligne}{}", v(dst), v(objet), nom.0, args.join(", "), e(echec))
+            }
+            Instr::EstNul { dst, src } => write!(f, "{} = est_nul {}", v(dst), v(src)),
         }
     }
 }

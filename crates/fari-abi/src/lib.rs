@@ -22,8 +22,9 @@
 const _: () = assert!(core::mem::size_of::<usize>() == 8);
 
 /// Version du contrat : un socle ne reçoit que du code produit pour la même.
-/// (2 : les valeurs rendues passent par une adresse, voir [`Genre`].)
-pub const VERSION: u32 = 2;
+/// (2 : les valeurs rendues passent par une adresse, voir [`Genre`] ;
+/// 3 : les listes.)
+pub const VERSION: u32 = 3;
 
 // ─── Valeurs ──────────────────────────────────────────────────────────────
 
@@ -49,7 +50,11 @@ pub mod etiquette {
     pub const TEXTE: u64 = 4;
     /// Charge : adresse d'un entier sans limite (disposition propre à la runtime).
     pub const GRAND: u64 = 5;
+    /// Charge : adresse d'une liste (disposition propre à la runtime).
+    pub const LISTE: u64 = 6;
     pub const PREMIER_OBJET: u64 = TEXTE;
+    // Les objets (comptés par références) viennent après les valeurs simples.
+    const _: () = assert!(LISTE >= PREMIER_OBJET && GRAND >= PREMIER_OBJET);
 }
 
 /// En-tête d'un texte, suivi de ses `longueur` octets UTF-8. Les textes écrits
@@ -200,6 +205,31 @@ services! {
     Initialiser(Contexte, Mot, Mot) -> ();
     /// Borne d'une boucle `de … jusques a` ([`borne`]) en entier.
     BorneBoucle(Contexte, Mot, Valeur) -> (Mot);
+    /// Liste vide ; argument : la place à prévoir (nombre d'éléments).
+    ListeNouvelle(Mot) -> (Valeur);
+    /// Ajoute une valeur à la fin d'une liste (qui en prend une référence).
+    ListeAjouter(Valeur, Valeur) -> ();
+    /// `objet[index]`.
+    Indexer(Contexte, Valeur, Valeur) -> (Valeur);
+    /// `objet[index] <- valeur`. Un texte ne change pas : le service rend le
+    /// texte modifié, que le programme réaffecte à la cible ; sinon il rend
+    /// nul. Arguments : objet, index, valeur.
+    IndexerEcrire(Contexte, Valeur, Valeur, Valeur) -> (Valeur);
+    /// `objet[debut..fin pas p]`. Une borne absente est nul (comme une borne
+    /// qui n'est pas un entier). Arguments : objet, début, fin, pas.
+    Tranche(Contexte, Valeur, Valeur, Valeur, Valeur) -> (Valeur);
+    /// `objet[debut..fin pas p] <- elements` : `elements` est la liste rendue
+    /// par [`Service::Elements`]. Rend nul, ou le texte modifié (comme
+    /// [`Service::IndexerEcrire`]). Arguments : objet, début, fin, pas,
+    /// éléments.
+    TrancheEcrire(Contexte, Valeur, Valeur, Valeur, Valeur, Valeur) -> (Valeur);
+    /// Éléments d'une valeur itérable, dans une liste neuve (`por cadhuna`,
+    /// affectation de tranche).
+    Elements(Contexte, Valeur) -> (Valeur);
+    /// `objet.methode(args…)`. Arguments : objet, nom de la méthode (texte
+    /// constant), adresse des arguments ([`Valeur`] consécutives), nombre
+    /// d'arguments, ligne de l'appel.
+    Methode(Contexte, Valeur, Mot, Mot, Mot, Mot) -> (Valeur);
 }
 
 /// Bornes de [`Service::BorneBoucle`].

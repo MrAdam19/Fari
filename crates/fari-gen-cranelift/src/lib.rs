@@ -734,9 +734,8 @@ impl<'f> Corps<'f> {
                 let (be, bc) = self.dyn_(b, *rhs);
                 let code = b.ins().iconst(types::I64, code_comparaison(*op) as i64);
                 let res = self.service(b, Service::Comparer, &[code, ae, ac, be, bc]);
-                if !matches!(op, fir::Cmp::Egal | fir::Cmp::Different) {
-                    self.verifier_erreur(b, *echec);
-                }
+                // L'égalité aussi peut échouer (deux listes circulaires).
+                self.verifier_erreur(b, *echec);
                 let v = b.ins().icmp_imm_s(IntCC::NotEqual, res[0], 0);
                 self.ecrire(b, *dst, v);
             }
@@ -836,8 +835,84 @@ impl<'f> Corps<'f> {
                 let suite = b.create_block();
                 b.switch_to_block(suite);
             }
+            I::Liste { dst, elements } => {
+                let place = b.ins().iconst(types::I64, elements.len() as i64);
+                let l = self.service(b, Service::ListeNouvelle, &[place]);
+                for el in elements {
+                    let (e, c) = self.dyn_(b, *el);
+                    self.service(b, Service::ListeAjouter, &[l[0], l[1], e, c]);
+                }
+                self.ecrire_dyn(b, *dst, l[0], l[1]);
+            }
+            I::Indexer { dst, objet, index, echec } => {
+                let args = self.dyns(b, &[*objet, *index]);
+                let res = self.service(b, Service::Indexer, &args);
+                self.verifier_erreur(b, *echec);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::IndexerEcrire { texte, objet, index, valeur, echec } => {
+                let args = self.dyns(b, &[*objet, *index, *valeur]);
+                let res = self.service(b, Service::IndexerEcrire, &args);
+                self.verifier_erreur(b, *echec);
+                self.ecrire_dyn(b, *texte, res[0], res[1]);
+            }
+            I::Tranche { dst, objet, debut, fin, pas, echec } => {
+                let args = self.dyns(b, &[*objet, *debut, *fin, *pas]);
+                let res = self.service(b, Service::Tranche, &args);
+                self.verifier_erreur(b, *echec);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::TrancheEcrire { texte, objet, debut, fin, pas, elements, echec } => {
+                let args = self.dyns(b, &[*objet, *debut, *fin, *pas, *elements]);
+                let res = self.service(b, Service::TrancheEcrire, &args);
+                self.verifier_erreur(b, *echec);
+                self.ecrire_dyn(b, *texte, res[0], res[1]);
+            }
+            I::Elements { dst, src, echec } => {
+                let args = self.dyns(b, &[*src]);
+                let res = self.service(b, Service::Elements, &args);
+                self.verifier_erreur(b, *echec);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::Methode { dst, objet, nom, args, ligne, echec } => {
+                // Les arguments, consécutifs sur la pile (deux mots chacun).
+                let adresse = if args.is_empty() {
+                    b.ins().iconst(types::I64, 0)
+                } else {
+                    let zone = b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, 16 * args.len() as u32, 3));
+                    for (i, a) in args.iter().enumerate() {
+                        let (e, c) = self.dyn_(b, *a);
+                        b.ins().stack_store(types::I64, e, zone, 16 * i as i32);
+                        b.ins().stack_store(types::I64, c, zone, 16 * i as i32 + 8);
+                    }
+                    b.ins().stack_addr(types::I64, zone, 0)
+                };
+                let (oe, oc) = self.dyn_(b, *objet);
+                let nom = r.texte(b, *nom);
+                let nb = b.ins().iconst(types::I64, args.len() as i64);
+                let ligne = b.ins().iconst(types::I64, *ligne as i64);
+                let res = self.service(b, Service::Methode, &[oe, oc, nom, adresse, nb, ligne]);
+                self.verifier_erreur(b, *echec);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::EstNul { dst, src } => {
+                let (e, _) = self.dyn_(b, *src);
+                let v = b.ins().icmp_imm_s(IntCC::Equal, e, etiquette::NUL as i64);
+                self.ecrire(b, *dst, v);
+            }
         }
         Ok(())
+    }
+
+    /// Locaux `Dyn` aplatis en mots (étiquette, charge), dans l'ordre.
+    fn dyns(&self, b: &mut FunctionBuilder, locaux: &[fir::Local]) -> Vec<ir::Value> {
+        let mut mots = Vec::with_capacity(2 * locaux.len());
+        for l in locaux {
+            let (e, c) = self.dyn_(b, *l);
+            mots.push(e);
+            mots.push(c);
+        }
+        mots
     }
 
     /// Opération entière vérifiée.

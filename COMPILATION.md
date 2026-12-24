@@ -37,6 +37,15 @@ Options :
   `avant`, `rendre`, `lever`.
 - **Fonctions** : `savir f(a, b): … ci fine`, récursives ou non, avec ou sans
   annotations de type.
+- **Listes** : `[1, "a", [2]]`, lecture `l[i]` (index négatifs compris),
+  tranches `l[a..b pas p]`, affectation `l[i] <- v`, `l[i] +<- v` et
+  `l[a..b] <- [...]`, toutes les méthodes (`.ajouter()`, `.inserer()`,
+  `.pop()`, `.trier()`, `.joindre()`, `.sous_liste()`…), `+` et `*`,
+  égalité et ordre, annotation `liste`. Une liste est partagée comme dans
+  l'interpréteur : la modifier par une variable se voit par les autres.
+- **Indexation des textes** : `t[i]`, `t[a..b pas p]` (par caractères, pas
+  par octets), et `t[i] <- "x"`, `t[a..b] <- "xy"`, qui refont le texte et
+  le réaffectent à la variable ou à l'élément de liste.
 
 Les messages d'erreur sont **les mêmes** que ceux de l'interpréteur, avec
 le même fichier et la même ligne :
@@ -50,14 +59,24 @@ la sortie est un tuyau fermé (`./programme | head`).
 
 ### Pas encore pris en charge
 
-Listes, dictionnaires, `por cadhuna`, `assaier`, `archet`, `querre`, les
-fonctions prédéfinies (`longueur`, `lire`…), les fonctions anonymes, les
+Dictionnaires, `por cadhuna`, les compréhensions, `x in liste`,
+`assaier`, `archet`, `querre`, les fonctions prédéfinies (`longueur`,
+`lire`…), les attributs (`objet.nom`), les fonctions anonymes, les
 fonctions définies dans un bloc, les valeurs par défaut des paramètres, les
 fractions exactes, la mise en forme `{x:.2f}`, le shell. Le compilateur le
 dit, avec la ligne :
 
 ```
-✦ Compilation impossible — [prog.fari] Ligne 1 — les listes : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »).
+✦ Compilation impossible — [prog.fari] Ligne 1 — les dictionnaires : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »).
+```
+
+Les **méthodes des textes** (`t.majuscules()`…) et des entiers sans limite
+ne sont pas encore prises en charge non plus. Le programme se compile (la
+méthode dépend de la valeur, connue seulement à l'exécution), mais il
+s'arrête à cet appel avec un message clair et la ligne :
+
+```
+✦ Sagrament rompu — [prog.fari] Ligne 3 — la méthode « .majuscules() » d'un texte : pas encore prise en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).
 ```
 
 ## Le sous-ensemble typé
@@ -136,11 +155,12 @@ socle (runtime fari-runtime en exécutable statique) + code du programme
 ```
 
 - **La runtime** (`crates/fari-runtime`) est petite et séparée de
-  l'interpréteur : environ 1 500 lignes, et pour seules dépendances
-  `num-bigint`, `num-integer`, `num-traits` (entiers sans limite). Elle
-  donne au code compilé les valeurs dynamiques (comptées par références),
-  l'affichage, les opérations entre valeurs de types variés et les messages
-  d'erreur.
+  l'interpréteur : environ 2 000 lignes, et pour seules dépendances
+  `num-bigint`, `num-integer`, `num-traits` (entiers sans limite) et
+  `fari-commun`, les calculs qu'elle partage avec l'interpréteur (le tri,
+  les bornes des tranches). Elle donne au code compilé les valeurs
+  dynamiques (comptées par références), les listes, l'affichage, les
+  opérations entre valeurs de types variés et les messages d'erreur.
 - **Le contrat** entre le code compilé et la runtime (`crates/fari-abi`)
   fixe la représentation des valeurs (deux mots : étiquette et contenu) et
   une table de services appelés par le code. Tous les paramètres des
@@ -303,7 +323,9 @@ le corpus sous Linux avec lui, puis lance les programmes sur un vrai Mac à
 puce Apple (ARM64 directement, x86-64 par Rosetta 2), vérifie chaque
 signature avec `codesign` et compare de même.
 
-## Seule différence voulue : la profondeur de récursion
+## Différences voulues
+
+### La profondeur de récursion
 
 Le programme compilé tourne avec une pile de 256 Mo (réservée, occupée
 seulement au besoin). Une récursion très profonde, qui épuiserait la pile
@@ -311,6 +333,23 @@ de l'interpréteur, aboutit donc compilée : `f(100000)` marche, là où
 l'interpréteur s'arrête bien avant. Une récursion sans fin épuise les deux
 de la même façon, avec le même message (`thread 'main' has overflowed its
 stack`) et le même arrêt.
+
+### La profondeur d'imbrication des listes
+
+Pour la même raison, une liste imbriquée très profondément (une liste dans
+une liste, des dizaines de milliers de fois) s'affiche et se compare
+compilée, là où l'interpréteur peut épuiser sa pile. Sa libération ne
+récurse pas : même un million de niveaux se libère sans risque.
+
+## Mémoire des listes
+
+La mémoire d'une liste est rendue dès que plus rien ne la désigne (comptage
+de références). Une liste qui se contient elle-même (`l.ajouter(l)`), ou
+deux listes qui se contiennent l'une l'autre, ne sont jamais rendues : elles
+restent en mémoire jusqu'à la fin du programme. Elles se comportent pour le
+reste comme dans l'interpréteur : affichage `[1, [...]]`, égalité avec
+elles-mêmes, et « Comparaison impossible : structure circulaire » si l'on
+compare deux structures circulaires distinctes.
 
 ## Limites actuelles
 

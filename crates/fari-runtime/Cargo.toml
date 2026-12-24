@@ -8,10 +8,12 @@ repository = "https://github.com/MrAdam19/fari"
 publish = false
 
 # La runtime doit rester petite, pour pouvoir un jour être réduite ou
-# supprimée (niveau 4). Seule dépendance : les entiers sans limite, les mêmes
-# que ceux de l'interpréteur (affichage, division, comparaisons identiques).
+# supprimée (niveau 4). Dépendances : les entiers sans limite, les mêmes que
+# ceux de l'interpréteur (affichage, division, comparaisons identiques), et
+# les calculs communs avec l'interpréteur (tri, tranches).
 [dependencies]
 fari-abi = { path = "../fari-abi" }
+fari-commun = { path = "../fari-commun" }
 num-bigint = { version = "0.4", default-features = false, features = ["std"] }
 num-integer = { version = "0.1", default-features = false }
 num-traits = { version = "0.2", default-features = false, features = ["std"] }

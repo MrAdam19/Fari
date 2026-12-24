@@ -1,6 +1,6 @@
 //! Opérations dynamiques : les règles de l'interpréteur (`Value::add`…,
 //! `maths::nombre::operer`), reprises pour les types d'un programme compilé
-//! (nul, booléens, entiers, entiers sans limite, réels, textes).
+//! (nul, booléens, entiers, entiers sans limite, réels, textes, listes).
 //!
 //! Chaque fonction rend une valeur dont l'appelant possède la référence, ou
 //! le message d'erreur de l'interpréteur.
@@ -13,6 +13,7 @@ use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
 use crate::objets;
+use crate::listes;
 use crate::valeur::{self, grand_vers_reel, V};
 
 pub type Resultat = Result<Valeur, String>;
@@ -284,6 +285,11 @@ pub fn ajouter(a: V, b: V) -> Resultat {
         (V::Texte(x), V::Texte(y)) => Ok(texte(format!("{x}{y}"))),
         (V::Texte(x), _) => Ok(texte(format!("{x}{}", b.afficher()))),
         (_, V::Texte(y)) => Ok(texte(format!("{}{y}", a.afficher()))),
+        (V::Liste(x), V::Liste(y)) => unsafe {
+            let mut v = objets::copies(x.elements());
+            v.extend(objets::copies(y.elements()));
+            Ok(objets::liste(v))
+        },
         _ => nombres(Op::Ajouter, a, b).unwrap_or_else(|| Err(invalide(Op::Ajouter, a, b))),
     }
 }
@@ -305,6 +311,18 @@ pub fn multiplier(a: V, b: V) -> Resultat {
         (V::Entier(x), V::Reel(y)) => Ok(valeur::reel(x as f64 * y)),
         (V::Reel(x), V::Entier(y)) => Ok(valeur::reel(x * y as f64)),
         (V::Texte(s), V::Entier(n)) | (V::Entier(n), V::Texte(s)) => Ok(texte(s.repeat(n.max(0) as usize))),
+        // `liste * n` (pas `n * liste`) : n fois les éléments, rien si n ≤ 0.
+        (V::Liste(l), V::Entier(n)) => unsafe {
+            let elements = l.elements();
+            let mut v = Vec::new();
+            for _ in 0..n {
+                for e in elements {
+                    objets::retenir(*e);
+                    v.push(*e);
+                }
+            }
+            Ok(objets::liste(v))
+        },
         _ => nombres(Op::Multiplier, a, b).unwrap_or_else(|| Err(invalide(Op::Multiplier, a, b))),
     }
 }
@@ -394,15 +412,20 @@ pub fn oppose(a: V) -> Resultat {
     }
 }
 
-// ─── Comparaisons (Value::compare_eq, compare_lt) ─────────────────────────
+// ─── Comparaisons (Value::egal, compare_lt) ───────────────────────────────
 
-pub fn egal(a: V, b: V) -> bool {
+/// `a == b`. Deux structures circulaires distinctes dont la comparaison ne
+/// finirait pas : erreur (voir [`listes::egal`]).
+pub fn egal(a: V, b: V) -> Result<bool, String> {
     if est_grand(a) || est_grand(b) {
         if let (Some(ra), Some(rb)) = (rang(a), rang(b)) {
-            return if ra.max(rb) == 0 { grand_de(a) == grand_de(b) } else { reel_de(a) == reel_de(b) };
+            return Ok(if ra.max(rb) == 0 { grand_de(a) == grand_de(b) } else { reel_de(a) == reel_de(b) });
         }
     }
-    match (a, b) {
+    if let (V::Liste(x), V::Liste(y)) = (a, b) {
+        return listes::egal(x, y);
+    }
+    Ok(match (a, b) {
         (V::Nul, V::Nul) => true,
         (V::Bool(x), V::Bool(y)) => x == y,
         (V::Entier(x), V::Entier(y)) => x == y,
@@ -413,7 +436,7 @@ pub fn egal(a: V, b: V) -> bool {
         (V::Bool(x), V::Entier(y)) => (x as i64) == y,
         (V::Entier(x), V::Bool(y)) => x == (y as i64),
         _ => false,
-    }
+    })
 }
 
 /// `a < b`.
@@ -430,6 +453,7 @@ pub fn inferieur(a: V, b: V) -> Result<bool, String> {
         (V::Reel(x), V::Entier(y)) => Ok(x < (y as f64)),
         (V::Bool(x), V::Bool(y)) => Ok(!x & y),
         (V::Texte(x), V::Texte(y)) => Ok(x < y),
+        (V::Liste(x), V::Liste(y)) => listes::inferieur(x, y),
         _ => Err(format!("Comparaison '<' invalide entre {} et {}", a.type_nom(), b.type_nom())),
     }
 }
@@ -477,8 +501,8 @@ fn comparer_exact(n: &BigInt, f: f64) -> Ordering {
 pub fn comparer(code: u64, a: V, b: V) -> Result<bool, String> {
     use fari_abi::comparaison::*;
     match code {
-        EGAL => Ok(egal(a, b)),
-        DIFFERENT => Ok(!egal(a, b)),
+        EGAL => egal(a, b),
+        DIFFERENT => egal(a, b).map(|r| !r),
         INFERIEUR => inferieur(a, b),
         SUPERIEUR => inferieur(b, a),
         INFERIEUR_EGAL => inferieur(b, a).map(|r| !r),
@@ -531,8 +555,8 @@ mod tests {
         assert!(inferieur(V::Entier(5), V::Grand(&g)).unwrap());
         assert!(inferieur(V::Grand(&g), V::Reel(1e30)).unwrap());
         assert!(!inferieur(V::Grand(&g), V::Reel(1e20)).unwrap());
-        assert!(egal(V::Grand(&g), V::Reel(2f64.powi(70))));
-        assert!(egal(V::Bool(true), V::Entier(1)));
+        assert!(egal(V::Grand(&g), V::Reel(2f64.powi(70))).unwrap());
+        assert!(egal(V::Bool(true), V::Entier(1)).unwrap());
         assert!(comparer(fari_abi::comparaison::INFERIEUR_EGAL, V::Reel(1.0), V::Reel(f64::NAN)).unwrap());
         assert_eq!(inferieur(V::Texte("a"), V::Entier(1)).unwrap_err(), "Comparaison '<' invalide entre texte et entier");
     }

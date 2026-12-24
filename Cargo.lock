@@ -2295,6 +2295,7 @@ name = "fari-runtime"
 version = "2.31.1"
 dependencies = [
  "fari-abi",
+ "fari-commun",
  "num-bigint",
  "num-integer",
  "num-traits",

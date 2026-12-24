@@ -45,7 +45,7 @@ ci fine
   lance sans Fari installé
 - **Compilation native** (`fari compiler prog.fari -o prog`) — un
   exécutable statique, sans interpréteur, pour un sous-ensemble du langage
-  (arithmétique, variables, conditions, boucles, fonctions, types
+  (arithmétique, variables, conditions, boucles, fonctions, listes, types
   `entier` 64 bits), pour Linux x86-64 ou ARM64, Windows x86-64 et macOS
   (`--cible linux-aarch64`, `--cible windows-x86_64`, `--cible macos-aarch64`)
   — voir [`COMPILATION.md`](COMPILATION.md)

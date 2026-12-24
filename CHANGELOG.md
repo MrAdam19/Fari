@@ -110,6 +110,29 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   éléments. » Avant, l'annotation était acceptée mais aucune valeur ne
   pouvait la satisfaire.
 
+### Listes compilées
+
+- **`fari compiler` accepte les listes** : littéraux, lecture `l[i]`,
+  tranches `l[a..b pas p]`, affectations `l[i] <- v`, `l[i] +<- v`,
+  `l[a..b] <- [...]`, toutes les méthodes de liste, `+`, `*`, égalité,
+  ordre, vérité, annotation `liste`. Une liste est partagée comme dans
+  l'interpréteur. Les erreurs (index hors bornes, pas nul, méthode
+  inconnue, tri d'éléments incomparables…) sont les mêmes, avec la même
+  ligne. Également l'**indexation des textes** : `t[i]`, `t[a..b]`, et
+  `t[i] <- "x"`, `t[a..b] <- "xy"`, qui réaffectent le texte refait.
+- Les méthodes des textes et des entiers sans limite ne sont pas encore
+  compilées : le programme s'arrête à cet appel avec un message clair et
+  la ligne.
+- Le contrat runtime passe en version 3 (étiquette des listes, services
+  des listes). La runtime libère une liste sans récursion, même imbriquée
+  un million de fois. Une liste circulaire reste en mémoire jusqu'à la fin
+  du programme (comptage de références seul) ; l'imbrication très
+  profonde est la deuxième différence voulue avec l'interpréteur, après la
+  profondeur de récursion.
+- Corpus différentiel : 105 nouveaux programmes (79 pour les listes, 26
+  pour l'indexation des textes), identiques interprétés et compilés sous
+  Linux x86-64, ARM64 (qemu) et Windows (Wine).
+
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 
 ### Programmes autonomes

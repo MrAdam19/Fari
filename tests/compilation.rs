@@ -555,11 +555,493 @@ fn sortie_fermee() {
     }
 }
 
+// ─── Listes ───────────────────────────────────────────────────────────────
+// Les listes circulaires et l'imbrication très profonde sont des différences
+// voulues (COMPILATION.md) : vérifiées par les tests de fari-runtime.
+
+#[test]
+fn listes_litterales_et_lecture() {
+    // Littéraux, affichage, lecture par index (conversions de l'index comprises).
+    identique("listes_litterales",
+        "dist []\ndist [1, -2, 3.5, \"a\\\"b\", nul, vrai, faux, [], [[1], [2, [3]]]]\ndist [2 ** 70, -(2 ** 70), 0.1 + 0.2, 1e20, 1 / 3]\nquet n: entier <- 7\nquet x: reel <- 2.5\nquet b: bool <- vrai\ndist [n, x, b, n * 2, \"t{n}\"]\nquet l: liste <- [1, \"a\"]\ndist \"l = {l}\"\ndist(\"a\" + [1, \"b\"], [1, \"b\"] + \"a\")\n",
+        "[]\n[1, -2, 3.5, \"a\\\"b\", nul, vrai, faux, [], [[1], [2, [3]]]]\n[1180591620717411303424, -1180591620717411303424, 0.3, 100000000000000000000.0, 0.3333333333]\n[7, 2.5, vrai, 14, \"t7\"]\nl = [1, \"a\"]\na[1, \"b\"] [1, \"b\"]a\n");
+    identique("indexation_lecture",
+        "quet l <- [10, 20, 30]\ndist(l[1], l[3], l[-1], l[-3], l[2.9], l[\"2\"], l[\" 3 \"], l[vrai])\nquet m <- [[1, 2], [3, [4, 5]]]\ndist(m[2][2][1], m[-1][-1][-1], m[1])\nquet i <- 2\ndist(l[i], l[i - 1], l[2 ** 1], [7, 8][2])\n",
+        "10 30 30 10 20 20 30 10\n4 5 [1, 2]\n20 10 20 8\n");
+}
+
+#[test]
+fn listes_index_invalides() {
+    erreur("index_trop_grand",
+        "quet l <- [1, 2, 3]\ndist l[1]\ndist l[4]\ndist 0\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index 4 hors bornes.");
+    erreur("index_zero",
+        "quet l <- [1, 2, 3]\ndist l[1]\ndist l[0]\ndist 0\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index 0 hors bornes.");
+    erreur("index_trop_negatif",
+        "quet l <- [1, 2, 3]\ndist l[1]\ndist l[-4]\ndist 0\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index -4 hors bornes.");
+    erreur("index_texte",
+        "quet l <- [1, 2, 3]\ndist l[1]\ndist l[\"a\"]\ndist 0\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index doit être un entier");
+    erreur("index_nul",
+        "quet l <- [1, 2, 3]\ndist l[1]\ndist l[nul]\ndist 0\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index doit être un entier");
+    erreur("index_liste",
+        "quet l <- [1, 2, 3]\ndist l[1]\ndist l[[1]]\ndist 0\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index doit être un entier");
+    erreur("index_reel_enorme",
+        "quet l <- [1, 2, 3]\ndist l[1]\ndist l[2.5e30]\ndist 0\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index 2499999999999999908974073741312.0 hors bornes.");
+    erreur("index_grand",
+        "quet l <- [1, 2, 3]\ndist l[1]\ndist l[2 ** 70]\ndist 0\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index doit être un entier");
+    erreur("non_indexable",
+        "quet x <- 5\ndist x[1]\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'entier' n'est pas indexable.");
+    erreur("nul_non_indexable",
+        "quet x <- nul\ndist x[1]\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'noient' n'est pas indexable.");
+    erreur("index_dans_une_fonction",
+        "savir f(l):\n    rendre l[5]\nci fine\ndist 1\ndist f([1])\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index 5 hors bornes.");
+}
+
+#[test]
+fn listes_ecriture() {
+    // `l[i] <- v` et `l[i] op<- v`.
+    identique("indexation_ecriture",
+        "quet l <- [1, 2, 3]\nl[1] <- \"a\"\nl[-1] <- [4]\nl[\"2\"] <- 2.5\nl[3][1] <- 9\ndist l\nl[2] +<- 1\nl[1] *<- 3\ndist l\nquet m <- [[0, 0], [0, 0]]\nm[2][1] <- 5\nm[-1][-1] <- m[2][1] * 2\ndist m\n",
+        "[\"a\", 2.5, [9]]\n[\"aaa\", 3.5, [9]]\n[[0, 0], [5, 10]]\n");
+    erreur("ecriture_trop_grand",
+        "quet l <- [1, 2, 3]\nl[4] <- 1\ndist l\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index 4 hors bornes (longueur 3).");
+    erreur("ecriture_zero",
+        "quet l <- [1, 2, 3]\nl[0] <- 1\ndist l\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index 0 hors bornes (longueur 3).");
+    erreur("ecriture_trop_negatif",
+        "quet l <- [1, 2, 3]\nl[-4] <- 1\ndist l\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index -4 hors bornes (longueur 3).");
+    erreur("ecriture_texte",
+        "quet l <- [1, 2, 3]\nl[\"x\"] <- 1\ndist l\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index doit être un entier");
+    erreur("ecriture_reel",
+        "quet l <- [1, 2, 3]\nl[3.5e30] <- 1\ndist l\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index 3500000000000000210333675290624.0 hors bornes (longueur 3).");
+    erreur("ecriture_non_indexable",
+        "quet x <- 5\nx[1] <- 2\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'entier' n'est pas indexable.");
+}
+
+#[test]
+fn listes_ordre_d_evaluation() {
+    // `l[i] <- v` : la valeur, puis l'index, puis l'objet (comme l'interpréteur).
+    identique("ordre_d_evaluation",
+        "savir suivre(n, v):\n    dist \"eval {n}\"\n    rendre v\nci fine\nquet l <- [1, 2, 3]\nsuivre(\"objet\", l)[suivre(\"index\", 2)] <- suivre(\"valeur\", 9)\ndist l\ndist suivre(\"lu\", l)[suivre(\"i\", 1)]\ndist [suivre(\"a\", 1), suivre(\"b\", 2)]\ndist suivre(\"o\", l).joindre(suivre(\"sep\", \"-\"))\nsuivre(\"o2\", l)[suivre(\"d\", 1)..suivre(\"f\", 2)] <- suivre(\"v\", [7])\ndist l\ndist suivre(\"t\", l)[suivre(\"d\", 1)..suivre(\"f\", 2) pas suivre(\"p\", 1)]\nsuivre(\"o3\", l)[suivre(\"i3\", 1)] +<- suivre(\"v3\", 100)\ndist l\n",
+        "eval valeur\neval index\neval objet\n[1, 9, 3]\neval lu\neval i\n1\neval a\neval b\n[1, 2]\neval o\neval sep\n1-9-3\neval v\neval o2\neval d\neval f\n[7, 3]\neval t\neval d\neval f\neval p\n[7, 3]\neval o3\neval i3\neval v3\neval i3\neval o3\n[107, 3]\n");
+    erreur("valeur_avant_l_erreur",
+        "savir suivre(n, v):\n    dist \"eval {n}\"\n    rendre v\nci fine\nquet l <- [1]\nsuivre(\"objet\", l)[suivre(\"index\", 5)] <- suivre(\"valeur\", 1)\n",
+        "eval valeur\neval index\neval objet\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 6 — Index 5 hors bornes (longueur 1).");
+    erreur("tranche_valeur_avant_objet",
+        "savir suivre(n, v):\n    dist \"eval {n}\"\n    rendre v\nci fine\nquet l <- [1, 2]\nsuivre(\"objet\", l)[1..2] <- suivre(\"valeur\", 5)\n",
+        "eval valeur\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 6 — 'entier' n'est pas itérable.");
+}
+
+#[test]
+fn listes_tranches() {
+    // Tranches lues et affectées (pas positif, négatif, bornes hors de la liste).
+    identique("tranches_lecture",
+        "quet l <- [1, 2, 3, 4, 5, 6]\ndist(l[2..4], l[..3], l[4..], l[..], l[-2..], l[..-2], l[0..2], l[4..99], l[5..2])\ndist(l[1..6 pas 2], l[2..6 pas 3], l[1..6 pas -1], l[2..5 pas -2], l[1..6 pas 99], l[nul..2], l[2..nul])\ndist(l[\"2\"..\"4\"], l[1..6 pas \"2\"], l[1..6 pas nul], l[-99..-5], l[2.7..3.9])\nquet v <- []\ndist(v[1..2], v[.. 3], [[1], [2]][1..1])\nquet c <- l[2..3]\nc[1] <- \"copie\"\ndist(c, l)\n",
+        "[2, 3, 4] [1, 2, 3] [4, 5, 6] [1, 2, 3, 4, 5, 6] [5, 6] [1, 2, 3, 4, 5] [1, 2] [4, 5, 6] []\n[1, 3, 5] [2, 5] [6, 5, 4, 3, 2, 1] [5, 3] [1] [1, 2] [2, 3, 4, 5, 6]\n[2, 3, 4] [1, 3, 5] [1, 2, 3, 4, 5, 6] [1, 2] [2, 3]\n[] [] [[1]]\n[\"copie\", 3] [1, 2, 3, 4, 5, 6]\n");
+    erreur("tranche_pas_zero",
+        "quet l <- [1, 2]\ndist l[1]\ndist l[1..2 pas 0]\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Tranche: le pas ne peut pas être zéro.");
+    erreur("tranche_non_supportee",
+        "quet x <- 5\ndist x[1..2]\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'entier' ne supporte pas le slicing [..].");
+    erreur("tranche_pas_zero_d_abord",
+        "quet x <- 5\ndist x[1..2 pas 0]\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Tranche: le pas ne peut pas être zéro.");
+    identique("tranches_ecriture",
+        "quet l <- [1, 2, 3, 4, 5]\nl[2..3] <- [\"a\", \"b\", \"c\"]\ndist l\nl[1..2] <- []\ndist l\nl[..] <- \"xyz\"\ndist l\nl[4..] <- [8, 9]\ndist l\nl[1..5 pas 2] <- [0, 0, 0]\ndist l\nl[1..5 pas -2] <- [7, 7, 7]\ndist l\nl[9..] <- [1]\ndist l\nl[..1] <- [[1, 2]]\ndist l\nquet m <- [1, 2]\nm[..] <- m\ndist m\nm[2..1] <- [\"insere\"]\ndist m\n",
+        "[1, \"a\", \"b\", \"c\", 4, 5]\n[\"b\", \"c\", 4, 5]\n[\"x\", \"y\", \"z\"]\n[\"x\", \"y\", \"z\", 8, 9]\n[0, \"y\", 0, 8, 0]\n[7, \"y\", 7, 8, 7]\n[7, \"y\", 7, 8, 7, 1]\n[[1, 2], \"y\", 7, 8, 7, 1]\n[1, 2]\n[1, \"insere\", 2]\n");
+    erreur("tranche_etendue_longueur",
+        "quet l <- [1, 2, 3, 4, 5]\nl[1..5 pas 2] <- [1]\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Affectation de tranche étendue (pas 2): 3 élément(s) attendu(s), 1 fourni(s).");
+    erreur("tranche_valeur_non_iterable",
+        "quet l <- [1, 2]\nl[1..2] <- 5\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'entier' n'est pas itérable.");
+    erreur("tranche_ecriture_non_supportee",
+        "quet x <- 5\nx[1..2] <- [1]\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Affectation de tranche non supportée sur 'entier' (listes et texte sont assignables).");
+    erreur("tranche_ecriture_pas_zero",
+        "quet l <- [1, 2]\nl[1..2 pas 0] <- [1]\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Tranche: le pas ne peut pas être zéro.");
+}
+
+#[test]
+fn listes_methodes() {
+    // Toutes les méthodes de liste, puis leurs erreurs.
+    identique("methodes_de_liste",
+        "quet l <- [3, 1, 2]\nl.ajouter(4)\nl.append([5])\nl.ajouter()\ndist l\nl.inserer(1, 0)\nl.inserer(99, \"fin\")\nl.inserer(-5, \"debut\")\nl.insert(3, \"x\")\nl.inserer()\ndist l\nl.retirer(\"x\")\nl.remove(99)\nl.retirer()\ndist l\ndist(l.pop(), l.depiler(1), l.pop(\"2\"), l)\nl.inverser()\ndist l\ndist(l.longueur(), l.len(), l.contient(3), l.contains([5]), l.index(3), l.trouver(42), l.compter(1))\nquet c <- l.copier()\nc.ajouter(\"c\")\ndist(l, c, l.copy() == l)\nl.etendre([7, 8])\nl.extend(\"non\")\nl.etendre(l)\ndist l\ndist(l.premier(), l.dernier(), l.head(), l.last())\ndist(l.sous_liste(2, 3), l.slice(2), l.sous_liste(), l.sous_liste(-1), l.sous_liste(3, 1), l.sous_liste(2, -1))\ndist(l.joindre(\", \"), l.join(), [1, [2], \"a\", nul, 2.5].joindre(\"|\"), [].joindre(\"-\"), [1, 2].joindre(0))\nquet t <- [3, 1.5, -2, 2 ** 70, 0]\nt.trier()\ndist t\nquet s <- [\"b\", \"a\", \"c\", \"B\"]\ns.sort()\ndist s\nquet n <- [[2, 1], [1, 9], [1, 2], []]\nn.trier()\ndist n\nquet e <- [2, 1.0, 1, 2.0]\ne.trier()\ndist e\ndist([1].ajouter(2), [2, 1].trier(), [1].inverser())\nl.vider()\nl.clear()\ndist(l, l.longueur())\n",
+        "[3, 1, 2, 4, [5], nul]\n[nul, \"debut\", 0, \"x\", 3, 1, 2, 4, [5], nul, \"fin\"]\n[\"debut\", 0, 3, 1, 2, 4, [5], nul, \"fin\"]\nfin debut 3 [0, 1, 2, 4, [5], nul]\n[nul, [5], 4, 2, 1, 0]\n6 6 faux vrai -1 -1 1\n[nul, [5], 4, 2, 1, 0] [nul, [5], 4, 2, 1, 0, \"c\"] vrai\n[nul, [5], 4, 2, 1, 0, 7, 8, nul, [5], 4, 2, 1, 0, 7, 8]\nnul 8 nul 8\n[[5], 4] [[5], 4, 2, 1, 0, 7, 8, nul, [5], 4, 2, 1, 0, 7, 8] [nul, [5], 4, 2, 1, 0, 7, 8, nul, [5], 4, 2, 1, 0, 7, 8] [] [] [[5], 4, 2, 1, 0, 7, 8, nul, [5], 4, 2, 1, 0, 7, 8]\nnul, [5], 4, 2, 1, 0, 7, 8, nul, [5], 4, 2, 1, 0, 7, 8 nul[5]421078nul[5]421078 1|[2]|a|nul|2.5  102\n[-2, 0, 1.5, 3, 1180591620717411303424]\n[\"B\", \"a\", \"b\", \"c\"]\n[[], [1, 2], [1, 9], [2, 1]]\n[1.0, 1, 2, 2.0]\nnul nul nul\n[] 0\n");
+    erreur("pop_vide",
+        "dist 0\ndist [].pop()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — pop(): liste vide.");
+    erreur("pop_hors_limites",
+        "dist 0\ndist [1].pop(2)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — pop(): indice 2 hors limites (liste de 1 élément(s)).");
+    erreur("pop_zero",
+        "dist 0\ndist [1, 2].pop(0)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — pop(): indice 0 hors limites (liste de 2 élément(s)).");
+    erreur("premier_vide",
+        "dist 0\ndist [].premier()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — premier(): liste vide.");
+    erreur("dernier_vide",
+        "dist 0\ndist [].dernier()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — dernier(): liste vide.");
+    erreur("methode_inconnue",
+        "dist 0\ndist [1].foo()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Méthode 'foo' inconnue sur liste.");
+    erreur("trier_incomparables",
+        "dist 0\nquet l <- [3, \"a\", 1]\nl.trier()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Comparaison '<' invalide entre entier et texte");
+    erreur("trier_liste_et_entier",
+        "dist 0\nquet l <- [[1], 2]\nl.trier()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Comparaison '<' invalide entre entier et liste");
+    erreur("trier_nul",
+        "dist 0\nquet l <- [1, nul]\nl.trier()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Comparaison '<' invalide entre noient et entier");
+    erreur("methode_sur_entier",
+        "quet x <- 5\ndist 0\nx.ajouter(1)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Méthode '.ajouter()' indisponible sur 'entier'.");
+    erreur("methode_sur_nul",
+        "quet x <- nul\ndist 0\nx.ajouter(1)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Méthode '.ajouter()' indisponible sur 'noient'.");
+    erreur("methode_sur_bool",
+        "quet x <- vrai\ndist 0\nx.ajouter(1)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Méthode '.ajouter()' indisponible sur 'bool'.");
+    erreur("methode_sur_reel",
+        "quet x <- 2.5\ndist 0\nx.ajouter(1)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Méthode '.ajouter()' indisponible sur 'reel'.");
+}
+
+#[test]
+fn listes_operations() {
+    // +, *, égalité, ordre, vérité ; opérations invalides.
+    identique("operations_de_listes",
+        "dist([1, 2] + [3], [] + [], [1] * 3, [1, 2] * 0, [1] * -1, [[0]] * 2)\nquet a <- [0] * 3\na[1] <- 5\ndist a\nquet b <- [[0]] * 2\nb[1][1] <- 5\ndist b\ndist([1] == [1], [1] == [1.0], [1] == [vrai], [1] != [2], [] == [], [[1, [2]]] == [[1, [2]]], [1, 2] == [2, 1])\ndist([1] == 1, [1] == \"1\", nul == [], [2 ** 70] == [2 ** 70], [0.1 + 0.2] == [0.3])\ndist([1, 2] < [1, 3], [1] < [1, 0], [2] > [1, 9], [1, 2] <= [1, 2], [1, 2] >= [1, 3], [] < [0], [\"a\"] < [\"b\"], [2 ** 70] > [1.5])\ndist([1, \"a\"] == [1, 2], [1, \"a\"] != [1, 2], [[1], 2] < [[1], 3])\nsi []:\n    dist \"vide vrai\"\naltresi:\n    dist \"vide faux\"\nci fine\nsi [0]:\n    dist \"non vide vrai\"\nci fine\ndist(non [], non [0], [] et 1, [1] ou 2, [] ou [])\n",
+        "[1, 2, 3] [] [1, 1, 1] [] [] [[0], [0]]\n[5, 0, 0]\n[[5], [5]]\nvrai vrai vrai vrai vrai vrai faux\nfaux faux faux vrai faux\nvrai vrai vrai vrai faux vrai vrai vrai\nfaux vrai vrai\nvide faux\nnon vide vrai\nvrai faux faux vrai faux\n");
+    erreur("op_moins_listes",
+        "dist 0\ndist [1] - [1]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Opération '-' invalide entre liste et liste");
+    erreur("op_fois_reel",
+        "dist 0\ndist [1] * 2.0\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Opération '*' invalide entre liste et reel");
+    erreur("op_fois_grand",
+        "dist 0\ndist [1] * (2 ** 70)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Opération '*' invalide entre liste et entier");
+    erreur("op_entier_fois_liste",
+        "dist 0\ndist 2 * [1]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Opération '*' invalide entre entier et liste");
+    erreur("op_plus_entier",
+        "dist 0\ndist [1] + 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Opération '+' invalide entre liste et entier");
+    erreur("op_oppose",
+        "dist 0\ndist -[1]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Négation impossible sur liste");
+    erreur("op_divise",
+        "dist 0\ndist [1] / 2\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Division: nombre requis");
+    erreur("op_inferieur_entier",
+        "dist 0\ndist [1] < 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Comparaison '<' invalide entre liste et entier");
+    erreur("op_inferieur_melange",
+        "dist 0\ndist [1, \"a\"] < [1, 2]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Comparaison '<' invalide entre texte et entier");
+    erreur("op_puissance",
+        "dist 0\ndist [1] ** 2\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — **: nombre requis");
+    erreur("op_modulo",
+        "dist 0\ndist [1] % 2\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — %: nombre requis");
+    erreur("op_plus_nul",
+        "dist 0\ndist [1] + nul\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Opération '+' invalide entre liste et noient");
+    erreur("lever_une_liste",
+        "dist 0\nlever [1, \"a\"]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — [1, \"a\"]");
+}
+
+#[test]
+fn listes_partagees_et_annotees() {
+    // Une liste est partagée (variables, paramètres, copies du niveau principal) ;
+    // annotation « liste ».
+    identique("listes_partagees",
+        "quet a <- [1]\nquet b <- a\nb.ajouter(2)\ndist a\nsavir ajoute(l, x):\n    l.ajouter(x)\n    rendre l\nci fine\nquet c <- ajoute(a, 3)\ndist(a, c, a == c)\nquet g <- [0]\nsavir touche():\n    g.ajouter(1)\n    g[1] <- 9\n    rendre g\nci fine\ndist(touche(), g)\nquet h <- g\ng <- [5]\ndist(h, g, touche(), h)\nquet x <- [1, 2]\nquet y <- x.copier()\ny[1] <- 0\ndist(x, y)\n",
+        "[1, 2]\n[1, 2, 3] [1, 2, 3] vrai\n[9, 1] [9, 1]\n[9, 1, 1] [5] [9, 1, 1] [9, 1, 1]\n[1, 2] [0, 2]\n");
+    identique("listes_annotees",
+        "quet l: liste <- [1]\nsavir f(x: liste) rend liste:\n    x.ajouter(2)\n    rendre x\nci fine\ndist(f(l), l)\nl <- [3]\ndist l\nquet q: quelconque <- [1]\ndist q\n",
+        "[1, 2] [1, 2]\n[3]\n[1]\n");
+    erreur("annotation_liste_entier",
+        "dist 0\nquet l: liste <- 5\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Variable 'l' : type 'liste' attendu, reçu 'entier' (valeur : 5).");
+    erreur("annotation_entier_liste",
+        "dist 0\nquet n: entier <- [1]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Variable 'n' : type 'entier' attendu, reçu 'liste' (valeur : [1]).");
+    erreur("annotation_texte_liste",
+        "dist 0\nquet t: texte <- [\"a\"]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Variable 't' : type 'texte' attendu, reçu 'liste' (valeur : [\"a\"]).");
+    erreur("annotation_parametre_liste",
+        "dist 0\nsavir f(x: liste):\n    rendre x\nci fine\ndist f(1)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — 'f' : argument 'x' — type 'liste' attendu, reçu 'entier' (valeur : 1).");
+    erreur("annotation_retour_liste",
+        "dist 0\nsavir g() rend entier:\n    rendre [1]\nci fine\ndist g()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — 'g' doit rendre 'entier', a rendu 'liste' (valeur : [1]).");
+    identique("annotation_reaffectation",
+        "dist 0\nquet l: liste <- [1]\nl <- \"a\"\n",
+        "0\n");
+}
+
+#[test]
+fn listes_programmes() {
+    // Programmes complets : boucles, tri fusion récursif.
+    identique("listes_et_boucles",
+        "quet carres <- []\nde i <- 1 jusques a 5:\n    carres.ajouter(i * i)\nci fine\ndist carres\nquet k <- 1\nquet somme <- 0\nin quant k <= carres.longueur():\n    somme <- somme + carres[k]\n    k <- k + 1\nci fine\ndist somme\nquet grille <- []\nde y <- 1 jusques a 3:\n    quet ligne <- []\n    de x <- 1 jusques a 3:\n        ligne.ajouter(x * y)\n    ci fine\n    grille.ajouter(ligne)\nci fine\ndist(grille, grille[2][3])\nquet grande <- [0] * 20000\nde i <- 1 jusques a 20000:\n    grande[i] <- i\nci fine\nquet s <- 0\nde i <- 1 jusques a 20000:\n    s <- s + grande[i]\nci fine\ndist(s, grande[-1], grande.longueur())\n",
+        "[1, 4, 9, 16, 25]\n55\n[[1, 2, 3], [2, 4, 6], [3, 6, 9]] 6\n200010000 20000 20000\n");
+    identique("tri_fusion",
+        "savir fusion(a, b):\n    quet r <- []\n    quet i <- 1\n    quet j <- 1\n    in quant i <= a.longueur() et j <= b.longueur():\n        si a[i] <= b[j]:\n            r.ajouter(a[i])\n            i <- i + 1\n        altresi:\n            r.ajouter(b[j])\n            j <- j + 1\n        ci fine\n    ci fine\n    r.etendre(a[i..])\n    r.etendre(b[j..])\n    rendre r\nci fine\nsavir tri(l):\n    si l.longueur() <= 1:\n        rendre l\n    ci fine\n    quet m <- l.longueur() // 2\n    rendre fusion(tri(l[..m]), tri(l[m + 1..]))\nci fine\ndist tri([5, 3, 9, 1, 5, 0, -2, 8, 2 ** 65, 1.5])\ndist tri([])\n",
+        "[-2, 0, 1, 1.5, 3, 5, 5, 8, 9, 36893488147419103232]\n[]\n");
+}
+
+#[test]
+fn listes_et_types() {
+    // Listes avec des variables typées, dans des conditions, boucles et fonctions.
+    erreur("entier_type_indexe",
+        "quet n: entier <- 5\ndist 0\ndist n[1]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — 'entier' n'est pas indexable.");
+    erreur("entier_type_ecrit",
+        "quet n: entier <- 5\ndist 0\nn[1] <- 2\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — 'entier' n'est pas indexable.");
+    erreur("reel_type_tranche",
+        "quet x: reel <- 1.5\ndist 0\ndist x[1..2]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — 'reel' ne supporte pas le slicing [..].");
+    erreur("bool_type_methode",
+        "quet b: bool <- vrai\ndist 0\nb.ajouter(1)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Méthode '.ajouter()' indisponible sur 'bool'.");
+    identique("texte_type_tranche_ecrite",
+        "quet t: texte <- \"abc\"\nt[1..2] <- \"XY\"\ndist t\nt[3] <- 7\ndist t\n",
+        "XYc\nXY7\n");
+    identique("liste_dans_boucle_reecrite",
+        "quet t <- \"aaaa\"\nde i <- 1 jusques a 4:\n    t[i] <- \"{i}\"\n    dist t\nci fine\nquet l <- []\nquet k <- 0\nin quant k < 3:\n    k <- k + 1\n    l <- l + [k]\n    l[1] <- l[1] * 10\nci fine\ndist l\n",
+        "1aaa\n12aa\n123a\n1234\n[1000, 2, 3]\n");
+    identique("methode_dans_condition",
+        "quet l <- [3]\nin quant l.longueur() < 5:\n    l.ajouter(l.dernier() + 1)\nci fine\ndist l\nsi l.contient(5) et non l.contient(9):\n    dist \"oui\"\nci fine\ndist(l.pop() si l.longueur() > 2 autrement nul)\n",
+        "[3, 4, 5, 6, 7]\noui\n7\n");
+    identique("fonction_rend_liste",
+        "savir paire(a, b) rend liste:\n    rendre [a, b]\nci fine\nsavir somme(l):\n    quet s <- 0\n    de i <- 1 jusques a l.longueur():\n        s <- s + l[i]\n    ci fine\n    rendre s\nci fine\ndist(paire(1, 2), somme(paire(3, 4) + [5]), paire(1, 2)[2], paire(\"a\", \"b\").joindre(\"+\"))\n",
+        "[1, 2] 12 2 a+b\n");
+    identique("recursion_listes",
+        "savir aplatir(l):\n    quet r <- []\n    de i <- 1 jusques a l.longueur():\n        quet x <- l[i]\n        si x = [] ou (x != nul et x == x.copier() si faux autrement faux):\n            r.ajouter(x)\n        altresi:\n            r.ajouter(x)\n        ci fine\n    ci fine\n    rendre r\nci fine\ndist aplatir([1, [2], []])\n",
+        "[1, [2], []]\n");
+}
+
+// Indexation des textes (même service que les listes).
+
+#[test]
+fn textes_indexes() {
+    // Textes : lecture par index et par tranche (caractères, pas octets).
+    identique("texte_index_lecture",
+        "quet t <- \"héllo wörld ✦\"\ndist(t[1], t[2], t[-1], t[-2], t[2.9], t[\"3\"], t[vrai])\ndist(\"abc\"[2], \"x\"[1], \"abc\"[-3])\nquet l <- [\"ab\", \"cd\"]\ndist(l[2][1], l[-1][-1])\n",
+        "h é ✦   é l h\nb x a\nc d\n");
+    erreur("texte_index_trop_grand",
+        "dist 0\ndist \"abc\"[4]\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index 4 hors bornes.");
+    erreur("texte_index_zero",
+        "dist 0\ndist \"abc\"[0]\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index 0 hors bornes.");
+    erreur("texte_index_negatif",
+        "dist 0\ndist \"abc\"[-4]\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index -4 hors bornes.");
+    erreur("texte_index_vide",
+        "dist 0\ndist \"\"[1]\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index 1 hors bornes.");
+    erreur("texte_index_texte",
+        "dist 0\ndist \"abc\"[\"x\"]\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index doit être un entier");
+    erreur("texte_index_nul",
+        "dist 0\ndist \"abc\"[nul]\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index doit être un entier");
+    erreur("texte_index_grand",
+        "dist 0\ndist \"abc\"[2 ** 70]\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Index doit être un entier");
+    identique("texte_tranches",
+        "quet t <- \"héllo wörld\"\ndist(t[2..4], t[..3], t[7..], t[..], t[-5..], t[..-7], t[0..2], t[9..99], t[5..2], t[1..11 pas 2], t[1..11 pas -1], t[3..8 pas -2])\ndist(\"\"[1..2], \"abc\"[nul..nul], \"abc\"[\"2\"..3])\n",
+        "éll hél wörld héllo wörld wörld héllo hé rld  hlowrd dlröw olléh ö l\n abc bc\n");
+    erreur("texte_tranche_pas_zero",
+        "dist 0\ndist \"abc\"[1..2 pas 0]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Tranche: le pas ne peut pas être zéro.");
+}
+
+#[test]
+fn textes_affectes() {
+    // Textes : `t[i] <- v` et `t[a..b] <- v` refont le texte et le réaffectent à la cible
+    // (variable, ou index d'une liste, réévalué comme dans l'interpréteur).
+    identique("texte_ecriture",
+        "quet t <- \"héllo\"\nt[1] <- \"H\"\nt[-1] <- \"O!\"\ndist t\nt[2] <- \"\"\ndist t\nt[2] <- 5\ndist t\nt[1] +<- \"x\"\ndist t\nquet l <- [\"abc\", [\"def\"]]\nl[1][2] <- \"Z\"\nl[2][1][3] <- \"F\"\ndist l\nquet u <- t\nu[1] <- \"?\"\ndist(t, u)\n",
+        "HéllO!\nHllO!\nH5lO!\nHx5lO!\n[\"aZc\", [\"deF\"]]\nHx5lO! ?x5lO!\n");
+    identique("texte_ecriture_tranches",
+        "quet t <- \"abcdef\"\nt[2..3] <- \"XYZ\"\ndist t\nt[..] <- \"\"\ndist t\nt <- \"abcdef\"\nt[1..6 pas 2] <- \"135\"\ndist t\nt[1..6 pas -2] <- [\"x\", \"y\", \"z\"]\ndist t\nt[2..1] <- \"--\"\ndist t\nt[9..] <- \"fin\"\ndist t\nt[1..2] <- [1, 2.5]\ndist t\nquet l <- [\"abc\"]\nl[1][2..2] <- \"BB\"\ndist l\n",
+        "aXYZdef\n\n1b3d5f\n1z3y5x\n1--z3y5x\n1--z3y5xfin\n12.5-z3y5xfin\n[\"aBBc\"]\n");
+    erreur("texte_ecriture_trop_grand",
+        "dist 0\nquet t <- \"abc\"\nt[4] <- \"x\"\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index 4 hors bornes (longueur 3).");
+    erreur("texte_ecriture_zero",
+        "dist 0\nquet t <- \"abc\"\nt[0] <- \"x\"\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index 0 hors bornes (longueur 3).");
+    erreur("texte_ecriture_index_texte",
+        "dist 0\nquet t <- \"abc\"\nt[\"a\"] <- \"x\"\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Index doit être un entier");
+    erreur("texte_ecriture_appel",
+        "dist 0\nsavir f():\n    rendre \"abc\"\nci fine\nf()[1] <- \"x\"\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — Affectation dans un texte : cible non réassignable (variable, index ou attribut attendu).");
+    erreur("texte_ecriture_litteral",
+        "dist 0\n\"abc\"[1] <- \"x\"\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Affectation dans un texte : cible non réassignable (variable, index ou attribut attendu).");
+    erreur("texte_tranche_appel",
+        "dist 0\nsavir f():\n    rendre \"abc\"\nci fine\nf()[1..2] <- \"x\"\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — Affectation de tranche sur texte : cible non réassignable (variable, index ou attribut attendu).");
+    erreur("texte_tranche_etendue",
+        "dist 0\nquet t <- \"abcdef\"\nt[1..6 pas 2] <- \"xy\"\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Affectation de tranche étendue sur texte (pas 2): 3 caractère(s) attendu(s), 2 fourni(s).");
+    erreur("texte_tranche_non_iterable",
+        "dist 0\nquet t <- \"abc\"\nt[1..2] <- 5\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — 'entier' n'est pas itérable.");
+    identique("liste_ecriture_appel",
+        "dist 0\nsavir f():\n    rendre [1, 2]\nci fine\nf()[1] <- \"x\"\ndist \"ok\"\n",
+        "0\nok\n");
+    identique("texte_annote_ecriture",
+        "dist 0\nquet t: texte <- \"abc\"\nt[1] <- \"X\"\ndist t\n",
+        "0\nXbc\n");
+    identique("texte_parametre_ecriture",
+        "dist 0\nsavir f(t):\n    t[1] <- \"X\"\n    rendre t\nci fine\nquet s <- \"abc\"\ndist(f(s), s)\n",
+        "0\nXbc abc\n");
+    identique("texte_global_ecriture",
+        "dist 0\nquet t <- \"abc\"\nsavir f():\n    t[1] <- \"X\"\n    rendre t\nci fine\ndist(f(), t)\n",
+        "0\nXbc abc\n");
+    identique("texte_ordre_reaffectation",
+        "dist 0\nsavir suivre(n, v):\n    dist \"eval {n}\"\n    rendre v\nci fine\nquet l <- [\"abc\", \"def\"]\nl[suivre(\"i\", 2)][suivre(\"j\", 1)] <- suivre(\"v\", \"X\")\ndist l\n",
+        "0\neval v\neval j\neval i\neval i\n[\"abc\", \"Xef\"]\n");
+    identique("texte_dans_liste_partagee",
+        "quet l <- [\"abc\", \"dé\"]\nquet m <- l\nm[1][1] <- \"X\"\nm[2][-1] +<- \"!\"\nm[2][1..1] <- \"ÿ\"\ndist(l, m, l == m)\n",
+        "[\"Xbc\", \"ÿé!\"] [\"Xbc\", \"ÿé!\"] vrai\n");
+}
+
+#[test]
+fn methodes_de_texte_pas_encore_compilees() {
+    // Compilé (la méthode est choisie à l'exécution), mais refusé à
+    // l'exécution par un message clair, avec la ligne.
+    let d = dossier("methode_texte");
+    std::fs::write(d.join("prog.fari"), "quet t <- \"ab\"\ndist 1\ndist t.majuscules()\n").unwrap();
+    let i = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+    assert_eq!((i.sortie.as_str(), i.code), ("1\nAB\n", Some(0)), "{}", i.erreurs);
+    assert!(compiler(&d).status.success());
+    if !lancable() {
+        return;
+    }
+    let n = executer(natif(d.join(exe("prog"))).current_dir(&d));
+    assert_eq!(n.sortie, "1\n");
+    assert_eq!(n.erreurs.trim_end(), "✦ Sagrament rompu — [prog.fari] Ligne 3 — la méthode « .majuscules() » d'un texte : pas encore prise en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).");
+    assert_eq!(n.code, Some(1));
+}
+
 // ─── Programmes refusés ───────────────────────────────────────────────────
 
 #[test]
 fn hors_du_sous_ensemble() {
-    refuse("liste", "quet l <- [1, 2]\n", "les listes");
+    refuse("dictionnaire", "quet d <- {\"a\": 1}\n", "les dictionnaires");
+    refuse("attribut", "quet l <- [1]\ndist l.x\n", "l'attribut « .x »");
+    refuse("affectation_attribut", "quet l <- [1]\nl.x <- 2\n", "l'affectation à l'attribut « .x »");
+    refuse("comprehension", "quet l <- [x * 2 por cadhuna x in [1]]\n", "les compréhensions");
+    refuse("appartenance", "dist 1 in [1]\n", "« in »");
+    refuse("appel_de_valeur", "dist [1](2)\n", "l'appel d'une valeur");
     refuse("predefinie", "dist longor(\"abc\")\n", "longor");
     refuse("por_cadhuna", "por cadhuna x in [1]:\n    dist x\nci fine\n", "por cadhuna");
     refuse("fonction_imbriquee", "savir f():\n    savir g():\n        rendre 1\n    ci fine\nci fine\n", "niveau principal");
