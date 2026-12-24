@@ -225,14 +225,17 @@ pub unsafe fn tranche(objet: Valeur, debut: Valeur, fin: Valeur, pas: Valeur) ->
     }
 }
 
-/// Éléments d'une valeur itérable, dans une liste neuve.
+/// Éléments d'une valeur itérable, dans une liste neuve (`elements_iterables`
+/// de l'interpréteur). `plusieurs` : pour un élément parcouru par
+/// `por cadhuna a, b in …`, dont l'erreur est autre.
 ///
 /// # Safety
 /// Une valeur valide.
-pub unsafe fn elements(v: Valeur) -> Resultat {
+pub unsafe fn elements(v: Valeur, plusieurs: bool) -> Resultat {
     match vue(v) {
         V::Liste(l) => Ok(objets::liste(objets::copies(l.elements()))),
         V::Texte(s) => Ok(objets::liste(s.chars().map(|c| objets::texte(c.encode_utf8(&mut [0; 4]))).collect())),
+        _ if plusieurs => Err("por cadhuna multi-variables : chaque élément doit être une collection.".to_string()),
         autre => Err(format!("'{}' n'est pas itérable.", autre.type_nom())),
     }
 }

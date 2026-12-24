@@ -224,8 +224,15 @@ services! {
     /// éléments.
     TrancheEcrire(Contexte, Valeur, Valeur, Valeur, Valeur, Valeur) -> (Valeur);
     /// Éléments d'une valeur itérable, dans une liste neuve (`por cadhuna`,
-    /// affectation de tranche).
-    Elements(Contexte, Valeur) -> (Valeur);
+    /// compréhension, affectation de tranche). Arguments : 1 pour un élément
+    /// parcouru par `por cadhuna a, b in …` (autre message d'erreur), 0
+    /// sinon ; la valeur.
+    Elements(Contexte, Mot, Valeur) -> (Valeur);
+    /// Nombre d'éléments d'une liste.
+    Longueur(Valeur) -> (Mot);
+    /// Élément d'une liste (à partir de 0), avec une référence de plus ;
+    /// nul au-delà de la fin.
+    Element(Valeur, Mot) -> (Valeur);
     /// `objet.methode(args…)`. Arguments : objet, nom de la méthode (texte
     /// constant), adresse des arguments ([`Valeur`] consécutives), nombre
     /// d'arguments, ligne de l'appel.

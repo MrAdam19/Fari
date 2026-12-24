@@ -308,8 +308,18 @@ unsafe extern "C" fn tranche_ecrire(
     sortie.write(rendre(ctx, listes::tranche_ecrire(val(oe, oc), val(de, dc), val(fe, fc), val(pe, pc), val(re, rc))));
 }
 
-unsafe extern "C" fn elements(sortie: *mut Valeur, ctx: *mut Contexte, e: u64, c: u64) {
-    sortie.write(rendre(ctx, listes::elements(val(e, c))));
+unsafe extern "C" fn elements(sortie: *mut Valeur, ctx: *mut Contexte, plusieurs: u64, e: u64, c: u64) {
+    sortie.write(rendre(ctx, listes::elements(val(e, c), plusieurs != 0)));
+}
+
+unsafe extern "C" fn longueur(e: u64, c: u64) -> u64 {
+    objets::lire_liste(val(e, c).charge).elements().len() as u64
+}
+
+unsafe extern "C" fn element(sortie: *mut Valeur, e: u64, c: u64, i: u64) {
+    let v = objets::lire_liste(val(e, c).charge).elements().get(i as usize).copied().unwrap_or(crate::valeur::NUL);
+    objets::retenir(v);
+    sortie.write(v);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -356,7 +366,9 @@ pub struct Table {
     pub indexer_ecrire: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64),
     pub tranche: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64, u64, u64),
     pub tranche_ecrire: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64),
-    pub elements: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64),
+    pub elements: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64),
+    pub longueur: unsafe extern "C" fn(u64, u64) -> u64,
+    pub element: unsafe extern "C" fn(*mut Valeur, u64, u64, u64),
     pub methode: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64),
     pub contient: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> u64,
 }
@@ -386,6 +398,8 @@ pub static TABLE: Table = Table {
     tranche,
     tranche_ecrire,
     elements,
+    longueur,
+    element,
     methode,
     contient,
 };
@@ -429,6 +443,8 @@ mod tests {
             (Service::Tranche, offset_of!(Table, tranche)),
             (Service::TrancheEcrire, offset_of!(Table, tranche_ecrire)),
             (Service::Elements, offset_of!(Table, elements)),
+            (Service::Longueur, offset_of!(Table, longueur)),
+            (Service::Element, offset_of!(Table, element)),
             (Service::Methode, offset_of!(Table, methode)),
             (Service::Contient, offset_of!(Table, contient)),
         ];

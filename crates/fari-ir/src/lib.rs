@@ -306,7 +306,15 @@ pub enum Instr {
     /// [`Instr::Elements`]. `texte` : comme pour [`Instr::IndexerEcrire`].
     TrancheEcrire { texte: Local, objet: Local, debut: Local, fin: Local, pas: Local, elements: Local, echec: SiEchec },
     /// Éléments d'une valeur itérable, dans une liste neuve.
-    Elements { dst: Local, src: Local, echec: SiEchec },
+    /// `plusieurs` : pour un élément parcouru par `por cadhuna a, b in …`
+    /// (autre message d'erreur).
+    Elements { dst: Local, src: Local, plusieurs: bool, echec: SiEchec },
+    /// Nombre d'éléments d'une liste (`dst` : `Entier`).
+    Longueur { dst: Local, liste: Local },
+    /// Élément `indice` (`Entier`, à partir de 0) d'une liste ; nul au-delà.
+    Element { dst: Local, liste: Local, indice: Local },
+    /// Ajoute `valeur` à la fin de `liste`.
+    Ajouter { liste: Local, valeur: Local },
     /// `objet.nom(args…)` ; `ligne` : celle de l'appel (pour l'erreur d'une
     /// méthode indisponible).
     Methode { dst: Local, objet: Local, nom: Texte, args: Vec<Local>, ligne: u32, echec: SiEchec },
@@ -335,10 +343,11 @@ impl Instr {
             | Non { dst, .. } | Verite { dst, .. } | OpDyn { dst, .. } | ComparerDyn { dst, .. }
             | NegDyn { dst, .. } | EnTexte { dst, .. } | LireGlobale { dst, .. } | AjouterVerifie { dst, .. }
             | BorneDe { dst, .. } | Liste { dst, .. } | Indexer { dst, .. } | Tranche { dst, .. } | Elements { dst, .. }
-            | Methode { dst, .. } | EstNul { dst, .. } | Contient { dst, .. } => Some(*dst),
+            | Methode { dst, .. } | EstNul { dst, .. } | Contient { dst, .. } | Longueur { dst, .. }
+            | Element { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
-            Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } => None,
+            Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. } => None,
         }
     }
 
@@ -367,7 +376,7 @@ impl Instr {
             | OpDyn { .. } | ComparerDyn { .. } | NegDyn { .. } | EnTexte { .. } | Afficher { .. }
             | LireGlobale { .. } | EcrireGlobale { .. } | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
             | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. } | TrancheEcrire { .. } | Elements { .. }
-            | Methode { .. } | EstNul { .. } | Contient { .. } => true,
+            | Methode { .. } | EstNul { .. } | Contient { .. } | Longueur { .. } | Element { .. } | Ajouter { .. } => true,
             // Copier un Dyn compte une référence ; les erreurs passent par la runtime.
             _ => false,
         }
@@ -529,6 +538,13 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         Ok(())
                     }
                     Instr::Elements { dst, src, .. } => { est(*src, Dyn, "éléments")?; est(*dst, Dyn, "éléments") }
+                    Instr::Longueur { dst, liste } => { est(*liste, Dyn, "longueur")?; est(*dst, Entier, "longueur") }
+                    Instr::Element { dst, liste, indice } => {
+                        est(*liste, Dyn, "élément")?;
+                        est(*indice, Entier, "élément")?;
+                        est(*dst, Dyn, "élément")
+                    }
+                    Instr::Ajouter { liste, valeur } => { est(*liste, Dyn, "ajouter")?; est(*valeur, Dyn, "ajouter") }
                     Instr::Methode { dst, objet, nom, args, .. } => {
                         texte(*nom)?;
                         est(*objet, Dyn, "méthode")?;
@@ -655,7 +671,13 @@ impl fmt::Display for AffInstr<'_> {
             Instr::TrancheEcrire { texte, objet, debut, fin, pas, elements, echec } => {
                 write!(f, "{} = {}[{}..{} pas {}] <- {}{}", v(texte), v(objet), v(debut), v(fin), v(pas), v(elements), e(echec))
             }
-            Instr::Elements { dst, src, echec } => write!(f, "{} = éléments {}{}", v(dst), v(src), e(echec)),
+            Instr::Elements { dst, src, plusieurs, echec } => {
+                let quoi = if *plusieurs { "éléments*" } else { "éléments" };
+                write!(f, "{} = {quoi} {}{}", v(dst), v(src), e(echec))
+            }
+            Instr::Longueur { dst, liste } => write!(f, "{} = longueur {}", v(dst), v(liste)),
+            Instr::Element { dst, liste, indice } => write!(f, "{} = {}[{}]", v(dst), v(liste), v(indice)),
+            Instr::Ajouter { liste, valeur } => write!(f, "{}.ajouter({})", v(liste), v(valeur)),
             Instr::Methode { dst, objet, nom, args, ligne, echec } => {
                 let args: Vec<String> = args.iter().map(v).collect();
                 write!(f, "{} = {}.t{}({}) ligne {ligne}{}", v(dst), v(objet), nom.0, args.join(", "), e(echec))

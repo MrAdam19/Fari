@@ -33,8 +33,13 @@ Options :
   (`= != < > <= >=`, et `≤ ≥ ≠`), `et`, `ou`, `non`, `a si c autrement b`,
   textes interpolés `"n = {n}"`.
 - **Instructions** : `dist`, `quet x <- …`, `x <- …`, `si … altresi si …
-  altresi … ci fine`, `in quant`, `de i <- a jusques a b [pas p]`, `cessar`,
+  altresi … ci fine`, `in quant`, `de i <- a jusques a b [pas p]`,
+  `por cadhuna x in valeur` (aussi `por cadhuna a, b in …`), `cessar`,
   `avant`, `rendre`, `lever`.
+- **Compréhensions** : `[x * 2 por cadhuna x in l si x > 0]`. Comme dans
+  l'interpréteur, `por cadhuna` et les compréhensions parcourent les
+  éléments pris au départ (une liste modifiée pendant le parcours ne change
+  pas les tours) ; un texte se parcourt caractère par caractère.
 - **Fonctions** : `savir f(a, b): … ci fine`, récursives ou non, avec ou sans
   annotations de type.
 - **Listes** : `[1, "a", [2]]`, lecture `l[i]` (index négatifs compris),
@@ -61,7 +66,7 @@ la sortie est un tuyau fermé (`./programme | head`).
 
 ### Pas encore pris en charge
 
-Dictionnaires, `por cadhuna`, les compréhensions, `assaier`, `archet`, `querre`, les fonctions prédéfinies (`longueur`,
+Dictionnaires (et leurs compréhensions `{k: v por cadhuna …}`), `assaier`, `archet`, `querre`, les fonctions prédéfinies (`longueur`,
 `lire`…), les attributs (`objet.nom`), les fonctions anonymes, les
 fonctions définies dans un bloc, les valeurs par défaut des paramètres, les
 fractions exactes, la mise en forme `{x:.2f}`, le shell. Le compilateur le

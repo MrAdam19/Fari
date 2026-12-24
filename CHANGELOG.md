@@ -124,18 +124,23 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   ligne. Également l'**indexation des textes** : `t[i]`, `t[a..b]`, et
   `t[i] <- "x"`, `t[a..b] <- "xy"`, qui réaffectent le texte refait.
 - **`x in l`**, `x non in l`, `∈`, `∉` (listes et textes) sont compilés.
+- **`por cadhuna`** (une ou plusieurs variables) et les **compréhensions
+  de liste** (`[x * 2 por cadhuna x in l si x > 0]`) sont compilés : sur
+  les éléments pris au départ, comme l'interpréteur, avec les mêmes
+  erreurs.
 - Les méthodes des textes et des entiers sans limite ne sont pas encore
   compilées : le programme s'arrête à cet appel avec un message clair et
   la ligne.
 - Le contrat runtime passe en version 3 (étiquette des listes, services
-  des listes, appartenance). La runtime libère une liste sans récursion, même imbriquée
-  un million de fois. Une liste circulaire reste en mémoire jusqu'à la fin
-  du programme (comptage de références seul) ; l'imbrication très
-  profonde est la deuxième différence voulue avec l'interpréteur, après la
-  profondeur de récursion.
-- Corpus différentiel : 118 nouveaux programmes (79 pour les listes, 26
-  pour l'indexation des textes, 13 pour `in`), identiques interprétés et
-  compilés sous Linux x86-64, ARM64 (qemu) et Windows (Wine).
+  des listes, appartenance, parcours). La runtime libère une liste sans
+  récursion, même imbriquée un million de fois. Une liste circulaire
+  reste en mémoire jusqu'à la fin du programme (comptage de références
+  seul) ; l'imbrication très profonde est la deuxième différence voulue
+  avec l'interpréteur, après la profondeur de récursion.
+- Corpus différentiel : 140 nouveaux programmes (79 pour les listes, 26
+  pour l'indexation des textes, 13 pour `in`, 22 pour `por cadhuna` et les
+  compréhensions), identiques interprétés et compilés sous Linux x86-64,
+  ARM64 (qemu) et Windows (Wine).
 
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 

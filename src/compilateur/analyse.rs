@@ -278,7 +278,13 @@ impl<'p> Analyseur<'p> {
                 None => Ok(()),
             },
             Stmt::Break { .. } | Stmt::Continue { .. } => Ok(()),
-            Stmt::ForEach { .. } => Err(non_pris(ligne, "« por cadhuna »")),
+            Stmt::ForEach { vars, iter_expr, body, .. } => {
+                self.expr(iter_expr, ligne, appelant)?;
+                for v in vars {
+                    self.lier(v, ou, ligne)?;
+                }
+                self.bloc(body, ou, appelant)
+            }
             Stmt::Try { .. } => Err(non_pris(ligne, "« assaier »")),
             Stmt::Import { .. } => Err(non_pris(ligne, "« querre »")),
             Stmt::ClassDef { .. } => Err(non_pris(ligne, "« archet »")),
@@ -353,7 +359,19 @@ impl<'p> Analyseur<'p> {
             Expr::New { .. } => Err(non_pris(ligne, "« nouveau »")),
             Expr::Attr { attr, .. } => Err(non_pris(ligne, &format!("l'attribut « .{attr} »"))),
             Expr::Lambda { .. } => Err(non_pris(ligne, "les fonctions anonymes")),
-            Expr::ListComp { .. } | Expr::DictComp { .. } => Err(non_pris(ligne, "les compréhensions")),
+            Expr::ListComp { expr, var, iter, cond } => {
+                self.expr(iter, ligne, appelant)?;
+                let ou = match appelant {
+                    Appelant::Fonction(f) => Some(f),
+                    Appelant::Principal(_) => None,
+                };
+                self.lier(var, ou, ligne)?;
+                if let Some(c) = cond {
+                    self.expr(c, ligne, appelant)?;
+                }
+                self.expr(expr, ligne, appelant)
+            }
+            Expr::DictComp { .. } => Err(non_pris(ligne, "les compréhensions de dictionnaire")),
             Expr::Capture { .. } => Err(non_pris(ligne, "« $(…) »")),
             Expr::Format { spec, .. } => Err(non_pris(ligne, &format!("la mise en forme « {{…:{spec}}} »"))),
         }

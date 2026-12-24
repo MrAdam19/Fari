@@ -1071,6 +1071,100 @@ fn appartenance_erreurs() {
         "0\nvrai\n1\n");
 }
 
+// ─── por cadhuna et compréhensions ────────────────────────────────────────
+
+#[test]
+fn por_cadhuna() {
+    // `por cadhuna` : listes et textes, éléments pris au départ, variables neuves à chaque tour.
+    identique("por_listes",
+        "por cadhuna x in [1, \"a\", 2.5, nul, [3]]:\n    dist x\nci fine\nquet total <- 0\npor cadhuna n in [1, 2, 3, 4]:\n    total <- total + n\nci fine\ndist total\npor cadhuna x in []:\n    dist \"jamais\"\nci fine\npor cadhuna c in \"héllo\":\n    dist c\nci fine\npor cadhuna c in \"\":\n    dist \"jamais\"\nci fine\n",
+        "1\na\n2.5\nnul\n[3]\n10\nh\né\nl\nl\no\n");
+    identique("por_cessar_avant",
+        "por cadhuna x in [1, 2, 3, 4, 5, 6]:\n    si x = 2:\n        avant\n    ci fine\n    si x = 5:\n        cessar\n    ci fine\n    dist x\nci fine\ndist \"fin\"\n",
+        "1\n3\n4\nfin\n");
+    identique("por_copie_au_depart",
+        "quet l <- [1, 2, 3]\npor cadhuna x in l:\n    l.ajouter(x * 10)\n    dist(x, l.longueur())\nci fine\ndist l\nquet m <- [1, 2, 3]\npor cadhuna x in m:\n    m.pop()\n    dist x\nci fine\ndist m\nquet t <- \"ab\"\npor cadhuna c in t:\n    t <- t + \"!\"\n    dist c\nci fine\ndist t\n",
+        "1 4\n2 5\n3 6\n[1, 2, 3, 10, 20, 30]\n1\n2\n3\n[]\na\nb\nab!!\n");
+    identique("por_variable_locale",
+        "quet x <- \"dehors\"\npor cadhuna x in [1, 2]:\n    dist x\n    x <- x * 100\n    dist x\nci fine\ndist x\nquet y <- 0\npor cadhuna i in [1, 2, 3]:\n    quet carre <- i * i\n    y <- y + carre\nci fine\ndist y\n",
+        "1\n100\n2\n200\ndehors\n14\n");
+    identique("por_imbriques",
+        "quet paires <- []\npor cadhuna a in [1, 2, 3]:\n    por cadhuna b in \"xy\":\n        paires.ajouter(a * b)\n    ci fine\nci fine\ndist paires\nquet grille <- [[1, 2], [3, 4], [5]]\nquet s <- 0\npor cadhuna ligne in grille:\n    por cadhuna v in ligne:\n        s <- s + v\n    ci fine\nci fine\ndist s\n",
+        "[\"x\", \"y\", \"xx\", \"yy\", \"xxx\", \"yyy\"]\n15\n");
+    identique("por_plusieurs_variables",
+        "por cadhuna a, b in [[1, 2], [3, 4], [5], [6, 7, 8], \"xy\", []]:\n    dist(a, b)\nci fine\npor cadhuna a, b, c in [[1, 2, 3]]:\n    dist(a + b + c)\nci fine\npor cadhuna a, a in [[1, 2]]:\n    dist a\nci fine\n",
+        "1 2\n3 4\n5 nul\n6 7\nx y\nnul nul\n6\n2\n");
+    identique("por_dans_fonction",
+        "savir somme(l):\n    quet s <- 0\n    por cadhuna x in l:\n        s <- s + x\n    ci fine\n    rendre s\nci fine\nsavir premier_pair(l):\n    por cadhuna x in l:\n        si x % 2 = 0:\n            rendre x\n        ci fine\n    ci fine\n    rendre nul\nci fine\nsavir compte(t, c):\n    quet n <- 0\n    por cadhuna x in t:\n        si x = c:\n            n <- n + 1\n        ci fine\n    ci fine\n    rendre n\nci fine\ndist(somme([1, 2, 3]), somme([]), premier_pair([1, 3, 4, 6]), premier_pair([1]), compte(\"banane\", \"a\"))\n",
+        "6 0 4 nul 2\n");
+    identique("por_recursif",
+        "savir total(l, profondeur):\n    quet s <- 0\n    por cadhuna x in l:\n        si profondeur = 0:\n            s <- s + x\n        altresi:\n            s <- s + total(x, profondeur - 1)\n        ci fine\n    ci fine\n    rendre s\nci fine\nsavir permutations(l):\n    si l == []:\n        rendre [[]]\n    ci fine\n    quet r <- []\n    por cadhuna i in [k por cadhuna k in [1, 2, 3, 4, 5, 6] si k <= l.longueur()]:\n        quet reste <- l[..i - 1] + l[i + 1..]\n        por cadhuna p in permutations(reste):\n            r.ajouter([l[i]] + p)\n        ci fine\n    ci fine\n    rendre r\nci fine\ndist(total([[1, 2], [3]], 1), total([[[1], [2, 3]], [[4]]], 2))\ndist permutations([1, 2, 3])\n",
+        "6 10\n[[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]\n");
+}
+
+#[test]
+fn por_cadhuna_erreurs() {
+    erreur("por_entier",
+        "dist 0\npor cadhuna x in 5:\n    dist x\nci fine\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'entier' n'est pas itérable.");
+    erreur("por_nul",
+        "dist 0\npor cadhuna x in nul:\n    dist x\nci fine\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'noient' n'est pas itérable.");
+    erreur("por_reel_fonction",
+        "dist 0\nsavir f(v):\n    por cadhuna x in v:\n        dist x\n    ci fine\nci fine\nf([1])\nf(2.5)\n",
+        "0\n1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — 'reel' n'est pas itérable.");
+    erreur("por_plusieurs_non_collection",
+        "dist 0\npor cadhuna a, b in [[1, 2], 3]:\n    dist(a, b)\nci fine\n",
+        "0\n1 2\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — por cadhuna multi-variables : chaque élément doit être une collection.");
+    erreur("por_erreur_dans_corps",
+        "dist 0\npor cadhuna x in [1, 0]:\n    dist 1 / x\nci fine\n",
+        "0\n1.0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Division par zéro.");
+    erreur("por_ordre_evaluation",
+        "dist 0\nsavir suivre(n, v):\n    dist \"eval {n}\"\n    rendre v\nci fine\npor cadhuna x in suivre(\"l\", [1, 2]):\n    dist x\nci fine\npor cadhuna x in suivre(\"e\", 7):\n    dist x\nci fine\n",
+        "0\neval l\n1\n2\neval e\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 9 — 'entier' n'est pas itérable.");
+}
+
+#[test]
+fn comprehensions() {
+    // Compréhensions de liste (`[expr por cadhuna x in l si cond]`).
+    // La variable d'une compréhension n'est pas celle de la boucle.
+    identique("comprehension_dans_condition",
+        "quet l <- [1]\nin quant [l por cadhuna l in [l.longueur()]] != [3]:\n    quet k <- [l por cadhuna l in [1]]\n    l.ajouter(k)\nci fine\ndist l\n",
+        "[1, [1], [1]]\n");
+    identique("comprehensions",
+        "dist [x * 2 por cadhuna x in [1, 2, 3]]\ndist [x por cadhuna x in [1, 2, 3, 4] si x % 2 = 0]\ndist [c + c por cadhuna c in \"abc\"]\ndist [x por cadhuna x in []]\ndist [x por cadhuna x in [1, nul, 0, \"\", \"a\", [], [0]] si x]\ndist [[x, -x] por cadhuna x in [1, 2] si x > 0]\nquet x <- \"dehors\"\ndist [x por cadhuna x in [1]]\ndist x\ndist [[y * x por cadhuna y in [1, 2]] por cadhuna x in [10, 20]]\ndist [x por cadhuna x in [x por cadhuna x in [3, 4]]]\nquet l <- [3, 1, 2]\nl <- [v + 1 por cadhuna v in l]\ndist l\ndist [l.longueur() por cadhuna _ in l]\ndist [n por cadhuna n in [1, 2, 3] si n non in [2]]\ndist [1 / x por cadhuna x in [1, 2, 4]]\nsavir carres(n):\n    rendre [i * i por cadhuna i in [1, 2, 3, 4, 5] si i <= n]\nci fine\ndist(carres(3), carres(0))\nquet toutes <- []\nde i <- 1 jusques a 3:\n    quet r <- [i * j por cadhuna j in [1, 2]]\n    toutes.ajouter(r)\nci fine\ndist toutes\n",
+        "[2, 4, 6]\n[2, 4]\n[\"aa\", \"bb\", \"cc\"]\n[]\n[1, \"a\", [0]]\n[[1, -1], [2, -2]]\n[1]\ndehors\n[[10, 20], [20, 40]]\n[3, 4]\n[4, 2, 3]\n[3, 3, 3]\n[1, 3]\n[1.0, 0.5, 0.25]\n[1, 4, 9] []\n[[1, 2], [2, 4], [3, 6]]\n");
+    identique("comprehension_ordre",
+        "savir suivre(n, v):\n    dist \"eval {n}\"\n    rendre v\nci fine\ndist [suivre(\"expr {x}\", x) por cadhuna x in suivre(\"liste\", [1, 2, 3]) si suivre(\"cond {x}\", x != 2)]\n",
+        "eval liste\neval cond 1\neval expr 1\neval cond 2\neval cond 3\neval expr 3\n[1, 3]\n");
+    erreur("comprehension_non_iterable",
+        "dist 0\ndist [x por cadhuna x in 5]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'entier' n'est pas itérable.");
+    erreur("comprehension_erreur_expr",
+        "dist 0\ndist [1 / x por cadhuna x in [1, 0]]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Division par zéro.");
+    erreur("comprehension_erreur_cond",
+        "dist 0\ndist [x por cadhuna x in [1, \"a\"] si x > 0]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Comparaison '<' invalide entre entier et texte");
+    erreur("comprehension_dans_fonction_erreur",
+        "dist 0\nsavir f(v):\n    rendre [x por cadhuna x in v]\nci fine\ndist f([1])\ndist f(nul)\n",
+        "0\n[1]\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — 'noient' n'est pas itérable.");
+    erreur("comprehension_ligne_multiple",
+        "dist 0\nquet l <- [\n    x * 2\n    por cadhuna x in 9\n]\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'entier' n'est pas itérable.");
+}
+
 #[test]
 fn methodes_de_texte_pas_encore_compilees() {
     // Compilé (la méthode est choisie à l'exécution), mais refusé à
@@ -1096,10 +1190,9 @@ fn hors_du_sous_ensemble() {
     refuse("dictionnaire", "quet d <- {\"a\": 1}\n", "les dictionnaires");
     refuse("attribut", "quet l <- [1]\ndist l.x\n", "l'attribut « .x »");
     refuse("affectation_attribut", "quet l <- [1]\nl.x <- 2\n", "l'affectation à l'attribut « .x »");
-    refuse("comprehension", "quet l <- [x * 2 por cadhuna x in [1]]\n", "les compréhensions");
+    refuse("comprehension_dict", "quet d <- {x: 1 por cadhuna x in [1]}\n", "les compréhensions de dictionnaire");
     refuse("appel_de_valeur", "dist [1](2)\n", "l'appel d'une valeur");
     refuse("predefinie", "dist longor(\"abc\")\n", "longor");
-    refuse("por_cadhuna", "por cadhuna x in [1]:\n    dist x\nci fine\n", "por cadhuna");
     refuse("fonction_imbriquee", "savir f():\n    savir g():\n        rendre 1\n    ci fine\nci fine\n", "niveau principal");
     refuse("defaut", "savir f(a <- 1):\n    rendre a\nci fine\n", "par défaut");
     refuse("double", "savir f():\n    rendre 1\nci fine\nsavir f():\n    rendre 2\nci fine\n", "déjà définie");
@@ -1135,6 +1228,14 @@ fn portee_dynamique_refusee() {
     refuse("condition", "quet n <- 0\nin quant n < 3:\n    quet n <- 5\nci fine\n", "in quant");
     // Le nom d'une fonction ne sert pas de variable.
     refuse("nom_de_fonction", "savir f():\n    rendre 1\nci fine\nquet f <- 2\n", "nom d'une fonction");
+    refuse("variable_por_nom_de_fonction", "savir f():\n    rendre 1\nci fine\npor cadhuna f in [1]:\n    dist f\nci fine\n", "nom d'une fonction");
+    refuse("variable_comprehension_nom_de_fonction", "savir f():\n    rendre 1\nci fine\ndist [f por cadhuna f in [1]]\n", "nom d'une fonction");
+    // La variable d'un `por cadhuna` ou d'une compréhension est vue (et
+    // modifiable) par les fonctions appelées pendant le parcours.
+    refuse("ecriture_variable_por", "savir f():\n    x <- 1\n    rendre x\nci fine\npor cadhuna x in [5]:\n    dist f()\nci fine\n", "quet x");
+    refuse("ecriture_variable_comprehension", "savir f():\n    x <- 1\n    rendre x\nci fine\ndist [f() + x por cadhuna x in [5]]\n", "quet x");
+    refuse("lecture_variable_comprehension", "savir g():\n    rendre x\nci fine\ndist [g() por cadhuna x in [1]]\n", "Passez « x » en paramètre");
+    refuse("condition_comprehension", "quet n <- 0\nin quant [n por cadhuna n in [1]] != [n]:\n    quet n <- 5\nci fine\n", "in quant");
 }
 
 #[test]

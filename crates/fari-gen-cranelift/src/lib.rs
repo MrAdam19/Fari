@@ -868,11 +868,27 @@ impl<'f> Corps<'f> {
                 self.verifier_erreur(b, *echec);
                 self.ecrire_dyn(b, *texte, res[0], res[1]);
             }
-            I::Elements { dst, src, echec } => {
-                let args = self.dyns(b, &[*src]);
-                let res = self.service(b, Service::Elements, &args);
+            I::Elements { dst, src, plusieurs, echec } => {
+                let (e, c) = self.dyn_(b, *src);
+                let plusieurs = b.ins().iconst(types::I64, *plusieurs as i64);
+                let res = self.service(b, Service::Elements, &[plusieurs, e, c]);
                 self.verifier_erreur(b, *echec);
                 self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::Longueur { dst, liste } => {
+                let (e, c) = self.dyn_(b, *liste);
+                let res = self.service(b, Service::Longueur, &[e, c]);
+                self.ecrire(b, *dst, res[0]);
+            }
+            I::Element { dst, liste, indice } => {
+                let (e, c) = self.dyn_(b, *liste);
+                let i = self.un(b, *indice);
+                let res = self.service(b, Service::Element, &[e, c, i]);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::Ajouter { liste, valeur } => {
+                let args = self.dyns(b, &[*liste, *valeur]);
+                self.service(b, Service::ListeAjouter, &args);
             }
             I::Methode { dst, objet, nom, args, ligne, echec } => {
                 // Les arguments, consécutifs sur la pile (deux mots chacun).

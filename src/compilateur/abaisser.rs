@@ -66,6 +66,19 @@ struct Var {
     typee: Option<Statique>,
 }
 
+/// Parcours des éléments d'une valeur (`por cadhuna`, compréhension).
+#[derive(Clone, Copy)]
+struct Parcours {
+    /// Les éléments, pris au départ.
+    liste: fir::Local,
+    /// Indice (à partir de 0) de l'élément du tour.
+    k: fir::Local,
+    element: fir::Local,
+    test: fir::Bloc,
+    suivant: fir::Bloc,
+    sortie: fir::Bloc,
+}
+
 struct Boucle {
     continuer: fir::Bloc,
     sortie: fir::Bloc,
@@ -415,7 +428,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let v = self.en_dyn(v);
                 let echec = self.echec();
                 let elements = self.f.local(Type::Dyn);
-                self.emettre(Instr::Elements { dst: elements, src: v.local, echec });
+                self.emettre(Instr::Elements { dst: elements, src: v.local, plusieurs: false, echec });
                 let o = self.expr(obj)?;
                 let o = self.en_dyn(o);
                 let debut = self.borne_tranche(start.as_ref())?;
@@ -462,6 +475,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.aller(sortie);
             }
             Stmt::ForRange { var, start, end, step, body, line } => self.de(var, start, end, step.as_ref(), body, *line)?,
+            Stmt::ForEach { vars, iter_expr, body, line } => self.por_cadhuna(vars, iter_expr, body, *line)?,
             Stmt::Return { value, .. } => {
                 let v = match value {
                     Some(e) => Some(self.expr(e)?),
@@ -661,6 +675,111 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         Ok(())
     }
 
+    /// `por cadhuna a[, b…] in valeur:` — comme l'interpréteur : sur les
+    /// éléments pris au départ, variables neuves à chaque tour.
+    fn por_cadhuna(&mut self, vars: &[String], iterable: &Expr, corps: &[Stmt], ligne: usize) -> Result<(), Erreur> {
+        self.ligne = ligne;
+        let p = self.parcours_ouvrir(iterable)?;
+        self.portees.push(HashMap::new());
+        let mut a_vider = vec![p.element];
+        if let [var] = vars {
+            self.lier(var, Var { local: p.element, typee: None });
+        } else {
+            // Plusieurs variables : les éléments de chaque élément (nul pour
+            // celles qui n'en ont pas).
+            let parties = self.f.local(Type::Dyn);
+            let echec = self.echec();
+            self.emettre(Instr::Elements { dst: parties, src: p.element, plusieurs: true, echec });
+            a_vider.push(parties);
+            for (i, var) in vars.iter().enumerate() {
+                let indice = self.constante(Constante::Entier(i as i64), Type::Entier);
+                let v = self.f.local(Type::Dyn);
+                self.emettre(Instr::Element { dst: v, liste: parties, indice: indice.local });
+                self.lier(var, Var { local: v, typee: None });
+                a_vider.push(v);
+            }
+        }
+        self.boucles.push(Boucle { continuer: p.suivant, sortie: p.sortie });
+        let r = self.bloc_ast(corps);
+        self.boucles.pop();
+        self.portees.pop();
+        r?;
+        self.parcours_fermer(p, &a_vider);
+        Ok(())
+    }
+
+    /// `[expr por cadhuna var in valeur si cond]`.
+    fn comprehension(&mut self, expr: &Expr, var: &str, iterable: &Expr, cond: Option<&Expr>) -> Result<Val, Erreur> {
+        // La liste rendue, avant le parcours (rien ne l'observe).
+        let resultat = self.f.local(Type::Dyn);
+        self.emettre(Instr::Liste { dst: resultat, elements: Vec::new() });
+        let p = self.parcours_ouvrir(iterable)?;
+        self.portees.push(HashMap::new());
+        self.lier(var, Var { local: p.element, typee: None });
+        let r = self.comprehension_tour(expr, cond, resultat, p.suivant);
+        self.portees.pop();
+        r?;
+        self.parcours_fermer(p, &[p.element]);
+        Ok(Val::temp(resultat))
+    }
+
+    fn comprehension_tour(&mut self, expr: &Expr, cond: Option<&Expr>, resultat: fir::Local, suivant: fir::Bloc) -> Result<(), Erreur> {
+        if let Some(c) = cond {
+            let c = self.expr(c)?;
+            let garder = self.verite(c);
+            let ajout = self.f.bloc();
+            self.terminer(Fin::Si { cond: garder.local, alors: ajout, sinon: suivant });
+            self.aller(ajout);
+        }
+        let v = self.expr(expr)?;
+        let v = self.en_dyn(v);
+        self.emettre(Instr::Ajouter { liste: resultat, valeur: v.local });
+        Ok(())
+    }
+
+    /// Début d'un parcours : la valeur, ses éléments (une liste neuve, comme
+    /// l'interpréteur qui les copie au départ), puis le test de chaque tour.
+    /// Le bloc courant devient le corps d'un tour, où `element` est l'élément.
+    fn parcours_ouvrir(&mut self, iterable: &Expr) -> Result<Parcours, Erreur> {
+        let ligne = self.ligne;
+        let v = self.expr(iterable)?;
+        self.ligne = ligne;
+        let v = self.en_dyn(v);
+        let liste = self.f.local(Type::Dyn);
+        let echec = self.echec();
+        self.emettre(Instr::Elements { dst: liste, src: v.local, plusieurs: false, echec });
+        let n = self.f.local(Type::Entier);
+        self.emettre(Instr::Longueur { dst: n, liste });
+        let k = self.f.local(Type::Entier);
+        self.emettre(Instr::Constante { dst: k, val: Constante::Entier(0) });
+        let (test, corps, suivant, sortie) = (self.f.bloc(), self.f.bloc(), self.f.bloc(), self.f.bloc());
+        self.terminer(Fin::Saut(test));
+        self.aller(test);
+        let encore = self.f.local(Type::Bool);
+        self.emettre(Instr::Comparer { dst: encore, op: fir::Cmp::Inferieur, a: k, b: n });
+        self.terminer(Fin::Si { cond: encore, alors: corps, sinon: sortie });
+        self.aller(corps);
+        let element = self.f.local(Type::Dyn);
+        self.emettre(Instr::Element { dst: element, liste, indice: k });
+        Ok(Parcours { liste, k, element, test, suivant, sortie })
+    }
+
+    /// Fin d'un tour, élément suivant ; après le parcours, les éléments et
+    /// les locaux `a_vider` sont rendus (nul).
+    fn parcours_fermer(&mut self, p: Parcours, a_vider: &[fir::Local]) {
+        self.terminer(Fin::Saut(p.suivant));
+        self.aller(p.suivant);
+        let un = self.constante(Constante::Entier(1), Type::Entier);
+        let (somme, deborde) = (self.f.local(Type::Entier), self.f.local(Type::Bool));
+        self.emettre(Instr::AjouterVerifie { dst: somme, deborde, a: p.k, b: un.local });
+        self.emettre(Instr::Copier { dst: p.k, src: somme });
+        self.terminer(Fin::Saut(p.test));
+        self.aller(p.sortie);
+        for l in std::iter::once(&p.liste).chain(a_vider) {
+            self.emettre(Instr::Constante { dst: *l, val: Constante::Nul });
+        }
+    }
+
     /// Borne de boucle en entier.
     fn borne(&mut self, e: &Expr, borne: fir::Borne, ligne: usize) -> Result<Val, Erreur> {
         self.ligne = ligne;
@@ -763,6 +882,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let ligne_appel = if *line > 0 { *line } else { self.ligne };
                 self.appel(name, args, ligne_appel)?
             }
+            Expr::ListComp { expr, var, iter, cond } => self.comprehension(expr, var, iter, cond.as_deref())?,
             Expr::List(elements) => {
                 let mut locaux = Vec::with_capacity(elements.len());
                 for e in elements {
@@ -1052,6 +1172,16 @@ fn noms_lus<'e>(e: &'e Expr, sortie: &mut Vec<&'e str>) {
         Expr::MethodCall { obj, args, .. } => {
             noms_lus(obj, sortie);
             args.iter().for_each(|a| noms_lus(a, sortie));
+        }
+        Expr::ListComp { expr, var, iter, cond } => {
+            noms_lus(iter, sortie);
+            // La variable de la compréhension n'est pas celle de dehors.
+            let mut dedans = Vec::new();
+            noms_lus(expr, &mut dedans);
+            if let Some(c) = cond {
+                noms_lus(c, &mut dedans);
+            }
+            sortie.extend(dedans.into_iter().filter(|n| n != var));
         }
         _ => {}
     }
