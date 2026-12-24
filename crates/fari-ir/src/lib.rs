@@ -313,6 +313,9 @@ pub enum Instr {
     Element { dst: Local, liste: Local, indice: Local },
     /// Ajoute `valeur` à la fin de `liste`.
     Ajouter { liste: Local, valeur: Local },
+    /// Fonction prédéfinie (`fonction` : son numéro dans
+    /// `fari_abi::predefinie::NOMS`) ; arguments `Dyn`.
+    Predefinie { dst: Local, fonction: u32, args: Vec<Local>, ligne: u32, echec: SiEchec },
     /// Dictionnaire `{cle: valeur, …}` (clés et valeurs `Dyn`, dans l'ordre).
     Dict { dst: Local, paires: Vec<(Local, Local)> },
     /// `dict[cle] <- valeur` sur un dictionnaire (compréhension).
@@ -359,7 +362,7 @@ impl Instr {
             | NegDyn { dst, .. } | EnTexte { dst, .. } | LireGlobale { dst, .. } | AjouterVerifie { dst, .. }
             | BorneDe { dst, .. } | Liste { dst, .. } | Indexer { dst, .. } | Tranche { dst, .. } | Elements { dst, .. }
             | Methode { dst, .. } | EstNul { dst, .. } | Contient { dst, .. } | Longueur { dst, .. }
-            | Element { dst, .. } | Dict { dst, .. } => Some(*dst),
+            | Element { dst, .. } | Dict { dst, .. } | Predefinie { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
@@ -376,7 +379,7 @@ impl Instr {
             | NegDyn { echec, .. } | Afficher { echec, .. } | Appel { echec, .. } | Lever { echec, .. }
             | LeverValeur { echec, .. } | BorneDe { echec, .. } | Indexer { echec, .. } | IndexerEcrire { echec, .. }
             | Tranche { echec, .. } | TrancheEcrire { echec, .. } | Elements { echec, .. } | Methode { echec, .. }
-            | Contient { echec, .. } => Some(*echec),
+            | Contient { echec, .. } | Predefinie { echec, .. } => Some(*echec),
             _ => None,
         }
     }
@@ -393,7 +396,7 @@ impl Instr {
             | LireGlobale { .. } | EcrireGlobale { .. } | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
             | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. } | TrancheEcrire { .. } | Elements { .. }
             | Methode { .. } | EstNul { .. } | Contient { .. } | Longueur { .. } | Element { .. } | Ajouter { .. }
-            | Dict { .. } | DictPoser { .. } => true,
+            | Dict { .. } | DictPoser { .. } | Predefinie { .. } => true,
             // Copier un Dyn compte une référence ; les erreurs passent par la runtime.
             _ => false,
         }
@@ -562,6 +565,12 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         est(*dst, Dyn, "élément")
                     }
                     Instr::Ajouter { liste, valeur } => { est(*liste, Dyn, "ajouter")?; est(*valeur, Dyn, "ajouter") }
+                    Instr::Predefinie { dst, args, .. } => {
+                        for a in args {
+                            est(*a, Dyn, "prédéfinie")?;
+                        }
+                        est(*dst, Dyn, "prédéfinie")
+                    }
                     Instr::Dict { dst, paires } => {
                         for (k, v) in paires {
                             est(*k, Dyn, "dict")?;
@@ -704,6 +713,10 @@ impl fmt::Display for AffInstr<'_> {
             Instr::Longueur { dst, liste } => write!(f, "{} = longueur {}", v(dst), v(liste)),
             Instr::Element { dst, liste, indice } => write!(f, "{} = {}[{}]", v(dst), v(liste), v(indice)),
             Instr::Ajouter { liste, valeur } => write!(f, "{}.ajouter({})", v(liste), v(valeur)),
+            Instr::Predefinie { dst, fonction, args, ligne, echec } => {
+                let a: Vec<String> = args.iter().map(v).collect();
+                write!(f, "{} = prédéfinie#{fonction}({}) ligne {ligne}{}", v(dst), a.join(", "), e(echec))
+            }
             Instr::Dict { dst, paires } => {
                 let p: Vec<String> = paires.iter().map(|(k, x)| format!("{}: {}", v(k), v(x))).collect();
                 write!(f, "{} = {{{}}}", v(dst), p.join(", "))

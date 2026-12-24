@@ -13,6 +13,7 @@ use crate::listes;
 use crate::messages::{self, Lieu};
 use crate::objets;
 use crate::operations;
+use crate::predefinies;
 use crate::valeur::{self, vue, V};
 
 /// Erreur en cours d'un programme.
@@ -313,6 +314,21 @@ unsafe extern "C" fn elements(sortie: *mut Valeur, ctx: *mut Contexte, genre: u6
     sortie.write(rendre(ctx, listes::elements(val(e, c), genre)));
 }
 
+unsafe extern "C" fn predefinie(sortie: *mut Valeur, ctx: *mut Contexte, numero: u64, args: u64, nb: u64, ligne: u64) {
+    let args: &[Valeur] = if nb == 0 { &[] } else { std::slice::from_raw_parts(args as *const Valeur, nb as usize) };
+    let v = match predefinies::appeler(numero, args, ligne as usize) {
+        Ok(v) => v,
+        Err(listes::Echec { message, ligne }) => {
+            lever(ctx, message);
+            if let Some(l) = ligne {
+                ligne_erreur(ctx, l as u64);
+            }
+            valeur::NUL
+        }
+    };
+    sortie.write(v);
+}
+
 unsafe extern "C" fn dict_nouveau(sortie: *mut Valeur, place: u64) {
     sortie.write(objets::dict(indexmap::IndexMap::with_capacity(place.min(1 << 20) as usize)));
 }
@@ -381,6 +397,7 @@ pub struct Table {
     pub methode: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64),
     pub dict_nouveau: unsafe extern "C" fn(*mut Valeur, u64),
     pub dict_poser: unsafe extern "C" fn(u64, u64, u64, u64, u64, u64),
+    pub predefinie: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64),
     pub contient: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> u64,
 }
 
@@ -414,6 +431,7 @@ pub static TABLE: Table = Table {
     methode,
     dict_nouveau,
     dict_poser,
+    predefinie,
     contient,
 };
 
@@ -461,6 +479,7 @@ mod tests {
             (Service::Methode, offset_of!(Table, methode)),
             (Service::DictNouveau, offset_of!(Table, dict_nouveau)),
             (Service::DictPoser, offset_of!(Table, dict_poser)),
+            (Service::Predefinie, offset_of!(Table, predefinie)),
             (Service::Contient, offset_of!(Table, contient)),
         ];
         assert_eq!(decalages.len(), Service::TOUS.len());

@@ -63,6 +63,23 @@ Options :
   (`por cadhuna k, v in d`), compréhensions `{k: v por cadhuna …}`,
   annotation `dict`. L'ordre des clés est celui de l'interpréteur (ordre
   d'insertion).
+- **Fonctions prédéfinies** (et leurs autres noms : `len`, `str`,
+  `sort`…) : `longueur`, `type`, `texte`, `entier`, `reel`, `abs` (et
+  `|x|`), `min`, `max`, `somme`, `trier`, `inverser`, `joindre`,
+  `diviser`, `majuscules`, `minuscules`, `remplacer`, `intervalle`,
+  `copie_profonde` ; les tests `est_neant`, `est_entier`, `est_reel`,
+  `est_texte`, `est_liste`, `est_dict`, `est_bool`, `est_nombre`,
+  `est_pair`, `est_impair`, `est_positif`, `est_negatif`, `est_mersenne`,
+  `est_annee_bissextile`, `est_lettres`, `est_chiffres`,
+  `est_alphanumerique`, `est_espaces`, `est_majuscules`, `est_minuscules`,
+  `est_ascii` ; `entree` (`saisir`), `lire` et `ecrire` (avec leurs
+  encodages : `"latin-1"`, `"windows-1252"`, `"utf-16"`…). Mêmes
+  résultats et mêmes messages d'erreur que l'interpréteur : les calculs sur
+  les textes et les encodages sont partagés avec lui (`fari-commun`). Une
+  fonction définie dans le programme garde la priorité sur une fonction
+  prédéfinie de même nom ; un nom ni défini ni prédéfini est, comme dans
+  l'interpréteur, l'erreur « Fonction 'x' inconnue. » quand l'appel
+  s'exécute.
 
 Les messages d'erreur sont **les mêmes** que ceux de l'interpréteur, avec
 le même fichier et la même ligne :
@@ -76,20 +93,23 @@ la sortie est un tuyau fermé (`./programme | head`).
 
 ### Pas encore pris en charge
 
-`assaier`, `archet`, `querre`, les fonctions prédéfinies (`longueur`,
-`lire`…), les attributs (`objet.nom`), les fonctions anonymes, les
+`assaier`, `archet`, `querre`, les autres fonctions prédéfinies
+(`racine`, `pgcd`, `aleatoire`…), les attributs (`objet.nom`), les fonctions anonymes, les
 fonctions définies dans un bloc, les valeurs par défaut des paramètres, les
 fractions exactes, la mise en forme `{x:.2f}`, le shell. Le compilateur le
 dit, avec la ligne :
 
 ```
-✦ Compilation impossible — [prog.fari] Ligne 1 — les dictionnaires : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »).
+✦ Compilation impossible — [prog.fari] Ligne 1 — la fonction prédéfinie « racine » : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »).
 ```
 
 Les **méthodes des textes** (`t.majuscules()`…) et des entiers sans limite
-ne sont pas encore prises en charge non plus. Le programme se compile (la
-méthode dépend de la valeur, connue seulement à l'exécution), mais il
-s'arrête à cet appel avec un message clair et la ligne :
+ne sont pas encore prises en charge non plus, ni `intervalle` avec des
+textes, `∞` ou des entiers sans limite (intervalles musicaux comme
+`intervalle("3M")`, ensembles de nombres comme `intervalle(0, ∞)`). Le
+programme se compile (ce qui est fait dépend des valeurs, connues seulement
+à l'exécution), mais il s'arrête à cet appel avec un message clair et la
+ligne :
 
 ```
 ✦ Sagrament rompu — [prog.fari] Ligne 3 — la méthode « .majuscules() » d'un texte : pas encore prise en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).
@@ -171,11 +191,12 @@ socle (runtime fari-runtime en exécutable statique) + code du programme
 ```
 
 - **La runtime** (`crates/fari-runtime`) est petite et séparée de
-  l'interpréteur : environ 2 000 lignes, et pour seules dépendances
+  l'interpréteur : environ 3 000 lignes, et pour seules dépendances
   `num-bigint`, `num-integer`, `num-traits` (entiers sans limite),
   `indexmap` (la table ordonnée des dictionnaires, celle de
   l'interpréteur) et `fari-commun`, les calculs qu'elle partage avec
-  l'interpréteur (le tri, les bornes des tranches). Elle donne au code
+  l'interpréteur (le tri, les bornes des tranches, les découpages et
+  remplacements de textes, les encodages). Elle donne au code
   compilé les valeurs dynamiques (comptées par références), les listes et
   les dictionnaires, l'affichage, les opérations entre valeurs de types
   variés et les messages d'erreur.

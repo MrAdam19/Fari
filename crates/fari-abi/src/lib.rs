@@ -243,9 +243,110 @@ services! {
     /// `dict[cle] <- valeur` : la clé est le texte affiché de `cle` (le
     /// dictionnaire prend une référence de la valeur).
     DictPoser(Valeur, Valeur, Valeur) -> ();
+    /// Fonction prédéfinie. Arguments : son numéro dans
+    /// [`predefinie::NOMS`] (le nom appelé), l'adresse des arguments
+    /// ([`Valeur`] consécutives, empruntées), leur nombre, la ligne de
+    /// l'appel.
+    Predefinie(Contexte, Mot, Mot, Mot, Mot) -> (Valeur);
     /// `x in collection` (0 ou 1) ; avec `nier` (1) : `x non in collection`,
     /// pour le message d'erreur. Arguments : nier, élément, collection.
     Contient(Contexte, Mot, Valeur, Valeur) -> (Mot);
+}
+
+/// Fonctions prédéfinies des programmes compilés ([`Service::Predefinie`]).
+pub mod predefinie {
+    /// Ce que calcule une fonction prédéfinie.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Fonction {
+        Longueur,
+        Type,
+        Texte,
+        Entier,
+        Reel,
+        Abs,
+        Min,
+        Max,
+        Somme,
+        Trier,
+        Inverser,
+        Joindre,
+        Diviser,
+        Majuscules,
+        Minuscules,
+        Remplacer,
+        Intervalle,
+        CopieProfonde,
+        EstNeant,
+        EstEntier,
+        EstReel,
+        EstTexte,
+        EstListe,
+        EstDict,
+        EstBool,
+        EstNombre,
+        EstPair,
+        EstImpair,
+        EstPositif,
+        EstNegatif,
+        EstMersenne,
+        EstAnneeBissextile,
+        /// `est_lettres`, `est_chiffres`… : le nom appelé dit lequel.
+        EstGenreTexte,
+        Entree,
+        Lire,
+        Ecrire,
+    }
+
+    use Fonction::*;
+
+    /// Noms (alias compris) des fonctions prédéfinies prises en charge ; le
+    /// numéro passé à [`super::Service::Predefinie`] est la position du nom
+    /// appelé (certains messages d'erreur le citent).
+    pub const NOMS: &[(&str, Fonction)] = &[
+        ("longueur", Longueur), ("len", Longueur),
+        ("type", Type), ("type_de", Type),
+        ("texte", Texte), ("str", Texte), ("en_chaine", Texte), ("chaine", Texte),
+        ("entier", Entier), ("int", Entier), ("en_nombre", Entier),
+        ("reel", Reel), ("float", Reel),
+        ("absolu", Abs), ("abs", Abs),
+        ("minimum", Min), ("min", Min),
+        ("maximum", Max), ("max", Max),
+        ("somme", Somme),
+        ("trier", Trier), ("sort", Trier),
+        ("inverser", Inverser), ("reverse", Inverser),
+        ("joindre", Joindre),
+        ("diviser", Diviser), ("split", Diviser), ("diviser_motif", Diviser),
+        ("majuscules", Majuscules), ("majuscule", Majuscules),
+        ("minuscules", Minuscules), ("minuscule", Minuscules),
+        ("remplacer", Remplacer), ("remplacer_motif", Remplacer),
+        ("intervalle", Intervalle), ("portee", Intervalle),
+        ("copie_profonde", CopieProfonde), ("clone_profond", CopieProfonde),
+        ("est_neant", EstNeant), ("est_noient", EstNeant), ("est_null", EstNeant),
+        ("est_entier", EstEntier),
+        ("est_reel", EstReel),
+        ("est_chaine", EstTexte), ("est_texte", EstTexte),
+        ("est_liste", EstListe),
+        ("est_dict", EstDict),
+        ("est_bool", EstBool),
+        ("est_nombre", EstNombre),
+        ("est_pair", EstPair),
+        ("est_impair", EstImpair),
+        ("est_positif", EstPositif),
+        ("est_negatif", EstNegatif),
+        ("est_mersenne", EstMersenne),
+        ("est_annee_bissextile", EstAnneeBissextile),
+        ("est_lettres", EstGenreTexte), ("est_chiffres", EstGenreTexte), ("est_alphanumerique", EstGenreTexte),
+        ("est_espaces", EstGenreTexte), ("est_majuscules", EstGenreTexte), ("est_minuscules", EstGenreTexte),
+        ("est_ascii", EstGenreTexte),
+        ("entree", Entree), ("saisir", Entree),
+        ("lire", Lire), ("lire_fichier", Lire),
+        ("ecrire", Ecrire),
+    ];
+
+    /// Numéro du nom `nom`, s'il est pris en charge.
+    pub fn numero(nom: &str) -> Option<u64> {
+        NOMS.iter().position(|(n, _)| *n == nom).map(|i| i as u64)
+    }
 }
 
 /// Genres de parcours de [`Service::Elements`].

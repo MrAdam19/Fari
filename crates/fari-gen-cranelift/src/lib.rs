@@ -910,23 +910,21 @@ impl<'f> Corps<'f> {
                 self.service(b, Service::DictPoser, &args);
             }
             I::Methode { dst, objet, nom, args, ligne, echec } => {
-                // Les arguments, consécutifs sur la pile (deux mots chacun).
-                let adresse = if args.is_empty() {
-                    b.ins().iconst(types::I64, 0)
-                } else {
-                    let zone = b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, 16 * args.len() as u32, 3));
-                    for (i, a) in args.iter().enumerate() {
-                        let (e, c) = self.dyn_(b, *a);
-                        b.ins().stack_store(types::I64, e, zone, 16 * i as i32);
-                        b.ins().stack_store(types::I64, c, zone, 16 * i as i32 + 8);
-                    }
-                    b.ins().stack_addr(types::I64, zone, 0)
-                };
+                let adresse = self.zone_arguments(b, args);
                 let (oe, oc) = self.dyn_(b, *objet);
                 let nom = r.texte(b, *nom);
                 let nb = b.ins().iconst(types::I64, args.len() as i64);
                 let ligne = b.ins().iconst(types::I64, *ligne as i64);
                 let res = self.service(b, Service::Methode, &[oe, oc, nom, adresse, nb, ligne]);
+                self.verifier_erreur(b, *echec);
+                self.ecrire_dyn(b, *dst, res[0], res[1]);
+            }
+            I::Predefinie { dst, fonction, args, ligne, echec } => {
+                let adresse = self.zone_arguments(b, args);
+                let fonction = b.ins().iconst(types::I64, *fonction as i64);
+                let nb = b.ins().iconst(types::I64, args.len() as i64);
+                let ligne = b.ins().iconst(types::I64, *ligne as i64);
+                let res = self.service(b, Service::Predefinie, &[fonction, adresse, nb, ligne]);
                 self.verifier_erreur(b, *echec);
                 self.ecrire_dyn(b, *dst, res[0], res[1]);
             }
@@ -946,6 +944,21 @@ impl<'f> Corps<'f> {
             }
         }
         Ok(())
+    }
+
+    /// Adresse d'arguments `Dyn` consécutifs sur la pile (deux mots
+    /// chacun) ; 0 s'il n'y en a pas.
+    fn zone_arguments(&self, b: &mut FunctionBuilder, args: &[fir::Local]) -> ir::Value {
+        if args.is_empty() {
+            return b.ins().iconst(types::I64, 0);
+        }
+        let zone = b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, 16 * args.len() as u32, 3));
+        for (i, a) in args.iter().enumerate() {
+            let (e, c) = self.dyn_(b, *a);
+            b.ins().stack_store(types::I64, e, zone, 16 * i as i32);
+            b.ins().stack_store(types::I64, c, zone, 16 * i as i32 + 8);
+        }
+        b.ins().stack_addr(types::I64, zone, 0)
     }
 
     /// Locaux `Dyn` aplatis en mots (étiquette, charge), dans l'ordre.

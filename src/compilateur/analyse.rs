@@ -48,6 +48,23 @@ pub fn est_affichage(nom: &str) -> bool {
     matches!(nom, "dist" | "dire" | "afficher" | "imprimer" | "ecrire_ecran")
 }
 
+/// Nom d'une fonction prédéfinie de l'interpréteur (ou d'un de ses modules :
+/// mathématiques, musique, science, jeux, terminal), ou nom interne produit
+/// par une notation (`√x`, `n!`, `x°`, unités).
+pub fn predefinie_connue(nom: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "numpy_", "tf_", "ml_", "cv_", "gpio_", "nltk_", "sym_", "aws_", "docker_", "k8s_", "graphique_", "rabbit_",
+        "mqtt_", "ldap_", "mongo_", "modbus_", "wasm_", "pdf_", "tui_",
+    ];
+    !nom.chars().all(|c| c.is_alphanumeric() || c == '_')
+        || PREFIXES.iter().any(|p| nom.starts_with(p))
+        || crate::builtins::noms().contains(&nom)
+        || crate::maths::noms().contains(&nom)
+        || crate::musique::noms().contains(&nom)
+        || crate::science::noms().contains(&nom)
+        || crate::jeu::est_fonction(nom)
+}
+
 /// Fonction du programme.
 pub struct Fonction<'p> {
     pub nom: &'p str,
@@ -322,8 +339,13 @@ impl<'p> Analyseur<'p> {
                 let ligne_appel = if *line > 0 { *line } else { ligne };
                 match self.index.get(name.as_str()) {
                     Some(&f) => self.appels.entry(appelant).or_default().push((f, ligne_appel)),
-                    None if est_affichage(name) => {}
-                    None => return Err(non_pris(ligne_appel, &format!("la fonction « {name} » (prédéfinie ou inconnue)"))),
+                    None if est_affichage(name) || fari_abi::predefinie::numero(name).is_some() => {}
+                    None if predefinie_connue(name) => {
+                        return Err(non_pris(ligne_appel, &format!("la fonction prédéfinie « {name} »")))
+                    }
+                    // Ni du programme ni prédéfinie : erreur à l'exécution de
+                    // l'appel, comme dans l'interpréteur.
+                    None => {}
                 }
                 for a in args {
                     self.expr(a, ligne, appelant)?;

@@ -113,7 +113,7 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   (`[x por cadhuna x in 5]`) donne son erreur avec la ligne (« Ligne 2 —
   'entier' n'est pas itérable. ») ; avant, l'erreur n'avait pas de ligne.
 
-### Listes compilées
+### Listes, dictionnaires et fonctions prédéfinies compilés
 
 - **`fari compiler` accepte les listes** : littéraux, lecture `l[i]`,
   tranches `l[a..b pas p]`, affectations `l[i] <- v`, `l[i] +<- v`,
@@ -134,19 +134,35 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   (`por cadhuna k, v in d`), compréhensions `{k: v por cadhuna …}`,
   annotation `dict`, mêmes erreurs (« Clé 'b' introuvable. »). L'ordre
   des clés est celui de l'interpréteur (même table ordonnée, `indexmap`).
-- Les méthodes des textes et des entiers sans limite ne sont pas encore
-  compilées : le programme s'arrête à cet appel avec un message clair et
+- **Fonctions prédéfinies** compilées (avec leurs autres noms) :
+  `longueur`, `type`, `texte`, `entier`, `reel`, `abs` (et `|x|`), `min`,
+  `max`, `somme`, `trier`, `inverser`, `joindre`, `diviser`,
+  `majuscules`, `minuscules`, `remplacer`, `intervalle`, `copie_profonde`,
+  les tests `est_…` (types, nombres, textes), `entree`, `lire` et
+  `ecrire` avec leurs encodages. Mêmes résultats et mêmes erreurs que
+  l'interpréteur, y compris les règles de ses fonctions mathématiques
+  (`entier("1_000")`, `reel` avec un entier sans limite, `abs` terme à
+  terme). Les calculs sur les textes et les encodages sont désormais dans
+  `fari-commun`, partagés par les deux modes. Une autre fonction
+  prédéfinie est refusée par le compilateur, qui la nomme avec la ligne ;
+  un nom inconnu donne, comme dans l'interpréteur, « Fonction 'x'
+  inconnue. » (avec sa suggestion) quand l'appel s'exécute.
+- Les méthodes des textes et des entiers sans limite, et `intervalle`
+  avec des textes, `∞` ou des entiers sans limite, ne sont pas encore
+  compilés : le programme s'arrête à cet appel avec un message clair et
   la ligne.
 - Le contrat runtime passe en version 3 (étiquette des listes, services
   des listes et des dictionnaires, appartenance, parcours). La runtime
   libère une liste ou un dictionnaire sans récursion, même imbriqué un
   million de fois. Une structure circulaire reste en mémoire jusqu'à la
-  fin du programme (comptage de références seul) ; l'imbrication très profonde est la deuxième différence voulue
-  avec l'interpréteur, après la profondeur de récursion.
-- Corpus différentiel : 163 nouveaux programmes (79 pour les listes, 26
+  fin du programme (comptage de références seul) ; l'imbrication très
+  profonde est la deuxième différence voulue avec l'interpréteur, après la
+  profondeur de récursion.
+- Corpus différentiel : 242 nouveaux programmes (79 pour les listes, 26
   pour l'indexation des textes, 13 pour `in`, 22 pour `por cadhuna` et les
-  compréhensions, 23 pour les dictionnaires), identiques interprétés et
-  compilés sous Linux x86-64, ARM64 (qemu) et Windows (Wine).
+  compréhensions, 23 pour les dictionnaires, 79 pour les fonctions
+  prédéfinies), identiques interprétés et compilés sous Linux x86-64,
+  ARM64 (qemu) et Windows (Wine).
 
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 

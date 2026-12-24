@@ -1118,6 +1118,31 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// `dist(a, b…)` (et ses synonymes) : les textes des valeurs séparés par
     /// une espace, puis un saut de ligne ; rend nul.
+    /// Fonction prédéfinie : ses arguments, dans l'ordre, puis l'appel à la
+    /// runtime. Un nom inconnu (ni du programme ni prédéfini, voir l'analyse)
+    /// est l'erreur de l'interpréteur, avec la même suggestion.
+    fn predefinie(&mut self, nom: &str, args: &[Expr], ligne_appel: usize) -> Result<Val, Erreur> {
+        let mut valeurs = Vec::with_capacity(args.len());
+        for a in args {
+            let v = self.expr(a)?;
+            valeurs.push(self.en_dyn(v).local);
+        }
+        let Some(fonction) = fari_abi::predefinie::numero(nom) else {
+            let mut message = format!("Fonction '{nom}' inconnue.");
+            let siennes = self.s.analyse.fonctions.iter().map(|f| f.nom);
+            let candidats = crate::builtins::noms().iter().copied().chain(siennes);
+            if let Some(s) = crate::error::suggest(nom, candidats) {
+                message = format!("{message}\n  ↳ Vouliez-vous dire « {s} » ?");
+            }
+            self.lever_message(&message, SiEchec::remonter(ligne_appel as u32));
+            return Ok(self.valeur_morte(Type::Dyn));
+        };
+        let dst = self.f.local(Type::Dyn);
+        let echec = self.echec();
+        self.emettre(Instr::Predefinie { dst, fonction: fonction as u32, args: valeurs, ligne: ligne_appel as u32, echec });
+        Ok(Val::temp(dst))
+    }
+
     fn affichage(&mut self, args: &[Expr]) -> Result<Val, Erreur> {
         let mut valeurs = Vec::with_capacity(args.len());
         for a in args {
@@ -1160,7 +1185,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// Appel d'une fonction du programme.
     fn appel(&mut self, nom: &str, args: &[Expr], ligne_appel: usize) -> Result<Val, Erreur> {
         let Some(&f) = self.s.analyse.index.get(nom) else {
-            return self.affichage(args);
+            if super::analyse::est_affichage(nom) {
+                return self.affichage(args);
+            }
+            return self.predefinie(nom, args, ligne_appel);
         };
         let mut valeurs = Vec::with_capacity(args.len());
         for a in args {

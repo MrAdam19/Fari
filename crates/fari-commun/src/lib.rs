@@ -10,5 +10,7 @@
 
 extern crate alloc;
 
+pub mod encodage;
+pub mod texte;
 pub mod tranche;
 pub mod tri;

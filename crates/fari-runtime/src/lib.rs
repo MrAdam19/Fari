@@ -22,5 +22,6 @@ pub mod listes;
 pub mod messages;
 pub mod objets;
 pub mod operations;
+pub mod predefinies;
 pub mod services;
 pub mod valeur;

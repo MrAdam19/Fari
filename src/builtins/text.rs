@@ -45,31 +45,7 @@ pub fn diviser(args: Vec<Value>, line: usize) -> FariResult<Value> {
 /// `diviser(texte, séparateur, n)` : sans séparateur, les mots ; avec `""`,
 /// les caractères ; avec `n`, au plus `n` coupures.
 pub fn morceaux(s: &str, sep: Option<&str>, maxn: Option<i64>) -> Vec<Value> {
-    let texte = |p: &str| Value::Str(p.to_string());
-    match (sep, maxn) {
-        (None, None) => s.split_whitespace().map(texte).collect(),
-        (None, Some(n)) => {
-            // Comme Python : les n premiers mots, puis le reste tel quel.
-            let mut v = Vec::new();
-            let mut reste = s.trim_start();
-            while !reste.is_empty() && (v.len() as i64) < n.max(0) {
-                let fin = reste.find(char::is_whitespace).unwrap_or(reste.len());
-                v.push(texte(&reste[..fin]));
-                reste = reste[fin..].trim_start();
-            }
-            if !reste.is_empty() { v.push(texte(reste)); }
-            v
-        }
-        (Some(""), n) => {
-            let c: Vec<char> = s.chars().collect();
-            let n = n.map_or(c.len(), |n| (n.max(0) as usize).min(c.len()));
-            let mut v: Vec<Value> = c[..n].iter().map(|c| Value::Str(c.to_string())).collect();
-            if n < c.len() { v.push(Value::Str(c[n..].iter().collect())); }
-            v
-        }
-        (Some(d), None) => s.split(d).map(texte).collect(),
-        (Some(d), Some(n)) => s.splitn(n.max(0) as usize + 1, d).map(texte).collect(),
-    }
+    fari_commun::texte::morceaux(s, sep, maxn).into_iter().map(Value::Str).collect()
 }
 
 /// `remplacer(texte, ancien, nouveau, n)` : au plus `n` remplacements, de
@@ -79,21 +55,7 @@ pub fn remplacer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let old = str_arg(&args, 1, "remplacer", line)?;
     let new = str_arg(&args, 2, "remplacer", line)?;
     let count = args.get(3).filter(|v| !matches!(v, Value::Null)).and_then(|v| v.to_int());
-    Ok(Value::Str(match count {
-        None => s.replace(&old, &new),
-        Some(n) if old.is_empty() => {
-            // Comme Python : le nouveau texte avant chacun des n premiers caractères.
-            let mut r = String::new();
-            let mut c = s.chars();
-            for _ in 0..n.max(0) {
-                r.push_str(&new);
-                match c.next() { Some(x) => r.push(x), None => break }
-            }
-            r.push_str(c.as_str());
-            r
-        }
-        Some(n) => s.replacen(&old, &new, n.max(0) as usize),
-    }))
+    Ok(Value::Str(fari_commun::texte::remplacer(&s, &old, &new, count)))
 }
 
 pub fn formater(args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -212,22 +174,8 @@ pub fn supprimer_suffixe(args: Vec<Value>, line: usize) -> FariResult<Value> {
 /// chacun de ses caractères est du genre demandé.
 pub fn est_genre(nom: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
     let s = str_arg(&args, 0, nom, line)?;
-    let tous = |f: fn(char) -> bool| !s.is_empty() && s.chars().all(f);
-    let casse = |f: fn(char) -> bool| {
-        // Au moins une lettre qui a une casse, et toutes dans la bonne.
-        let lettres: Vec<char> = s.chars().filter(|c| c.is_uppercase() || c.is_lowercase()).collect();
-        !lettres.is_empty() && lettres.into_iter().all(f)
-    };
-    Ok(Value::Bool(match nom {
-        "est_lettres" => tous(char::is_alphabetic),
-        "est_chiffres" => tous(|c| c.is_ascii_digit()),
-        "est_alphanumerique" => tous(char::is_alphanumeric),
-        "est_espaces" => tous(char::is_whitespace),
-        "est_majuscules" => casse(char::is_uppercase),
-        "est_minuscules" => casse(char::is_lowercase),
-        "est_ascii" => s.is_ascii(),
-        _ => unreachable!("est_genre({nom})"),
-    }))
+    let r = fari_commun::texte::est_genre(nom, &s);
+    Ok(Value::Bool(r.unwrap_or_else(|| unreachable!("est_genre({nom})"))))
 }
 
 // ─── Alignement ───────────────────────────────────────────────────────────────

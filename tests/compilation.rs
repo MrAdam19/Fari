@@ -201,6 +201,32 @@ fn erreur(nom: &str, source: &str, sortie: &str, message: &str) {
     assert_eq!(r.code, Some(1), "[{nom}]");
 }
 
+/// Exécute avec `entree` sur l'entrée standard.
+fn executer_avec_entree(commande: &mut Command, entree: &str) -> Execution {
+    use std::io::Write;
+    let mut enfant = commande.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    enfant.stdin.take().unwrap().write_all(entree.as_bytes()).unwrap();
+    let o = enfant.wait_with_output().unwrap();
+    Execution { sortie: texte(&o.stdout), erreurs: texte(&o.stderr), code: o.status.code() }
+}
+
+/// Comme [`identique`], avec `entree` sur l'entrée standard des deux
+/// programmes. Pas exporté : les essais sur un vrai Windows ou un vrai Mac
+/// lancent les programmes sans entrée.
+fn identique_avec_entree(nom: &str, source: &str, entree: &str, attendu: &str) {
+    let d = dossier(nom);
+    std::fs::write(d.join("prog.fari"), source).unwrap();
+    let interprete = executer_avec_entree(Command::new(FARI).arg("prog.fari").current_dir(&d), entree);
+    assert_eq!((interprete.sortie.as_str(), interprete.code), (attendu, Some(0)), "[{nom}] {}", interprete.erreurs);
+    let c = compiler(&d);
+    assert!(c.status.success(), "[{nom}] compilation refusée :\n{}", texte(&c.stderr));
+    if !lancable() {
+        return;
+    }
+    let natif = executer_avec_entree(natif(d.join(exe("prog"))).current_dir(&d), entree);
+    assert_eq!(natif, interprete, "[{nom}] le programme compilé diffère de l'interpréteur");
+}
+
 /// Le compilateur doit refuser le programme avec un message contenant `fragment`.
 fn refuse(nom: &str, source: &str, fragment: &str) {
     let d = dossier(nom);
@@ -1270,6 +1296,413 @@ fn dictionnaires_parcours() {
         "{a: 5, b: 2, r: 2, c: 1, d: 1}\n{1: 3, 2: 1}\n{1: \"a\", 2: \"b\"}\n{x: 3, y: 2}\n{n: 2} {n: 2} {n: 2}\n");
 }
 
+// ─── Fonctions prédéfinies ────────────────────────────────────────────────
+
+#[test]
+fn predefinies_types_et_conversions() {
+    // Fonctions prédéfinies : types, texte, longueur, est_*, entier, reel (règles de
+    // l'interpréteur, y compris celles des fonctions mathématiques : entier d'un
+    // entier sans limite, reel avec un entier sans limite).
+    identique("predef_types",
+        "dist(type(1), type(2.5), type(2 ** 70), type(\"a\"), type([1]), type({}), type(nul), type(vrai), type())\ndist(type_de(1), type(type(1)))\ndist(texte(1), texte(2.50), texte([1, \"a\"]), texte({\"a\": [nul]}), texte(), texte(nul), texte(vrai), str(3), en_chaine(1e20), chaine(-0.0))\ndist(longueur(\"héllo\"), len([1, 2]), longueur({\"a\": 1}), longueur(\"\"), longueur([]), longueur(texte(12345)))\ndist(est_neant(nul), est_neant(), est_noient(0), est_null(\"\"), est_entier(1), est_entier(2 ** 80), est_entier(1.0), est_entier(\"1\"), est_entier())\ndist(est_reel(1.0), est_reel(1), est_chaine(\"a\"), est_texte(1), est_liste([]), est_liste(\"a\"), est_dict({}), est_dict([]), est_bool(faux), est_bool(0))\ndist(est_nombre(1), est_nombre(2 ** 70), est_nombre(1.5), est_nombre(\"1\"), est_nombre(vrai), est_nombre(nul), est_nombre())\n",
+        "entier reel entier texte liste dict noient bool noient\nentier texte\n1 2.5 [1, \"a\"] {a: [nul]} nul nul vrai 3 100000000000000000000.0 -0.0\n5 2 1 0 0 5\nvrai vrai faux faux vrai vrai faux faux faux\nvrai faux vrai faux vrai faux vrai faux vrai faux\nvrai vrai vrai faux faux faux faux\n");
+    identique("predef_conversions",
+        "dist(entier(3.9), entier(-3.9), entier(\"42\"), entier(\" 7 \"), entier(\"3.7\"), entier(\"1e3\"), entier(vrai), entier(faux))\ndist(entier(2 ** 70), entier(\"123456789012345678901234567890\"), entier(\"1_000\"), entier(\"+5\"), entier(\"-0\"), entier(\" -12_3 \"), entier(-2.0 ** 70))\ndist(int(1), en_nombre(\"12\"), entier(1e30), entier(\"inf\"), entier(\"nan\"))\ndist(reel(3), reel(\"2.5\"), reel(\" 1e2 \"), reel(faux), reel(2.5), float(\"inf\"), reel(\"-inf\"), reel(\"nan\"))\ndist(reel(2 ** 70), reel(1, 2 ** 70), reel(nul, 2 ** 70), reel(\"3\", [2 ** 70]), reel(vrai, 2 ** 70), float(2 ** 70))\nquet x <- entier(\"12\") + 1\nquet y <- reel(\"0.5\") * 2\ndist(x, y, type(x), type(y))\n",
+        "3 -3 42 7 3 1000 1 0\n1180591620717411303424 123456789012345678901234567890 1000 5 0 -123 -9223372036854775808\n1 12 9223372036854775807 9223372036854775807 0\n3.0 2.5 100.0 0.0 2.5 ∞ -∞ NaN\n1180591620717411303424.0 1.0 NaN 3.0 1.0 1180591620717411303424.0\n13 1.0 entier reel\n");
+}
+
+#[test]
+fn predefinies_types_et_conversions_erreurs() {
+    erreur("predef_entier_texte",
+        "dist 0\ndist entier(\"abc\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — entier(): impossible de convertir 'abc'.");
+    erreur("predef_entier_liste",
+        "dist 0\ndist entier([1])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — entier(): conversion impossible.");
+    erreur("predef_entier_vide",
+        "dist 0\ndist entier()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — entier(): conversion impossible.");
+    erreur("predef_entier_nul",
+        "dist 0\ndist int(nul)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — entier(): conversion impossible.");
+    erreur("predef_entier_vide_texte",
+        "dist 0\ndist entier(\"\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — entier(): impossible de convertir ''.");
+    erreur("predef_reel_texte",
+        "dist 0\ndist reel(\"x\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — reel(): impossible de convertir 'x'.");
+    erreur("predef_reel_liste",
+        "dist 0\ndist reel([1])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — reel(): conversion impossible.");
+    erreur("predef_reel_vide",
+        "dist 0\ndist float()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — reel(): conversion impossible.");
+    erreur("predef_reel_grand_liste",
+        "dist 0\ndist reel([2 ** 70])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — reel : Nombre attendu, reçu liste.");
+    erreur("predef_float_grand_liste",
+        "dist 0\ndist float([2 ** 70])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — float : Nombre attendu, reçu liste.");
+    erreur("predef_reel_grand_texte",
+        "dist 0\ndist reel(\"a\", 2 ** 70)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — reel : Nombre attendu, reçu texte.");
+    erreur("predef_reel_grand_dict",
+        "dist 0\ndist reel({}, 2 ** 70)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — reel : Nombre attendu, reçu dict.");
+    erreur("predef_longueur_entier",
+        "dist 0\ndist longueur(5)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — longueur(): 'entier' n'a pas de longueur.");
+    erreur("predef_longueur_vide",
+        "dist 0\ndist longueur()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — longueur(): argument requis.");
+    erreur("predef_len_nul",
+        "dist 0\ndist len(nul)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — longueur(): 'noient' n'a pas de longueur.");
+}
+
+#[test]
+fn predefinies_abs() {
+    // abs (exacte, terme à terme sur une liste, `|x|`) et ses erreurs (préfixées du nom
+    // appelé, comme les fonctions mathématiques de l'interpréteur).
+    identique("predef_abs",
+        "dist(abs(-3), abs(3), abs(-2.5), abs(-(2 ** 70)), abs(-9223372036854775807 - 1), abs(vrai), abs(faux))\ndist(abs(\"-4\"), abs(\" 2.5\"), abs([-1, [-2.5, -3]]), absolu(-1), |-7|, |2 - 5.5|, abs(-0.0), abs([]), abs(\"inf\"))\nquet n <- -5\ndist(|n| + 1, abs(n) * 2)\n",
+        "3 3 2.5 1180591620717411303424 9223372036854775808 1 0\n4.0 2.5 [1, [2.5, 3]] 1 7 3.5 0.0 [] ∞\n6 10\n");
+    erreur("predef_abs_nul",
+        "dist 0\ndist abs(nul)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — abs() : nombre attendu, reçu noient.");
+    erreur("predef_absolu_nul",
+        "dist 0\ndist absolu(nul)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — absolu : abs() : nombre attendu, reçu noient.");
+    erreur("predef_abs_vide",
+        "dist 0\ndist abs()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — abs : argument 1 manquant (x).");
+    erreur("predef_absolu_vide",
+        "dist 0\ndist absolu()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — absolu : argument 1 manquant (x).");
+    erreur("predef_abs_texte",
+        "dist 0\ndist abs(\"x\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — abs() : nombre attendu, reçu texte.");
+    erreur("predef_abs_liste_texte",
+        "dist 0\ndist abs([1, \"a\"])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — abs() : nombre attendu, reçu texte.");
+    erreur("predef_abs_dict",
+        "dist 0\ndist |{}|\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — abs() : nombre attendu, reçu dict.");
+}
+
+#[test]
+fn predefinies_collections() {
+    // min, max, somme, trier, inverser.
+    identique("predef_min_max_somme",
+        "dist(min([3, 1, 2]), max([3, 1, 2]), min(3, 1, 2), max(3, 1, 2), min(5), max(\"abc\"), min([\"b\", \"a\"]), minimum(1, 2.5), maximum([1, 2 ** 70]))\ndist(min([1, \"a\"]), max([1, \"a\"]), min([\"a\", 1]), max([[1], [0, 5]]), min([nul, 1]), max(1, 1.0), min(1.0, 1), max([[1]], [2]))\ndist(somme([1, 2, 3]), somme(1, 2.5), somme([]), somme(), somme([2 ** 62, 2 ** 62]), somme([\"a\", \"b\"]), somme([1], 5), somme(\"x\", 1))\nquet l <- [4, 8]\nquet m <- min(l)\ndist(m, max(l) - m, somme(l) / longueur(l))\n",
+        "1 3 1 3 5 abc a 1 1180591620717411303424\na a 1 [1] 1 1.0 1 [2]\n6 3.5 0 0 9223372036854775808 0ab 1 0x1\n4 4 6.0\n");
+    erreur("predef_min_vide",
+        "dist 0\ndist min([])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — min(): séquence vide.");
+    erreur("predef_minimum_vide",
+        "dist 0\ndist minimum()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — min(): séquence vide.");
+    erreur("predef_max_vide",
+        "dist 0\ndist max([])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — max(): séquence vide.");
+    erreur("predef_somme_liste",
+        "dist 0\ndist somme([1, [2]])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Opération '+' invalide entre entier et liste");
+    erreur("predef_somme_dict",
+        "dist 0\ndist somme({\"a\": 1}, 2)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Opération '+' invalide entre entier et dict");
+    erreur("predef_somme_bool",
+        "dist 0\ndist somme([vrai, vrai])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Opération '+' invalide entre entier et bool");
+    identique("predef_trier_inverser",
+        "dist(trier([3, 1, 2]), trier([\"b\", \"a\"]), sort([2.5, 1, -3]), trier([]), trier([[2], [1, 5]]), trier([2 ** 70, -1, 0.5]))\nquet l <- [3, 1]\nquet t <- trier(l)\nt.ajouter(0)\ndist(l, t)\ndist(inverser([1, 2, 3]), inverser(\"abc\"), reverse(\"é a\"), inverser([]), inverser(\"\"))\nquet i <- inverser(l)\ni[1] <- 9\ndist(l, i)\n",
+        "[1, 2, 3] [\"a\", \"b\"] [-3, 1, 2.5] [] [[1, 5], [2]] [-1, 0.5, 1180591620717411303424]\n[3, 1] [1, 3, 0]\n[3, 2, 1] cba a é [] \n[3, 1] [9, 3]\n");
+    erreur("predef_trier_incomparables",
+        "dist 0\ndist trier([1, \"a\"])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Comparaison '<' invalide entre texte et entier");
+    erreur("predef_trier_texte",
+        "dist 0\ndist trier(\"abc\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — trier(): liste requise.");
+    erreur("predef_trier_vide",
+        "dist 0\ndist trier()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — trier(): argument requis.");
+    erreur("predef_inverser_entier",
+        "dist 0\ndist inverser(5)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — inverser(): liste ou texte requis.");
+    erreur("predef_inverser_vide",
+        "dist 0\ndist reverse()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — inverser(): argument requis.");
+}
+
+#[test]
+fn predefinies_textes() {
+    // joindre, diviser, majuscules, minuscules, remplacer, est_lettres et les autres
+    // prédicats de texte (calculs de fari-commun, partagés avec l'interpréteur).
+    identique("predef_textes",
+        "dist(joindre([\"a\", 1, [2]], \"-\"), joindre([]), joindre([\"x\", \"y\"]), joindre([1, 2], 0), joindre([\"a\", \"b\"], nul))\ndist(diviser(\"a b  c\"), diviser(\"a,b,c\", \",\"), diviser(\"abc\", \"\"), diviser(\"a b c\", nul, 1), split(\"a-b-c\", \"-\", 1), diviser(\"abc\", \"\", 2))\ndist(diviser(12345, 3), diviser_motif(\"x;y\", \";\"), diviser(\"  \"), diviser(\"a b c\", nul, 0), diviser(\"a,b\", \",\", -1), diviser(\"a b\", \" \", \"1\"))\ndist(majuscules(\"héllo\"), minuscules(\"ÉTÉ\"), majuscule(12), minuscule([1, \"A\"]), majuscules(\"ß\"), minuscules(nul))\ndist(remplacer(\"aaa\", \"a\", \"b\"), remplacer(\"aaa\", \"a\", \"b\", 2), remplacer(\"ab\", \"\", \"-\"), remplacer(\"ab\", \"\", \"-\", 1), remplacer(123, 2, 9))\ndist(remplacer_motif(\"x\", \"x\", \"y\"), remplacer(\"aaa\", \"a\", \"b\", nul), remplacer(\"aaa\", \"a\", \"b\", -1), remplacer(\"aaa\", \"a\", \"b\", \"1\"))\ndist(est_lettres(\"abc\"), est_lettres(\"ab1\"), est_chiffres(\"123\"), est_chiffres(\"\"), est_alphanumerique(\"a1\"), est_espaces(\" \"), est_majuscules(\"AB1\"))\ndist(est_minuscules(\"ab\"), est_minuscules(\"1\"), est_ascii(\"é\"), est_ascii(\"\"), est_lettres(5), est_chiffres(12), est_majuscules(\"É\"))\n",
+        "a-1-[2]  xy 102 anulb\n[\"a\", \"b\", \"c\"] [\"a\", \"b\", \"c\"] [\"a\", \"b\", \"c\"] [\"a\", \"b c\"] [\"a\", \"b-c\"] [\"a\", \"b\", \"c\"]\n[\"12\", \"45\"] [\"x\", \"y\"] [] [\"a b c\"] [\"a,b\"] [\"a\", \"b\"]\nHÉLLO été 12 [1, \"a\"] SS nul\nbbb bba -a-b- -ab 193\ny bbb aaa baa\nvrai faux vrai faux vrai vrai vrai\nvrai faux faux vrai faux vrai vrai\n");
+    erreur("predef_joindre_texte",
+        "dist 0\ndist joindre(\"abc\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — joindre(): liste requise.");
+    erreur("predef_diviser_vide",
+        "dist 0\ndist diviser()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — diviser(): argument texte requis.");
+    erreur("predef_majuscule_vide",
+        "dist 0\ndist majuscule()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — majuscules(): argument texte requis.");
+    erreur("predef_minuscules_vide",
+        "dist 0\ndist minuscules()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — minuscules(): argument texte requis.");
+    erreur("predef_remplacer_deux",
+        "dist 0\ndist remplacer(\"a\", \"b\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — remplacer(): argument texte requis.");
+    erreur("predef_est_lettres_vide",
+        "dist 0\ndist est_lettres()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — est_lettres(): argument texte requis.");
+    erreur("predef_est_ascii_vide",
+        "dist 0\ndist est_ascii()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — est_ascii(): argument texte requis.");
+}
+
+#[test]
+fn predefinies_intervalle_et_nombres() {
+    identique("predef_intervalle",
+        "dist(intervalle(5), intervalle(2, 5), intervalle(0, 10, 3), intervalle(5, 0, -2), intervalle(0), intervalle(5, 2), portee(3))\ndist(intervalle(2.9), intervalle(vrai), intervalle(\"3\", 6), intervalle(1, 4, 1, 99), portee(\"4\"), intervalle(-3), intervalle(1, 2, 5))\nquet total <- 0\npor cadhuna i in intervalle(1, 101):\n    total <- total + i\nci fine\ndist total\ndist [x * x por cadhuna x in intervalle(4)]\n",
+        "[0, 1, 2, 3, 4] [2, 3, 4] [0, 3, 6, 9] [5, 3, 1] [] [] [0, 1, 2]\n[0, 1] [0] [3, 4, 5] [1, 2, 3] [0, 1, 2, 3] [] [1]\n5050\n[0, 1, 4, 9]\n");
+    erreur("predef_intervalle_pas_nul",
+        "dist 0\ndist intervalle(1, 5, 0)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — intervalle(): pas ne peut pas être zéro.");
+    erreur("predef_intervalle_vide",
+        "dist 0\ndist intervalle()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — intervalle(): entier requis.");
+    erreur("predef_intervalle_liste",
+        "dist 0\ndist intervalle([1])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — intervalle(): entier requis.");
+    erreur("predef_intervalle_nul",
+        "dist 0\ndist intervalle(1, nul)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — intervalle(): entier requis.");
+    erreur("predef_portee_grand",
+        "dist 0\ndist portee(2 ** 70)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — intervalle(): entier requis.");
+    erreur("predef_portee_texte",
+        "dist 0\ndist portee(\"abc\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — intervalle(): entier requis.");
+    identique("predef_nombres",
+        "dist(est_pair(4), est_pair(-3), est_impair(-3), est_impair(2.5), est_pair(\"6\"), est_pair(vrai), est_impair(0))\ndist(est_positif(1), est_positif(0), est_negatif(-0.5), est_negatif(\"-2\"), est_positif(vrai), est_positif(2 ** 70), est_negatif(-(2 ** 70)))\ndist(est_mersenne(7), est_mersenne(8), est_mersenne(0), est_mersenne(1), est_mersenne(-1), est_mersenne(2 ** 40 - 1))\ndist(est_annee_bissextile(2024), est_annee_bissextile(1900), est_annee_bissextile(2000), est_annee_bissextile(-4), est_annee_bissextile(\"2023\"))\n",
+        "vrai faux vrai faux vrai faux faux\nvrai faux vrai vrai vrai vrai vrai\nvrai faux faux vrai faux vrai\nvrai faux vrai vrai faux\n");
+    erreur("predef_est_pair_grand",
+        "dist 0\ndist est_pair(2 ** 70)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — est_pair(): entier requis.");
+    erreur("predef_est_pair_texte",
+        "dist 0\ndist est_pair(\"x\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — est_pair(): entier requis.");
+    erreur("predef_est_impair_vide",
+        "dist 0\ndist est_impair()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — est_impair(): entier requis.");
+    erreur("predef_est_positif_texte",
+        "dist 0\ndist est_positif(\"x\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — est_positif(): argument numérique requis.");
+    erreur("predef_est_negatif_liste",
+        "dist 0\ndist est_negatif([1])\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — est_negatif(): argument numérique requis.");
+    erreur("predef_est_mersenne_nul",
+        "dist 0\ndist est_mersenne(nul)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — est_mersenne(): entier requis.");
+    erreur("predef_bissextile_vide",
+        "dist 0\ndist est_annee_bissextile()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — est_annee_bissextile(): entier requis.");
+}
+
+#[test]
+fn predefinies_copie_et_programmes() {
+    identique("predef_copie_profonde",
+        "quet a <- [1, [2, {\"k\": [3]}]]\nquet b <- copie_profonde(a)\nb[2][2][\"k\"].ajouter(4)\ndist(a, b, a == copie_profonde(a), copie_profonde(5), copie_profonde(), clone_profond(\"x\"))\nquet p <- [0]\nquet q <- [p, p]\nquet r <- copie_profonde(q)\nr[1].ajouter(1)\ndist(q, r)\nquet d <- {\"l\": [1], \"m\": {\"n\": [2]}}\nquet c <- copie_profonde(d)\nc[\"m\"][\"n\"][1] <- 9\ndist(d, c)\n",
+        "[1, [2, {k: [3]}]] [1, [2, {k: [3, 4]}]] vrai 5 nul x\n[[0], [0]] [[0, 1], [0]]\n{l: [1], m: {n: [2]}} {l: [1], m: {n: [9]}}\n");
+    identique("predef_programmes",
+        "savir mots_frequents(t):\n    quet c <- {}\n    por cadhuna m in diviser(minuscules(t)):\n        m <- remplacer(remplacer(m, \",\", \"\"), \".\", \"\")\n        si m in c:\n            c[m] <- c[m] + 1\n        altresi:\n            c[m] <- 1\n        ci fine\n    ci fine\n    rendre c\nci fine\nquet f <- mots_frequents(\"Le chat, le chien. Le CHAT dort.\")\ndist f\nquet cles <- trier(f.cles())\ndist joindre(cles, \", \")\ndist [majuscules(k) + \"=\" + texte(f[k]) por cadhuna k in cles si f[k] > 1]\nsavir moyenne(l):\n    si longueur(l) = 0:\n        rendre nul\n    ci fine\n    rendre somme(l) / longueur(l)\nci fine\ndist(moyenne([1, 2, 3, 4]), moyenne([]), moyenne(intervalle(1, 11)))\nsavir premiers(n):\n    rendre [x por cadhuna x in intervalle(2, n) si est_premier_simple(x)]\nci fine\nsavir est_premier_simple(x):\n    por cadhuna d in intervalle(2, x):\n        si d * d > x:\n            rendre vrai\n        ci fine\n        si x % d = 0:\n            rendre faux\n        ci fine\n    ci fine\n    rendre vrai\nci fine\ndist premiers(40)\ndist(max(premiers(100)), min(premiers(100)), longueur(premiers(100)))\n",
+        "{le: 3, chat: 2, chien: 1, dort: 1}\nchat, chien, dort, le\n[\"CHAT=2\", \"LE=3\"]\n2.5 nul 5.5\n[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]\n97 2 25\n");
+    identique("predef_redefinie",
+        "savir longueur(x):\n    rendre \"ma longueur\"\nci fine\ndist(longueur([1, 2]), len([1, 2]))\n",
+        "ma longueur 2\n");
+}
+
+#[test]
+fn predefinies_inconnues() {
+    // Fonction ni du programme ni prédéfinie : l'erreur de l'interpréteur (avec sa
+    // suggestion), seulement si l'appel s'exécute, après ses arguments.
+    erreur("predef_inconnue",
+        "dist 0\ndist longeur(\"abc\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Fonction 'longeur' inconnue.\n  ↳ Vouliez-vous dire « longueur » ?");
+    erreur("predef_inconnue_sans_suggestion",
+        "dist 0\ndist zzqqxx(1)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Fonction 'zzqqxx' inconnue.");
+    erreur("predef_inconnue_fonction_du_programme",
+        "dist 0\nsavir calculer(x):\n    rendre x\nci fine\ndist calculr(2)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — Fonction 'calculr' inconnue.\n  ↳ Vouliez-vous dire « calculer » ?");
+    erreur("predef_inconnue_args_evalues",
+        "dist 0\nsavir f():\n    dist \"évalué\"\n    rendre 1\nci fine\ndist inconnue_xyz(f())\n",
+        "0\névalué\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 6 — Fonction 'inconnue_xyz' inconnue.");
+    identique("predef_inconnue_non_executee",
+        "si faux:\n    dist fonction_qui_nexiste_pas(1)\nci fine\ndist \"fin\"\n",
+        "fin\n");
+}
+
+#[test]
+fn predefinies_entree() {
+    // entree / saisir : invite, lignes lues (fin de ligne Windows comprise), fin de
+    // l'entrée.
+    identique_avec_entree("predef_entree",
+        "quet nom <- entree(\"Nom ? \")\nquet age <- entier(saisir())\ndist(\"Bonjour\", nom, age + 1)\nquet l <- entree()\ndist(longueur(l), l)\ndist(entree(\"fin ? \"), longueur(entree()))\n",
+        "Ada\n36\n  avec espaces  \r\nderniere",
+        "Nom ? Bonjour Ada 37\n16   avec espaces  \nfin ? derniere 0\n");
+    identique("predef_entree_fin",
+        "quet l <- entree(\"? \")\ndist(longueur(l), type(l), saisir() = \"\")\n",
+        "? 0 texte vrai\n");
+}
+
+#[test]
+fn predefinies_fichiers() {
+    // lire / ecrire, encodages compris (calculs de fari-commun).
+    identique("predef_fichiers",
+        "ecrire(\"f.txt\", \"ligne 1\\nligne 2 é\")\ndist lire(\"f.txt\")\ndist longueur(diviser(lire_fichier(\"f.txt\"), \"\\n\"))\necrire(\"n.txt\", 42)\ndist(lire(\"n.txt\") + \"!\", entier(lire(\"n.txt\")) + 1)\necrire(\"v.txt\")\ndist(longueur(lire(\"v.txt\")))\necrire(\"l1.txt\", \"été €\", \"latin-1\") si faux autrement nul\necrire(\"w.txt\", \"œuvre €\", \"windows-1252\")\ndist(lire(\"w.txt\", \"cp1252\"), longueur(lire(\"w.txt\", \"latin-1\")))\necrire(\"u.txt\", \"é\", \"utf-16\")\ndist(lire(\"u.txt\", \"utf-16\"), lire(\"u.txt\", \"UTF_16\"))\necrire(\"u8.txt\", \"x\", nul)\ndist lire(\"u8.txt\", nul)\n",
+        "ligne 1\nligne 2 é\n2\n42! 43\n0\nœuvre € 7\né é\nx\n");
+    erreur("predef_ecrire_latin1",
+        "dist 0\necrire(\"l.txt\", \"prix : 5 €\", \"latin-1\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — ecrire : « € » (U+20AC) n'existe pas en latin-1.\n  ↳ Vouliez-vous dire « \"utf-8\" sait écrire tous les caractères. » ?");
+    erreur("predef_lire_pas_utf8",
+        "dist 0\necrire(\"w.txt\", \"été\", \"windows-1252\")\ndist lire(\"w.txt\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — lire 'w.txt' : le fichier n'est pas en UTF-8 (octet 1 invalide).\n  ↳ Vouliez-vous dire « lire(chemin, \"windows-1252\") ou lire(chemin, \"latin-1\") pour un fichier écrit sous Windows ou en latin-1, ou octets_vers_texte(lire_octets(chemin)) pour remplacer les octets invalides par « � ». » ?");
+    erreur("predef_lire_pas_utf16",
+        "dist 0\necrire(\"w.txt\", \"abc\")\ndist lire(\"w.txt\", \"utf-16\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — lire 'w.txt' : le fichier n'est pas en UTF-16 (octet 3 invalide).");
+    erreur("predef_lire_encodage_inconnu",
+        "dist 0\ndist lire(\"x.txt\", \"ebcdic\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — lire : encodage « ebcdic » inconnu (\"utf-8\", \"latin-1\", \"windows-1252\", \"utf-16\", \"utf-16le\" ou \"utf-16be\").");
+    erreur("predef_ecrire_encodage_entier",
+        "dist 0\necrire(\"x.txt\", \"a\", 5)\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — ecrire : l'encodage est un texte (\"utf-8\", \"latin-1\", \"windows-1252\", \"utf-16\", \"utf-16le\" ou \"utf-16be\"), pas entier.");
+    erreur("predef_lire_vide",
+        "dist 0\ndist lire()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — lire(): argument texte requis.");
+    erreur("predef_ecrire_vide",
+        "dist 0\necrire()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — ecrire(): argument texte requis.");
+}
+
+#[test]
+fn predefinies_erreurs_du_systeme() {
+    // Fichier absent, dossier absent : le message du système (« No such file
+    // or directory (os error 2) ») est le même dans les deux modes, mais
+    // dépend du système : pas exporté, et pas comparé sous Windows (Wine ne
+    // le dit pas comme Linux, ni comme Windows).
+    for (nom, source, debut) in [
+        ("lire_absent", "dist 1\ndist lire(\"absent.txt\")\n", "✦ Sagrament rompu — [prog.fari] Ligne 2 — lire 'absent.txt': "),
+        ("ecrire_dossier_absent", "ecrire(\"absent/f.txt\", \"x\")\n", "✦ Sagrament rompu — [prog.fari] Ligne 1 — ecrire 'absent/f.txt': "),
+    ] {
+        let d = dossier(nom);
+        std::fs::write(d.join("prog.fari"), source).unwrap();
+        let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+        assert!(interprete.erreurs.starts_with(debut) && interprete.code == Some(1), "[{nom}] {interprete:?}");
+        assert!(compiler(&d).status.success(), "[{nom}]");
+        if !lancable() || cible().starts_with("windows") {
+            continue;
+        }
+        let natif = executer(natif(d.join(exe("prog"))).current_dir(&d));
+        assert_eq!(natif, interprete, "[{nom}]");
+    }
+}
+
+#[test]
+fn predefinies_pas_encore_compilees() {
+    // Compilé, mais refusé à l'exécution par un message clair, avec la
+    // ligne : intervalle musical ou ensemble de nombres (les règles de
+    // l'interpréteur pour ces arguments ne sont pas encore dans la runtime).
+    for (nom, source) in [
+        ("intervalle_musical", "dist 1\ndist intervalle(\"3M\")\n"),
+        ("intervalle_notes", "dist 1\ndist intervalle(\"do4\", \"sol4\")\n"),
+        ("intervalle_infini", "dist 1\ndist intervalle(0, reel(\"inf\"))\n"),
+        ("intervalle_grand", "dist 1\ndist intervalle(0, 2 ** 70)\n"),
+        ("intervalle_borne_texte", "dist 1\ndist intervalle(0, 1, \"[]\")\n"),
+    ] {
+        let d = dossier(nom);
+        std::fs::write(d.join("prog.fari"), source).unwrap();
+        let i = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+        assert_eq!(i.code, Some(0), "[{nom}] l'interpréteur l'exécute : {}", i.erreurs);
+        assert!(compiler(&d).status.success(), "[{nom}]");
+        if !lancable() {
+            continue;
+        }
+        let n = executer(natif(d.join(exe("prog"))).current_dir(&d));
+        assert_eq!(n.sortie, "1\n", "[{nom}]");
+        assert_eq!(n.erreurs.trim_end(), "✦ Sagrament rompu — [prog.fari] Ligne 2 — la fonction « intervalle » avec des textes, ∞ ou des entiers sans limite : pas encore prise en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).", "[{nom}]");
+        assert_eq!(n.code, Some(1), "[{nom}]");
+    }
+}
+
 #[test]
 fn methodes_de_texte_pas_encore_compilees() {
     // Compilé (la méthode est choisie à l'exécution), mais refusé à
@@ -1297,7 +1730,9 @@ fn hors_du_sous_ensemble() {
     refuse("attribut", "quet l <- [1]\ndist l.x\n", "l'attribut « .x »");
     refuse("affectation_attribut", "quet l <- [1]\nl.x <- 2\n", "l'affectation à l'attribut « .x »");
     refuse("appel_de_valeur", "dist [1](2)\n", "l'appel d'une valeur");
-    refuse("predefinie", "dist longor(\"abc\")\n", "longor");
+    refuse("predefinie", "dist racine(4)\n", "la fonction prédéfinie « racine »");
+    refuse("predefinie_maths", "dist pgcd(4, 6)\n", "la fonction prédéfinie « pgcd »");
+    refuse("predefinie_symbole", "dist √4\n", "la fonction prédéfinie « √ »");
     refuse("fonction_imbriquee", "savir f():\n    savir g():\n        rendre 1\n    ci fine\nci fine\n", "niveau principal");
     refuse("defaut", "savir f(a <- 1):\n    rendre a\nci fine\n", "par défaut");
     refuse("double", "savir f():\n    rendre 1\nci fine\nsavir f():\n    rendre 2\nci fine\n", "déjà définie");
