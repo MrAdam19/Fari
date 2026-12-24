@@ -46,11 +46,87 @@ impl Drop for GardeModification {
     }
 }
 
+thread_local! {
+    /// Conteneurs (adresse de leur verrou) dont ce thread construit l'affichage.
+    static AFFICHAGES: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Paires de conteneurs que ce thread compare (égalité ou ordre).
+    static COMPARAISONS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Message d'une comparaison qui ne finirait pas (deux structures
+/// circulaires distinctes).
+pub const STRUCTURE_CIRCULAIRE: &str = "Comparaison impossible : structure circulaire";
+
+/// Retire `x` de la pile `pile` du thread à la fin de la garde (même si le
+/// code panique entre-temps).
+struct Garde<T: PartialEq + Copy + 'static> {
+    pile: &'static std::thread::LocalKey<std::cell::RefCell<Vec<T>>>,
+    x: T,
+}
+
+impl<T: PartialEq + Copy + 'static> Drop for Garde<T> {
+    fn drop(&mut self) {
+        self.pile.with(|p| {
+            let mut p = p.borrow_mut();
+            if let Some(i) = p.iter().rposition(|y| *y == self.x) {
+                p.remove(i);
+            }
+        });
+    }
+}
+
+/// Affichage d'un conteneur : s'il est déjà en cours d'affichage plus haut
+/// (il se contient lui-même), `recursif` le remplace (`[...]`), sinon
+/// `afficher` le construit.
+fn afficher_conteneur(id: usize, recursif: &str, afficher: impl FnOnce() -> String) -> String {
+    if AFFICHAGES.with(|a| a.borrow().contains(&id)) {
+        return recursif.to_string();
+    }
+    AFFICHAGES.with(|a| a.borrow_mut().push(id));
+    let _garde = Garde { pile: &AFFICHAGES, x: id };
+    afficher()
+}
+
+/// Comparaison de deux conteneurs distincts : si la même paire est déjà en
+/// cours de comparaison plus haut, la comparaison tournerait sans fin (les
+/// deux structures sont circulaires) : erreur.
+fn comparer_conteneurs<R>(a: usize, b: usize, comparer: impl FnOnce() -> Result<R, FariError>) -> Result<R, FariError> {
+    let paire = (a, b);
+    if COMPARAISONS.with(|c| c.borrow().contains(&paire)) {
+        return Err(FariError::new(STRUCTURE_CIRCULAIRE));
+    }
+    COMPARAISONS.with(|c| c.borrow_mut().push(paire));
+    let _garde = Garde { pile: &COMPARAISONS, x: paire };
+    comparer()
+}
+
+fn adresse<T>(a: &Arc<Mutex<T>>) -> usize {
+    Arc::as_ptr(a) as usize
+}
+
 #[derive(Clone, Debug)]
 pub struct FariList(pub Arc<Mutex<Vec<Value>>>);
 
+impl FariList {
+    /// Copie des éléments, prise sous le verrou puis relâchée : on peut
+    /// ensuite les afficher, les comparer ou rappeler du code Fari sans
+    /// tenir le verrou (une liste peut se contenir elle-même, et son verrou
+    /// n'est pas réentrant).
+    pub fn elements(&self) -> Vec<Value> {
+        self.0.verrou().clone()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FariDict(pub Arc<Mutex<IndexMap<String, Value>>>);
+
+impl FariDict {
+    /// Copie des paires, prise sous le verrou puis relâchée (voir
+    /// [`FariList::elements`]).
+    pub fn paires(&self) -> IndexMap<String, Value> {
+        self.0.verrou().clone()
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct FariSet(pub Arc<Mutex<IndexMap<String, Value>>>); // key=str(val), val=original
@@ -205,35 +281,42 @@ impl Value {
                 else if s.contains('.') { s.to_string() } else { format!("{s}.0") }
             }
             Value::Str(s) => s.clone(),
-            Value::List(l) => {
-                let items: Vec<String> = l.0.verrou().iter().map(|v| v.to_repr()).collect();
+            // Conteneurs : leurs éléments sont copiés puis affichés sans
+            // tenir le verrou ; un conteneur qui se contient s'affiche
+            // « [...] » à l'intérieur de lui-même.
+            Value::List(l) => afficher_conteneur(adresse(&l.0), "[...]", || {
+                let items: Vec<String> = l.elements().iter().map(|v| v.to_repr()).collect();
                 format!("[{}]", items.join(", "))
-            }
-            Value::Dict(d) => {
-                let items: Vec<String> = d.0.verrou().iter()
+            }),
+            Value::Dict(d) => afficher_conteneur(adresse(&d.0), "{...}", || {
+                let items: Vec<String> = d.paires().iter()
                     .map(|(k, v)| format!("{}: {}", k, v.to_repr()))
                     .collect();
                 format!("{{{}}}", items.join(", "))
-            }
-            Value::Set(s) => {
-                let items: Vec<String> = s.0.verrou().values().map(|v| v.to_repr()).collect();
+            }),
+            Value::Set(s) => afficher_conteneur(adresse(&s.0), "Ensemble([...])", || {
+                let valeurs: Vec<Value> = s.0.verrou().values().cloned().collect();
+                let items: Vec<String> = valeurs.iter().map(|v| v.to_repr()).collect();
                 format!("Ensemble([{}])", items.join(", "))
-            }
-            Value::Queue(q) => {
-                let items: Vec<String> = q.0.verrou().iter().map(|v| v.to_repr()).collect();
+            }),
+            Value::Queue(q) => afficher_conteneur(adresse(&q.0), "File([...])", || {
+                let valeurs: Vec<Value> = q.0.verrou().iter().cloned().collect();
+                let items: Vec<String> = valeurs.iter().map(|v| v.to_repr()).collect();
                 format!("File([{}])", items.join(", "))
-            }
-            Value::Stack(s) => {
-                let items: Vec<String> = s.0.verrou().iter().map(|v| v.to_repr()).collect();
+            }),
+            Value::Stack(s) => afficher_conteneur(adresse(&s.0), "Pile([...])", || {
+                let valeurs: Vec<Value> = s.0.verrou().clone();
+                let items: Vec<String> = valeurs.iter().map(|v| v.to_repr()).collect();
                 format!("Pile([{}])", items.join(", "))
-            }
-            Value::Instance(inst) => {
-                let attrs: Vec<String> = inst.attrs.verrou().iter()
+            }),
+            Value::Instance(inst) => afficher_conteneur(adresse(&inst.attrs), &format!("<{} ...>", inst.class_name), || {
+                let attributs = inst.attrs.verrou().clone();
+                let attrs: Vec<String> = attributs.iter()
                     .filter(|(k, _)| !matches!(k.as_str(), "creer" | "soi"))
                     .map(|(k, v)| format!("{}={}", k, v.to_repr()))
                     .collect();
                 format!("<{} {}>", inst.class_name, attrs.join(", "))
-            }
+            }),
             Value::Func(_) => "<savir>".to_string(),
             Value::Bytes(b) => format!("Octets({})", b.len()),
             // Dans sa propre `modifier`, la cellule est verrouillée par ce thread.
@@ -446,15 +529,64 @@ impl Value {
         }
     }
 
+    /// Égalité, `faux` si elle est impossible à établir (structures
+    /// circulaires) : pour les usages internes. `==` passe par [`Value::egal`].
     pub fn compare_eq(&self, other: &Value) -> bool {
-        if let Some(r) = crate::science::egal(self, other) { return r; }
+        self.egal(other).unwrap_or(false)
+    }
+
+    /// Égalité de Fari (`==`). Structurelle pour les séquences et les dicts ;
+    /// le même objet est toujours égal à lui-même. Deux structures
+    /// circulaires distinctes dont la comparaison ne finirait pas : erreur
+    /// [`STRUCTURE_CIRCULAIRE`].
+    pub fn egal(&self, other: &Value) -> Result<bool, FariError> {
+        if let Some(r) = crate::science::egal(self, other) { return Ok(r); }
         if matches!(self, Value::Musique(_)) || matches!(other, Value::Musique(_)) {
-            return crate::musique::egal(self, other).or_else(|| crate::musique::egal(other, self)).unwrap_or(false);
+            return Ok(crate::musique::egal(self, other).or_else(|| crate::musique::egal(other, self)).unwrap_or(false));
         }
         if crate::maths::nouveau_type(self) || crate::maths::nouveau_type(other) {
-            if let Some(r) = crate::maths::egal(self, other) { return r; }
+            if let Some(r) = crate::maths::egal(self, other) { return Ok(r); }
         }
+        // Séquences et dicts : éléments copiés sous le verrou, comparés sans
+        // le tenir (`Arc::ptr_eq` : même objet → égal, sans rien parcourir).
         match (self, other) {
+            (Value::List(a), Value::List(b)) => {
+                if Arc::ptr_eq(&a.0, &b.0) { return Ok(true); }
+                return comparer_conteneurs(adresse(&a.0), adresse(&b.0), || seq_eq(&a.elements(), &b.elements()));
+            }
+            (Value::Stack(a), Value::Stack(b)) => {
+                if Arc::ptr_eq(&a.0, &b.0) { return Ok(true); }
+                return comparer_conteneurs(adresse(&a.0), adresse(&b.0), || {
+                    let (x, y) = (a.0.verrou().clone(), b.0.verrou().clone());
+                    seq_eq(&x, &y)
+                });
+            }
+            (Value::Queue(a), Value::Queue(b)) => {
+                if Arc::ptr_eq(&a.0, &b.0) { return Ok(true); }
+                return comparer_conteneurs(adresse(&a.0), adresse(&b.0), || {
+                    let x: Vec<Value> = a.0.verrou().iter().cloned().collect();
+                    let y: Vec<Value> = b.0.verrou().iter().cloned().collect();
+                    seq_eq(&x, &y)
+                });
+            }
+            // Mêmes clés, mêmes valeurs (ordre indifférent).
+            (Value::Dict(a), Value::Dict(b)) => {
+                if Arc::ptr_eq(&a.0, &b.0) { return Ok(true); }
+                return comparer_conteneurs(adresse(&a.0), adresse(&b.0), || {
+                    let (x, y) = (a.paires(), b.paires());
+                    if x.len() != y.len() { return Ok(false); }
+                    for (k, v) in &x {
+                        match y.get(k) {
+                            Some(w) if v.egal(w)? => {}
+                            _ => return Ok(false),
+                        }
+                    }
+                    Ok(true)
+                });
+            }
+            _ => {}
+        }
+        Ok(match (self, other) {
             (Value::Null, Value::Null) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int(a), Value::Int(b)) => a == b,
@@ -466,24 +598,11 @@ impl Value {
             (Value::Int(a), Value::Bool(b)) => *a == (*b as i64),
             (Value::Bytes(a), Value::Bytes(b)) => a == b,
             (Value::Intervalle(a), Value::Intervalle(b)) => a == b,
-            // Égalité structurelle des séquences (liste / file / pile, comparables entre elles).
-            // `Arc::ptr_eq` : même objet → égal, ET évite un double-verrou (Mutex non ré-entrant).
-            (Value::List(a), Value::List(b)) => Arc::ptr_eq(&a.0, &b.0) || seq_eq(&a.0.verrou(), &b.0.verrou()),
-            (Value::Stack(a), Value::Stack(b)) => Arc::ptr_eq(&a.0, &b.0) || seq_eq(&a.0.verrou(), &b.0.verrou()),
-            (Value::Queue(a), Value::Queue(b)) => Arc::ptr_eq(&a.0, &b.0) || {
-                let (a, b) = (a.0.verrou(), b.0.verrou());
-                a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.compare_eq(y))
-            },
-            // Égalité structurelle des dicts : mêmes clés, mêmes valeurs (ordre indifférent)
-            (Value::Dict(a), Value::Dict(b)) => Arc::ptr_eq(&a.0, &b.0) || {
-                let (a, b) = (a.0.verrou(), b.0.verrou());
-                a.len() == b.len()
-                    && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| v.compare_eq(w)))
-            },
-            // Égalité d'ensembles : mêmes éléments (les clés encodent str(val))
+            // Égalité d'ensembles : mêmes éléments (les clés encodent str(val)).
             (Value::Set(a), Value::Set(b)) => Arc::ptr_eq(&a.0, &b.0) || {
-                let (a, b) = (a.0.verrou(), b.0.verrou());
-                a.len() == b.len() && a.keys().all(|k| b.contains_key(k))
+                let x: Vec<String> = a.0.verrou().keys().cloned().collect();
+                let b = b.0.verrou();
+                x.len() == b.len() && x.iter().all(|k| b.contains_key(k))
             },
             // Instances sans __egal__ : égalité d'identité (même objet)
             (Value::Instance(a), Value::Instance(b)) => Arc::ptr_eq(&a.attrs, &b.attrs),
@@ -493,7 +612,7 @@ impl Value {
             (Value::Cellule(a), Value::Cellule(b)) => Arc::ptr_eq(a, b),
             (Value::Fil(a), Value::Fil(b)) => Arc::ptr_eq(a, b),
             _ => false,
-        }
+        })
     }
 
     pub fn compare_lt(&self, other: &Value) -> Result<bool, FariError> {
@@ -511,10 +630,19 @@ impl Value {
             (Value::Float(a), Value::Int(b)) => Ok(*a < (*b as f64)),
             (Value::Bool(a), Value::Bool(b)) => Ok(!a & b),
             (Value::Str(a), Value::Str(b)) => Ok(a < b),
-            // Comparaison lexicographique des séquences (comme Python).
-            // Même objet → pas « < » (et évite un double-verrou non ré-entrant).
-            (Value::List(a), Value::List(b)) => if Arc::ptr_eq(&a.0, &b.0) { Ok(false) } else { seq_lt(&a.0.verrou(), &b.0.verrou()) },
-            (Value::Stack(a), Value::Stack(b)) => if Arc::ptr_eq(&a.0, &b.0) { Ok(false) } else { seq_lt(&a.0.verrou(), &b.0.verrou()) },
+            // Comparaison lexicographique des séquences (comme Python), sur
+            // des copies des éléments. Même objet → pas « < ».
+            (Value::List(a), Value::List(b)) => {
+                if Arc::ptr_eq(&a.0, &b.0) { return Ok(false); }
+                comparer_conteneurs(adresse(&a.0), adresse(&b.0), || seq_lt(&a.elements(), &b.elements()))
+            }
+            (Value::Stack(a), Value::Stack(b)) => {
+                if Arc::ptr_eq(&a.0, &b.0) { return Ok(false); }
+                comparer_conteneurs(adresse(&a.0), adresse(&b.0), || {
+                    let (x, y) = (a.0.verrou().clone(), b.0.verrou().clone());
+                    seq_lt(&x, &y)
+                })
+            }
             _ => Err(FariError::new(format!("Comparaison '<' invalide entre {} et {}", self.type_name(), other.type_name()))),
         }
     }
@@ -583,22 +711,61 @@ impl Value {
     }
 
     pub fn deep_clone(&self) -> Value {
+        self.copie_profonde(&mut Vec::new())
+    }
+
+    /// Copie profonde. `ancetres` : conteneurs en cours de copie (de la
+    /// racine jusqu'ici) et leur copie. Un conteneur qui se contient renvoie
+    /// à sa copie : la copie est circulaire de la même façon (sans cela, la
+    /// copie ne finirait pas). Un conteneur seulement partagé (pas un
+    /// ancêtre) est copié à chaque fois, comme avant.
+    fn copie_profonde(&self, ancetres: &mut Vec<(usize, Value)>) -> Value {
+        let deja = |id: usize, ancetres: &Vec<(usize, Value)>| {
+            ancetres.iter().find(|(a, _)| *a == id).map(|(_, copie)| copie.clone())
+        };
         match self {
-            Value::List(l) => Value::List(FariList(Arc::new(Mutex::new(
-                l.0.verrou().iter().map(|v| v.deep_clone()).collect()
-            )))),
-            Value::Dict(d) => Value::Dict(FariDict(Arc::new(Mutex::new(
-                d.0.verrou().iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect()
-            )))),
-            Value::Set(s) => Value::Set(FariSet(Arc::new(Mutex::new(
-                s.0.verrou().iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect()
-            )))),
-            Value::Instance(inst) => Value::Instance(FariInstance {
-                class_name: inst.class_name.clone(),
-                attrs: Arc::new(Mutex::new(
-                    inst.attrs.verrou().iter().map(|(k, v)| (k.clone(), v.deep_clone())).collect()
-                )),
-            }),
+            Value::List(l) => {
+                let id = adresse(&l.0);
+                if let Some(copie) = deja(id, ancetres) { return copie; }
+                let copie = FariList(Arc::new(Mutex::new(Vec::new())));
+                ancetres.push((id, Value::List(copie.clone())));
+                let items: Vec<Value> = l.elements().iter().map(|v| v.copie_profonde(ancetres)).collect();
+                ancetres.pop();
+                *copie.0.verrou() = items;
+                Value::List(copie)
+            }
+            Value::Dict(d) => {
+                let id = adresse(&d.0);
+                if let Some(copie) = deja(id, ancetres) { return copie; }
+                let copie = FariDict(Arc::new(Mutex::new(IndexMap::new())));
+                ancetres.push((id, Value::Dict(copie.clone())));
+                let paires: IndexMap<String, Value> = d.paires().iter().map(|(k, v)| (k.clone(), v.copie_profonde(ancetres))).collect();
+                ancetres.pop();
+                *copie.0.verrou() = paires;
+                Value::Dict(copie)
+            }
+            Value::Set(s) => {
+                let id = adresse(&s.0);
+                if let Some(copie) = deja(id, ancetres) { return copie; }
+                let copie = FariSet(Arc::new(Mutex::new(IndexMap::new())));
+                ancetres.push((id, Value::Set(copie.clone())));
+                let source = s.0.verrou().clone();
+                let paires: IndexMap<String, Value> = source.iter().map(|(k, v)| (k.clone(), v.copie_profonde(ancetres))).collect();
+                ancetres.pop();
+                *copie.0.verrou() = paires;
+                Value::Set(copie)
+            }
+            Value::Instance(inst) => {
+                let id = adresse(&inst.attrs);
+                if let Some(copie) = deja(id, ancetres) { return copie; }
+                let copie = FariInstance { class_name: inst.class_name.clone(), attrs: Arc::new(Mutex::new(IndexMap::new())) };
+                ancetres.push((id, Value::Instance(copie.clone())));
+                let source = inst.attrs.verrou().clone();
+                let attrs: IndexMap<String, Value> = source.iter().map(|(k, v)| (k.clone(), v.copie_profonde(ancetres))).collect();
+                ancetres.pop();
+                *copie.attrs.verrou() = attrs;
+                Value::Instance(copie)
+            }
             Value::Matrice(m) => {
                 let copie = m.0.verrou().clone();
                 copie.en_valeur()
@@ -623,14 +790,18 @@ impl PartialEq for Value {
 }
 
 /// Égalité élément par élément de deux séquences.
-fn seq_eq(a: &[Value], b: &[Value]) -> bool {
-    a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.compare_eq(y))
+fn seq_eq(a: &[Value], b: &[Value]) -> Result<bool, FariError> {
+    if a.len() != b.len() { return Ok(false); }
+    for (x, y) in a.iter().zip(b.iter()) {
+        if !x.egal(y)? { return Ok(false); }
+    }
+    Ok(true)
 }
 
 /// Comparaison lexicographique « a < b » de deux séquences (sémantique Python).
 fn seq_lt(a: &[Value], b: &[Value]) -> Result<bool, FariError> {
     for (x, y) in a.iter().zip(b.iter()) {
-        if x.compare_eq(y) { continue; }
+        if x.egal(y)? { continue; }
         return x.compare_lt(y);
     }
     // Préfixe commun : la plus courte est « inférieure »

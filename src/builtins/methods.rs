@@ -23,9 +23,14 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             }
             "retirer" | "remove" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                let mut list = l.0.verrou();
-                if let Some(pos) = list.iter().position(|x| x.compare_eq(&v)) {
-                    list.remove(pos);
+                // Cherché sur une copie (la liste peut se contenir), retiré
+                // ensuite si la liste n'a pas changé entre-temps.
+                let elements = l.elements();
+                if let Some(pos) = position(&elements, &v)? {
+                    let mut list = l.0.verrou();
+                    if list.len() == elements.len() {
+                        list.remove(pos);
+                    }
                 }
                 Ok(Value::Null)
             }
@@ -48,21 +53,17 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 Ok(list.remove(idx))
             }
             "trier" | "sort" => {
-                let mut list = l.0.verrou();
-                list.sort_by(|a, b| match a.compare_lt(b) {
-                    Ok(true) => std::cmp::Ordering::Less,
-                    _ => match b.compare_lt(a) {
-                        Ok(true) => std::cmp::Ordering::Greater,
-                        _ => std::cmp::Ordering::Equal,
-                    }
-                });
+                // Éléments incomparables : l'erreur de « < », et la liste
+                // reste telle quelle.
+                let triee = trier_valeurs(l.elements())?;
+                *l.0.verrou() = triee;
                 Ok(Value::Null)
             }
             "inverser" | "reverse" => { l.0.verrou().reverse(); Ok(Value::Null) }
             "longueur" | "len" => Ok(Value::Int(l.0.verrou().len() as i64)),
             "contient" | "contains" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                Ok(Value::Bool(l.0.verrou().iter().any(|x| x.compare_eq(&v))))
+                Ok(Value::Bool(position(&l.elements(), &v)?.is_some()))
             }
             "vider" | "clear" => { l.0.verrou().clear(); Ok(Value::Null) }
             "copier" | "copy" => {
@@ -70,14 +71,18 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             }
             "index" | "trouver" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                match l.0.verrou().iter().position(|x| x.compare_eq(&v)) {
+                match position(&l.elements(), &v)? {
                     Some(i) => Ok(Value::Int(i as i64 + 1)),
                     None => Ok(Value::Int(-1)),
                 }
             }
             "compter" | "count" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                Ok(Value::Int(l.0.verrou().iter().filter(|x| x.compare_eq(&v)).count() as i64))
+                let mut n = 0;
+                for x in l.elements() {
+                    if x.egal(&v)? { n += 1; }
+                }
+                Ok(Value::Int(n))
             }
             "etendre" | "extend" => {
                 if let Some(Value::List(other)) = args.into_iter().next() {
@@ -101,7 +106,7 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             }
             "joindre" | "join" => {
                 let sep = args.first().map(|v| v.to_display()).unwrap_or_default();
-                let s = l.0.verrou().iter().map(|v| v.to_display()).collect::<Vec<_>>().join(&sep);
+                let s = l.elements().iter().map(|v| v.to_display()).collect::<Vec<_>>().join(&sep);
                 Ok(Value::Str(s))
             }
             _ => Err(FariError::new(format!("Méthode '{}' inconnue sur liste.", method))),
@@ -109,6 +114,23 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
     } else {
         Err(FariError::new("list_method: pas une liste."))
     }
+}
+
+/// Position du premier élément égal à `v` (comparaison de `==`).
+fn position(elements: &[Value], v: &Value) -> FariResult<Option<usize>> {
+    for (i, x) in elements.iter().enumerate() {
+        if x.egal(v)? {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
+}
+
+/// Tri stable selon « < » (`trier`, `.trier()`). Deux éléments
+/// incomparables : l'erreur de « < ». L'ordre des comparaisons est celui de
+/// `fari_commun::tri`, le même dans un programme compilé.
+pub fn trier_valeurs(v: Vec<Value>) -> FariResult<Vec<Value>> {
+    fari_commun::tri::trier(v, &mut |a: &Value, b: &Value| a.compare_lt(b))
 }
 
 // ─── Méthodes sur Dict ────────────────────────────────────────────────────────
@@ -145,8 +167,11 @@ pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             }
             "mettre_a_jour" | "update" => {
                 if let Some(Value::Dict(other)) = args.into_iter().next() {
-                    for (k, v) in other.0.verrou().iter() {
-                        d.0.verrou().insert(k.clone(), v.clone());
+                    // Copie d'abord : `d.mettre_a_jour(d)` ne reprend pas le verrou.
+                    let paires = other.paires();
+                    let mut d = d.0.verrou();
+                    for (k, v) in paires {
+                        d.insert(k, v);
                     }
                 }
                 Ok(Value::Null)

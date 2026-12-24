@@ -89,6 +89,27 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   le reste d'une entrée à l'autre. Une entrée qui échoue en route ne
   laisse pas de type à ses variables.
 
+### Listes et dicts (interpréteur)
+
+- Une **liste qui se contient elle-même** (`l.ajouter(l)`) ne fige plus le
+  programme. Elle s'affiche `[1, [...]]` ; de même un dict (`{...}`) et
+  une instance (`<Nom ...>`). Le même objet comparé à lui-même est égal.
+  Deux structures circulaires distinctes dont la comparaison ne finirait
+  pas (`==`, `<`, `in`, `.index()`…) donnent une erreur claire :
+  « Comparaison impossible : structure circulaire ». `copie_profonde`
+  d'une structure circulaire rend une copie circulaire de la même façon.
+- **`trier`** (et `.trier()`, `trier_par`) sur des éléments incomparables
+  lève l'erreur de « < » (« Comparaison '<' invalide entre entier et
+  texte ») et laisse la liste telle quelle. Avant, le résultat dépendait
+  de l'algorithme de tri de Rust. Le tri est un tri par fusion stable,
+  dont l'ordre des comparaisons est fixé (`crates/fari-commun`, partagé
+  avec les programmes compilés).
+- **`liste[entier]`** (et tout type paramétré, `dict[texte, entier]`) est
+  refusé dès la lecture du programme : « Le type « liste[entier] » n'est
+  pas encore pris en charge : annotez « liste », sans le type des
+  éléments. » Avant, l'annotation était acceptée mais aucune valeur ne
+  pouvait la satisfaire.
+
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 
 ### Programmes autonomes

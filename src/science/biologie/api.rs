@@ -625,7 +625,7 @@ fn genotype_arg(a: &[Value], i: usize, quoi: &str) -> FariResult<genetique::Geno
 
 fn codominants(o: &IndexMap<String, Value>) -> Vec<String> {
     match opt(o, &["codominance", "codominants"]) {
-        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display().to_lowercase()).collect(),
+        Some(Value::List(l)) => l.elements().iter().map(|v| v.to_display().to_lowercase()).collect(),
         Some(Value::Str(s)) => s.chars().filter(|c| c.is_alphabetic()).map(|c| c.to_lowercase().collect()).collect(),
         Some(Value::Bool(true)) => "abcdefghijklmnopqrstuvwxyz".chars().map(|c| c.to_string()).collect(),
         _ => Vec::new(),

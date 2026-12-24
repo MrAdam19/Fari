@@ -2064,8 +2064,8 @@ pub fn rapport(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Section DOM optionnelle (à partir de deux empreintes dom_structure).
     let dom_section = match (getv("dom_avant"), getv("dom_apres")) {
         (Some(Value::List(a)), Some(Value::List(b))) => {
-            let la: Vec<String> = a.0.verrou().iter().map(|v| v.to_display()).collect();
-            let lb: Vec<String> = b.0.verrou().iter().map(|v| v.to_display()).collect();
+            let la: Vec<String> = a.elements().iter().map(|v| v.to_display()).collect();
+            let lb: Vec<String> = b.elements().iter().map(|v| v.to_display()).collect();
             let mut net: IndexMap<String, i64> = IndexMap::new();
             for s in &la { *net.entry(s.clone()).or_insert(0) -= 1; }
             for s in &lb { *net.entry(s.clone()).or_insert(0) += 1; }
@@ -2589,7 +2589,7 @@ pub fn dom_structure(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn dom_diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let liste = |i: usize| -> FariResult<Vec<String>> {
         match args.get(i) {
-            Some(Value::List(l)) => Ok(l.0.verrou().iter().map(|v| v.to_display()).collect()),
+            Some(Value::List(l)) => Ok(l.elements().iter().map(|v| v.to_display()).collect()),
             _ => Err(FariError::at("dom_diff(a, b): deux listes (dom_structure) attendues.", line)),
         }
     };
@@ -2620,7 +2620,7 @@ pub fn dom_diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
 /// visualiser un changement avant une capture. Renvoie le nombre d'éléments surlignés.
 pub fn dom_surligner(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let avant: Vec<String> = match args.first() {
-        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display()).collect(),
+        Some(Value::List(l)) => l.elements().iter().map(|v| v.to_display()).collect(),
         _ => return Err(FariError::at("dom_surligner(empreinte_avant): liste attendue.", line)),
     };
     let couleur = args.get(1).map(|v| v.to_display()).filter(|s| !s.is_empty())

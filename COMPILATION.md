@@ -51,7 +51,7 @@ la sortie est un tuyau fermé (`./programme | head`).
 ### Pas encore pris en charge
 
 Listes, dictionnaires, `por cadhuna`, `assaier`, `archet`, `querre`, les
-fonctions prédéfinies (`longor`, `lire`…), les fonctions anonymes, les
+fonctions prédéfinies (`longueur`, `lire`…), les fonctions anonymes, les
 fonctions définies dans un bloc, les valeurs par défaut des paramètres, les
 fractions exactes, la mise en forme `{x:.2f}`, le shell. Le compilateur le
 dit, avec la ligne :

@@ -265,7 +265,7 @@ pub fn builtin_ecrire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
                 wtr.write_record(b.values().map(|v| v.to_display())).map_err(|e| FariError::at(e.to_string(), line))?;
             }
             Value::List(l) => {
-                let record: Vec<String> = l.0.verrou().iter().map(|v| v.to_display()).collect();
+                let record: Vec<String> = l.elements().iter().map(|v| v.to_display()).collect();
                 wtr.write_record(&record).map_err(|e| FariError::at(e.to_string(), line))?;
             }
             _ => {}
@@ -491,7 +491,7 @@ pub fn builtin_decompresser_gzip(args: Vec<Value>, line: usize) -> FariResult<Va
 pub fn builtin_creer_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "creer_zip", line)?;
     let files = match args.get(1) {
-        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.elements().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
         _ => return Err(FariError::at("creer_zip(): liste de fichiers requise.", line)),
     };
     let file = std::fs::File::create(&path).map_err(|e| FariError::at(e.to_string(), line))?;

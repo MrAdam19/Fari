@@ -2214,6 +2214,7 @@ dependencies = [
  "egui",
  "egui-winit",
  "fari-abi",
+ "fari-commun",
  "fari-gen-cranelift",
  "fari-ir",
  "fari-runtime",
@@ -2266,6 +2267,10 @@ dependencies = [
 
 [[package]]
 name = "fari-abi"
+version = "2.31.1"
+
+[[package]]
+name = "fari-commun"
 version = "2.31.1"
 
 [[package]]

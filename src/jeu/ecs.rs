@@ -66,7 +66,7 @@ fn noms(v: Option<&Value>, fonction: &str, line: usize) -> FariResult<Vec<String
     match v {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Str(s)) => Ok(vec![s.clone()]),
-        Some(Value::List(l)) => Ok(l.0.verrou().iter().map(Value::to_display).collect()),
+        Some(Value::List(l)) => Ok(l.elements().iter().map(Value::to_display).collect()),
         Some(v) => Err(FariError::at(format!("{fonction} : liste de noms de composants attendue, reçu {}.", v.type_name()), line)),
     }
 }

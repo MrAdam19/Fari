@@ -67,7 +67,9 @@ régression pour chaque fonctionnalité/correction (dans
   `mod.rs` (commande, recherche du socle). Crates : `crates/fari-ir`
   (IR sans backend), `crates/fari-gen-cranelift` (IR → objet),
   `crates/fari-runtime` (runtime + binaire `fari-socle`, profil `socle`,
-  cible musl), `crates/fari-abi` (contrat). Voir `COMPILATION.md`
+  cible musl), `crates/fari-abi` (contrat), `crates/fari-commun`
+  (calculs sur des types simples partagés par l'interpréteur et la
+  runtime, ex. le tri). Voir `COMPILATION.md`
 - `paquet.rs` — programmes autonomes : copie de l'exécutable + script,
   modules (`querre`, cherchés dans les blocs imbriqués) et fichiers
   (`--avec`) + fin de 24 octets (taille, signature) ; `querre` lit d'abord
@@ -198,6 +200,12 @@ régression pour chaque fonctionnalité/correction (dans
   (récursion mutuelle entre fonctions d'un module OK ; classes restent globales)
 - Index base-1 pour positif (`lst[1]`=premier), négatif standard
   (`lst[-1]`=dernier)
+- Listes et dicts partagés par référence ; une liste qui se contient
+  s'affiche `[1, [...]]`, deux structures circulaires distinctes ne se
+  comparent pas (« Comparaison impossible : structure circulaire ») ;
+  `trier` sur des éléments incomparables : l'erreur de `<` (tri par fusion
+  stable de `crates/fari-commun`) ; annotation `liste` / `dict` sans type
+  d'éléments (`liste[entier]` : pas encore pris en charge)
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`)
 - Types optionnels sur paramètres : `savir carre(x: entier): x * x`

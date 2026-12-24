@@ -326,6 +326,7 @@ impl<'t> Parser<'t> {
         let mut names = vec![self.name(SYNTAX)?];
         if self.eat(&Tok::Colon) {
             let type_ann = self.type_text().map_err(|_| self.err(SYNTAX_TYPE))?;
+            self.refuser_type_parametre(&type_ann)?;
             if type_ann.is_empty() || !self.eat(&Tok::Arrow) || self.at_line_end() {
                 return Err(self.err(SYNTAX_TYPE));
             }
@@ -489,7 +490,24 @@ impl<'t> Parser<'t> {
             return Err(self.err("Syntaxe : savir <nom>(<paramètres>) rend <type>:"));
         };
         let t = t.clone();
+        let debut = self.at(1).start;
         self.pos += 2;
+        if *self.peek() == Tok::LBracket {
+            // `rend liste[entier]` : le texte entier, jusqu'au crochet fermant.
+            let mut fin = self.at(0).end;
+            let mut profondeur = 0usize;
+            while !self.at_line_end() {
+                match self.peek() {
+                    Tok::LBracket => profondeur += 1,
+                    Tok::RBracket => profondeur = profondeur.saturating_sub(1),
+                    _ => {}
+                }
+                fin = self.at(0).end;
+                self.pos += 1;
+                if profondeur == 0 { break; }
+            }
+            self.refuser_type_parametre(&self.src[debut..fin])?;
+        }
         Ok(Some(t))
     }
 
@@ -503,6 +521,9 @@ impl<'t> Parser<'t> {
             };
             self.pos += 1;
             let type_ann = if self.eat(&Tok::Colon) { Some(self.type_text()?) } else { None };
+            if let Some(t) = &type_ann {
+                self.refuser_type_parametre(t)?;
+            }
             let default = if self.eat(&Tok::Eq) || self.eat(&Tok::Arrow) { Some(self.item()?.0) } else { None };
             params.push(Param { name: name.clone(), type_ann, default });
             if !self.eat(&Tok::Comma) && *self.peek() != Tok::RParen { return Err(self.unexpected()); }
@@ -514,12 +535,29 @@ impl<'t> Parser<'t> {
     fn type_text(&mut self) -> FariResult<String> {
         let start = self.at(0).start;
         let mut end = start;
-        while !matches!(self.peek(), Tok::Comma | Tok::Eq | Tok::Arrow | Tok::RParen) {
+        // Entre crochets (`dict[texte, entier]`), la virgule fait partie du type.
+        let mut crochets = 0usize;
+        while crochets > 0 || !matches!(self.peek(), Tok::Comma | Tok::Eq | Tok::Arrow | Tok::RParen) {
             if self.at_line_end() { return Err(self.unexpected()); }
+            match self.peek() {
+                Tok::LBracket => crochets += 1,
+                Tok::RBracket => crochets = crochets.saturating_sub(1),
+                _ => {}
+            }
             end = self.at(0).end;
             self.pos += 1;
         }
         Ok(self.src[start..end].to_string())
+    }
+
+    /// Un type paramétré (`liste[entier]`, `dict[texte, entier]`) n'est pas
+    /// encore pris en charge : refus clair, au lieu d'une annotation qu'aucune
+    /// valeur ne pourrait satisfaire.
+    fn refuser_type_parametre(&self, t: &str) -> FariResult<()> {
+        let Some(i) = t.find('[') else { return Ok(()) };
+        Err(self.err(format!(
+            "Le type « {t} » n'est pas encore pris en charge : annotez « {} », sans le type des éléments.",
+            t[..i].trim_end())))
     }
 
     /// Seules les méthodes comptent dans le corps d'un archet.

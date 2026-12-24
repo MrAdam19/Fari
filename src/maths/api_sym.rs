@@ -103,7 +103,7 @@ fn symboles(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     for v in a {
         match v {
             Value::Str(s) => noms.extend(s.split(|c: char| c.is_whitespace() || c == ',').filter(|n| !n.is_empty()).map(str::to_string)),
-            Value::List(l) => noms.extend(l.0.verrou().iter().map(|v| v.to_display())),
+            Value::List(l) => noms.extend(l.elements().iter().map(|v| v.to_display())),
             autre => return Err(err(format!("nom d'inconnue (texte) attendu, reçu {}.", autre.type_name()))),
         }
     }

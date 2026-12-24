@@ -1081,8 +1081,8 @@ impl Interpreter {
             // Avec une expression à inconnues : une équation (`x² - 1 == 0`),
             // vraie ou fausse dans un test selon que ses membres sont égaux.
             BinOp::Eq if crate::maths::equation_possible(&l, &r) => crate::maths::arith(&BinOp::Eq, &l, &r),
-            BinOp::Eq => Ok(Value::Bool(l.compare_eq(&r))),
-            BinOp::Ne => Ok(Value::Bool(!l.compare_eq(&r))),
+            BinOp::Eq => Ok(Value::Bool(l.egal(&r)?)),
+            BinOp::Ne => Ok(Value::Bool(!l.egal(&r)?)),
             // Avec une expression à inconnues : une inéquation (`x² < 4`).
             BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge if crate::maths::equation_possible(&l, &r) => crate::maths::arith(op, &l, &r),
             BinOp::Lt => Ok(Value::Bool(l.compare_lt(&r)?)),
@@ -1091,7 +1091,7 @@ impl Interpreter {
             BinOp::Ge => Ok(Value::Bool(!l.compare_lt(&r)?)),
             BinOp::In => {
                 match &r {
-                    Value::List(lst) => Ok(Value::Bool(lst.0.verrou().iter().any(|x| x.compare_eq(&l)))),
+                    Value::List(lst) => Ok(Value::Bool(contient(&lst.elements(), &l)?)),
                     Value::Dict(d)   => Ok(Value::Bool(d.0.verrou().contains_key(&l.to_display()))),
                     Value::Str(s)    => Ok(Value::Bool(s.contains(l.to_display().as_str()))),
                     Value::Set(set)  => Ok(Value::Bool(set.0.verrou().contains_key(&l.to_display()))),
@@ -1102,7 +1102,7 @@ impl Interpreter {
             }
             BinOp::NotIn => {
                 match &r {
-                    Value::List(lst) => Ok(Value::Bool(!lst.0.verrou().iter().any(|x| x.compare_eq(&l)))),
+                    Value::List(lst) => Ok(Value::Bool(!contient(&lst.elements(), &l)?)),
                     Value::Dict(d)   => Ok(Value::Bool(!d.0.verrou().contains_key(&l.to_display()))),
                     Value::Str(s)    => Ok(Value::Bool(!s.contains(l.to_display().as_str()))),
                     Value::Set(set)  => Ok(Value::Bool(!set.0.verrou().contains_key(&l.to_display()))),
@@ -1656,6 +1656,17 @@ impl Interpreter {
             )),
         }
     }
+}
+
+/// `x in elements` : un élément égal à `x` (comparaison de `==`). Sur une
+/// copie des éléments : la liste peut se contenir elle-même.
+pub fn contient(elements: &[Value], x: &Value) -> FariResult<bool> {
+    for e in elements {
+        if e.egal(x)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Positions (à partir de 0) prises par la tranche `[debut..fin]` (bornes

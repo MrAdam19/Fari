@@ -76,7 +76,7 @@ fn parse_field_specs(champs: &Value, line: usize) -> FariResult<Vec<FieldSpec>> 
             "case" => FieldKind::Case,
             "liste" => {
                 let options: Vec<String> = match d.get("options") {
-                    Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display()).collect(),
+                    Some(Value::List(l)) => l.elements().iter().map(|v| v.to_display()).collect(),
                     _ => return Err(FariError::at(format!("gui_formulaire(): champ '{}' de type 'liste' requiert 'options'.", nom), line)),
                 };
                 FieldKind::Liste(options)
@@ -381,7 +381,7 @@ fn parse_widget_specs(widgets: &Value, line: usize) -> FariResult<Vec<WidgetKind
             "liste" => {
                 let cle = cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'liste' requiert 'cle'.", line))?;
                 let options: Vec<String> = match d.get("options") {
-                    Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display()).collect(),
+                    Some(Value::List(l)) => l.elements().iter().map(|v| v.to_display()).collect(),
                     _ => return Err(FariError::at("gui_fenetre(): widget 'liste' requiert 'options'.", line)),
                 };
                 Ok(WidgetKind::Liste { cle, label, options, on_change })

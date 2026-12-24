@@ -37,11 +37,8 @@ pub fn intervalle(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn trier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let v = args.into_iter().next().ok_or_else(|| FariError::at("trier(): argument requis.", line))?;
     if let Value::List(l) = v {
-        let mut items = l.0.verrou().clone();
-        items.sort_by(|a, b| match a.compare_lt(b) {
-            Ok(true) => std::cmp::Ordering::Less,
-            _ => match b.compare_lt(a) { Ok(true) => std::cmp::Ordering::Greater, _ => std::cmp::Ordering::Equal }
-        });
+        // Éléments incomparables : l'erreur de « < » (voir `trier_valeurs`).
+        let items = super::methods::trier_valeurs(l.elements()).map_err(|e| e.with_line(line))?;
         Ok(Value::List(FariList(Arc::new(Mutex::new(items)))))
     } else { Err(FariError::at("trier(): liste requise.", line)) }
 }
@@ -54,10 +51,9 @@ pub fn trier_par(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Far
         let key = interp.call_user_func(&func, vec![item.clone()], line)?;
         keyed.push((key, item));
     }
-    keyed.sort_by(|(ka, _), (kb, _)| match ka.compare_lt(kb) {
-        Ok(true) => std::cmp::Ordering::Less,
-        _ => match kb.compare_lt(ka) { Ok(true) => std::cmp::Ordering::Greater, _ => std::cmp::Ordering::Equal }
-    });
+    // Clés incomparables : l'erreur de « < », comme `trier`.
+    let keyed = fari_commun::tri::trier(keyed, &mut |(ka, _): &(Value, Value), (kb, _): &(Value, Value)| ka.compare_lt(kb))
+        .map_err(|e| e.with_line(line))?;
     let reverse = args.get(2).map(|v| v.is_truthy()).unwrap_or(false);
     let mut result: Vec<Value> = keyed.into_iter().map(|(_, v)| v).collect();
     if reverse { result.reverse(); }
@@ -99,7 +95,7 @@ pub fn unique(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let v = args.into_iter().next().ok_or_else(|| FariError::at("unique(): argument requis.", line))?;
     if let Value::List(l) = v {
         let mut seen = IndexMap::new();
-        for item in l.0.verrou().iter() { seen.entry(item.to_display()).or_insert_with(|| item.clone()); }
+        for item in l.elements().iter() { seen.entry(item.to_display()).or_insert_with(|| item.clone()); }
         Ok(Value::List(FariList(Arc::new(Mutex::new(seen.into_values().collect())))))
     } else { Err(FariError::at("unique(): liste requise.", line)) }
 }
@@ -169,7 +165,7 @@ pub fn partition(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Far
 pub fn ensemble(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let mut map = IndexMap::new();
     if let Some(Value::List(l)) = args.first() {
-        for item in l.0.verrou().iter() { map.insert(item.to_display(), item.clone()); }
+        for item in l.elements().iter() { map.insert(item.to_display(), item.clone()); }
     }
     Ok(Value::Set(FariSet(Arc::new(Mutex::new(map)))))
 }

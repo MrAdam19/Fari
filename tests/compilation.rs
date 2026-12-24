@@ -568,6 +568,23 @@ fn hors_du_sous_ensemble() {
 }
 
 #[test]
+fn type_parametre_refuse() {
+    // Refusé dès la lecture du programme, dans les deux modes, avec le même message.
+    let d = dossier("type_parametre");
+    std::fs::write(d.join("prog.fari"), "dist 1\nquet l: liste[entier] <- [1]\n").unwrap();
+    let message = "Ligne 2 — Le type « liste[entier] » n'est pas encore pris en charge : annotez « liste », sans le type des éléments.";
+    let c = compiler(&d);
+    let e = texte(&c.stderr);
+    assert_eq!(c.status.code(), Some(1), "{e}");
+    assert!(e.contains(message), "{e}");
+    assert!(!d.join(exe("prog")).exists());
+    let i = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+    assert_eq!(i.sortie, "", "rien n'est exécuté");
+    assert!(i.erreurs.contains(message), "{}", i.erreurs);
+    assert_eq!(i.code, Some(1));
+}
+
+#[test]
 fn portee_dynamique_refusee() {
     // L'interpréteur chercherait `y` chez l'appelant : refusé.
     refuse("lecture_libre", "savir f():\n    rendre y\nci fine\nsavir g():\n    quet y <- 1\n    rendre f()\nci fine\ndist g()\n", "Passez « y » en paramètre");

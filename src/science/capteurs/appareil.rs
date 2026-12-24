@@ -113,8 +113,8 @@ pub fn lignes_de(v: &Value) -> Vec<String> {
     match v {
         Value::Null => Vec::new(),
         Value::Str(s) => s.lines().map(str::to_string).collect(),
-        Value::List(l) => vec![l.0.verrou().iter().map(Value::to_display).collect::<Vec<_>>().join(";")],
-        Value::Dict(d) => vec![d.0.verrou().iter().map(|(k, v)| format!("{k}={}", v.to_display())).collect::<Vec<_>>().join(";")],
+        Value::List(l) => vec![l.elements().iter().map(Value::to_display).collect::<Vec<_>>().join(";")],
+        Value::Dict(d) => vec![d.paires().iter().map(|(k, v)| format!("{k}={}", v.to_display())).collect::<Vec<_>>().join(";")],
         autre => vec![autre.to_display()],
     }
 }

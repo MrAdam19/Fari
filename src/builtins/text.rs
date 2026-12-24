@@ -28,7 +28,7 @@ pub fn capitaliser(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn joindre(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let list = match args.first() {
-        Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
+        Some(Value::List(l)) => l.elements().iter().map(|v| v.to_display()).collect::<Vec<_>>(),
         _ => return Err(FariError::at("joindre(): liste requise.", line)),
     };
     let sep = args.get(1).map(|v| v.to_display()).unwrap_or_default();
@@ -145,7 +145,10 @@ pub fn chercher(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Sur une liste : index (base-1) du premier élément égal à la cible, sinon -1
     if let Some(Value::List(l)) = args.first() {
         let needle = args.get(1).cloned().unwrap_or(Value::Null);
-        let pos = l.0.verrou().iter().position(|x| x.compare_eq(&needle));
+        let mut pos = None;
+        for (i, x) in l.elements().iter().enumerate() {
+            if x.egal(&needle).map_err(|e| e.with_line(line))? { pos = Some(i); break; }
+        }
         return Ok(Value::Int(pos.map_or(-1, |i| i as i64 + 1)));
     }
     let s = str_arg(&args, 0, "chercher", line)?;
@@ -158,7 +161,10 @@ pub fn chercher(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn chercher_dernier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::List(l)) = args.first() {
         let needle = args.get(1).cloned().unwrap_or(Value::Null);
-        let pos = l.0.verrou().iter().rposition(|x| x.compare_eq(&needle));
+        let mut pos = None;
+        for (i, x) in l.elements().iter().enumerate().rev() {
+            if x.egal(&needle).map_err(|e| e.with_line(line))? { pos = Some(i); break; }
+        }
         return Ok(Value::Int(pos.map_or(-1, |i| i as i64 + 1)));
     }
     let s = str_arg(&args, 0, "chercher_dernier", line)?;
@@ -169,8 +175,11 @@ pub fn compter(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Sur une liste : nombre d'éléments égaux à la cible
     if let Some(Value::List(l)) = args.first() {
         let needle = args.get(1).cloned().unwrap_or(Value::Null);
-        let c = l.0.verrou().iter().filter(|x| x.compare_eq(&needle)).count();
-        return Ok(Value::Int(c as i64));
+        let mut c = 0;
+        for x in l.elements() {
+            if x.egal(&needle).map_err(|e| e.with_line(line))? { c += 1; }
+        }
+        return Ok(Value::Int(c));
     }
     let s = str_arg(&args, 0, "compter", line)?;
     let p = str_arg(&args, 1, "compter", line)?;
@@ -751,7 +760,7 @@ pub fn trier_alphabetique(args: Vec<Value>, line: usize) -> FariResult<Value> {
         return Err(FariError::at("trier_alphabetique(liste, langue) : une liste est attendue.", line));
     };
     let c = collateur(&langue(&args, 1), line)?;
-    let mut v: Vec<(String, Value)> = l.0.verrou().iter().map(|x| (x.to_display(), x.clone())).collect();
+    let mut v: Vec<(String, Value)> = l.elements().iter().map(|x| (x.to_display(), x.clone())).collect();
     v.sort_by(|(a, _), (b, _)| c.compare(a, b));
     Ok(liste(v.into_iter().map(|(_, x)| x).collect()))
 }
