@@ -900,6 +900,15 @@ impl<'f> Corps<'f> {
                 let v = b.ins().icmp_imm_s(IntCC::Equal, e, etiquette::NUL as i64);
                 self.ecrire(b, *dst, v);
             }
+            I::Contient { dst, element, collection, nier, echec } => {
+                let (ee, ec) = self.dyn_(b, *element);
+                let (ce, cc) = self.dyn_(b, *collection);
+                let nier = b.ins().iconst(types::I64, *nier as i64);
+                let res = self.service(b, Service::Contient, &[nier, ee, ec, ce, cc]);
+                self.verifier_erreur(b, *echec);
+                let v = b.ins().icmp_imm_s(IntCC::NotEqual, res[0], 0);
+                self.ecrire(b, *dst, v);
+            }
         }
         Ok(())
     }

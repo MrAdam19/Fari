@@ -312,6 +312,8 @@ pub enum Instr {
     Methode { dst: Local, objet: Local, nom: Texte, args: Vec<Local>, ligne: u32, echec: SiEchec },
     /// `src` (`Dyn`) est-il nul ? (`dst` : `Bool`).
     EstNul { dst: Local, src: Local },
+    /// `element in collection` (`dst` : `Bool`) ; `nier` : `non in`.
+    Contient { dst: Local, element: Local, collection: Local, nier: bool, echec: SiEchec },
 }
 
 /// Quelle borne d'une boucle `de … jusques a`.
@@ -333,7 +335,7 @@ impl Instr {
             | Non { dst, .. } | Verite { dst, .. } | OpDyn { dst, .. } | ComparerDyn { dst, .. }
             | NegDyn { dst, .. } | EnTexte { dst, .. } | LireGlobale { dst, .. } | AjouterVerifie { dst, .. }
             | BorneDe { dst, .. } | Liste { dst, .. } | Indexer { dst, .. } | Tranche { dst, .. } | Elements { dst, .. }
-            | Methode { dst, .. } | EstNul { dst, .. } => Some(*dst),
+            | Methode { dst, .. } | EstNul { dst, .. } | Contient { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } => None,
@@ -348,7 +350,8 @@ impl Instr {
             | DivEntiers { echec, .. } | OpReel { echec, .. } | OpDyn { echec, .. } | ComparerDyn { echec, .. }
             | NegDyn { echec, .. } | Afficher { echec, .. } | Appel { echec, .. } | Lever { echec, .. }
             | LeverValeur { echec, .. } | BorneDe { echec, .. } | Indexer { echec, .. } | IndexerEcrire { echec, .. }
-            | Tranche { echec, .. } | TrancheEcrire { echec, .. } | Elements { echec, .. } | Methode { echec, .. } => Some(*echec),
+            | Tranche { echec, .. } | TrancheEcrire { echec, .. } | Elements { echec, .. } | Methode { echec, .. }
+            | Contient { echec, .. } => Some(*echec),
             _ => None,
         }
     }
@@ -364,7 +367,7 @@ impl Instr {
             | OpDyn { .. } | ComparerDyn { .. } | NegDyn { .. } | EnTexte { .. } | Afficher { .. }
             | LireGlobale { .. } | EcrireGlobale { .. } | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
             | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. } | TrancheEcrire { .. } | Elements { .. }
-            | Methode { .. } | EstNul { .. } => true,
+            | Methode { .. } | EstNul { .. } | Contient { .. } => true,
             // Copier un Dyn compte une référence ; les erreurs passent par la runtime.
             _ => false,
         }
@@ -533,6 +536,11 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         est(*dst, Dyn, "méthode")
                     }
                     Instr::EstNul { dst, src } => { est(*src, Dyn, "est nul")?; est(*dst, Bool, "est nul") }
+                    Instr::Contient { dst, element, collection, .. } => {
+                        est(*element, Dyn, "in")?;
+                        est(*collection, Dyn, "in")?;
+                        est(*dst, Bool, "in")
+                    }
                 }
             })();
             r.map_err(ctx)?;
@@ -653,6 +661,10 @@ impl fmt::Display for AffInstr<'_> {
                 write!(f, "{} = {}.t{}({}) ligne {ligne}{}", v(dst), v(objet), nom.0, args.join(", "), e(echec))
             }
             Instr::EstNul { dst, src } => write!(f, "{} = est_nul {}", v(dst), v(src)),
+            Instr::Contient { dst, element, collection, nier, echec } => {
+                let op = if *nier { "non in" } else { "in" };
+                write!(f, "{} = {} {op} {}{}", v(dst), v(element), v(collection), e(echec))
+            }
         }
     }
 }

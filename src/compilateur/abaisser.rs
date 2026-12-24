@@ -842,6 +842,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             BinOp::Ge => Some(fir::Cmp::SuperieurEgal),
             _ => None,
         };
+        if matches!(op, BinOp::In | BinOp::NotIn) {
+            let (x, c) = (self.en_dyn(a), self.en_dyn(b));
+            let dst = self.f.local(Type::Bool);
+            let echec = self.echec();
+            self.emettre(Instr::Contient { dst, element: x.local, collection: c.local, nier: *op == BinOp::NotIn, echec });
+            return Ok(Val::temp(dst));
+        }
         if let Some(cmp) = cmp {
             let dst = self.f.local(Type::Bool);
             if (ta == Type::Entier && tb == Type::Entier) || (ta == Type::Bool && tb == Type::Bool) {

@@ -46,6 +46,8 @@ Options :
 - **Indexation des textes** : `t[i]`, `t[a..b pas p]` (par caractères, pas
   par octets), et `t[i] <- "x"`, `t[a..b] <- "xy"`, qui refont le texte et
   le réaffectent à la variable ou à l'élément de liste.
+- **Appartenance** : `x in l`, `x non in l` (et `∈`, `∉`) : un élément égal
+  dans une liste, ou le texte affiché de `x` dans un texte.
 
 Les messages d'erreur sont **les mêmes** que ceux de l'interpréteur, avec
 le même fichier et la même ligne :
@@ -59,8 +61,7 @@ la sortie est un tuyau fermé (`./programme | head`).
 
 ### Pas encore pris en charge
 
-Dictionnaires, `por cadhuna`, les compréhensions, `x in liste`,
-`assaier`, `archet`, `querre`, les fonctions prédéfinies (`longueur`,
+Dictionnaires, `por cadhuna`, les compréhensions, `assaier`, `archet`, `querre`, les fonctions prédéfinies (`longueur`,
 `lire`…), les attributs (`objet.nom`), les fonctions anonymes, les
 fonctions définies dans un bloc, les valeurs par défaut des paramètres, les
 fractions exactes, la mise en forme `{x:.2f}`, le shell. Le compilateur le

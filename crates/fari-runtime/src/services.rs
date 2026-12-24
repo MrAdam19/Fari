@@ -130,6 +130,16 @@ unsafe extern "C" fn comparer(ctx: *mut Contexte, op: u64, ae: u64, ac: u64, be:
     }
 }
 
+unsafe extern "C" fn contient(ctx: *mut Contexte, nier: u64, ee: u64, ec: u64, ce: u64, cc: u64) -> u64 {
+    match listes::contient(val(ee, ec), val(ce, cc), nier != 0) {
+        Ok(b) => (b != (nier != 0)) as u64,
+        Err(m) => {
+            lever(ctx, m);
+            0
+        }
+    }
+}
+
 unsafe extern "C" fn oppose(sortie: *mut Valeur, ctx: *mut Contexte, e: u64, c: u64) {
     sortie.write(rendre(ctx, operations::oppose(vue(val(e, c)))));
 }
@@ -348,6 +358,7 @@ pub struct Table {
     pub tranche_ecrire: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64),
     pub elements: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64),
     pub methode: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64),
+    pub contient: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> u64,
 }
 
 pub static TABLE: Table = Table {
@@ -376,6 +387,7 @@ pub static TABLE: Table = Table {
     tranche_ecrire,
     elements,
     methode,
+    contient,
 };
 
 /// Contexte neuf pour lancer un programme.
@@ -418,6 +430,7 @@ mod tests {
             (Service::TrancheEcrire, offset_of!(Table, tranche_ecrire)),
             (Service::Elements, offset_of!(Table, elements)),
             (Service::Methode, offset_of!(Table, methode)),
+            (Service::Contient, offset_of!(Table, contient)),
         ];
         assert_eq!(decalages.len(), Service::TOUS.len());
         assert_eq!(std::mem::size_of::<Table>(), Service::TOUS.len() * 8);

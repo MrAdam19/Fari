@@ -230,6 +230,9 @@ services! {
     /// constant), adresse des arguments ([`Valeur`] consécutives), nombre
     /// d'arguments, ligne de l'appel.
     Methode(Contexte, Valeur, Mot, Mot, Mot, Mot) -> (Valeur);
+    /// `x in collection` (0 ou 1) ; avec `nier` (1) : `x non in collection`,
+    /// pour le message d'erreur. Arguments : nier, élément, collection.
+    Contient(Contexte, Mot, Valeur, Valeur) -> (Mot);
 }
 
 /// Bornes de [`Service::BorneBoucle`].

@@ -174,6 +174,23 @@ pub unsafe fn indexer_ecrire(objet: Valeur, index: Valeur, valeur: Valeur) -> Re
     }
 }
 
+// ─── Appartenance ─────────────────────────────────────────────────────────
+
+/// `x in collection` (`BinOp::In` de l'interpréteur) : un élément égal dans
+/// une liste, ou le texte affiché de `x` dans un texte. `nier` : l'erreur
+/// est celle de `non in`.
+///
+/// # Safety
+/// `x` et `collection` doivent être des valeurs valides.
+pub unsafe fn contient(x: Valeur, collection: Valeur, nier: bool) -> Result<bool, String> {
+    let collection = vue(collection);
+    match collection {
+        V::Liste(l) => Ok(position(l, x)?.is_some()),
+        V::Texte(s) => Ok(s.contains(vue(x).afficher().as_str())),
+        _ => Err(format!("'{}': '{}' n'est pas une collection.", if nier { "non in" } else { "in" }, collection.type_nom())),
+    }
+}
+
 // ─── Tranches ─────────────────────────────────────────────────────────────
 
 /// Pas d'une tranche : 1 s'il est absent ou n'est pas un entier ; zéro est

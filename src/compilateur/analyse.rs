@@ -300,10 +300,8 @@ impl<'p> Analyseur<'p> {
                 Ok(())
             }
             Expr::BinOp { left, op, right } | Expr::EntierBin { left, op, right } => {
-                match op {
-                    BinOp::In | BinOp::NotIn => return Err(non_pris(ligne, "« in »")),
-                    BinOp::Croix => return Err(non_pris(ligne, "« × »")),
-                    _ => {}
+                if *op == BinOp::Croix {
+                    return Err(non_pris(ligne, "« × »"));
                 }
                 self.expr(left, ligne, appelant)?;
                 self.expr(right, ligne, appelant)

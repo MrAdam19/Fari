@@ -1014,6 +1014,63 @@ fn textes_affectes() {
         "[\"Xbc\", \"ÿé!\"] [\"Xbc\", \"ÿé!\"] vrai\n");
 }
 
+// Appartenance (`in`).
+
+#[test]
+fn appartenance() {
+    // `x in l`, `x non in l`, `∈`, `∉` : listes (égalité) et textes (texte affiché).
+    identique("in_listes",
+        "quet l <- [1, \"a\", 2.5, nul, [3], vrai]\ndist(1 in l, 2 in l, \"a\" in l, \"b\" in l, 2.5 in l, nul in l, [3] in l, [4] in l, vrai in l, faux in l)\ndist(1.0 in l, 3 in [3.0], 2 ** 70 in [2 ** 70], 1 in [], [] in [[]], 0 in [faux], 1 in [vrai])\ndist(1 non in l, 9 non in l, 1 ∈ l, 9 ∈ l, 1 ∉ l, 9 ∉ l)\nquet x <- 3\nsi x in [1, 2, 3]:\n    dist \"trouvé\"\nci fine\nsi x non in [1, 2]:\n    dist \"absent\"\nci fine\ndist(non (x in [3]), (x in [3]) = vrai, x in [3] et x in [4], x in [3] ou x in [4])\n",
+        "vrai faux vrai faux vrai vrai vrai faux vrai faux\nvrai vrai vrai faux vrai vrai vrai\nfaux vrai vrai faux faux vrai\ntrouvé\nabsent\nfaux vrai faux vrai\n");
+    identique("in_textes",
+        "quet t <- \"bonjour le monde\"\ndist(\"jour\" in t, \"soir\" in t, \"\" in t, \"\" in \"\", \"b\" in \"\", \"o\" in t, \"monde\" non in t)\ndist(1 in \"a1b\", 12 in \"123\", 2.5 in \"x2.5\", nul in \"nul\", vrai in \"vrai!\", [1] in \"[1]\", [1, \"a\"] in \"[1, \\\"a\\\"]\")\ndist(\"é\" in \"café\", \"ë\" in \"café\", \"✦\" ∈ \"✦ ok\", \"x\" ∉ \"abc\")\n",
+        "vrai faux vrai vrai faux vrai faux\nvrai vrai vrai vrai vrai vrai vrai\nvrai faux vrai vrai\n");
+    identique("in_ordre_evaluation",
+        "savir suivre(n, v):\n    dist \"eval {n}\"\n    rendre v\nci fine\ndist(suivre(\"x\", 1) in suivre(\"l\", [1]))\ndist(suivre(\"y\", 2) non in suivre(\"m\", [1]))\n",
+        "eval x\neval l\nvrai\neval y\neval m\nvrai\n");
+    identique("in_types",
+        "quet n: entier <- 2\nquet r: reel <- 2.0\nquet b: bool <- vrai\nquet s: texte <- \"2\"\ndist(n in [1, 2], r in [2], b in [1], s in [2], s in \"123\", n in \"x2\")\nquet c: bool <- n in [2]\ndist c\nsavir est_voyelle(c: texte) rend bool:\n    rendre c in \"aeiouy\"\nci fine\ndist(est_voyelle(\"a\"), est_voyelle(\"b\"))\n",
+        "vrai vrai vrai faux vrai vrai\nvrai\nvrai faux\n");
+    identique("in_boucle",
+        "quet vus <- []\nquet doublons <- []\nde i <- 1 jusques a 20:\n    quet v <- (i * 7) % 10\n    si v in vus:\n        si v non in doublons:\n            doublons.ajouter(v)\n        ci fine\n    altresi:\n        vus.ajouter(v)\n    ci fine\nci fine\ndist(vus, doublons)\n",
+        "[7, 4, 1, 8, 5, 2, 9, 6, 3, 0] [7, 4, 1, 8, 5, 2, 9, 6, 3, 0]\n");
+}
+
+#[test]
+fn appartenance_erreurs() {
+    erreur("in_entier",
+        "dist 0\ndist 1 in 5\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'in': 'entier' n'est pas une collection.");
+    erreur("in_nul",
+        "dist 0\ndist 1 in nul\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'in': 'noient' n'est pas une collection.");
+    erreur("in_reel",
+        "dist 0\ndist 1 in 2.5\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'in': 'reel' n'est pas une collection.");
+    erreur("in_bool",
+        "dist 0\ndist 1 in vrai\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'in': 'bool' n'est pas une collection.");
+    erreur("non_in_entier",
+        "dist 0\ndist 1 non in 5\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'non in': 'entier' n'est pas une collection.");
+    erreur("pas_dans_entier",
+        "dist 0\ndist 1 ∉ 5\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'non in': 'entier' n'est pas une collection.");
+    erreur("dans_grand",
+        "dist 0\ndist 1 ∈ 2 ** 70\ndist 1\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — 'in': 'entier' n'est pas une collection.");
+    identique("in_liste_incomparable",
+        "dist 0\ndist \"a\" in [1, \"a\"]\ndist 1\n",
+        "0\nvrai\n1\n");
+}
+
 #[test]
 fn methodes_de_texte_pas_encore_compilees() {
     // Compilé (la méthode est choisie à l'exécution), mais refusé à
@@ -1040,7 +1097,6 @@ fn hors_du_sous_ensemble() {
     refuse("attribut", "quet l <- [1]\ndist l.x\n", "l'attribut « .x »");
     refuse("affectation_attribut", "quet l <- [1]\nl.x <- 2\n", "l'affectation à l'attribut « .x »");
     refuse("comprehension", "quet l <- [x * 2 por cadhuna x in [1]]\n", "les compréhensions");
-    refuse("appartenance", "dist 1 in [1]\n", "« in »");
     refuse("appel_de_valeur", "dist [1](2)\n", "l'appel d'une valeur");
     refuse("predefinie", "dist longor(\"abc\")\n", "longor");
     refuse("por_cadhuna", "por cadhuna x in [1]:\n    dist x\nci fine\n", "por cadhuna");
