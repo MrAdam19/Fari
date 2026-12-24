@@ -109,6 +109,9 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   pas encore pris en charge : annotez « liste », sans le type des
   éléments. » Avant, l'annotation était acceptée mais aucune valeur ne
   pouvait la satisfaire.
+- Une **compréhension** sur une valeur qui ne se parcourt pas
+  (`[x por cadhuna x in 5]`) donne son erreur avec la ligne (« Ligne 2 —
+  'entier' n'est pas itérable. ») ; avant, l'erreur n'avait pas de ligne.
 
 ### Listes compilées
 

@@ -100,3 +100,12 @@ fn erreur_dans_plage_de() {
     let src = "quet total <- 0\nde i <- 1 jusques a 3:\n  total +<- mauvais\nci fine\n";
     assert_line(src, 3);
 }
+
+#[test]
+fn erreur_de_comprehension_non_iterable() {
+    // Avant, l'erreur n'avait pas de ligne du tout.
+    assert_line("dist 1\nquet l <- [x por cadhuna x in 5]\n", 2);
+    assert_line("dist 1\ndist 2\nquet d <- {x: 1 por cadhuna x in nul}\n", 3);
+    let src = "savir f(n):\n  returnar [x * 2 por cadhuna x in n]\nci fine\ndist f([1])\ndist f(5)\n";
+    assert_line(src, 2);
+}

@@ -1602,6 +1602,8 @@ impl Interpreter {
 
     // ─── Iteration helper ─────────────────────────────────────────────────────
 
+    /// Éléments parcourus par `por cadhuna` ou une compréhension. `line` :
+    /// celle de l'erreur ; 0 (compréhension) : celle de l'instruction.
     fn elements_iterables(&mut self, val: Value, line: usize) -> FariResult<Vec<Value>> {
         match val {
             Value::List(l) => Ok(l.0.verrou().clone()),
@@ -1612,28 +1614,20 @@ impl Interpreter {
             Value::Queue(q) => Ok(q.0.verrou().iter().cloned().collect()),
             Value::Stack(s) => Ok(s.0.verrou().iter().cloned().collect()),
             Value::Matrice(ref m) => Ok(crate::maths::matrice::parcours(m)),
-            Value::Musique(ref m) => crate::musique::valeur::parcourir(m).map_err(|mut e| {
-                if e.line.is_none() { e.line = Some(line); }
-                e
-            }),
-            Value::Science(ref s) => crate::science::parcourir(s).map_err(|mut e| {
-                if e.line.is_none() { e.line = Some(line); }
-                e
-            }),
+            Value::Musique(ref m) => crate::musique::valeur::parcourir(m).map_err(|e| e.with_line(line)),
+            Value::Science(ref s) => crate::science::parcourir(s).map_err(|e| e.with_line(line)),
             Value::Instance(ref inst) => {
                 let class_name = inst.class_name.clone();
                 if self.find_method(&class_name, "__iter__").is_some() {
                     let result = self.call_instance_method(val, "__iter__", vec![], line)?;
                     self.elements_iterables(result, line)
                 } else {
-                    Err(FariError::at(
-                        format!("'{}' n'est pas itérable (manque __iter__).", inst.class_name), line
-                    ))
+                    Err(FariError::new(
+                        format!("'{}' n'est pas itérable (manque __iter__).", inst.class_name)
+                    ).with_line(line))
                 }
             }
-            _ => Err(FariError::at(
-                format!("'{}' n'est pas itérable.", val.type_name()), line
-            )),
+            _ => Err(FariError::new(format!("'{}' n'est pas itérable.", val.type_name())).with_line(line)),
         }
     }
 }
