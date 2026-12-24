@@ -1924,6 +1924,166 @@ fn valeurs_par_defaut() {
         "n vaut 3\nx4\n");
 }
 
+// ─── Fonctions numériques ─────────────────────────────────────────────────
+
+#[test]
+fn fonctions_numeriques() {
+    // Celles du module de mathématiques de l'interpréteur pour les nombres
+    // ordinaires : terme à terme sur une liste, booléens et textes
+    // numériques comptés comme des nombres, messages préfixés du nom appelé.
+    identique("numeriques_usuelles",
+        "dist(sin(0), sin(1), cos(0), tan(0.5), type(sin(0)))\ndist(asin(0.5), acos(0.5), atan(1), sinh(1), cosh(1), tanh(0.5))\ndist(asinh(1), acosh(2), atanh(0.5), exp(1), exp(0), ln(1))\ndist(sinus(1), cosinus(1), tangente(1), arcsin(1), arccos(1), arctan(1), argsh(1), argch(1), argth(0.25))\ndist(sin([0, 1, [2]]), exp(vrai), cos(\"0\"), sin(\" 0.5 \"), type(cos(faux)), cos(2 ** 70))\ndist(exp(710), exp(-750), atan(∞), tanh(-∞), sin(∞), cosh(-800), ln(∞))\ndist(signe(-3), signe(0), signe(2.5), signe(-0.0), signe(10 ** 30), signe(reel(\"nan\")), type(signe(2.5)))\ndist(plancher(2.7), plafond(2.1), plancher(-2.5), floor(9.3e18), ceil(-9.3e18), partie_entiere(7), type(plancher(2.7)), plancher(∞))\n",
+        "0.0 0.8414709848 1.0 0.5463024898 reel\n0.5235987756 1.0471975512 0.7853981634 1.1752011936 1.5430806348 0.4621171573\n0.881373587 1.3169578969 0.5493061443 2.7182818285 1.0 0.0\n0.8414709848 0.5403023059 1.5574077247 1.5707963268 0.0 0.7853981634 0.881373587 0.0 0.2554128119\n[0.0, 0.8414709848, [0.9092974268]] 2.7182818285 1.0 0.4794255386 reel 0.0603148492\n∞ 0.0 1.5707963268 -1.0 NaN ∞ ∞\n-1 0 1 0 1 0 entier\n2 3 -3 9300000000000000000 -9300000000000000000 7 entier ∞\n");
+    identique("numeriques_logarithmes",
+        "dist(log(1000), log(8, 2), log10(10 ** 300), log2(1024), log(100, 10), type(log(1000)))\ndist(log(2), ln(10), log2(10), log(8, 0), log(0), log(1, 1), log(8, 1))\ndist(ln(10 ** 400), log(10 ** 400), log2(2 ** 1000), log(10 ** 30 + 1), logarithme(1e300), log(10 ** 400, 10 ** 200))\ndist(log([10, 100, 1000]), log(vrai), log(\"100\"), log(8, \"2\"))\n",
+        "3.0 3.0 300.0 10.0 2.0 reel\n0.3010299957 2.302585093 3.3219280949 -0.0 -∞ NaN ∞\n921.0340371976 400.0 1000.0 30.0 300.0 2.0\n[1.0, 2.0, 3.0] 0.0 2.0 3.0\n");
+    identique("numeriques_arrondis",
+        "dist(arrondir(2.5), arrondir(3.5), arrondir(-2.5), arrondir(2.567, 2), arrondir(7), type(arrondir(2.5)), arrondir(1234.5, -2))\ndist(round(0.5), arrondir(9.3e18), arrondir(2.5, \"x\"), arrondir(2.5, 1.7), arrondir(∞), arrondir([1.25, 2.5], 1), arrondir(\"2.5\"))\ndist(troncature(-2.7), troncature(1e19), troncature(7), partie_fractionnaire(-2.25), partie_fractionnaire(10 ** 30), partie_fractionnaire(3.75))\ndist(racine(16), racine(2), racine(10 ** 40), sqrt([4, 9]), racine(-0.0), racine(vrai), type(racine(4)))\ndist(atan2(1, 1), atan2(-1, -1), atan2(nul, 1), atan2(\"1\", 0))\n",
+        "3 4 -3 2.57 7 entier 1200.0\n1 9300000000000000000 3 2.5 ∞ [1.3, 2.5] 3\n-2 10000000000000000000 7 0.75 0 0.75\n4.0 1.4142135624 100000000000000000000.0 [2.0, 3.0] -0.0 1.0 reel\n0.7853981634 -2.3561944902 NaN 1.5707963268\n");
+    identique("numeriques_entiers",
+        "dist(pgcd(12, 18), pgcd([12, 18, 24]), pgcd(), pgcd(12.0, 18), gcd(2 ** 100, 6 ** 50), ppcm(4, 6), ppcm([4, 6, 10]), lcm(0, 5), ppcm())\ndist(est_premier(97), est_premier(1), est_premier(2 ** 61 - 1), est_premier(2 ** 89 - 1), est_premier(2 ** 89 + 1), est_premier(-7), est_premier(7.0))\ndist(factorielle(5), factorielle(20), factorielle(25), 5!, (2.5)!, factorielle(0.5), factorielle_math(3), factorielle([3, 4]), type(factorielle(2.0)))\ndist(binomial(5, 2), binomial(50, 25), binomial(-3, 2), binomial(5, 7), binomial(5.0, 2), combinaisons(10, 3), binomial(4.5, 2), binomial(10 ** 20, 2))\n",
+        "6 6 0 6 1125899906842624 12 60 0 1\nvrai faux vrai vrai faux faux vrai\n120 2432902008176640000 15511210043330985984000000 120 3.3233509704 0.8862269255 6 [6, 24] reel\n10 126410606437752 6 0 10.0 120 7.875 4999999999999999999950000000000000000000\n");
+    identique("numeriques_anciennes",
+        "dist(puissance(2, 10), pow(2, 0.5), puissance(\"2\", 3), puissance(2, 100), pow(10 ** 20, 2), type(puissance(2, 10)))\ndist(pi(), e(), clamp(5, 1, 3), clamp(-1, 0, 10), modulo(-7, 3), modulo(7.5, 2), type(modulo(7, 2)))\n",
+        "1024.0 1.4142135624 8.0 1267650600228229401496703205376.0 10000000000000000000000000000000000000000 reel\n3.1415926536 2.7182818285 3.0 0.0 2.0 1.5 reel\n");
+    identique("numeriques_erreurs",
+        "assaier:\n    dist(sin(\"abc\"))\nsi damno e:\n    dist(\"sin('abc') !\", e)\nci fine\nassaier:\n    dist(sin())\nsi damno e:\n    dist(\"sin() !\", e)\nci fine\nassaier:\n    dist(cosinus(nul))\nsi damno e:\n    dist(\"cosinus(nul) !\", e)\nci fine\nassaier:\n    dist(exp({\"a\": 1}))\nsi damno e:\n    dist(\"exp({{'a': 1}}) !\", e)\nci fine\nassaier:\n    dist(ln([1, \"a\"]))\nsi damno e:\n    dist(\"ln([1, 'a']) !\", e)\nci fine\nassaier:\n    dist(log(nul))\nsi damno e:\n    dist(\"log(nul) !\", e)\nci fine\nassaier:\n    dist(log10(nul))\nsi damno e:\n    dist(\"log10(nul) !\", e)\nci fine\nassaier:\n    dist(log(100, nul))\nsi damno e:\n    dist(\"log(100, nul) !\", e)\nci fine\nassaier:\n    dist(log2(\"x\"))\nsi damno e:\n    dist(\"log2('x') !\", e)\nci fine\nassaier:\n    dist(racine(\"x\"))\nsi damno e:\n    dist(\"racine('x') !\", e)\nci fine\nassaier:\n    dist(sqrt(nul))\nsi damno e:\n    dist(\"sqrt(nul) !\", e)\nci fine\nassaier:\n    dist(arrondir(\"x\"))\nsi damno e:\n    dist(\"arrondir('x') !\", e)\nci fine\nassaier:\n    dist(round([1, nul]))\nsi damno e:\n    dist(\"round([1, nul]) !\", e)\nci fine\nassaier:\n    dist(troncature(vrai))\nsi damno e:\n    dist(\"troncature(vrai) !\", e)\nci fine\nassaier:\n    dist(troncature(\"2\"))\nsi damno e:\n    dist(\"troncature('2') !\", e)\nci fine\nassaier:\n    dist(partie_fractionnaire(vrai))\nsi damno e:\n    dist(\"partie_fractionnaire(vrai) !\", e)\nci fine\nassaier:\n    dist(atan2(1))\nsi damno e:\n    dist(\"atan2(1) !\", e)\nci fine\nassaier:\n    dist(atan2(\"a\", 1))\nsi damno e:\n    dist(\"atan2('a', 1) !\", e)\nci fine\nassaier:\n    dist(pgcd(vrai, 2))\nsi damno e:\n    dist(\"pgcd(vrai, 2) !\", e)\nci fine\nassaier:\n    dist(pgcd(\"a\"))\nsi damno e:\n    dist(\"pgcd('a') !\", e)\nci fine\nassaier:\n    dist(ppcm(\"a\", 0))\nsi damno e:\n    dist(\"ppcm('a', 0) !\", e)\nci fine\nassaier:\n    dist(est_premier())\nsi damno e:\n    dist(\"est_premier() !\", e)\nci fine\nassaier:\n    dist(est_premier(\"7\"))\nsi damno e:\n    dist(\"est_premier('7') !\", e)\nci fine\nassaier:\n    dist(factorielle(-3))\nsi damno e:\n    dist(\"factorielle(-3) !\", e)\nci fine\nassaier:\n    dist(factorielle(10 ** 30))\nsi damno e:\n    dist(\"factorielle(10 ** 30) !\", e)\nci fine\nassaier:\n    dist(factorielle(\"x\"))\nsi damno e:\n    dist(\"factorielle('x') !\", e)\nci fine\nassaier:\n    dist(factorielle(-2.0))\nsi damno e:\n    dist(\"factorielle(-2.0) !\", e)\nci fine\nassaier:\n    dist((-3)!)\nsi damno e:\n    dist(\"(-3)! !\", e)\nci fine\nassaier:\n    dist(binomial(5))\nsi damno e:\n    dist(\"binomial(5) !\", e)\nci fine\nassaier:\n    dist(binomial(\"a\", 2.5))\nsi damno e:\n    dist(\"binomial('a', 2.5) !\", e)\nci fine\nassaier:\n    dist(puissance(2))\nsi damno e:\n    dist(\"puissance(2) !\", e)\nci fine\nassaier:\n    dist(pow(\"x\", 1))\nsi damno e:\n    dist(\"pow('x', 1) !\", e)\nci fine\nassaier:\n    dist(puissance(2, 10 ** 30))\nsi damno e:\n    dist(\"puissance(2, 10 ** 30) !\", e)\nci fine\nassaier:\n    dist(puissance(2, [10 ** 20, 1]))\nsi damno e:\n    dist(\"puissance(2, [10 ** 20, 1]) !\", e)\nci fine\nassaier:\n    dist(pow(8))\nsi damno e:\n    dist(\"pow(8) !\", e)\nci fine\nassaier:\n    dist(clamp(\"a\", 1, 2))\nsi damno e:\n    dist(\"clamp('a', 1, 2) !\", e)\nci fine\nassaier:\n    dist(modulo(7, 0))\nsi damno e:\n    dist(\"modulo(7, 0) !\", e)\nci fine\nassaier:\n    dist(modulo(7))\nsi damno e:\n    dist(\"modulo(7) !\", e)\nci fine\n",
+        "sin('abc') ! sin() : nombre attendu, reçu texte.\nsin() ! sin : argument 1 manquant (x).\ncosinus(nul) ! cosinus : cos() : nombre attendu, reçu noient.\nexp({'a': 1}) ! exp() : nombre attendu, reçu dict.\nln([1, 'a']) ! ln() : nombre attendu, reçu texte.\nlog(nul) ! log : nombre attendu, reçu noient.\nlog10(nul) ! log10 : log : nombre attendu, reçu noient.\nlog(100, nul) ! log : base invalide\nlog2('x') ! log2 : log : nombre attendu, reçu texte.\nracine('x') ! racine() : nombre attendu, reçu texte.\nsqrt(nul) ! sqrt : racine() : nombre attendu, reçu noient.\narrondir('x') ! arrondir : nombre attendu, reçu texte.\nround([1, nul]) ! round : arrondir : nombre attendu, reçu noient.\ntroncature(vrai) ! troncature : nombre réel attendu.\ntroncature('2') ! troncature : nombre réel attendu.\npartie_fractionnaire(vrai) ! partie_fractionnaire : Opération '-' invalide entre bool et entier.\natan2(1) ! atan2 : argument 2 manquant (x).\natan2('a', 1) ! atan2 : argument 1 : nombre réel attendu (y), reçu texte.\npgcd(vrai, 2) ! argument 1 : entier attendu (pgcd), reçu bool.\npgcd('a') ! argument 1 : entier attendu (pgcd), reçu texte.\nppcm('a', 0) ! argument 1 : entier attendu (ppcm), reçu texte.\nest_premier() ! argument 1 manquant (est_premier(n)).\nest_premier('7') ! argument 1 : entier attendu (est_premier(n)), reçu texte.\nfactorielle(-3) ! factorielle : Factorielle d'un entier négatif.\nfactorielle(10 ** 30) ! factorielle : Factorielle trop grande.\nfactorielle('x') ! factorielle : Factorielle : nombre attendu, reçu texte.\nfactorielle(-2.0) ! factorielle : Factorielle d'un entier négatif.\n(-3)! ! Factorielle d'un entier négatif.\nbinomial(5) ! binomial : argument 2 manquant (k).\nbinomial('a', 2.5) ! binomial : argument 1 : nombre réel attendu (n), reçu texte.\npuissance(2) ! puissance(): argument numérique requis.\npow('x', 1) ! puissance(): argument numérique requis.\npuissance(2, 10 ** 30) ! puissance : Puissance trop grande : le résultat dépasserait 19200000 chiffres.\npuissance(2, [10 ** 20, 1]) ! puissance : Opération '**' invalide entre entier et liste.\npow(8) ! puissance(): argument numérique requis.\nclamp('a', 1, 2) ! clamp(): argument numérique requis.\nmodulo(7, 0) ! modulo(): division par zéro.\nmodulo(7) ! modulo(): argument numérique requis.\n");
+    erreur("numerique_erreur_non_attrapee",
+        "dist 1\ndist log10(nul)\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — log10 : log : nombre attendu, reçu noient.");
+    erreur("numerique_erreur_operateur",
+        "dist 1\ndist (-3)!\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Factorielle d'un entier négatif.");
+}
+
+#[test]
+fn resultats_complexes() {
+    // L'interpréteur calcule en nombres complexes ; compilé, le programme
+    // s'arrête sur un message clair, avec la ligne.
+    for (nom, source, quoi) in [
+        ("complexe_racine", "dist 1\ndist racine(-4)\n", "le résultat complexe de « racine » pour -4"),
+        ("complexe_sqrt_texte", "dist 1\ndist sqrt(\"-9\")\n", "le résultat complexe de « sqrt » pour \"-9\""),
+        ("complexe_ln", "dist 1\ndist ln(-1)\n", "le résultat complexe de « ln » pour -1"),
+        ("complexe_ln_infini", "dist 1\ndist ln(-∞)\n", "le résultat complexe de « ln » pour -∞"),
+        ("complexe_asin", "dist 1\ndist asin(2)\n", "le résultat complexe de « asin » pour 2"),
+        ("complexe_argch", "dist 1\ndist argch(0.5)\n", "le résultat complexe de « argch » pour 0.5"),
+        ("complexe_log", "dist 1\ndist log(-8, 2)\n", "le résultat complexe de « log » pour -8"),
+        ("complexe_log_grand", "dist 1\ndist log10(-(10 ** 30))\n", "le résultat complexe de « log10 » pour -1000000000000000000000000000000"),
+        ("complexe_log_nan", "dist 1\ndist log(reel(\"nan\"))\n", "le résultat complexe de « log » pour NaN"),
+        ("complexe_liste", "dist 1\ndist racine([4, -9])\n", "le résultat complexe de « racine » pour -9"),
+    ] {
+        let d = dossier(nom);
+        std::fs::write(d.join("prog.fari"), source).unwrap();
+        let i = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+        assert_eq!(i.code, Some(0), "[{nom}] l'interpréteur l'exécute : {}", i.erreurs);
+        assert!(compiler(&d).status.success(), "[{nom}]");
+        if !lancable() {
+            continue;
+        }
+        let n = executer(natif(d.join(exe("prog"))).current_dir(&d));
+        assert_eq!(n.sortie, "1\n", "[{nom}]");
+        let attendu = format!("✦ Sagrament rompu — [prog.fari] Ligne 2 — {quoi} : pas encore pris en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).");
+        assert_eq!(n.erreurs.trim_end(), attendu, "[{nom}]");
+        assert_eq!(n.code, Some(1), "[{nom}]");
+    }
+}
+
+// ─── Hasard et système ────────────────────────────────────────────────────
+
+#[test]
+fn hasard() {
+    // Même générateur que l'interpréteur : avec la même graine, la même suite.
+    identique("hasard_graine",
+        "aleatoire_graine(7)\ndist(aleatoire())\ndist(alea())\ndist(aleatoire_entier(1, 6))\ndist(rand_int(-5, 5))\ndist(aleatoire_entier(-9223372036854775807 - 1, 9223372036854775807))\ndist(aleatoire_entier(\"2\", 9.9))\ndist(melanger([1, 2, 3, 4, 5, 6, 7]))\ndist(shuffle([\"a\", \"b\", \"c\"]))\ndist(aleatoire_permutation([1, [2], \"x\"]))\ndist(choisir([10, 20, 30]))\ndist(choice([\"x\", \"y\"]))\ndist(choisir([1, 2], [5, 1]))\ndist(aleatoire_choix_pondere([\"a\", \"b\", \"c\"], [1, 2, 3]))\ndist(aleatoire_choix_pondere([\"a\", \"b\"], [0, 0]))\ndist(aleatoire_choix_pondere([\"a\", \"b\"], [1, \"x\", 5]))\ndist(aleatoire_choix_pondere([\"a\", \"b\"]))\ndist(aleatoire_echantillon([1, 2, 3, 4, 5], 3))\ndist(aleatoire_echantillon([1, 2, 3]))\ndist(aleatoire_echantillon([1, 2], 9))\ndist(aleatoire_uniforme(5, 10))\ndist(aleatoire_gaussien(100, 15))\ndist(aleatoire_exponentiel(0.5))\ndist(alea_uniforme(2, 3))\ndist(alea_uniforme(0, 1, 3))\ndist(alea_normale(10, 2))\ndist(alea_normale(0, 1, 2))\ndist(alea_exponentielle(2))\ndist(alea_exponentielle(1, 2))\naleatoire_graine(-3)\ndist(aleatoire(), aleatoire_entier(1, 100))\n",
+        "0.0553604365\n0.1721158544\n5\n-1\n-670363499373198474\n5\n[7, 3, 4, 1, 5, 2, 6]\n[\"b\", \"a\", \"c\"]\n[\"x\", 1, [2]]\n10\nx\n1\nc\na\nb\nb\n[3, 5, 1]\n[1]\n[1, 2]\n6.4292289303\n123.4419914473\n1.4168658595\n2.8330456527\n[0.3410599151, 0.6174277592, 0.2529945121]\n11.3894809048\n[1.6198789613, 1.2874213492]\n0.2548921019\n[0.1542159392, 0.8699099169]\n0.5107180789 6\n");
+    identique("hasard_rejouer",
+        "aleatoire_graine(42)\nquet a <- [aleatoire_entier(1, 100) por cadhuna i in intervalle(10)]\naleatoire_graine(42)\nquet b <- [aleatoire_entier(1, 100) por cadhuna i in intervalle(10)]\ndist(a = b, a)\n",
+        "vrai [82, 32, 99, 71, 80, 59, 13, 61, 21, 94]\n");
+    identique("hasard_sans_graine",
+        "quet a <- aleatoire()\ndist(a >= 0 et a < 1)\nquet l <- melanger(intervalle(50))\ndist(trier(l) = intervalle(50))\ndist(type(aleatoire_entier(1, 3)), choisir([7]))\n",
+        "vrai\nvrai\nentier 7\n");
+    identique("hasard_erreurs",
+        "assaier:\n    dist(aleatoire_graine())\nsi damno e:\n    dist(\"aleatoire_graine() !\", e)\nci fine\nassaier:\n    dist(aleatoire_graine(1.5))\nsi damno e:\n    dist(\"aleatoire_graine(1.5) !\", e)\nci fine\nassaier:\n    dist(aleatoire_graine(vrai))\nsi damno e:\n    dist(\"aleatoire_graine(vrai) !\", e)\nci fine\nassaier:\n    dist(aleatoire_graine(10 ** 30))\nsi damno e:\n    dist(\"aleatoire_graine(10 ** 30) !\", e)\nci fine\nassaier:\n    dist(aleatoire_graine(1, 2))\nsi damno e:\n    dist(\"aleatoire_graine(1, 2) !\", e)\nci fine\nassaier:\n    dist(aleatoire_entier(5, 1))\nsi damno e:\n    dist(\"aleatoire_entier(5, 1) !\", e)\nci fine\nassaier:\n    dist(aleatoire_entier(1))\nsi damno e:\n    dist(\"aleatoire_entier(1) !\", e)\nci fine\nassaier:\n    dist(aleatoire_entier(1, 10 ** 30))\nsi damno e:\n    dist(\"aleatoire_entier(1, 10 ** 30) !\", e)\nci fine\nassaier:\n    dist(melanger([]))\nsi damno e:\n    dist(\"melanger([]) !\", e)\nci fine\nassaier:\n    dist(melanger(\"abc\"))\nsi damno e:\n    dist(\"melanger('abc') !\", e)\nci fine\nassaier:\n    dist(melanger())\nsi damno e:\n    dist(\"melanger() !\", e)\nci fine\nassaier:\n    dist(choisir([]))\nsi damno e:\n    dist(\"choisir([]) !\", e)\nci fine\nassaier:\n    dist(choisir(\"abc\"))\nsi damno e:\n    dist(\"choisir('abc') !\", e)\nci fine\nassaier:\n    dist(choisir())\nsi damno e:\n    dist(\"choisir() !\", e)\nci fine\nassaier:\n    dist(aleatoire_choix_pondere([], 3))\nsi damno e:\n    dist(\"aleatoire_choix_pondere([], 3) !\", e)\nci fine\nassaier:\n    dist(aleatoire_choix_pondere(\"ab\", [1]))\nsi damno e:\n    dist(\"aleatoire_choix_pondere('ab', [1]) !\", e)\nci fine\nassaier:\n    dist(aleatoire_choix_pondere([], [1]))\nsi damno e:\n    dist(\"aleatoire_choix_pondere([], [1]) !\", e)\nci fine\nassaier:\n    dist(aleatoire_echantillon(5, 1))\nsi damno e:\n    dist(\"aleatoire_echantillon(5, 1) !\", e)\nci fine\nassaier:\n    dist(aleatoire_echantillon([1], -1))\nsi damno e:\n    dist(\"aleatoire_echantillon([1], -1) !\", e)\nci fine\nassaier:\n    dist(alea_uniforme(0, 1, -1))\nsi damno e:\n    dist(\"alea_uniforme(0, 1, -1) !\", e)\nci fine\nassaier:\n    dist(alea_uniforme(\"x\"))\nsi damno e:\n    dist(\"alea_uniforme('x') !\", e)\nci fine\nassaier:\n    dist(alea_normale(0, 0))\nsi damno e:\n    dist(\"alea_normale(0, 0) !\", e)\nci fine\nassaier:\n    dist(alea_normale(0, 1, 50000001))\nsi damno e:\n    dist(\"alea_normale(0, 1, 50000001) !\", e)\nci fine\nassaier:\n    dist(alea_normale(\"a\"))\nsi damno e:\n    dist(\"alea_normale('a') !\", e)\nci fine\nassaier:\n    dist(alea_exponentielle())\nsi damno e:\n    dist(\"alea_exponentielle() !\", e)\nci fine\nassaier:\n    dist(alea_exponentielle(-1))\nsi damno e:\n    dist(\"alea_exponentielle(-1) !\", e)\nci fine\nassaier:\n    dist(alea_exponentielle(\"x\"))\nsi damno e:\n    dist(\"alea_exponentielle('x') !\", e)\nci fine\n",
+        "aleatoire_graine() ! aleatoire_graine(n) : un entier est attendu.\naleatoire_graine(1.5) ! aleatoire_graine(n) : un entier est attendu.\naleatoire_graine(vrai) ! aleatoire_graine(n) : un entier est attendu.\naleatoire_graine(10 ** 30) ! aleatoire_graine(n) : un entier est attendu.\naleatoire_graine(1, 2) ! aleatoire_graine(n) : un entier est attendu.\naleatoire_entier(5, 1) ! aleatoire_entier(): a <= b requis.\naleatoire_entier(1) ! aleatoire_entier(): entiers requis.\naleatoire_entier(1, 10 ** 30) ! aleatoire_entier(): entiers requis.\n[]\nmelanger('abc') ! melanger(): liste requise.\nmelanger() ! melanger(): argument requis.\nchoisir([]) ! choisir(): liste vide.\nchoisir('abc') ! choisir(): liste requise.\nchoisir() ! choisir(): argument requis.\naleatoire_choix_pondere([], 3) ! choisir(): liste vide.\naleatoire_choix_pondere('ab', [1]) ! aleatoire_choix_pondere(): liste requise.\nnul\naleatoire_echantillon(5, 1) ! aleatoire_echantillon(): liste requise.\n[]\nalea_uniforme(0, 1, -1) ! alea_uniforme : nombre de tirages invalide.\nalea_uniforme('x') ! alea_uniforme : argument 1 : nombre réel attendu (nombre), reçu texte.\nalea_normale(0, 0) ! alea_normale : l'écart type σ doit être strictement positif.\nalea_normale(0, 1, 50000001) ! alea_normale : nombre de tirages invalide.\nalea_normale('a') ! alea_normale : argument 1 : nombre réel attendu (nombre), reçu texte.\nalea_exponentielle() ! alea_exponentielle : argument 1 manquant (λ).\nalea_exponentielle(-1) ! alea_exponentielle : λ doit être strictement positif.\nalea_exponentielle('x') ! alea_exponentielle : argument 1 : nombre réel attendu (λ), reçu texte.\n");
+}
+
+#[test]
+fn systeme() {
+    identique("systeme_infos",
+        "dist(type(systeme_os()))\ndist(systeme_os() in [\"linux\", \"windows\", \"macos\"])\ndist(type(systeme_machine()))\ndist(systeme_machine() = systeme_processeur())\ndist(fari_version())\ndist(type(timestamp()))\ndist(timestamp() > 1700000000)\ndist(variable_systeme(\"FARI_ESSAI_ABSENTE\"))\ndist(env_contient(\"PATH\"))\ndist(env_contient(\"FARI_ESSAI_ABSENTE\"))\ndist(env_contient())\ndist(variable_systeme())\ndist(type(env_obtenir_tout()))\ndist(env_obtenir_tout()[\"PATH\"] = env_var(\"PATH\"))\ndist(longueur(arguments()))\ndist(type(args_ligne()[1]))\ndist(attendre(10))\ndist(attendre(-5))\ndist(attendre(\"x\"))\n",
+        "texte\nvrai\ntexte\nvrai\n2.31.1\nentier\nvrai\nnul\nvrai\nfaux\nfaux\nnul\ndict\nvrai\n1\ntexte\nnul\nnul\nnul\n");
+    erreur("systeme_erreur",
+        "dist 1\nerreur(\"arrêt voulu\")\ndist 2\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — arrêt voulu");
+    identique("systeme_erreur_attrapee",
+        "assaier:\n    dist(erreur(\"boum\"))\nsi damno e:\n    dist(\"erreur('boum') !\", e)\nci fine\nassaier:\n    dist(lever_erreur(42))\nsi damno e:\n    dist(\"lever_erreur(42) !\", e)\nci fine\nassaier:\n    dist(erreur())\nsi damno e:\n    dist(\"erreur() !\", e)\nci fine\nassaier:\n    dist(erreur([1, \"a\"]))\nsi damno e:\n    dist(\"erreur([1, 'a']) !\", e)\nci fine\n",
+        "erreur('boum') ! boum\nlever_erreur(42) ! 42\nerreur() ! \nerreur([1, 'a']) ! [1, \"a\"]\n");
+    for (nom, source, sortie, code) in [
+        ("sortir_code", "dist 1\nsortir(3)\ndist 2\n", "1\n", 3),
+        ("sortir_defaut", "dist 1\nquitter()\ndist 2\n", "1\n", 0),
+        ("sortir_borne_haute", "dist 1\nsortir(1000)\n", "1\n", 255),
+        ("sortir_borne_basse", "dist 1\nsortir(-4)\n", "1\n", 0),
+        ("sortir_texte", "dist 1\nsortir(\"7\")\n", "1\n", 7),
+        ("sortir_dans_assaier", "savir f():\n    dist \"dans f\"\n    sortir(5)\nci fine\nassaier:\n    f()\nfinalement:\n    dist \"finalement\"\nci fine\n", "dans f\n", 5),
+    ] {
+        let r = deux_fois(nom, source);
+        assert_eq!((r.sortie.as_str(), r.erreurs.as_str(), r.code), (sortie, "", Some(code)), "[{nom}]");
+    }
+}
+
+// ─── Noms libres ──────────────────────────────────────────────────────────
+
+#[test]
+fn noms_libres() {
+    // Un nom défini nulle part : l'erreur de l'interpréteur à l'exécution,
+    // avec la même suggestion.
+    erreur("nom_libre_suggestion",
+        "quet compteur <- 1\ndist(compteur)\ndist(compteu)\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Variable 'compteu' inconnue.\n  ↳ Vouliez-vous dire « compteur » ?");
+    erreur("nom_libre_sans_suggestion",
+        "dist 1\ndist(xyz)\n",
+        "1\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Variable 'xyz' inconnue.");
+    erreur("nom_libre_fonction_proche",
+        "savir fonc_a():\n    rendre 1\nci fine\ndist(fonc_b)\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 4 — Variable 'fonc_b' inconnue.\n  ↳ Vouliez-vous dire « fonc_a » ?");
+    erreur("nom_libre_dans_fonction",
+        "quet total <- 5\nsavir f(n):\n    rendre totl + n\nci fine\ndist f(1)\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Variable 'totl' inconnue.\n  ↳ Vouliez-vous dire « total » ?");
+    erreur("nom_libre_parametre",
+        "savir f(longueur_max):\n    rendre longueur_mx\nci fine\ndist f(1)\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Variable 'longueur_mx' inconnue.\n  ↳ Vouliez-vous dire « longueur_max » ?");
+    erreur("nom_libre_bloc_ferme",
+        "quet x <- 1\nsi x = 1:\n    quet dedans <- 2\nci fine\ndist(dedan)\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — Variable 'dedan' inconnue.");
+    erreur("nom_libre_fonction_sans",
+        "savir g():\n    dist(zzz)\nci fine\nsavir h():\n    quet compteur <- 2\n    g()\nci fine\nh()\n",
+        "",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Variable 'zzz' inconnue.");
+    identique("nom_libre_attrape",
+        "assaier:\n    dist(inconnue)\nsi damno e:\n    dist(\"pris :\", e)\nci fine\n",
+        "pris : Variable 'inconnue' inconnue.\n");
+    identique("infini",
+        "dist(∞, -∞, infini, ∞ > 10 ** 400, type(∞))\nquet x <- ∞\ndist(x - 1, intervalle(3))\n",
+        "∞ -∞ ∞ faux reel\n∞ [0, 1, 2]\n");
+    // La suggestion dépendrait de l'appelant (portée dynamique) : refusé.
+    refuse("nom_libre_ambigu", "savir g():\n    dist(compteu)\nci fine\nsavir h():\n    quet compteur <- 2\n    g()\nci fine\nh()\n", "dépend des variables de la fonction appelante");
+    // Constantes exactes, nombre complexe, fonction employée comme valeur.
+    refuse("constante_pi", "dist(pi)\n", "la constante exacte « pi »");
+    refuse("constante_e", "dist(2 * e)\n", "la constante exacte « e »");
+    refuse("complexe_i", "dist(i)\n", "le nombre complexe « i »");
+    refuse("fonction_valeur", "quet f <- sin\n", "la fonction « sin » employée comme valeur");
+}
+
 // ─── Programmes refusés ───────────────────────────────────────────────────
 
 #[test]
@@ -1932,8 +2092,8 @@ fn hors_du_sous_ensemble() {
     refuse("attribut", "quet l <- [1]\ndist l.x\n", "l'attribut « .x »");
     refuse("affectation_attribut", "quet l <- [1]\nl.x <- 2\n", "l'affectation à l'attribut « .x »");
     refuse("appel_de_valeur", "dist [1](2)\n", "l'appel d'une valeur");
-    refuse("predefinie", "dist racine(4)\n", "la fonction prédéfinie « racine »");
-    refuse("predefinie_maths", "dist pgcd(4, 6)\n", "la fonction prédéfinie « pgcd »");
+    refuse("predefinie", "dist sha256(\"a\")\n", "la fonction prédéfinie « sha256 »");
+    refuse("predefinie_maths", "dist arrangements(5, 2)\n", "la fonction prédéfinie « arrangements »");
     refuse("predefinie_symbole", "dist √4\n", "la fonction prédéfinie « √ »");
     refuse("fonction_imbriquee", "savir f():\n    savir g():\n        rendre 1\n    ci fine\nci fine\n", "niveau principal");
     // Valeurs par défaut que l'interpréteur ne vérifie pas, ou qui le

@@ -28,7 +28,7 @@ path = "src/main.rs"
 fari-abi           = { path = "crates/fari-abi" }
 # Calculs sur des types simples, communs à l'interpréteur et à la runtime
 # (même résultat dans les deux modes, par exemple l'ordre d'un tri).
-fari-commun        = { path = "crates/fari-commun" }
+fari-commun        = { path = "crates/fari-commun", features = ["nombres"] }
 fari-ir            = { path = "crates/fari-ir" }
 fari-runtime       = { path = "crates/fari-runtime" }
 fari-gen-cranelift = { path = "crates/fari-gen-cranelift" }

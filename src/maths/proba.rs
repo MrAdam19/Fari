@@ -241,15 +241,11 @@ pub fn quantile_numerique(cdf: &dyn Fn(f64) -> f64, p: f64, mut a: f64, mut b: f
 // ─── Tirages ─────────────────────────────────────────────────────────────
 
 pub fn tirer_normale(mu: f64, sigma: f64) -> f64 {
-    // Box–Muller
-    let u1 = hasard::reel_non_nul();
-    let u2 = hasard::reel();
-    mu + sigma * (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    hasard::avec(|h| h.normale(mu, sigma))
 }
 
 pub fn tirer_exponentielle(lambda: f64) -> f64 {
-    let u = hasard::reel_non_nul();
-    -u.ln() / lambda
+    hasard::avec(|h| h.exponentielle(lambda))
 }
 
 pub fn tirer_binomiale(n: i64, p: f64) -> i64 {

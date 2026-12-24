@@ -6,12 +6,14 @@
 //! seule fois, ce qui garantit des résultats identiques dans les deux modes
 //! (y compris l'ordre des comparaisons d'un tri, donc la première erreur).
 
-#![no_std]
+#![cfg_attr(not(feature = "nombres"), no_std)]
 
 extern crate alloc;
 
 pub mod encodage;
 pub mod hasard;
+#[cfg(feature = "nombres")]
+pub mod nombres;
 pub mod suggestion;
 pub mod texte;
 pub mod tranche;

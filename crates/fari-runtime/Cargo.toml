@@ -13,13 +13,20 @@ publish = false
 # les calculs communs avec l'interpréteur (tri, tranches).
 [dependencies]
 fari-abi = { path = "../fari-abi" }
-fari-commun = { path = "../fari-commun" }
+fari-commun = { path = "../fari-commun", features = ["nombres"] }
 # Dictionnaires ordonnés : la même table que l'interpréteur (ordre
 # d'insertion, retrait qui garde l'ordre).
 indexmap = { version = "2", default-features = false, features = ["std"] }
 num-bigint = { version = "0.4", default-features = false, features = ["std"] }
 num-integer = { version = "0.1", default-features = false }
 num-traits = { version = "0.2", default-features = false, features = ["std"] }
+# Nombres complexes : seulement pour savoir, comme l'interpréteur, si une
+# fonction hors de son domaine aurait un résultat complexe (pas encore pris
+# en charge) ou NaN.
+num-complex = { version = "0.4", default-features = false, features = ["std"] }
+# Sinus, cosinus et tangente de musl, en Rust : sous Windows, ceux de MinGW
+# (instructions x87) sont faux pour les très grands arguments (cos(2⁷⁰)).
+libm = "0.2"
 
 [lib]
 path = "src/lib.rs"

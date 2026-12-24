@@ -8,93 +8,9 @@ use num_traits::{One, Signed, ToPrimitive, Zero};
 
 // ─── Primalité ───────────────────────────────────────────────────────────
 
-const PETITS_PREMIERS: [u64; 25] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97];
-
-fn mulmod_u128(a: u128, b: u128, m: u128) -> u128 {
-    if m <= u64::MAX as u128 {
-        return (a % m) * (b % m) % m;
-    }
-    // Multiplication paysanne pour éviter le débordement.
-    let (mut a, mut b, mut r) = (a % m, b % m, 0u128);
-    while b > 0 {
-        if b & 1 == 1 { r = add_mod(r, a, m); }
-        a = add_mod(a, a, m);
-        b >>= 1;
-    }
-    r
-}
-
-fn add_mod(a: u128, b: u128, m: u128) -> u128 {
-    let (s, deb) = a.overflowing_add(b);
-    if deb || s >= m { s.wrapping_sub(m) } else { s }
-}
-
-fn powmod_u128(mut b: u128, mut e: u128, m: u128) -> u128 {
-    let mut r = 1u128 % m;
-    b %= m;
-    while e > 0 {
-        if e & 1 == 1 { r = mulmod_u128(r, b, m); }
-        b = mulmod_u128(b, b, m);
-        e >>= 1;
-    }
-    r
-}
-
-/// Miller–Rabin déterministe pour n < 3,3·10²⁴ (bases : 13 premiers nombres
-/// premiers), donc exact pour tout u64 et la plupart des u128.
-pub fn est_premier_u128(n: u128) -> bool {
-    if n < 2 { return false; }
-    for &p in &PETITS_PREMIERS {
-        if n == p as u128 { return true; }
-        if n.is_multiple_of(p as u128) { return false; }
-    }
-    let (mut d, mut s) = (n - 1, 0);
-    while d % 2 == 0 { d /= 2; s += 1; }
-    'temoin: for &a in &PETITS_PREMIERS[..13] {
-        let mut x = powmod_u128(a as u128, d, n);
-        if x == 1 || x == n - 1 { continue; }
-        for _ in 1..s {
-            x = mulmod_u128(x, x, n);
-            if x == n - 1 { continue 'temoin; }
-        }
-        return false;
-    }
-    true
-}
-
-/// Primalité d'un entier quelconque : exacte jusqu'à 3,3·10²⁴, au-delà
-/// Miller–Rabin à 40 bases (probabilité d'erreur < 10⁻²⁴).
-pub fn est_premier(n: &BigInt) -> bool {
-    if n.sign() != Sign::Plus { return false; }
-    if let Some(u) = n.to_u128() {
-        if u < 3_317_044_064_679_887_385_961_981 { return est_premier_u128(u); }
-    }
-    for &p in &PETITS_PREMIERS {
-        if (n % p).is_zero() { return false; }
-    }
-    let un = BigInt::one();
-    let n1 = n - &un;
-    let mut d = n1.clone();
-    let mut s = 0;
-    while d.is_even() { d >>= 1; s += 1; }
-    let mut temoins: Vec<BigInt> = PETITS_PREMIERS.iter().map(|&p| BigInt::from(p)).collect();
-    // Témoins pseudo-aléatoires reproductibles.
-    let mut graine = 0x9E3779B97F4A7C15u64;
-    for _ in 0..15 {
-        graine ^= graine << 13; graine ^= graine >> 7; graine ^= graine << 17;
-        temoins.push(BigInt::from(graine) % (&n1 - 2u32) + 2u32);
-    }
-    'temoin: for a in temoins {
-        let mut x = a.modpow(&d, n);
-        if x == un || x == n1 { continue; }
-        for _ in 1..s {
-            x = x.modpow(&BigInt::from(2), n);
-            if x == n1 { continue 'temoin; }
-        }
-        return false;
-    }
-    true
-}
+// Partagées avec la runtime des programmes compilés.
+pub use fari_commun::nombres::{est_premier, est_premier_u128};
+use fari_commun::nombres::{add_mod, mulmod_u128};
 
 /// Plus petit premier > n.
 pub fn premier_suivant(n: &BigInt) -> BigInt {
@@ -375,35 +291,7 @@ pub fn ordre_multiplicatif(a: &BigInt, m: &BigInt) -> Option<BigInt> {
 
 // ─── Combinatoire exacte ─────────────────────────────────────────────────
 
-/// n! exact (produit en arbre, rapide pour les grands n).
-pub fn factorielle(n: u64) -> BigInt {
-    fn produit(a: u64, b: u64) -> BigInt {
-        if b - a < 16 { return (a..=b).fold(BigInt::one(), |acc, k| acc * k); }
-        let m = (a + b) / 2;
-        produit(a, m) * produit(m + 1, b)
-    }
-    if n < 2 { BigInt::one() } else { produit(2, n) }
-}
-
-/// C(n, k) exact.
-pub fn binomial(n: &BigInt, k: &BigInt) -> BigInt {
-    if k.is_negative() { return BigInt::zero(); }
-    if n.is_negative() {
-        // C(-n, k) = (-1)^k C(n + k - 1, k)
-        let m = -n + k - 1u32;
-        let b = binomial(&m, k);
-        return if k.is_odd() { -b } else { b };
-    }
-    if k > n { return BigInt::zero(); }
-    let k = std::cmp::min(k.clone(), n - k);
-    let mut r = BigInt::one();
-    let mut i = BigInt::zero();
-    while i < k {
-        i += 1u32;
-        r = r * (n - &k + &i) / &i;
-    }
-    r
-}
+pub use fari_commun::nombres::{binomial, factorielle};
 
 /// Arrangements A(n, k) = n!/(n−k)!.
 pub fn arrangements(n: &BigInt, k: &BigInt) -> BigInt {

@@ -98,6 +98,40 @@ Options :
   prédéfinie de même nom ; un nom ni défini ni prédéfini est, comme dans
   l'interpréteur, l'erreur « Fonction 'x' inconnue. » quand l'appel
   s'exécute.
+- **Fonctions numériques** (celles que le module de mathématiques de
+  l'interpréteur applique aux nombres ordinaires) : `sin`, `cos`, `tan`,
+  `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`,
+  `atanh` (et leurs autres noms : `sinus`, `arcsin`, `argsh`…), `exp`,
+  `ln`, `log` (en base 10 ou dans la base donnée, exact entre entiers :
+  `log(1000)` vaut 3), `log10`, `log2`, `racine` (`sqrt`), `signe`,
+  `plancher`, `plafond`, `arrondir` (`round`), `troncature`,
+  `partie_fractionnaire`, `atan2`, `puissance`, `pi()`, `e()`, `clamp`,
+  `modulo`, `pgcd`, `ppcm`, `est_premier` (entiers sans limite compris),
+  `factorielle` (et `n!`), `binomial`. Une liste est traitée terme à
+  terme ; un booléen ou un texte qui se lit comme un nombre compte comme
+  ce nombre. Les calculs délicats (primalité, factorielle, fonction Γ,
+  logarithme des entiers sans limite, arrondis) sont ceux de
+  l'interpréteur, partagés par `fari-commun` (option `nombres`). Un
+  résultat complexe (`racine(-4)`, `ln(-1)`, `asin(2)`) n'est pas encore
+  pris en charge (voir plus bas).
+- **Hasard** : `aleatoire`, `aleatoire_entier`, `melanger`, `choisir`,
+  `aleatoire_choix_pondere`, `aleatoire_echantillon`,
+  `aleatoire_uniforme`, `aleatoire_gaussien`, `aleatoire_exponentiel`,
+  `alea_uniforme`, `alea_normale`, `alea_exponentielle` (avec le nombre
+  de tirages) et `aleatoire_graine`. Le générateur est celui de
+  l'interpréteur (xoshiro256++, dans `fari-commun`) : après
+  `aleatoire_graine(n)`, le programme compilé tire exactement la même
+  suite. Sans graine, il est semé par le hasard du système.
+- **Système** : `attendre`, `arguments` (`args_ligne`), `sortir`
+  (`quitter`), `erreur` (`lever_erreur`), `variable_systeme` (`env_var`),
+  `env_contient`, `env_obtenir_tout`, `systeme_os`, `systeme_machine`
+  (`systeme_processeur`), `fari_version`, `timestamp`.
+- **Noms libres** : un nom défini nulle part dans le programme donne,
+  comme dans l'interpréteur, l'erreur « Variable 'x' inconnue. » quand il
+  est lu, avec la même suggestion (« Vouliez-vous dire « compteur » ? »).
+  `∞` (et `infini`) est l'infini réel. Les constantes exactes `π`, `e`,
+  `τ`, `φ`, le nombre complexe `i` et les fonctions usuelles employées
+  comme valeurs (`f <- sin`) ne sont pas encore compilés.
 - **Méthodes des textes** : `.majuscule()`, `.minuscule()`,
   `.capitaliser()`, `.commence_par()`, `.finit_par()`, `.contient()`,
   `.supprimer_espaces()` (et `_debut`, `_fin`), `.longueur()`,
@@ -122,20 +156,22 @@ la sortie est un tuyau fermé (`./programme | head`).
 
 ### Pas encore pris en charge
 
-`archet`, `querre`, les autres fonctions prédéfinies (`racine`, `pgcd`,
-`aleatoire`…), les attributs (`objet.nom`), les fonctions anonymes, les
+`archet`, `querre`, les autres fonctions prédéfinies (`sha256`,
+`arrangements`, `alea_poisson`…), les attributs (`objet.nom`), les fonctions anonymes, les
 fonctions définies dans un bloc, les fractions exactes, la mise en forme
 `{x:.2f}`, le shell. Le compilateur le dit, avec la ligne :
 
 ```
-✦ Compilation impossible — [prog.fari] Ligne 1 — la fonction prédéfinie « racine » : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »).
+✦ Compilation impossible — [prog.fari] Ligne 1 — la fonction prédéfinie « sha256 » : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »).
 ```
 
 Les méthodes de texte qui appellent une fonction prédéfinie pas encore
 compilée (`t.titre()`, `t.regex_teste(m)`…), les **méthodes des entiers
 sans limite** (`n.est_premier()`…) et `intervalle` avec des textes, `∞`
 ou des entiers sans limite (intervalles musicaux comme
-`intervalle("3M")`, ensembles de nombres comme `intervalle(0, ∞)`) ne
+`intervalle("3M")`, ensembles de nombres comme `intervalle(0, ∞)`) et
+les résultats complexes des fonctions numériques (`racine(-4)`,
+`ln(-1)`, `asin(2)`, que l'interpréteur calcule en nombres complexes) ne
 sont pas encore pris en charge non plus. Le programme se compile (ce qui
 est fait dépend des valeurs, connues seulement à l'exécution), mais il
 s'arrête à cet appel avec un message clair et la ligne :
@@ -154,7 +190,7 @@ vidéo) ne sont pas compilés, et ce n'est pas prévu :
 
 - ils sont bien plus gros que la runtime : environ 39 000 lignes pour la
   science, 24 000 pour la musique, 13 000 pour les mathématiques et 12 000
-  pour les jeux, contre 3 300 pour la runtime et 900 pour `fari-commun`.
+  pour les jeux, contre 4 100 pour la runtime et 1 200 pour `fari-commun`.
   Les jeux reposent en plus sur de grosses bibliothèques (fenêtres, son,
   rendu). Les mettre dans le socle le rendrait aussi lourd que
   l'interpréteur ;
@@ -218,7 +254,12 @@ explique quoi changer :
 - une fonction est définie une seule fois, au niveau principal, et aucune
   variable ne porte son nom ;
 - la condition d'un `in quant` ne lit pas une variable déclarée dans la
-  boucle. L'interpréteur la verrait au tour suivant.
+  boucle. L'interpréteur la verrait au tour suivant ;
+- une fonction qui lit un nom défini nulle part s'arrête, comme dans
+  l'interpréteur, sur « Variable 'x' inconnue. ». Mais l'interpréteur
+  suggère le nom le plus proche parmi toutes les variables visibles,
+  celles des fonctions appelantes comprises : si elles pouvaient changer
+  la suggestion, le compilateur refuse le programme.
 
 ## Comment ça marche
 
@@ -435,6 +476,13 @@ Pour la même raison, une liste imbriquée très profondément (une liste dans
 une liste, des dizaines de milliers de fois) s'affiche et se compare
 compilée, là où l'interpréteur peut épuiser sa pile. Sa libération ne
 récurse pas : même un million de niveaux se libère sans risque.
+
+### `arguments()`
+
+Dans un programme compilé, `arguments()` commence par le chemin de
+l'exécutable, comme dans un programme empaqueté (`fari --empaqueter`),
+là où l'interpréteur donne le nom du script. Les arguments qui suivent
+sont les mêmes.
 
 ## Mémoire des listes et des dictionnaires
 

@@ -100,6 +100,38 @@ impl Hasard {
         copie.truncate(k);
         copie
     }
+
+    /// Réel dans `]0, 1]` (pour un logarithme).
+    pub fn reel_non_nul(&mut self) -> f64 {
+        1.0 - self.reel()
+    }
+}
+
+/// Tirages selon une loi (calculs sur les réels : option `nombres`). Les
+/// formules sont celles qu'avait l'interpréteur, opération par opération :
+/// deux formules algébriquement égales n'arrondissent pas pareil.
+#[cfg(feature = "nombres")]
+impl Hasard {
+    /// Loi normale par Box–Muller : `alea_normale(μ, σ)`.
+    pub fn normale(&mut self, mu: f64, sigma: f64) -> f64 {
+        let u1 = self.reel_non_nul();
+        let u2 = self.reel();
+        mu + sigma * (-2.0 * u1.ln()).sqrt() * (2.0 * core::f64::consts::PI * u2).cos()
+    }
+
+    /// Loi normale par Box–Muller, l'écart ramené à la loi centrée réduite
+    /// d'abord : `aleatoire_gaussien(μ, σ)`.
+    pub fn gaussien(&mut self, mu: f64, sigma: f64) -> f64 {
+        let u1 = self.reel_non_nul();
+        let u2 = self.reel();
+        let z = (-2.0 * u1.ln()).sqrt() * (2.0 * core::f64::consts::PI * u2).cos();
+        mu + sigma * z
+    }
+
+    /// Loi exponentielle de paramètre λ.
+    pub fn exponentielle(&mut self, lambda: f64) -> f64 {
+        -self.reel_non_nul().ln() / lambda
+    }
 }
 
 #[cfg(test)]
@@ -160,5 +192,24 @@ mod tests {
         assert_eq!(e.len(), 5);
         assert!(e.iter().all(|x| v.contains(x)));
         assert_eq!(h.echantillon(&v, 50).len(), 20);
+    }
+
+    #[cfg(feature = "nombres")]
+    #[test]
+    fn lois() {
+        let mut h = Hasard::depuis_graine(11);
+        assert!((0.0..=1.0).contains(&h.reel_non_nul()) && h.reel_non_nul() > 0.0);
+        // Moyennes sur beaucoup de tirages.
+        let n = 20_000;
+        let m_normale = (0..n).map(|_| h.normale(5.0, 2.0)).sum::<f64>() / n as f64;
+        let m_gauss = (0..n).map(|_| h.gaussien(-1.0, 0.5)).sum::<f64>() / n as f64;
+        let m_expo = (0..n).map(|_| h.exponentielle(4.0)).sum::<f64>() / n as f64;
+        assert!((m_normale - 5.0).abs() < 0.1, "{m_normale}");
+        assert!((m_gauss + 1.0).abs() < 0.05, "{m_gauss}");
+        assert!((m_expo - 0.25).abs() < 0.02, "{m_expo}");
+        assert!((0..1000).all(|_| h.exponentielle(1.0) >= 0.0));
+        // Même graine, mêmes tirages.
+        let (mut a, mut b) = (Hasard::depuis_graine(5), Hasard::depuis_graine(5));
+        assert_eq!(a.normale(0.0, 1.0).to_bits(), b.normale(0.0, 1.0).to_bits());
     }
 }

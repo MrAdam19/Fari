@@ -38,5 +38,5 @@ pub fn reel() -> f64 {
 
 /// Réel dans `]0, 1]` (pour un logarithme).
 pub fn reel_non_nul() -> f64 {
-    1.0 - reel()
+    avec(|h| h.reel_non_nul())
 }

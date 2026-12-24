@@ -136,12 +136,7 @@ pub fn logarithme(v: &Value, base: Option<&Value>) -> FariResult<Value> {
         }
         // Logarithme entier exact : log(1000) = 3, log2(1024) = 10.
         if let (Some(x), Some(b)) = (nombre::grand(v).filter(|_| nombre::est_entier(v)), nombre::grand(&base).filter(|_| nombre::est_entier(&base))) {
-            if x.is_positive() && b > BigInt::one() {
-                let mut p = BigInt::one();
-                let mut k = 0i64;
-                while p < x { p *= &b; k += 1; }
-                if p == x { return Ok(Value::Float(k as f64)); }
-            }
+            if let Some(k) = fari_commun::nombres::log_exact(&x, &b) { return Ok(Value::Float(k as f64)); }
         }
         match (v, &base) {
             (Value::Complexe(_), _) | (_, Value::Complexe(_)) => {
@@ -164,12 +159,7 @@ pub fn logarithme(v: &Value, base: Option<&Value>) -> FariResult<Value> {
 /// ln d'un nombre réel, aussi pour les très grands entiers (au-delà de f64).
 fn grand_ln(v: &Value) -> Option<f64> {
     match v {
-        Value::Grand(n) if n.is_positive() => {
-            let bits = n.bits();
-            let decal = bits.saturating_sub(64);
-            let tete: BigInt = &**n >> decal;
-            Some(tete.to_f64()?.ln() + decal as f64 * std::f64::consts::LN_2)
-        }
+        Value::Grand(n) if n.is_positive() => fari_commun::nombres::ln_grand(n),
         Value::Fraction(q) => {
             let n = grand_ln(&nombre::entier(q.numer().abs()))?;
             let d = grand_ln(&nombre::entier(q.denom().clone()))?;
@@ -194,43 +184,9 @@ pub fn ln(v: &Value) -> FariResult<Value> {
 
 // ─── Fonctions spéciales ─────────────────────────────────────────────────
 
-const LANCZOS: [f64; 9] = [
-    0.999_999_999_999_809_9, 676.520_368_121_885_1, -1_259.139_216_722_402_8,
-    771.323_428_777_653_1, -176.615_029_162_140_6, 12.507_343_278_686_905,
-    -0.138_571_095_265_720_12, 9.984_369_578_019_572e-6, 1.505_632_735_149_311_6e-7,
-];
-
-/// Γ(x) réel (Lanczos, réflexion pour x < 1/2).
-pub fn gamma(x: f64) -> f64 {
-    if x.is_nan() { return f64::NAN; }
-    if x <= 0.0 && x.fract() == 0.0 { return f64::NAN; }
-    if x < 0.5 {
-        return std::f64::consts::PI / ((std::f64::consts::PI * x).sin() * gamma(1.0 - x));
-    }
-    if x > 171.7 { return f64::INFINITY; }
-    // Entiers : factorielle exacte en flottant.
-    if x.fract() == 0.0 && x <= 30.0 {
-        return (1..x as u64).map(|k| k as f64).product();
-    }
-    let x = x - 1.0;
-    let mut a = LANCZOS[0];
-    let t = x + 7.5;
-    for (i, c) in LANCZOS.iter().enumerate().skip(1) { a += c / (x + i as f64); }
-    (2.0 * std::f64::consts::PI).sqrt() * t.powf(x + 0.5) * (-t).exp() * a
-}
-
-/// ln|Γ(x)|.
-pub fn lgamma(x: f64) -> f64 {
-    if x <= 0.0 && x.fract() == 0.0 { return f64::INFINITY; }
-    if x < 0.5 {
-        return (std::f64::consts::PI / (std::f64::consts::PI * x).sin().abs()).ln() - lgamma(1.0 - x);
-    }
-    let x = x - 1.0;
-    let mut a = LANCZOS[0];
-    let t = x + 7.5;
-    for (i, c) in LANCZOS.iter().enumerate().skip(1) { a += c / (x + i as f64); }
-    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
-}
+// Partagées avec la runtime des programmes compilés.
+pub use fari_commun::nombres::{gamma, lgamma};
+use fari_commun::nombres::LANCZOS;
 
 /// Γ(z) complexe (Lanczos).
 pub fn gamma_c(z: Complex64) -> Complex64 {
@@ -414,8 +370,7 @@ pub fn arrondir(v: &Value, chiffres: i64) -> FariResult<Value> {
         autre => {
             let x = autre.to_number().ok_or_else(|| err(format!("arrondir : nombre attendu, reçu {}.", autre.type_name())))?;
             if chiffres == 0 { return Ok(nombre::arrondi_entier(&Value::Float(x), nombre::Arrondi::Proche).unwrap_or(Value::Float(x.round()))); }
-            let f = 10f64.powi(chiffres as i32);
-            Ok(Value::Float((x * f).round() / f))
+            Ok(Value::Float(fari_commun::nombres::arrondir(x, chiffres)))
         }
     })
 }

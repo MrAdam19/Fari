@@ -96,6 +96,11 @@ impl Analyse<'_> {
         self.liaisons.contains_key(nom)
     }
 
+    /// Noms de toutes les variables liées dans le programme.
+    pub fn noms_lies(&self) -> impl Iterator<Item = &str> + '_ {
+        self.liaisons.keys().copied()
+    }
+
     /// La fonction `f` peut-elle affecter `nom` sans l'avoir lié (la variable
     /// est alors créée dans son bloc) ?
     pub fn ecriture_libre_permise(&self, f: usize, nom: &str) -> bool {

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use fari_ir as fir;
 use fir::{Constante, Fin, Instr, Lieu, SiEchec, Type};
 
-use super::analyse::{Analyse, Erreur};
+use super::analyse::{non_pris, Analyse, Erreur};
 use crate::ast::{AssignTarget, BinOp, CatchHandler, Expr, Stmt, UnOp};
 use crate::typage::{est_statique, statique_de, Statique};
 
@@ -161,6 +161,9 @@ struct Corps<'s, 'a, 'p> {
     /// Les `finalement` traversés par une sortie anticipée, du plus
     /// extérieur au plus intérieur.
     finaux: Vec<Final>,
+    /// Au niveau principal : position de l'instruction en cours parmi
+    /// celles du niveau principal.
+    position: usize,
 }
 
 impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
@@ -186,6 +189,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             ligne: info.ligne,
             cible_erreur: None,
             finaux: Vec::new(),
+            position: 0,
         };
         let fin = c.f.bloc();
         c.fin_implicite = Some(fin);
@@ -221,8 +225,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             ligne: 0,
             cible_erreur: None,
             finaux: Vec::new(),
+            position: 0,
         };
-        for st in programme {
+        for (position, st) in programme.iter().enumerate() {
+            c.position = position;
             if let Stmt::FuncDef { name, line, .. } = st {
                 // Définition : les variables que la fonction copie sont
                 // déposées dans ses variables globales.
@@ -1077,7 +1083,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             Expr::Ident(nom) => match self.chercher(nom) {
                 Some(var) => Val { local: var.local, temporaire: false, entier: None },
-                None => return Err(self.nom_inconnu(nom)),
+                None => return self.nom_absent(nom),
             },
             Expr::EntierBin { op, left, right } => {
                 let a = self.expr(left)?;
@@ -1210,6 +1216,67 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     fn incoherence(&self) -> Erreur {
         Erreur::nouvelle(self.ligne, "incohérence interne du typage (opération entière typée sur une valeur dynamique) : \
                                       merci de signaler ce programme.")
+    }
+
+    /// Lecture d'un nom qu'aucune variable visible ne porte.
+    fn nom_absent(&mut self, nom: &str) -> Result<Val, Erreur> {
+        // Liée ailleurs dans le programme : selon l'exécution, l'interpréteur
+        // la trouverait peut-être (portée dynamique).
+        if self.s.analyse.est_liee(nom) {
+            return Err(self.nom_inconnu(nom));
+        }
+        // Constantes et fonctions usuelles que l'interpréteur donne à un nom
+        // libre (`maths::constante`, `maths::fonction_valeur`).
+        match nom {
+            "∞" | "infini" => return Ok(self.constante(Constante::Reel(f64::INFINITY), Type::Reel)),
+            "π" | "pi" | "e" | "τ" | "tau" | "φ" | "phi" => {
+                return Err(non_pris(self.ligne, &format!("la constante exacte « {nom} » (module de mathématiques)")))
+            }
+            "i" => return Err(non_pris(self.ligne, "le nombre complexe « i »")),
+            _ => {}
+        }
+        if crate::maths::fonction_valeur(nom).is_some() {
+            return Err(non_pris(self.ligne, &format!("la fonction « {nom} » employée comme valeur")));
+        }
+        // Définie nulle part : l'erreur de l'interpréteur, à l'exécution.
+        let indice = self.suggestion_variable(nom)?.map(|s| self.texte(&s));
+        let message = self.texte(&format!("Variable '{nom}' inconnue."));
+        let echec = self.echec();
+        self.emettre(Instr::Lever { erreur: fir::Erreur::Message { message, indice }, echec });
+        self.terminer(Fin::Inaccessible);
+        Ok(self.valeur_morte(Type::Dyn))
+    }
+
+    /// Suggestion de l'interpréteur pour une variable inconnue : le nom le
+    /// plus proche parmi les variables visibles, celles des fonctions
+    /// appelantes comprises (portée dynamique). Dans une fonction, ces
+    /// dernières dépendent de l'appel : si elles pouvaient changer la
+    /// suggestion, la compilation refuse le programme.
+    fn suggestion_variable(&self, nom: &str) -> Result<Option<String>, Erreur> {
+        let a = self.s.analyse;
+        // Sûrement visibles : les variables de la portée, les fonctions déjà
+        // définies (et, dans une fonction, les variables du niveau principal
+        // liées avant elle).
+        let mut sures: Vec<&str> = self.portees.iter().flat_map(|p| p.keys().map(String::as_str)).collect();
+        let limite = match self.fonction {
+            Some(f) => a.fonctions[f].indice + 1,
+            None => self.position,
+        };
+        sures.extend(a.fonctions.iter().filter(|g| g.indice < limite).map(|g| g.nom));
+        let Some(f) = self.fonction else {
+            return Ok(crate::error::suggest(nom, sures));
+        };
+        sures.extend(a.fonctions[f].liees_avant.iter().copied());
+        let sure = crate::error::suggest(nom, sures.iter().copied());
+        let possibles = sures.iter().copied().chain(a.noms_lies()).chain(a.fonctions.iter().map(|g| g.nom));
+        if crate::error::suggest(nom, possibles) != sure {
+            let fonction = a.fonctions[f].nom;
+            return Err(Erreur::nouvelle(self.ligne, format!(
+                "« {fonction} » lit « {nom} », qui n'est définie nulle part : l'interpréteur s'arrêterait sur « Variable \
+                 '{nom}' inconnue. », avec une suggestion qui dépend des variables de la fonction appelante (portée \
+                 dynamique). Vérifiez ce nom.")));
+        }
+        Ok(sure)
     }
 
     fn nom_inconnu(&self, nom: &str) -> Erreur {

@@ -25,7 +25,7 @@ use crate::valeur::{self, vue, NUL, V};
 type Resultat = Result<Valeur, Echec>;
 
 /// Erreur située à la ligne de l'appel (`FariError::at`).
-fn a_la_ligne(message: impl Into<String>, ligne: usize) -> Echec {
+pub(crate) fn a_la_ligne(message: impl Into<String>, ligne: usize) -> Echec {
     Echec { message: message.into(), ligne: Some(ligne), indice: None }
 }
 
@@ -203,13 +203,57 @@ pub unsafe fn appeler(numero: u64, args: &[Valeur], ligne: usize) -> Resultat {
             std::fs::write(&chemin, octets).map_err(|e| at(format!("ecrire '{chemin}': {e}")))?;
             Ok(NUL)
         }
+        Fonction::Usuelle
+        | Fonction::Ln
+        | Fonction::Log
+        | Fonction::Racine
+        | Fonction::Arrondir
+        | Fonction::Troncature
+        | Fonction::PartieFractionnaire
+        | Fonction::Atan2
+        | Fonction::Puissance
+        | Fonction::Pi
+        | Fonction::E
+        | Fonction::Clamp
+        | Fonction::Modulo
+        | Fonction::Pgcd
+        | Fonction::Ppcm
+        | Fonction::EstPremier
+        | Fonction::Factorielle
+        | Fonction::Binomial => crate::numeriques::appeler(fonction, nom, args, ligne),
+        Fonction::Aleatoire
+        | Fonction::AleatoireGraine
+        | Fonction::AleatoireEntier
+        | Fonction::Melanger
+        | Fonction::Choisir
+        | Fonction::ChoisirPondere
+        | Fonction::Echantillon
+        | Fonction::AleatoireUniforme
+        | Fonction::AleatoireGaussien
+        | Fonction::AleatoireExponentiel
+        | Fonction::AleaUniforme
+        | Fonction::AleaNormale
+        | Fonction::AleaExponentielle
+        | Fonction::Attendre
+        | Fonction::Arguments
+        | Fonction::Sortir
+        | Fonction::LeverErreur
+        | Fonction::VariableSysteme
+        | Fonction::EnvContient
+        | Fonction::EnvTout
+        | Fonction::SystemeOs
+        | Fonction::SystemeMachine
+        | Fonction::FariVersion
+        | Fonction::Horodatage => crate::systeme::appeler(fonction, nom, args, ligne),
     }
 }
 
 /// Erreur d'une fonction mathématique de l'interpréteur (`maths::intercepter`) :
-/// située à la ligne de l'appel, et précédée du nom appelé s'il n'y figure pas.
-fn maths(nom: &str, message: String, ligne: usize) -> Echec {
-    let message = if message.contains(nom) || message.starts_with(nom) { message } else { format!("{nom} : {message}") };
+/// située à la ligne de l'appel, et précédée du nom appelé s'il n'y figure pas
+/// (sauf pour un opérateur comme « ! », qui n'a pas de lettre).
+pub(crate) fn maths(nom: &str, message: String, ligne: usize) -> Echec {
+    let operateur = nom.chars().all(|c| !c.is_alphanumeric());
+    let message = if message.contains(nom) || operateur { message } else { format!("{nom} : {message}") };
     a_la_ligne(message, ligne)
 }
 

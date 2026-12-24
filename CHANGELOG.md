@@ -239,6 +239,48 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   122 Ko de code au lieu de 640 Ko, compilés en 1,9 s au lieu de 11 s
   (`fari` de développement) ; vitesse d'exécution inchangée.
 
+### Fonctions numériques, hasard et système compilés
+
+- **Fonctions numériques** compilées, avec les règles du module de
+  mathématiques de l'interpréteur pour les nombres ordinaires : `sin`,
+  `cos`, `tan`, leurs réciproques et les fonctions hyperboliques (et leurs
+  autres noms), `exp`, `ln`, `log` (exact entre entiers), `log10`, `log2`,
+  `racine`, `signe`, `plancher`, `plafond`, `arrondir`, `troncature`,
+  `partie_fractionnaire`, `atan2`, `puissance`, `pi()`, `e()`, `clamp`,
+  `modulo`, `pgcd`, `ppcm`, `est_premier`, `factorielle` (et `n!`),
+  `binomial`. Listes terme à terme, booléens et textes numériques comme
+  des nombres, mêmes messages (préfixés du nom appelé). Un résultat
+  complexe (`racine(-4)`) arrête le programme avec un message clair : pas
+  encore pris en charge.
+- **Calculs partagés** : primalité (Miller–Rabin), factorielle, binomial,
+  fonction Γ, logarithme des entiers sans limite et arrondis passent de
+  l'interpréteur à `fari-commun` (option `nombres`, qui garde le reste du
+  crate sans `std`) ; l'interpréteur et la runtime appellent le même code.
+- **Hasard** compilé : `aleatoire`, `aleatoire_entier`, `melanger`,
+  `choisir`, `aleatoire_choix_pondere`, `aleatoire_echantillon`, les lois
+  `aleatoire_uniforme`, `aleatoire_gaussien`, `aleatoire_exponentiel`,
+  `alea_uniforme`, `alea_normale`, `alea_exponentielle`, et
+  `aleatoire_graine`. Les tirages selon une loi sont calculés dans
+  `fari-commun` : avec la même graine, le programme compilé tire la même
+  suite que l'interpréteur.
+- **Système** compilé : `attendre`, `arguments` (l'exécutable d'abord,
+  comme un programme empaqueté), `sortir`, `erreur`, `variable_systeme`,
+  `env_contient`, `env_obtenir_tout`, `systeme_os`, `systeme_machine`,
+  `fari_version`, `timestamp`.
+- **Noms libres** : un nom défini nulle part donne, à l'exécution, l'erreur
+  de l'interpréteur « Variable 'x' inconnue. » avec la même suggestion ;
+  refusé seulement si la suggestion dépendrait de la fonction appelante
+  (portée dynamique). `∞` et `infini` sont compilés ; `π`, `e`, `i` et les
+  fonctions employées comme valeurs sont refusés avec la raison.
+- Sinus, cosinus et tangente du programme compilé : ceux de musl sur
+  toutes les cibles (crate `libm`) ; ceux de MinGW sous Windows donnaient
+  un autre résultat pour les très grands arguments (`cos(2 ** 70)`).
+- Corpus différentiel : fonctions numériques sur des entrées de tous types
+  (entiers sans limite, réels, infinis, NaN, booléens, textes, listes,
+  `nul`, dictionnaires), suites tirées avec graine, système, codes de
+  sortie et noms libres ; interprétés puis compilés pour Linux x86-64,
+  ARM64 (qemu) et Windows (Wine).
+
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 
 ### Programmes autonomes

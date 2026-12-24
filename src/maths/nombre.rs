@@ -512,7 +512,7 @@ pub fn arrondi_entier(v: &Value, mode: Arrondi) -> Option<Value> {
                 Arrondi::Tronque => f.trunc(),
             };
             if !r.is_finite() { return Some(Value::Float(r)); }
-            if r.abs() < 9.2e18 { Value::Int(r as i64) } else { entier(BigInt::from_f64(r)?) }
+            match fari_commun::nombres::entier_de_reel(r) { Ok(n) => Value::Int(n), Err(n) => entier(n) }
         }
         _ => return None,
     })

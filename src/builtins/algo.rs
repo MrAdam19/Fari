@@ -390,14 +390,11 @@ pub fn rand_gaussien(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     // Box-Muller transform
     let mu = args.first().and_then(|v| v.to_number()).unwrap_or(0.0);
     let sigma = args.get(1).and_then(|v| v.to_number()).unwrap_or(1.0);
-    let u1 = hasard::reel_non_nul();
-    let u2 = hasard::reel();
-    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
-    Ok(Value::Float(mu + sigma * z))
+    Ok(Value::Float(hasard::avec(|h| h.gaussien(mu, sigma))))
 }
 pub fn rand_exponentiel(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let lambda = args.first().and_then(|v| v.to_number()).unwrap_or(1.0);
-    Ok(Value::Float(-hasard::reel_non_nul().ln() / lambda))
+    Ok(Value::Float(hasard::avec(|h| h.exponentielle(lambda))))
 }
 
 // ─── Tris ─────────────────────────────────────────────────────────────────────

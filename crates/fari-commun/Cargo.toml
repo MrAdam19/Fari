@@ -7,8 +7,19 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/MrAdam19/fari"
 publish = false
 
-# Aucune dépendance : ce crate ne travaille que sur des types de Rust
-# (textes, nombres, tranches), pour que l'interpréteur et la runtime donnent
-# exactement les mêmes résultats sans partager leurs représentations des
-# valeurs.
+# Ce crate ne travaille que sur des types de Rust (textes, nombres,
+# tranches), pour que l'interpréteur et la runtime donnent exactement les
+# mêmes résultats sans partager leurs représentations des valeurs.
+#
+# Sans option : aucune dépendance, et sans la bibliothèque standard (une
+# runtime sans std, au « niveau 4 », pourra s'en servir). L'option
+# `nombres` ajoute les calculs sur les réels (qui demandent std : sin, ln…)
+# et sur les entiers sans limite (num-bigint, celui de l'interpréteur et de
+# la runtime).
+[features]
+nombres = ["dep:num-bigint", "dep:num-integer", "dep:num-traits"]
+
 [dependencies]
+num-bigint = { version = "0.4", default-features = false, features = ["std"], optional = true }
+num-integer = { version = "0.1", default-features = false, optional = true }
+num-traits = { version = "0.2", default-features = false, features = ["std"], optional = true }
