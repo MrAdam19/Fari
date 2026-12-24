@@ -311,16 +311,21 @@ segments du programme.
 
 ## macOS
 
-> **État : essayé sur un vrai Mac à puce Apple** (CI, run 51368661311 :
+> **État : essayé sur un vrai Mac à puce Apple** (CI, run 51622800575 :
 > image GitHub `macos-15-arm64`, macOS 15.8.3). Le socle y est construit ;
-> le corpus est compilé sous Linux avec ce socle, puis ses 148 programmes
-> y sont lancés : 74 pour ARM64, directement, et 74 pour x86-64, par
-> Rosetta 2. Pour chacun, `codesign --verify --strict` accepte la
-> signature, et la sortie, les erreurs et le code de retour sont ceux de
+> le corpus est compilé sous Linux avec ce socle, puis ses 652 programmes
+> y sont lancés : 326 pour ARM64, directement, et 326 pour x86-64, par
+> Rosetta 2, dont les listes, les dictionnaires, `por cadhuna`, les
+> fonctions prédéfinies (`lire` et `ecrire` compris) et les méthodes des
+> textes. Pour chacun, `codesign --verify --strict` accepte la signature,
+> et la sortie, les erreurs et le code de retour sont ceux de
 > l'interpréteur, y compris la pile épuisée (message de Rust, arrêt par un
-> signal) et la sortie fermée (code 141). Pas encore essayé : un vrai Mac
-> Intel, une autre version de macOS, un programme compilé sur le Mac même
-> ou téléchargé depuis Internet.
+> signal) et la sortie fermée (code 141). Les programmes y tournent sans
+> entrée : `entree` avec du texte sur l'entrée standard, et les erreurs
+> dont le message vient du système (fichier absent), n'y ont pas été
+> essayés. Pas encore essayé non plus : un vrai Mac Intel, une autre
+> version de macOS, un programme compilé sur le Mac même ou téléchargé
+> depuis Internet.
 
 - `fari compiler --cible macos-aarch64` (Mac à puce Apple, macOS 11 ou
   plus récent) ou `--cible macos-x86_64` (Mac Intel, macOS 10.12 ou plus

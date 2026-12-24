@@ -169,6 +169,11 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   compréhensions, 23 pour les dictionnaires, 79 pour les fonctions
   prédéfinies, 11 pour les méthodes des textes), identiques interprétés
   et compilés sous Linux x86-64, ARM64 (qemu) et Windows (Wine).
+  **Essayés sur un vrai Mac** à puce Apple (CI, run 51622800575,
+  macOS 15.8.3) : tous sauf celui qui lit l'entrée standard, soit 252
+  programmes de plus pour ARM64 et autant pour x86-64 par Rosetta 2
+  (652 en tout), signature acceptée par `codesign --verify --strict`,
+  sortie, erreurs et code de retour identiques à ceux de l'interpréteur.
 
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 
