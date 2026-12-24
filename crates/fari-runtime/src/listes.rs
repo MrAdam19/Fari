@@ -354,10 +354,10 @@ pub unsafe fn methode(objet: Valeur, nom: &str, args: &[Valeur], ligne: usize) -
     match o {
         V::Liste(l) => methode_liste(l, nom, args).map_err(Echec::from),
         V::Dict(d) => dicts::methode(d, nom, args).map_err(Echec::from),
-        V::Texte(_) | V::Grand(_) => Err(Echec::from(format!(
-            "la méthode « .{nom}() » d'un {} : pas encore prise en charge par les programmes compilés \
-             (l'interpréteur l'exécute : « fari programme.fari »).",
-            if matches!(o, V::Texte(_)) { "texte" } else { "entier sans limite" }))),
+        V::Texte(s) => crate::textes::methode(s, objet, nom, args, ligne),
+        V::Grand(_) => Err(Echec::from(format!(
+            "la méthode « .{nom}() » d'un entier sans limite : pas encore prise en charge par les programmes \
+             compilés (l'interpréteur l'exécute : « fari programme.fari »)."))),
         _ => Err(Echec {
             message: format!("Méthode '.{nom}()' indisponible sur '{}'.", o.type_nom()),
             ligne: (ligne > 0).then_some(ligne),

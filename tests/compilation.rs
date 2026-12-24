@@ -1703,22 +1703,88 @@ fn predefinies_pas_encore_compilees() {
     }
 }
 
+// ─── Méthodes des textes ──────────────────────────────────────────────────
+
 #[test]
-fn methodes_de_texte_pas_encore_compilees() {
+fn methodes_de_texte() {
+    // Méthodes propres au texte (calculs de fari-commun, partagés avec l'interpréteur).
+    identique("mt_casse_espaces",
+        "quet t <- \"  Été à Paris  \"\ndist(t.majuscule(), t.upper(), t.minuscule(), t.lower(), \"ßa\".majuscule())\ndist(\"élan\".capitaliser(), \"\".capitalize(), \"ǆx\".capitaliser(), \"1a\".capitaliser())\ndist(\"[\" + t.supprimer_espaces() + \"]\", \"[\" + t.strip() + \"]\", \"[\" + t.trim() + \"]\")\ndist(\"[\" + t.supprimer_espaces_debut() + \"]\", \"[\" + t.lstrip() + \"]\", \"[\" + t.supprimer_espaces_fin() + \"]\", \"[\" + t.rstrip() + \"]\")\ndist(t.longueur(), t.len(), \"\".longueur(), \"😀é\".longueur())\n",
+        "  ÉTÉ À PARIS     ÉTÉ À PARIS     été à paris     été à paris   SSA\nÉlan  Ǆx 1a\n[Été à Paris] [Été à Paris] [Été à Paris]\n[Été à Paris  ] [Été à Paris  ] [  Été à Paris] [  Été à Paris]\n15 15 0 2\n");
+    identique("mt_recherche",
+        "quet t <- \"abracadabra\"\ndist(t.commence_par(\"abr\"), t.starts_with(\"b\"), t.finit_par(\"bra\"), t.ends_with(\"\"), t.commence_par())\ndist(t.contient(\"cad\"), t.contains(\"z\"), \"a1\".contient(1), t.contient())\ndist(t.trouver(\"c\"), t.find(\"z\"), t.index(\"bra\"), \"éé x\".trouver(\"x\"), t.trouver(\"\"))\ndist(t.compter(\"a\"), t.count(\"bra\"), t.compter(\"\"), \"aaa\".compter(\"aa\"))\n",
+        "vrai faux vrai vrai vrai\nvrai faux vrai vrai\n5 -1 2 4 1\n5 2 12 1\n");
+    identique("mt_transformations",
+        "dist(\"ab\".repeter(3), \"ab\".repeat(0), \"ab\".repeter(-2), \"ab\".repeter(), \"x\".repeter(\"2\"), \"x\".repeter(2.7))\ndist(\"7\".rembourrer(3, \"0\"), \"7\".pad_left(3), \"7\".zfill(3, \"0\"), \"1234\".rembourrer(2, \"0\"), \"é\".rembourrer(4, \"xy\"), \"a\".rembourrer(), \"a\".rembourrer(3, \"\"))\ndist(\"bonjour\".sous_chaine(2, 4), \"bonjour\".substring(4), \"bonjour\".slice(), \"bonjour\".sous_chaine(6, 2), \"bonjour\".sous_chaine(0, 100), \"bonjour\".sous_chaine(-5, 3))\ndist(\"éàü\".sous_chaine(2, 3), \"bonjour\".sous_chaine(3, -1), \"bonjour\".sous_chaine(\"2\", \"3\"))\ndist(\"12\".est_numerique(), \" -3.5 \".is_numeric(), \"1e3\".est_numerique(), \"inf\".est_numerique(), \"NaN\".est_numerique(), \"\".est_numerique(), \"1 2\".est_numerique())\ndist(\"\".est_vide(), \"  \".is_empty(), \"a\".est_vide(), \"abc\".inverser(), \"é😀a\".reverse())\n",
+        "ababab   ab xx xx\n007   7 007 1234 xxxé a   a\nonj jour bonjour  bonjour bon\nàü njour on\nvrai vrai vrai faux faux faux faux\nvrai vrai faux cba a😀é\n");
+}
+
+#[test]
+fn methodes_de_texte_fonctions() {
+    // Méthodes qui sont des fonctions prédéfinies (`t.diviser(sep)` = `diviser(t, sep)`), et
+    // méthodes enchaînées.
+    identique("mt_fonctions",
+        "quet t <- \"Le Chat, le chien\"\ndist(t.majuscules(), t.minuscules(), t.remplacer(\"le\", \"un\"), t.replace(\"e\", \"E\", 2), t.remplacer(\"\", \"-\", 3))\ndist(t.diviser(), t.split(\", \"), t.diviser(\", \", 0), t.diviser(\"\", 3), \"a b c\".diviser(nul, 1))\ndist(\"abc\".est_lettres(), \"123\".est_chiffres(), \"a1\".est_alphanumerique(), \" \".est_espaces(), \"AB\".est_majuscules(), \"ab\".est_minuscules(), \"é\".est_ascii())\nquet mots <- [m.majuscule() por cadhuna m in t.minuscule().remplacer(\",\", \"\").diviser()]\ndist mots\nquet c <- 0\npor cadhuna m in \"un deux trois\".split():\n    c <- c + m.longueur()\nci fine\ndist c\n",
+        "LE CHAT, LE CHIEN le chat, le chien Le Chat, un chien LE Chat, lE chien -L-e- Chat, le chien\n[\"Le\", \"Chat,\", \"le\", \"chien\"] [\"Le Chat\", \"le chien\"] [\"Le Chat, le chien\"] [\"L\", \"e\", \" \", \"Chat, le chien\"] [\"a\", \"b c\"]\nvrai vrai vrai vrai vrai vrai faux\n[\"LE\", \"CHAT\", \"LE\", \"CHIEN\"]\n11\n");
+    identique("mt_chaine",
+        "quet t <- \"  Bonjour Le Monde  \"\ndist t.supprimer_espaces().minuscule().remplacer(\" \", \"_\").majuscules()\ndist t.strip().diviser()[2].inverser().capitaliser()\nquet n <- \"42\".rembourrer(5, \"0\")\ndist(n, n.longueur(), entier(n) + 1, n.commence_par(\"000\"))\n",
+        "BONJOUR_LE_MONDE\nEL\n00042 5 43 vrai\n");
+}
+
+#[test]
+fn methodes_de_texte_erreurs() {
+    // Méthode inconnue (avec la suggestion de l'interpréteur), argument manquant.
+    erreur("mt_inconnue",
+        "dist 0\ndist \"a\".majuscle()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Méthode 'majuscle' inconnue sur texte.\n  ↳ Vouliez-vous dire « majuscule » ?");
+    erreur("mt_inconnue_sans",
+        "dist 0\ndist \"a\".zzqqxx()\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Méthode 'zzqqxx' inconnue sur texte.");
+    erreur("mt_inconnue_fonction",
+        "dist 0\ndist \"a\".dviser(\",\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Méthode 'dviser' inconnue sur texte.\n  ↳ Vouliez-vous dire « diviser » ?");
+    erreur("mt_inconnue_ligne",
+        "dist 0\nquet t <- \"a\"\nsi vrai:\n    dist t.longeur()\nci fine\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 4 — Méthode 'longeur' inconnue sur texte.\n  ↳ Vouliez-vous dire « longueur » ?");
+    erreur("mt_remplacer_manque",
+        "dist 0\ndist \"abc\".remplacer(\"a\")\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — remplacer(): argument texte requis.");
+    erreur("mt_diviser_nul",
+        "dist 0\nquet t <- \"abc\"\ndist(t.diviser(\",\", \"x\"), t.foo())\n",
+        "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 3 — Méthode 'foo' inconnue sur texte.");
+}
+
+#[test]
+fn methodes_pas_encore_compilees() {
     // Compilé (la méthode est choisie à l'exécution), mais refusé à
-    // l'exécution par un message clair, avec la ligne.
-    let d = dossier("methode_texte");
-    std::fs::write(d.join("prog.fari"), "quet t <- \"ab\"\ndist 1\ndist t.majuscules()\n").unwrap();
-    let i = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
-    assert_eq!((i.sortie.as_str(), i.code), ("1\nAB\n", Some(0)), "{}", i.erreurs);
-    assert!(compiler(&d).status.success());
-    if !lancable() {
-        return;
+    // l'exécution par un message clair, avec la ligne : méthode de texte qui
+    // est une fonction prédéfinie pas encore compilée, méthode d'un entier
+    // sans limite.
+    for (nom, source, quoi) in [
+        ("methode_titre", "quet t <- \"ab\"\ndist 1\ndist t.titre()\n", "la méthode « .titre() » d'un texte"),
+        ("methode_regex", "quet t <- \"a1\"\ndist 1\ndist t.regex_teste(\"[0-9]\")\n", "la méthode « .regex_teste() » d'un texte"),
+        ("methode_grand", "quet n <- 2 ** 70\ndist 1\ndist n.est_premier()\n", "la méthode « .est_premier() » d'un entier sans limite"),
+    ] {
+        let d = dossier(nom);
+        std::fs::write(d.join("prog.fari"), source).unwrap();
+        let i = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+        assert_eq!(i.code, Some(0), "[{nom}] l'interpréteur l'exécute : {}", i.erreurs);
+        assert!(compiler(&d).status.success(), "[{nom}]");
+        if !lancable() {
+            continue;
+        }
+        let n = executer(natif(d.join(exe("prog"))).current_dir(&d));
+        assert_eq!(n.sortie, "1\n", "[{nom}]");
+        let attendu = format!("✦ Sagrament rompu — [prog.fari] Ligne 3 — {quoi} : pas encore prise en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).");
+        assert_eq!(n.erreurs.trim_end(), attendu, "[{nom}]");
+        assert_eq!(n.code, Some(1), "[{nom}]");
     }
-    let n = executer(natif(d.join(exe("prog"))).current_dir(&d));
-    assert_eq!(n.sortie, "1\n");
-    assert_eq!(n.erreurs.trim_end(), "✦ Sagrament rompu — [prog.fari] Ligne 3 — la méthode « .majuscules() » d'un texte : pas encore prise en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).");
-    assert_eq!(n.code, Some(1));
 }
 
 // ─── Programmes refusés ───────────────────────────────────────────────────

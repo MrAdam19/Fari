@@ -113,7 +113,7 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   (`[x por cadhuna x in 5]`) donne son erreur avec la ligne (« Ligne 2 —
   'entier' n'est pas itérable. ») ; avant, l'erreur n'avait pas de ligne.
 
-### Listes, dictionnaires et fonctions prédéfinies compilés
+### Listes, dictionnaires, fonctions prédéfinies et méthodes de texte compilés
 
 - **`fari compiler` accepte les listes** : littéraux, lecture `l[i]`,
   tranches `l[a..b pas p]`, affectations `l[i] <- v`, `l[i] +<- v`,
@@ -147,10 +147,16 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   prédéfinie est refusée par le compilateur, qui la nomme avec la ligne ;
   un nom inconnu donne, comme dans l'interpréteur, « Fonction 'x'
   inconnue. » (avec sa suggestion) quand l'appel s'exécute.
-- Les méthodes des textes et des entiers sans limite, et `intervalle`
-  avec des textes, `∞` ou des entiers sans limite, ne sont pas encore
-  compilés : le programme s'arrête à cet appel avec un message clair et
-  la ligne.
+- **Méthodes des textes** compilées : `.majuscule()`, `.sous_chaine()`,
+  `.trouver()`, `.rembourrer()`… et celles qui sont des fonctions
+  prédéfinies déjà compilées (`.diviser()`, `.remplacer()`…). Une méthode
+  inconnue donne l'erreur de l'interpréteur avec sa suggestion. Les
+  méthodes des textes et le calcul des suggestions sont désormais dans
+  `fari-commun`.
+- Les autres méthodes de texte (`.titre()`, `.regex_teste()`…), les
+  méthodes des entiers sans limite, et `intervalle` avec des textes, `∞`
+  ou des entiers sans limite, ne sont pas encore compilés : le programme
+  s'arrête à cet appel avec un message clair et la ligne.
 - Le contrat runtime passe en version 3 (étiquette des listes, services
   des listes et des dictionnaires, appartenance, parcours). La runtime
   libère une liste ou un dictionnaire sans récursion, même imbriqué un
@@ -158,11 +164,11 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   fin du programme (comptage de références seul) ; l'imbrication très
   profonde est la deuxième différence voulue avec l'interpréteur, après la
   profondeur de récursion.
-- Corpus différentiel : 242 nouveaux programmes (79 pour les listes, 26
+- Corpus différentiel : 253 nouveaux programmes (79 pour les listes, 26
   pour l'indexation des textes, 13 pour `in`, 22 pour `por cadhuna` et les
   compréhensions, 23 pour les dictionnaires, 79 pour les fonctions
-  prédéfinies), identiques interprétés et compilés sous Linux x86-64,
-  ARM64 (qemu) et Windows (Wine).
+  prédéfinies, 11 pour les méthodes des textes), identiques interprétés
+  et compilés sous Linux x86-64, ARM64 (qemu) et Windows (Wine).
 
 ## 2.31.1 (2026-12-22) — Programmes autonomes, texte complet
 

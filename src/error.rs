@@ -47,57 +47,11 @@ impl fmt::Display for FariError {
     }
 }
 
-/// Distance d'édition (Levenshtein, inversions de voisines comprises) entre deux chaînes — utilisée pour les
-/// suggestions « vouliez-vous dire… ? » sur les noms inconnus.
-fn levenshtein(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let (la, lb) = (a.len(), b.len());
-    if la == 0 { return lb; }
-    if lb == 0 { return la; }
-    let mut dp = vec![vec![0usize; lb + 1]; la + 1];
-    for (i, ligne) in dp.iter_mut().enumerate() { ligne[0] = i; }
-    for (j, case) in dp[0].iter_mut().enumerate() { *case = j; }
-    for i in 1..=la {
-        for j in 1..=lb {
-            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
-            dp[i][j] = (dp[i - 1][j] + 1)
-                .min(dp[i][j - 1] + 1)
-                .min(dp[i - 1][j - 1] + cost);
-            // Deux lettres voisines inversées (`gti` → `git`) : une seule faute.
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                dp[i][j] = dp[i][j].min(dp[i - 2][j - 2] + 1);
-            }
-        }
-    }
-    dp[la][lb]
-}
-
-fn suggestion_threshold(len: usize) -> usize {
-    match len {
-        0..=3 => 1,
-        4..=6 => 2,
-        _ => 3,
-    }
-}
-
 /// Cherche, parmi `candidates`, le nom le plus proche de `target` (typo probable).
-/// Renvoie `None` si rien n'est assez proche pour être une suggestion utile.
+/// Renvoie `None` si rien n'est assez proche pour être une suggestion utile
+/// (calcul de `fari-commun`, le même dans les programmes compilés).
 pub fn suggest<'a, I: IntoIterator<Item = &'a str>>(target: &str, candidates: I) -> Option<String> {
-    let threshold = suggestion_threshold(target.chars().count());
-    let first = target.chars().next();
-    // À distance égale : même première lettre d'abord, puis l'ordre alphabétique
-    // (résultat stable, quel que soit l'ordre des candidats).
-    let mut best: Option<((usize, bool, &str), &str)> = None;
-    for c in candidates {
-        if c == target { continue; }
-        let d = levenshtein(target, c);
-        let key = (d, c.chars().next() != first, c);
-        if d <= threshold && best.is_none_or(|(bk, _)| key < bk) {
-            best = Some((key, c));
-        }
-    }
-    best.map(|(_, s)| s.to_string())
+    fari_commun::suggestion::suggerer(target, candidates)
 }
 
 impl std::error::Error for FariError {}

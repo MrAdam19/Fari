@@ -80,6 +80,17 @@ Options :
   prédéfinie de même nom ; un nom ni défini ni prédéfini est, comme dans
   l'interpréteur, l'erreur « Fonction 'x' inconnue. » quand l'appel
   s'exécute.
+- **Méthodes des textes** : `.majuscule()`, `.minuscule()`,
+  `.capitaliser()`, `.commence_par()`, `.finit_par()`, `.contient()`,
+  `.supprimer_espaces()` (et `_debut`, `_fin`), `.longueur()`,
+  `.trouver()`, `.compter()`, `.repeter()`, `.rembourrer()`,
+  `.sous_chaine()`, `.est_numerique()`, `.est_vide()`, `.inverser()`
+  (et leurs noms anglais : `.upper()`, `.strip()`, `.find()`…), et les
+  méthodes qui sont des fonctions prédéfinies déjà compilées :
+  `.majuscules()`, `.minuscules()`, `.remplacer()`, `.diviser()`,
+  `.est_lettres()`… Une méthode inconnue donne l'erreur de
+  l'interpréteur, avec sa suggestion (« Vouliez-vous dire
+  « majuscule » ? »).
 
 Les messages d'erreur sont **les mêmes** que ceux de l'interpréteur, avec
 le même fichier et la même ligne :
@@ -94,25 +105,26 @@ la sortie est un tuyau fermé (`./programme | head`).
 ### Pas encore pris en charge
 
 `assaier`, `archet`, `querre`, les autres fonctions prédéfinies
-(`racine`, `pgcd`, `aleatoire`…), les attributs (`objet.nom`), les fonctions anonymes, les
-fonctions définies dans un bloc, les valeurs par défaut des paramètres, les
-fractions exactes, la mise en forme `{x:.2f}`, le shell. Le compilateur le
-dit, avec la ligne :
+(`racine`, `pgcd`, `aleatoire`…), les attributs (`objet.nom`), les
+fonctions anonymes, les fonctions définies dans un bloc, les valeurs par
+défaut des paramètres, les fractions exactes, la mise en forme `{x:.2f}`,
+le shell. Le compilateur le dit, avec la ligne :
 
 ```
 ✦ Compilation impossible — [prog.fari] Ligne 1 — la fonction prédéfinie « racine » : pas encore pris en charge par la compilation (l'interpréteur l'exécute : « fari programme.fari »).
 ```
 
-Les **méthodes des textes** (`t.majuscules()`…) et des entiers sans limite
-ne sont pas encore prises en charge non plus, ni `intervalle` avec des
-textes, `∞` ou des entiers sans limite (intervalles musicaux comme
-`intervalle("3M")`, ensembles de nombres comme `intervalle(0, ∞)`). Le
-programme se compile (ce qui est fait dépend des valeurs, connues seulement
-à l'exécution), mais il s'arrête à cet appel avec un message clair et la
-ligne :
+Les méthodes de texte qui appellent une fonction prédéfinie pas encore
+compilée (`t.titre()`, `t.regex_teste(m)`…), les **méthodes des entiers
+sans limite** (`n.est_premier()`…) et `intervalle` avec des textes, `∞`
+ou des entiers sans limite (intervalles musicaux comme
+`intervalle("3M")`, ensembles de nombres comme `intervalle(0, ∞)`) ne
+sont pas encore pris en charge non plus. Le programme se compile (ce qui
+est fait dépend des valeurs, connues seulement à l'exécution), mais il
+s'arrête à cet appel avec un message clair et la ligne :
 
 ```
-✦ Sagrament rompu — [prog.fari] Ligne 3 — la méthode « .majuscules() » d'un texte : pas encore prise en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).
+✦ Sagrament rompu — [prog.fari] Ligne 3 — la méthode « .titre() » d'un texte : pas encore prise en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).
 ```
 
 ## Le sous-ensemble typé
@@ -195,8 +207,9 @@ socle (runtime fari-runtime en exécutable statique) + code du programme
   `num-bigint`, `num-integer`, `num-traits` (entiers sans limite),
   `indexmap` (la table ordonnée des dictionnaires, celle de
   l'interpréteur) et `fari-commun`, les calculs qu'elle partage avec
-  l'interpréteur (le tri, les bornes des tranches, les découpages et
-  remplacements de textes, les encodages). Elle donne au code
+  l'interpréteur (le tri, les bornes des tranches, les méthodes, les
+  découpages et remplacements de textes, les encodages, les suggestions
+  « Vouliez-vous dire… ? »). Elle donne au code
   compilé les valeurs dynamiques (comptées par références), les listes et
   les dictionnaires, l'affichage, les opérations entre valeurs de types
   variés et les messages d'erreur.

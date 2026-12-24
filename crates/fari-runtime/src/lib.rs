@@ -24,4 +24,5 @@ pub mod objets;
 pub mod operations;
 pub mod predefinies;
 pub mod services;
+pub mod textes;
 pub mod valeur;
