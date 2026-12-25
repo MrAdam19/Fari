@@ -688,3 +688,10 @@ l'on compare deux structures circulaires distinctes.
 - Le socle n'est téléchargé que pour une version publiée avec lui. Les
   releases le joignent à partir de la prochaine. Pour une version de
   développement, on le construit depuis les sources.
+- La mémoire du compilateur croît plus vite que la longueur du niveau
+  principal, sans runtime comme avec le socle. Mesuré sous Linux x86-64,
+  avec un `fari` construit en mode debug, sur un programme qui répète une
+  affectation de réel, un calcul d'entier et un `dist` : 2 400 lignes
+  demandent 205 Mo sans runtime et 799 Mo avec le socle ; 4 800 lignes,
+  634 Mo sans runtime. Les tests au hasard emploient donc des programmes
+  courts.
