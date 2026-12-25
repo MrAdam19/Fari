@@ -54,8 +54,11 @@ pub struct Texte(pub u32);
 pub struct Module {
     pub fonctions: Vec<Fonction>,
     pub textes: Vec<String>,
-    /// Nombre de variables globales (`Dyn`, nul au départ).
-    pub globales: u32,
+    /// Types des variables globales : `Dyn` (nul au départ) avec la
+    /// runtime ; `Entier`, `Reel` ou `Bool` sans runtime (niveau 4), où
+    /// elles gardent la copie qu'une fonction fait d'une variable du niveau
+    /// principal.
+    pub globales: Vec<Type>,
     /// Nom du fichier source, pour les messages d'erreur.
     pub fichier: Texte,
     /// Point d'entrée : sans paramètre ni résultat.
@@ -190,6 +193,36 @@ pub enum OpReel {
     /// runtime (avec la runtime, `%` entre réels est une opération
     /// dynamique).
     Modulo,
+}
+
+/// Fonctions d'un réel, sans bibliothèque ni runtime (niveau 4) : le
+/// résultat est le seul possible (arrondis exacts, racine carrée correctement
+/// arrondie), donc le même que dans l'interpréteur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FonctionReelle {
+    /// Plus grand entier inférieur ou égal (`floor`).
+    Plancher,
+    /// Plus petit entier supérieur ou égal (`ceil`).
+    Plafond,
+    /// Entier le plus proche, à mi-chemin loin de zéro (`round`).
+    Proche,
+    /// Partie entière, vers zéro (`trunc`).
+    Tronque,
+    /// Racine carrée (NaN pour un réel négatif).
+    Racine,
+    /// Valeur absolue.
+    Absolu,
+    /// 1.0, -1.0 ou 0.0 (NaN donne 0.0), comme `signe` d'un réel.
+    Signe,
+}
+
+/// Fonctions d'un entier de 64 bits, sans runtime (niveau 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FonctionEntiere {
+    /// Valeur absolue ; -2⁶³ reste -2⁶³ (l'appelant l'a écarté).
+    Absolu,
+    /// 1, -1 ou 0.
+    Signe,
 }
 
 /// Opérations dynamiques (les règles complètes de Fari, dans la runtime).
@@ -373,6 +406,18 @@ pub enum Instr {
     /// Dans une porte d'entrée : écrit le résultat `src` (`Dyn`) à
     /// l'adresse `adresse` (`Entier`), avec une référence pour l'appelant.
     EcrireResultat { adresse: Local, src: Local },
+    /// Fonction d'un réel (`dst`, `src` : `Reel`), sans runtime.
+    FonctionReelle { dst: Local, f: FonctionReelle, src: Local },
+    /// Fonction d'un entier (`dst`, `src` : `Entier`), sans runtime.
+    FonctionEntiere { dst: Local, f: FonctionEntiere, src: Local },
+    /// Réel → entier comme `as` en Rust (`entier(x)`) : vers zéro, borné à
+    /// [-2⁶³, 2⁶³ - 1], NaN donne 0.
+    ReelVersEntier { dst: Local, src: Local },
+    /// Erreur au message fait de deux textes constants et d'une valeur
+    /// (`Entier` ou `Reel`) écrite entre eux comme par `dist` ; avec
+    /// `sans_decimale`, un réel entier est écrit sans « .0 » (la valeur d'un
+    /// entier trop grand venu d'un réel). Sans runtime seulement.
+    LeverAvecValeur { avant: Texte, valeur: Local, apres: Texte, sans_decimale: bool, echec: SiEchec },
     /// `dist` de valeurs typées (`Entier`, `Reel`, `Bool`) et de textes
     /// écrits dans le programme : les morceaux bout à bout puis un saut de
     /// ligne, sur la sortie standard, sans runtime (niveau 4). Échoue si la
@@ -423,12 +468,13 @@ impl Instr {
             | Methode { dst, .. } | EstNul { dst, .. } | Contient { dst, .. } | Longueur { dst, .. }
             | Element { dst, .. } | Dict { dst, .. } | Predefinie { dst, .. } | PrendreErreur { dst }
             | MettreDeCote { dst } | Fermeture { dst, .. } | Capture { dst, .. } | AppelValeur { dst, .. }
-            | LireArgument { dst, .. } => Some(*dst),
+            | LireArgument { dst, .. } | FonctionReelle { dst, .. } | FonctionEntiere { dst, .. }
+            | ReelVersEntier { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
             | DictPoser { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } | EcrireResultat { .. }
-            | NoterLigne { .. } | Ecrire { .. } => None,
+            | NoterLigne { .. } | Ecrire { .. } | LeverAvecValeur { .. } => None,
         }
     }
 
@@ -442,7 +488,7 @@ impl Instr {
             | LeverValeur { echec, .. } | BorneDe { echec, .. } | Indexer { echec, .. } | IndexerEcrire { echec, .. }
             | Tranche { echec, .. } | TrancheEcrire { echec, .. } | Elements { echec, .. } | Methode { echec, .. }
             | Contient { echec, .. } | Predefinie { echec, .. } | Remettre { echec, .. } | Echouer { echec }
-            | AppelValeur { echec, .. } | Ecrire { echec, .. } => Some(*echec),
+            | AppelValeur { echec, .. } | Ecrire { echec, .. } | LeverAvecValeur { echec, .. } => Some(*echec),
             _ => None,
         }
     }
@@ -456,12 +502,14 @@ impl Instr {
             Constante { val, .. } => matches!(val, self::Constante::Nul | self::Constante::Texte(_)),
             GrandLitteral { .. } | Emballer { .. } | Deballer { .. } | Verifier { .. } | Verite { .. }
             | OpDyn { .. } | ComparerDyn { .. } | NegDyn { .. } | EnTexte { .. } | Afficher { .. }
-            | LireGlobale { .. } | EcrireGlobale { .. } | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
+            | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
             | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. } | TrancheEcrire { .. } | Elements { .. }
             | Methode { .. } | EstNul { .. } | Contient { .. } | Longueur { .. } | Element { .. } | Ajouter { .. }
             | Dict { .. } | DictPoser { .. } | Predefinie { .. } | PrendreErreur { .. } | Fermeture { .. }
             | Capture { .. } | AppelValeur { .. } | LireArgument { .. } | EcrireResultat { .. } => true,
-            // Copier un Dyn compte une référence ; les erreurs passent par la runtime.
+            // Copier un Dyn compte une référence ; les erreurs passent par la
+            // runtime. Une variable globale `Dyn` demande la runtime : son
+            // local `Dyn` le dit déjà (comme pour `Copier`).
             _ => false,
         }
     }
@@ -590,8 +638,19 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         }
                     }
                     Instr::LireGlobale { dst, globale } | Instr::EcrireGlobale { src: dst, globale } => {
-                        if *globale >= m.globales { return Err(format!("globale {globale} inconnue")); }
-                        est(*dst, Dyn, "globale")
+                        let t = m.globales.get(*globale as usize).ok_or_else(|| format!("globale {globale} inconnue"))?;
+                        est(*dst, *t, "globale")
+                    }
+                    Instr::FonctionReelle { dst, src, .. } => { est(*src, Reel, "fonction réelle")?; est(*dst, Reel, "fonction réelle") }
+                    Instr::FonctionEntiere { dst, src, .. } => { est(*src, Entier, "fonction entière")?; est(*dst, Entier, "fonction entière") }
+                    Instr::ReelVersEntier { dst, src } => { est(*src, Reel, "conversion")?; est(*dst, Entier, "conversion") }
+                    Instr::LeverAvecValeur { avant, valeur, apres, sans_decimale, .. } => {
+                        texte(*avant)?;
+                        texte(*apres)?;
+                        match (local(*valeur)?, sans_decimale) {
+                            (Reel, _) | (Entier, false) => Ok(()),
+                            (t, _) => Err(format!("valeur d'erreur {t:?}")),
+                        }
                     }
                     Instr::Lever { erreur, .. } => match erreur {
                         Erreur::Message { message, indice } => {
@@ -721,11 +780,11 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
 }
 
 /// Le module se passe-t-il de la runtime (niveau 4) ? Aucune instruction
-/// dynamique, aucune variable globale, aucun local `Dyn`. Rend la première
+/// dynamique, aucune variable globale ou locale `Dyn`. Rend la première
 /// raison du contraire (une faute du front-end en mode autonome).
 pub fn autonome(m: &Module) -> Result<(), String> {
-    if m.globales > 0 {
-        return Err(format!("{} variable(s) globale(s)", m.globales));
+    if let Some(g) = m.globales.iter().position(|t| *t == Type::Dyn) {
+        return Err(format!("variable globale g{g} Dyn"));
     }
     for f in &m.fonctions {
         if let Some(n) = f.locaux.iter().position(|t| *t == Type::Dyn) {
@@ -747,7 +806,7 @@ pub fn autonome(m: &Module) -> Result<(), String> {
 
 impl fmt::Display for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "; fichier : {:?}, {} globale(s)", self.textes[self.fichier.0 as usize], self.globales)?;
+        writeln!(f, "; fichier : {:?}, {} globale(s)", self.textes[self.fichier.0 as usize], self.globales.len())?;
         for (i, t) in self.textes.iter().enumerate() {
             writeln!(f, "t{i} = {t:?}")?;
         }
@@ -881,6 +940,13 @@ impl fmt::Display for AffInstr<'_> {
                     Morceau::Valeur(l) => v(l),
                 }).collect();
                 write!(f, "écrire {}{}", m.join(" "), e(echec))
+            }
+            Instr::FonctionReelle { dst, f: g, src } => write!(f, "{} = {g:?}({})", v(dst), v(src)),
+            Instr::FonctionEntiere { dst, f: g, src } => write!(f, "{} = {g:?}({})", v(dst), v(src)),
+            Instr::ReelVersEntier { dst, src } => write!(f, "{} = entier({})", v(dst), v(src)),
+            Instr::LeverAvecValeur { avant, valeur, apres, sans_decimale, echec } => {
+                let s = if *sans_decimale { " sans décimale" } else { "" };
+                write!(f, "lever t{} {}{s} t{}{}", avant.0, v(valeur), apres.0, e(echec))
             }
         }
     }

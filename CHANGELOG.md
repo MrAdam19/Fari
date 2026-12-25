@@ -62,7 +62,7 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 
 - Sous Linux (x86-64 et ARM64), un programme **entièrement typé** se
   compile sans runtime ni socle : `fari compiler fib.fari -o fib` donne un
-  PIE statique de 4 392 octets (4 040 pour ARM64), sans interpréteur ni
+  PIE statique de 4 400 octets (4 048 pour ARM64), sans interpréteur ni
   table dynamique, même quand aucun socle n'est disponible. Le code vient
   de Cranelift, plus quelques instructions écrites à la main (point
   d'entrée, appel système, changement de pile, retour de signal),
@@ -77,6 +77,17 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   `%` entre réels (`fmod` de musl transcrit), calculs mêlés d'entiers,
   infinis, NaN, division et modulo par zéro. `//` et `**` avec un réel
   restent refusés.
+- Fonctions prédéfinies sans runtime : `abs`, `min`, `max`, `racine`,
+  `signe`, `entier`, `reel`, `plancher`, `plafond`, `arrondir`,
+  `troncature` et leurs autres noms, comparées à l'interpréteur (cas
+  limites, erreurs, valeurs au hasard). Un résultat entier sans limite
+  (`plancher(x)`, `abs(n)`…) va dans un `entier` typé, avec l'erreur de
+  l'interpréteur s'il n'y tient pas. La racine d'un négatif arrête le
+  programme avec le même message et le même code qu'avec le socle
+  (différence voulue : l'interpréteur écrit un nombre complexe).
+- Les fonctions lisent les variables `entier`, `reel` et `bool` du niveau
+  principal comme l'interpréteur : une copie prise à leur définition, que
+  chaque appel retrouve intacte.
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut

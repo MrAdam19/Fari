@@ -130,6 +130,13 @@ struct Partage<'a, 'p> {
     /// Par fonction, sans runtime : elle ne rend rien (aucun `rend`, aucun
     /// `rendre` d'une valeur) ; son résultat (nul) ne sert pas.
     procedures: Vec<bool>,
+    /// Par fonction, sans runtime : le type des variables du niveau principal
+    /// visibles à sa définition (relevé par un premier abaissement du niveau
+    /// principal), pour typer les copies qu'elle en fait.
+    types_avant: Vec<HashMap<String, Type>>,
+    /// Premier abaissement du niveau principal : seulement relever
+    /// `types_avant`.
+    releve: bool,
 }
 
 impl Partage<'_, '_> {
@@ -184,6 +191,45 @@ fn refus_generique(i: &Instr) -> Option<String> {
         _ => "une valeur sans type (variable, paramètre ou résultat sans annotation, ou mélange de types)",
     };
     Some(format!("{quoi} : {SANS_RUNTIME}."))
+}
+
+/// Fonctions prédéfinies des nombres prises en charge sans runtime.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Numerique {
+    Abs,
+    /// `min` (vrai) ou `max`.
+    MinMax(bool),
+    /// `plancher`, `plafond`, `troncature`.
+    Arrondi(fir::FonctionReelle),
+    Arrondir,
+    Racine,
+    Signe,
+    Entier,
+    Reel,
+}
+
+impl Numerique {
+    /// Selon la table des prédéfinies de la runtime (mêmes noms et alias).
+    fn de(nom: &str) -> Option<Numerique> {
+        use fari_abi::predefinie::{numero, Fonction as F, NOMS};
+        Some(match NOMS[numero(nom)? as usize].1 {
+            F::Abs => Numerique::Abs,
+            F::Min => Numerique::MinMax(true),
+            F::Max => Numerique::MinMax(false),
+            F::Troncature => Numerique::Arrondi(fir::FonctionReelle::Tronque),
+            F::Arrondir => Numerique::Arrondir,
+            F::Racine => Numerique::Racine,
+            F::Entier => Numerique::Entier,
+            F::Reel => Numerique::Reel,
+            F::Usuelle => match nom {
+                "plancher" | "floor" | "partie_entiere" => Numerique::Arrondi(fir::FonctionReelle::Plancher),
+                "plafond" | "ceil" => Numerique::Arrondi(fir::FonctionReelle::Plafond),
+                "signe" => Numerique::Signe,
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
 }
 
 /// Une fonction rend-elle une valeur (`rendre expression`, hors des
@@ -267,6 +313,8 @@ fn abaisser_en<'p>(programme: &'p [Stmt], analyse: &Analyse<'p>, fichier: &str, 
         refus: None,
         refus_generique: false,
         procedures: vec![false; analyse.fonctions.len()],
+        types_avant: vec![HashMap::new(); analyse.fonctions.len()],
+        releve: false,
     };
     s.m.fichier = s.m.texte(fichier);
     // Fonctions : d'abord leurs signatures (pour les appels), puis leurs corps.
@@ -294,10 +342,21 @@ fn abaisser_en<'p>(programme: &'p [Stmt], analyse: &Analyse<'p>, fichier: &str, 
         if f.valeur_prise {
             let cible = s.ids[i];
             let porte = porte(&mut s, f.nom, f.params, cible, false)?;
-            let globale = s.m.globales;
-            s.m.globales += 1;
+            let globale = s.m.globales.len() as u32;
+            s.m.globales.push(Type::Dyn);
             s.objets[i] = Some((porte, globale));
         }
+    }
+    // Sans runtime, une fonction qui lit une variable du niveau principal en
+    // fait une copie typée : le type de la variable vient d'un premier
+    // abaissement du niveau principal, aussitôt oublié (ses erreurs aussi :
+    // le vrai les redonnera, dans l'ordre).
+    if autonome && analyse.fonctions.iter().any(|f| !f.liees_avant.is_empty()) {
+        let (m, refus, generique, fermetures) = (s.m.clone(), s.refus.clone(), s.refus_generique, s.fermetures.clone());
+        s.releve = true;
+        let _ = Corps::principale(&mut s, programme);
+        s.releve = false;
+        (s.m, s.refus, s.refus_generique, s.fermetures) = (m, refus, generique, fermetures);
     }
     for i in 0..analyse.fonctions.len() {
         let corps = Corps::fonction(&mut s, i)?;
@@ -334,8 +393,37 @@ struct Corps<'s, 'a, 'p> {
     /// Au niveau principal : position de l'instruction en cours parmi
     /// celles du niveau principal.
     position: usize,
-    /// Sans runtime : variables de boucle `de` (entiers sans type), par local.
-    libres: HashMap<fir::Local, String>,
+    /// Sans runtime : entiers de 64 bits mais sans type (variables de boucle
+    /// `de`, copies du niveau principal, résultats de fonctions
+    /// prédéfinies), par local, pour le message qui refuse d'en calculer.
+    libres: HashMap<fir::Local, Libre>,
+    /// Sans runtime : entiers en attente (`plancher(x)` d'un réel,
+    /// `abs(n)`…), par local (jamais écrit) donné à la conversion vers un
+    /// `entier` typé, seule à savoir les prendre.
+    attentes: HashMap<fir::Local, Attente>,
+}
+
+/// Origine d'un entier sans type, sans runtime.
+#[derive(Clone, Debug)]
+enum Libre {
+    /// Variable d'une boucle `de`.
+    Boucle(String),
+    /// Copie d'une variable du niveau principal dans une fonction.
+    Copie { nom: String, fonction: String },
+    /// Résultat d'une fonction prédéfinie.
+    Resultat(String),
+}
+
+/// Entier dont la valeur n'existe qu'une fois convertie en `entier` typé :
+/// sans limite dans l'interpréteur, il donne à la conversion l'erreur
+/// « entier trop grand » (ou, pour un réel infini ou NaN, « type 'entier'
+/// attendu ») s'il ne tient pas en 64 bits.
+#[derive(Clone, Copy, Debug)]
+enum Attente {
+    /// Réel déjà arrondi à un entier (`Reel`), ou infini, ou NaN.
+    DeReel(fir::Local),
+    /// `abs(n)` (`Entier`) : trop grand pour -2⁶³.
+    Absolu(fir::Local),
 }
 
 impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
@@ -364,6 +452,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             finaux: Vec::new(),
             position: 0,
             libres: HashMap::new(),
+            attentes: HashMap::new(),
         };
         c.corps_de_fonction(corps_ast, info_ligne)
     }
@@ -394,6 +483,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             finaux: Vec::new(),
             position: 0,
             libres: HashMap::new(),
+            attentes: HashMap::new(),
         };
         c.corps_de_fonction(corps_ast, ligne)
     }
@@ -415,6 +505,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         c.aller(fin);
         c.ligne = 0;
         c.rendre_nul()?;
+        c.sans_attente()?;
         let mut f = c.f;
         let prologue = std::mem::take(&mut c.prologue);
         f.blocs[0].instrs.splice(0..0, prologue);
@@ -437,6 +528,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             finaux: Vec::new(),
             position: 0,
             libres: HashMap::new(),
+            attentes: HashMap::new(),
         };
         for (position, st) in programme.iter().enumerate() {
             c.position = position;
@@ -445,15 +537,30 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 // déposées dans ses variables globales.
                 c.ligne = *line;
                 let f = c.s.analyse.index[name.as_str()];
+                if c.s.releve {
+                    // Premier abaissement : le type des variables visibles.
+                    let mut types = HashMap::new();
+                    for p in &c.portees {
+                        for (nom, var) in p {
+                            types.insert(nom.clone(), c.type_de(var.local));
+                        }
+                    }
+                    c.s.types_avant[f] = types;
+                }
                 for (nom, g) in c.s.captures[f].clone() {
-                    c.refuser(format!(
-                        "« {} » lit « {} », variable du niveau principal définie avant elle : sans runtime, passez-la en \
-                         paramètre typé (« {}: entier »).", super::modules::sans_marques(name), super::modules::sans_marques(&nom),
-                        super::modules::sans_marques(&nom)));
                     let var = c.lexical(&nom).ok_or_else(|| Erreur::nouvelle(*line, format!(
                         "incohérence interne : « {nom} », copiée par « {name} », est introuvable")))?;
-                    let d = c.en_dyn(Val { local: var.local, temporaire: false, entier: None });
-                    c.emettre(Instr::EcrireGlobale { globale: g, src: d.local });
+                    let typee = c.s.m.globales[g as usize];
+                    if typee == Type::Dyn {
+                        let d = c.en_dyn(Val { local: var.local, temporaire: false, entier: None });
+                        c.emettre(Instr::EcrireGlobale { globale: g, src: d.local });
+                    } else if c.type_de(var.local) == typee {
+                        // Sans runtime : la copie typée, faite à la définition.
+                        c.emettre(Instr::EcrireGlobale { globale: g, src: var.local });
+                    } else {
+                        return Err(Erreur::nouvelle(*line, format!(
+                            "incohérence interne : « {nom} », copiée par « {name} », a changé de type")));
+                    }
                 }
                 // Employée comme valeur : son objet fonction (un seul : `f == f`).
                 if let Some((porte, g)) = c.s.objets[f] {
@@ -469,13 +576,25 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
         }
         c.terminer(Fin::Rendre(None));
+        c.sans_attente()?;
         Ok(c.f)
+    }
+
+    /// Tout entier en attente a été converti (sinon son local, jamais écrit,
+    /// serait lu).
+    fn sans_attente(&self) -> Result<(), Erreur> {
+        if self.attentes.is_empty() {
+            return Ok(());
+        }
+        Err(Erreur::nouvelle(self.ligne, "incohérence interne (entier en attente non converti) : merci de signaler ce programme."))
     }
 
     // ─── Blocs et instructions IR ─────────────────────────────────────────
 
     fn emettre(&mut self, i: Instr) {
-        if self.s.autonome && i.dynamique() {
+        let globale_dyn = matches!(&i, Instr::LireGlobale { globale, .. } | Instr::EcrireGlobale { globale, .. }
+            if self.s.m.globales[*globale as usize] == Type::Dyn);
+        if self.s.autonome && (i.dynamique() || globale_dyn) {
             if let Some(m) = refus_generique(&i) {
                 self.s.noter_refus(self.ligne, m, true);
             }
@@ -618,6 +737,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// Met une valeur au type demandé par une annotation (avec vérification).
     fn convertir(&mut self, v: Val, cible: Cible, lieu: Lieu, echec: SiEchec) -> Val {
+        if let Some(a) = self.attentes.remove(&v.local) {
+            return self.entier_en_attente(a, cible, lieu, echec);
+        }
         let attendu = match cible {
             Cible::Libre => return self.en_dyn(v),
             Cible::Annotation(a) => {
@@ -646,6 +768,87 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let dst = self.f.local(t);
         self.emettre(Instr::Deballer { dst, src: d.local, attendu, lieu, echec });
         Val::temp(dst)
+    }
+
+    /// Conversion vers `entier` d'un entier en attente (sans runtime), avec
+    /// les erreurs de l'interpréteur s'il ne tient pas en 64 bits.
+    fn entier_en_attente(&mut self, a: Attente, cible: Cible, lieu: Lieu, echec: SiEchec) -> Val {
+        if !matches!(cible, Cible::Statique(Statique::Entier)) {
+            self.refuser("incohérence interne (entier en attente hors d'un « entier » typé) : merci de signaler ce programme.");
+            return self.valeur_morte(type_de_cible(cible));
+        }
+        match a {
+            Attente::Absolu(n) => {
+                // abs(-2⁶³) = 2⁶³ ne tient pas.
+                let min = self.constante(Constante::Entier(i64::MIN), Type::Entier);
+                let egal = self.f.local(Type::Bool);
+                self.emettre(Instr::Comparer { dst: egal, op: fir::Cmp::Egal, a: n, b: min.local });
+                let (trop, suite) = (self.f.bloc(), self.f.bloc());
+                self.terminer(Fin::Si { cond: egal, alors: trop, sinon: suite });
+                self.aller(trop);
+                let (avant, apres) = self.message_conversion(lieu, true);
+                self.lever_message(&format!("{avant}9223372036854775808{apres}"), echec);
+                self.aller(suite);
+                let dst = self.f.local(Type::Entier);
+                self.emettre(Instr::FonctionEntiere { dst, f: fir::FonctionEntiere::Absolu, src: n });
+                Val::temp(dst)
+            }
+            Attente::DeReel(r) => {
+                // Infini ou NaN (r - r n'y vaut pas 0) : un réel, pas un entier.
+                let zero = self.constante(Constante::Reel(0.0), Type::Reel);
+                let difference = self.f.local(Type::Reel);
+                let e = self.echec();
+                self.emettre(Instr::OpReel { dst: difference, op: fir::OpReel::Soustraire, a: r, b: r, echec: e });
+                let fini = self.f.local(Type::Bool);
+                self.emettre(Instr::Comparer { dst: fini, op: fir::Cmp::Egal, a: difference, b: zero.local });
+                let (suite, pas_fini) = (self.f.bloc(), self.f.bloc());
+                self.terminer(Fin::Si { cond: fini, alors: suite, sinon: pas_fini });
+                self.aller(pas_fini);
+                let (avant, apres) = self.message_conversion(lieu, false);
+                let (avant, apres) = (self.s.m.texte(&avant), self.s.m.texte(&apres));
+                self.emettre(Instr::LeverAvecValeur { avant, valeur: r, apres, sans_decimale: false, echec });
+                self.terminer(Fin::Inaccessible);
+                // Hors de [-2⁶³, 2⁶³[ : un entier trop grand.
+                self.aller(suite);
+                let (avant, apres) = self.message_conversion(lieu, true);
+                let (avant, apres) = (self.s.m.texte(&avant), self.s.m.texte(&apres));
+                for (borne, op) in [(9223372036854775808.0, fir::Cmp::SuperieurEgal), (-9223372036854775808.0, fir::Cmp::Inferieur)] {
+                    let borne = self.constante(Constante::Reel(borne), Type::Reel);
+                    let dehors = self.f.local(Type::Bool);
+                    self.emettre(Instr::Comparer { dst: dehors, op, a: r, b: borne.local });
+                    let (trop, dedans) = (self.f.bloc(), self.f.bloc());
+                    self.terminer(Fin::Si { cond: dehors, alors: trop, sinon: dedans });
+                    self.aller(trop);
+                    self.emettre(Instr::LeverAvecValeur { avant, valeur: r, apres, sans_decimale: true, echec });
+                    self.terminer(Fin::Inaccessible);
+                    self.aller(dedans);
+                }
+                let dst = self.f.local(Type::Entier);
+                self.emettre(Instr::ReelVersEntier { dst, src: r });
+                Val::temp(dst)
+            }
+        }
+    }
+
+    /// Message d'une conversion vers `entier` qui échoue à `lieu`, coupé
+    /// autour de la valeur : entier trop grand, ou réel (`mauvais_type`).
+    fn message_conversion(&self, lieu: Lieu, trop_grand: bool) -> (String, String) {
+        use fari_runtime::messages::{self, Lieu as L};
+        let t = |x: fir::Texte| self.s.m.textes[x.0 as usize].clone();
+        let (a, b) = match lieu {
+            Lieu::Parametre { fonction, parametre } | Lieu::Defaut { fonction, parametre } => (t(fonction), t(parametre)),
+            Lieu::Variable { nom: x } | Lieu::Retour { fonction: x } => (t(x), String::new()),
+        };
+        let l = match lieu {
+            Lieu::Parametre { .. } => L::Parametre { fonction: &a, parametre: &b },
+            Lieu::Defaut { .. } => L::Defaut { fonction: &a, parametre: &b },
+            Lieu::Variable { .. } => L::Variable { nom: &a },
+            Lieu::Retour { .. } => L::Retour { fonction: &a },
+        };
+        const MARQUE: &str = "\u{1}";
+        let m = if trop_grand { messages::entier_trop_grand(l, MARQUE) } else { messages::mauvais_type(l, "entier", "reel", MARQUE) };
+        let (avant, apres) = m.split_once(MARQUE).unwrap_or((&m, ""));
+        (avant.to_string(), apres.to_string())
     }
 
     /// Paramètres de la fonction (ou fermeture) en cours.
@@ -689,32 +892,54 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         if let Some(v) = self.lexical(nom) {
             return Some(v);
         }
-        let lecture = match self.ou {
+        let indice = match self.ou {
             Ou::Principal => return None,
             Ou::Fonction(f) => {
                 if !self.s.analyse.fonctions[f].liees_avant.contains(nom) {
                     return None;
                 }
-                let fonction = super::modules::sans_marques(self.s.analyse.fonctions[f].nom);
-                let n = super::modules::sans_marques(nom);
-                self.refuser(format!(
-                    "« {fonction} » lit « {n} », variable du niveau principal : sans runtime, passez-la en paramètre typé \
-                     (« {n}: entier »)."));
-                let g = self.s.m.globales;
-                self.s.m.globales += 1;
-                self.s.captures[f].push((nom.to_string(), g));
-                Ok(g)
+                return Some(self.copie_du_principal(f, nom));
             }
-            Ou::Fermeture(_) => Err(self.copies.iter().position(|c| c == nom)? as u32),
+            Ou::Fermeture(_) => self.copies.iter().position(|c| c == nom)? as u32,
         };
         let local = self.f.local(Type::Dyn);
-        self.prologue.push(match lecture {
-            Ok(globale) => Instr::LireGlobale { dst: local, globale },
-            Err(indice) => Instr::Capture { dst: local, fonction: fir::Local(0), indice },
-        });
+        self.prologue.push(Instr::Capture { dst: local, fonction: fir::Local(0), indice });
         let var = Var { local, typee: None };
         self.portees[0].insert(nom.to_string(), var);
         Some(var)
+    }
+
+    /// Dans la fonction `f`, copie de la variable `nom` du niveau principal,
+    /// déposée dans une variable globale à la définition de `f` et lue à
+    /// chaque appel. Sans runtime, la copie a le type de la variable ; un
+    /// entier y est sans type, comme dans l'interpréteur (aucun calcul ne
+    /// peut le prendre).
+    fn copie_du_principal(&mut self, f: usize, nom: &str) -> Var {
+        let typee = match self.s.types_avant[f].get(nom) {
+            Some(t) if self.s.autonome && *t != Type::Dyn => *t,
+            _ => {
+                if self.s.autonome {
+                    let fonction = super::modules::sans_marques(self.s.analyse.fonctions[f].nom);
+                    let n = super::modules::sans_marques(nom);
+                    self.refuser(format!(
+                        "« {fonction} » lit « {n} », variable du niveau principal sans type connu : sans runtime, passez-la \
+                         en paramètre typé (« {n}: entier »)."));
+                }
+                Type::Dyn
+            }
+        };
+        let g = self.s.m.globales.len() as u32;
+        self.s.m.globales.push(typee);
+        self.s.captures[f].push((nom.to_string(), g));
+        let local = self.f.local(typee);
+        self.prologue.push(Instr::LireGlobale { dst: local, globale: g });
+        if typee == Type::Entier {
+            let fonction = super::modules::sans_marques(self.s.analyse.fonctions[f].nom);
+            self.libres.insert(local, Libre::Copie { nom: super::modules::sans_marques(nom), fonction });
+        }
+        let var = Var { local, typee: None };
+        self.portees[0].insert(nom.to_string(), var);
+        var
     }
 
     fn lier(&mut self, nom: &str, var: Var) {
@@ -953,11 +1178,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.terminer(Fin::Inaccessible);
             }
             Stmt::VarDecl { name, type_ann, value, .. } => {
+                let cible = cible_de(type_ann.as_deref());
                 let v = match value {
+                    Some(e) if matches!(cible, Cible::Statique(Statique::Entier)) => self.expr_vers_entier(e)?,
                     Some(e) => self.expr(e)?,
                     None => self.constante(Constante::Nul, Type::Dyn),
                 };
-                let cible = cible_de(type_ann.as_deref());
                 if self.s.autonome {
                     if let Some(local) = self.variable_deduite(name, v, cible, value.is_none()) {
                         self.lier(name, Var { local, typee: None });
@@ -975,7 +1201,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.lier(name, Var { local, typee });
             }
             Stmt::Assign { target: AssignTarget::Variable(name), value, .. } => {
-                let v = self.expr(value)?;
+                let v = if self.lexical(name).is_some_and(|v| matches!(v.typee, Some(Statique::Entier))) {
+                    self.expr_vers_entier(value)?
+                } else {
+                    self.expr(value)?
+                };
                 self.affecter(name, v)?;
             }
             Stmt::Assign { target: AssignTarget::Index { obj, index }, value, .. } => {
@@ -1043,7 +1273,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             Stmt::ForEach { vars, iter_expr, body, line } => self.por_cadhuna(vars, iter_expr, body, *line)?,
             Stmt::Return { value, .. } => {
+                let ret = match self.ou {
+                    Ou::Fonction(f) => self.s.analyse.fonctions[f].ret_type,
+                    Ou::Fermeture(k) => self.s.analyse.fermetures[k].ret_type,
+                    Ou::Principal => None,
+                };
                 let v = match value {
+                    Some(e) if matches!(cible_de(ret), Cible::Statique(Statique::Entier)) => Some(self.expr_vers_entier(e)?),
                     Some(e) => Some(self.expr(e)?),
                     None => None,
                 };
@@ -1311,7 +1547,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             // calcul ne peut le prendre : il serait sans limite).
             let v = self.f.local(Type::Entier);
             self.emettre(Instr::Copier { dst: v, src: i });
-            self.libres.insert(v, super::modules::sans_marques(var));
+            self.libres.insert(v, Libre::Boucle(super::modules::sans_marques(var)));
             self.lier(var, Var { local: v, typee: None });
         } else {
             let v = self.f.local(Type::Dyn);
@@ -1660,9 +1896,16 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// de boucle, entiers écrits en chiffres), qui seraient sans limite.
     fn refuser_calcul_libre(&mut self, operandes: &[fir::Local]) {
         let message = match operandes.iter().find_map(|l| self.libres.get(l)) {
-            Some(n) => format!(
+            Some(Libre::Boucle(n)) => format!(
                 "calcul sur « {n} », variable de boucle : c'est un entier sans type (sans limite). Copiez-la dans une \
                  variable typée (« quet k: entier <- {n} ») et calculez avec elle."),
+            Some(Libre::Copie { nom: n, fonction }) => format!(
+                "calcul sur « {n} », variable du niveau principal lue par « {fonction} » : dans la fonction, sa copie est \
+                 un entier sans type (sans limite). Copiez-la dans une variable typée (« quet k: entier <- {n} ») et \
+                 calculez avec elle."),
+            Some(Libre::Resultat(f)) => format!(
+                "calcul sur le résultat de « {f} » : c'est un entier sans type (sans limite). Mettez-le dans une variable \
+                 typée (« quet k: entier <- {f}(…) ») et calculez avec elle."),
             None => "calcul entre entiers écrits en chiffres : sans type, ils sont sans limite. Écrivez le résultat, ou \
                      mettez l'un d'eux dans une variable typée (« quet n: entier <- … »)."
                 .to_string(),
@@ -1840,7 +2083,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             } else if numerique(ta) && numerique(tb) && *op == BinOp::FloorDiv {
                 self.refuser(format!(
                     "« // » avec un réel : son résultat est un entier ou un réel selon sa taille ; {SANS_RUNTIME}. \
-                     Écrivez « plancher(a / b) »"
+                     Écrivez « quet k: entier <- plancher(a / b) »"
                 ));
             } else if numerique(ta) && numerique(tb) {
                 self.refuser(format!("« ** » avec un réel (puissance réelle) : {SANS_RUNTIME}."));
@@ -1919,6 +2162,220 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             valeurs.push(self.en_dyn(v).local);
         }
         Ok(valeurs)
+    }
+
+    /// Valeur d'une expression dont la destination est un `entier` typé
+    /// (variable, paramètre, résultat). Sans runtime, `plancher(x)` d'un réel
+    /// (et `plafond`, `troncature`, `arrondir`) ou `abs(n)` d'un entier y est
+    /// permis : son résultat, sans limite dans l'interpréteur, reste en
+    /// attente de la conversion, qui donne la même erreur que lui s'il ne
+    /// tient pas en 64 bits.
+    fn expr_vers_entier(&mut self, e: &'p Expr) -> Result<Val, Erreur> {
+        if self.s.autonome {
+            if let Expr::Call { name, args, line } = e {
+                let a = self.s.analyse;
+                if !a.index.contains_key(name.as_str())
+                    && self.lexical(name).is_none()
+                    && !a.est_liee(name)
+                    && !super::analyse::est_affichage(name)
+                {
+                    let ligne_appel = if *line > 0 { *line } else { self.ligne };
+                    if let Some(v) = self.predefinie_autonome(name, args, ligne_appel, true)? {
+                        return Ok(v);
+                    }
+                }
+            }
+        }
+        self.expr(e)
+    }
+
+    /// Fonctions prédéfinies sans runtime (niveau 4) : celles des nombres
+    /// dont le résultat a un type connu. `None` : une autre (refusée par
+    /// l'appelant), sans avoir rien abaissé. Avec `vers_entier` (destination
+    /// `entier` typée), un résultat entier sans limite est permis, en
+    /// attente de la conversion.
+    fn predefinie_autonome(&mut self, nom: &str, args: &'p [Expr], ligne_appel: usize, vers_entier: bool) -> Result<Option<Val>, Erreur> {
+        let Some(genre) = Numerique::de(nom) else { return Ok(None) };
+        let mut valeurs = Vec::with_capacity(args.len());
+        for a in args {
+            valeurs.push(self.expr(a)?);
+        }
+        let n = valeurs.len();
+        let (moins, plus, il_faut) = match genre {
+            Numerique::MinMax(_) => (1, usize::MAX, "au moins un"),
+            Numerique::Arrondir => (1, 2, "un ou deux (le nombre, puis ses chiffres après la virgule)"),
+            _ => (1, 1, "un seul"),
+        };
+        if n < moins || n > plus {
+            let s = if n > 1 { "s" } else { "" };
+            self.refuser(format!("« {nom} » avec {n} argument{s} : sans runtime, il en faut {il_faut}."));
+            return Ok(Some(self.valeur_morte(Type::Entier)));
+        }
+        let types: Vec<Type> = valeurs.iter().map(|v| self.type_de(v.local)).collect();
+        // Les chiffres de `arrondir` sont lus plus bas.
+        let nombres = if genre == Numerique::Arrondir { &types[..1] } else { &types[..] };
+        if nombres.contains(&Type::Dyn) {
+            self.refuser(format!("« {nom} » d'une valeur sans type : {SANS_RUNTIME}."));
+            return Ok(Some(self.valeur_morte(Type::Entier)));
+        }
+        if nombres.contains(&Type::Bool) {
+            self.refuser(format!(
+                "« {nom} » d'un booléen : sans runtime, il faut un nombre (écrivez « 1 si b autrement 0 »)."));
+            return Ok(Some(self.valeur_morte(Type::Entier)));
+        }
+        let (x, t) = (valeurs[0], types[0]);
+        let reel = t == Type::Reel;
+        let v = match genre {
+            Numerique::Abs if reel => Val::temp(self.fonction_reelle(fir::FonctionReelle::Absolu, x.local)),
+            Numerique::Abs => {
+                if vers_entier {
+                    return Ok(Some(self.en_attente(Attente::Absolu(x.local))));
+                }
+                self.refuser(format!(
+                    "« {nom} » d'un entier : son résultat est sans limite (celui de -9223372036854775808 ne tient pas en \
+                     64 bits) ; sans runtime, mettez-le dans une variable typée (« quet a: entier <- {nom}(…) »)."));
+                self.valeur_morte(Type::Entier)
+            }
+            Numerique::Signe => {
+                let dst = self.f.local(Type::Entier);
+                if reel {
+                    let s = self.fonction_reelle(fir::FonctionReelle::Signe, x.local);
+                    self.emettre(Instr::ReelVersEntier { dst, src: s });
+                } else {
+                    self.emettre(Instr::FonctionEntiere { dst, f: fir::FonctionEntiere::Signe, src: x.local });
+                }
+                self.libre(dst, nom)
+            }
+            Numerique::Entier => {
+                let dst = self.f.local(Type::Entier);
+                if reel {
+                    self.emettre(Instr::ReelVersEntier { dst, src: x.local });
+                } else {
+                    self.emettre(Instr::Copier { dst, src: x.local });
+                }
+                self.libre(dst, nom)
+            }
+            Numerique::Reel => self.en_reel(x),
+            Numerique::Racine => {
+                let r = self.en_reel(x);
+                // Négatif : un résultat complexe, comme avec la runtime.
+                let zero = self.constante(Constante::Reel(0.0), Type::Reel);
+                let negatif = self.f.local(Type::Bool);
+                self.emettre(Instr::Comparer { dst: negatif, op: fir::Cmp::Inferieur, a: r.local, b: zero.local });
+                let (complexe, suite) = (self.f.bloc(), self.f.bloc());
+                self.terminer(Fin::Si { cond: negatif, alors: complexe, sinon: suite });
+                self.aller(complexe);
+                let avant = self.s.m.texte(&format!("le résultat complexe de « {nom} » pour "));
+                let apres = self.s.m.texte(
+                    " : pas encore pris en charge par les programmes compilés (l'interpréteur l'exécute : « fari \
+                     programme.fari »).");
+                let echec = self.echec_a(ligne_appel);
+                self.emettre(Instr::LeverAvecValeur { avant, valeur: x.local, apres, sans_decimale: false, echec });
+                self.terminer(Fin::Inaccessible);
+                self.aller(suite);
+                Val::temp(self.fonction_reelle(fir::FonctionReelle::Racine, r.local))
+            }
+            Numerique::Arrondi(_) | Numerique::Arrondir if !reel => {
+                // Un entier reste lui-même (les chiffres de `arrondir` ne
+                // comptent pas).
+                let dst = self.f.local(Type::Entier);
+                self.emettre(Instr::Copier { dst, src: x.local });
+                self.libre(dst, nom)
+            }
+            Numerique::Arrondi(f) => self.arrondi_entier(nom, f, x.local, vers_entier),
+            Numerique::Arrondir => {
+                let chiffres = match valeurs.get(1) {
+                    None => Some(0),
+                    Some(c) => c.entier.filter(|_| types[1] == Type::Entier),
+                };
+                match chiffres {
+                    Some(0) => self.arrondi_entier(nom, fir::FonctionReelle::Proche, x.local, vers_entier),
+                    Some(k) => {
+                        // `nombres::arrondir`, le même calcul que l'interpréteur.
+                        let f = 10f64.powi(k as i32);
+                        if f == 0.0 || f.is_infinite() {
+                            // (x × 0).round() / 0 et (x × ∞).round() / ∞ : NaN.
+                            self.constante(Constante::Reel(f64::NAN), Type::Reel)
+                        } else {
+                            let f = self.constante(Constante::Reel(f), Type::Reel);
+                            let echec = self.echec_a(ligne_appel);
+                            let produit = self.f.local(Type::Reel);
+                            self.emettre(Instr::OpReel { dst: produit, op: fir::OpReel::Multiplier, a: x.local, b: f.local, echec });
+                            let proche = self.fonction_reelle(fir::FonctionReelle::Proche, produit);
+                            let dst = self.f.local(Type::Reel);
+                            self.emettre(Instr::OpReel { dst, op: fir::OpReel::Diviser, a: proche, b: f.local, echec });
+                            Val::temp(dst)
+                        }
+                    }
+                    None => {
+                        self.refuser(format!(
+                            "les chiffres de « {nom} » : sans runtime, écrivez-les en chiffres (le résultat est un entier \
+                             pour 0 chiffre après la virgule, un réel sinon)."));
+                        self.valeur_morte(Type::Reel)
+                    }
+                }
+            }
+            Numerique::MinMax(est_min) => {
+                if types.iter().any(|u| *u != t) {
+                    self.refuser(format!(
+                        "« {nom} » d'entiers et de réels : son résultat est l'un ou l'autre selon les valeurs ; sans \
+                         runtime, convertissez les entiers (« reel(n) »)."));
+                    return Ok(Some(self.valeur_morte(t)));
+                }
+                // Comme l'interpréteur : `min` garde le premier s'il est plus
+                // petit, `max` s'il est plus grand ; sinon (NaN compris) le
+                // suivant.
+                let res = self.f.local(t);
+                self.emettre(Instr::Copier { dst: res, src: x.local });
+                for v in &valeurs[1..] {
+                    let garde = self.f.local(Type::Bool);
+                    let (a, b) = if est_min { (res, v.local) } else { (v.local, res) };
+                    self.emettre(Instr::Comparer { dst: garde, op: fir::Cmp::Inferieur, a, b });
+                    let (prendre, suite) = (self.f.bloc(), self.f.bloc());
+                    self.terminer(Fin::Si { cond: garde, alors: suite, sinon: prendre });
+                    self.aller(prendre);
+                    self.emettre(Instr::Copier { dst: res, src: v.local });
+                    self.terminer(Fin::Saut(suite));
+                    self.aller(suite);
+                }
+                if reel { Val::temp(res) } else { self.libre(res, nom) }
+            }
+        };
+        Ok(Some(v))
+    }
+
+    /// `plancher(x)`, `plafond(x)`, `troncature(x)`, `arrondir(x)` d'un réel :
+    /// un entier sans limite, ou le réel s'il est infini ou NaN. Sans
+    /// runtime, seulement vers un `entier` typé.
+    fn arrondi_entier(&mut self, nom: &str, f: fir::FonctionReelle, x: fir::Local, vers_entier: bool) -> Val {
+        let r = self.fonction_reelle(f, x);
+        if vers_entier {
+            return self.en_attente(Attente::DeReel(r));
+        }
+        self.refuser(format!(
+            "« {nom} » d'un réel : son résultat est un entier sans limite, ou un réel s'il est infini ; sans runtime, \
+             mettez-le dans une variable typée (« quet k: entier <- {nom}(…) »)."));
+        self.valeur_morte(Type::Entier)
+    }
+
+    fn fonction_reelle(&mut self, f: fir::FonctionReelle, src: fir::Local) -> fir::Local {
+        let dst = self.f.local(Type::Reel);
+        self.emettre(Instr::FonctionReelle { dst, f, src });
+        dst
+    }
+
+    /// Résultat entier sans type d'une fonction prédéfinie (sans runtime).
+    fn libre(&mut self, l: fir::Local, nom: &str) -> Val {
+        self.libres.insert(l, Libre::Resultat(nom.to_string()));
+        Val::temp(l)
+    }
+
+    /// Entier en attente de sa conversion vers un `entier` typé : un local
+    /// jamais écrit, que seule `convertir` sait prendre.
+    fn en_attente(&mut self, a: Attente) -> Val {
+        let l = self.f.local(Type::Entier);
+        self.attentes.insert(l, a);
+        Val::temp(l)
     }
 
     /// Fonction prédéfinie (nom sans variable visible) : ses arguments, dans
@@ -2155,14 +2612,22 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 return self.affichage(args, utilise);
             }
             if self.s.autonome {
+                if let Some(v) = self.predefinie_autonome(nom, args, ligne_appel, false)? {
+                    return Ok(v);
+                }
                 let n = super::modules::sans_marques(nom);
                 self.refuser(format!("la fonction prédéfinie « {n} » : {SANS_RUNTIME}."));
             }
             return self.predefinie(nom, args, ligne_appel);
         };
+        let entiers: Vec<bool> = self.s.analyse.fonctions[f]
+            .params
+            .iter()
+            .map(|p| matches!(cible_de(p.type_ann.as_deref()), Cible::Statique(Statique::Entier)))
+            .collect();
         let mut valeurs = Vec::with_capacity(args.len());
-        for a in args {
-            valeurs.push(self.expr(a)?);
+        for (i, a) in args.iter().enumerate() {
+            valeurs.push(if entiers.get(i) == Some(&true) { self.expr_vers_entier(a)? } else { self.expr(a)? });
         }
         let info = &self.s.analyse.fonctions[f];
         let params: Vec<(String, Option<String>)> = info.params.iter().map(|p| (p.name.clone(), p.type_ann.clone())).collect();
@@ -2176,6 +2641,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let (n, m) = (params.len(), valeurs.len());
         let echec_appel = self.echec_a(ligne_appel);
         if m > n {
+            for v in &valeurs {
+                self.attentes.remove(&v.local);
+            }
             self.lever_message(&format!("'{nom}' : trop d'arguments (attendu {n}, reçu {m})."), echec_appel);
             return Ok(self.valeur_morte(retour));
         }
@@ -2253,6 +2721,7 @@ fn porte<'p>(s: &mut Partage<'_, 'p>, nom: &str, params: &'p [Param], cible: fir
         finaux: Vec::new(),
         position: 0,
         libres: HashMap::new(),
+        attentes: HashMap::new(),
     };
     // Les erreurs de la porte prennent la ligne de l'appel.
     let erreur = c.f.bloc();

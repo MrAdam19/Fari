@@ -24,9 +24,11 @@
 //! # Contexte
 //!
 //! Le premier paramètre de chaque fonction est l'adresse du contexte (en
-//! `.data`, seule donnée modifiable) : erreur en cours (code, deux mots, ligne) et bornes de la zone
-//! de garde. L'erreur est au même endroit qu'avec la runtime
-//! (`fari_abi::CONTEXTE_ERREUR`) : le code qui la vérifie est le même.
+//! `.data`, seule donnée modifiable) : erreur en cours (code, trois mots,
+//! ligne), bornes de la zone de garde, puis les variables globales (copies
+//! typées des variables du niveau principal, 8 octets chacune). L'erreur
+//! est au même endroit qu'avec la runtime (`fari_abi::CONTEXTE_ERREUR`) :
+//! le code qui la vérifie est le même.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -51,10 +53,21 @@ pub const CTX_LIGNE: i32 = 32;
 /// Zone de garde de la pile : [bas, haut[.
 const CTX_GARDE_BAS: i32 = 40;
 const CTX_GARDE_HAUT: i32 = 48;
-const TAILLE_CONTEXTE: usize = 56;
+/// Troisième mot de l'erreur (texte après la valeur de [`CODE_VALEUR`]).
+pub const CTX_C: i32 = 56;
+/// Première variable globale.
+pub const CTX_GLOBALES: i32 = 64;
 
 /// Erreur « sortie standard fermée » : arrêt sans rapport, code 141.
 pub const CODE_SORTIE: u64 = 9;
+/// Erreur au message fait d'un texte (`CTX_A`), d'une valeur (`CTX_B`) et
+/// d'un texte (`CTX_C`) : `CODE_VALEUR | genre << 8`, le genre disant
+/// comment écrire la valeur.
+pub const CODE_VALEUR: u64 = 10;
+pub const VALEUR_ENTIER: u64 = 0;
+pub const VALEUR_REEL: u64 = 1;
+/// Réel entier écrit sans « .0 ».
+pub const VALEUR_REEL_SANS_DECIMALE: u64 = 2;
 pub const SORTIE_FERMEE: &str = "Sortie standard fermée (tuyau rompu).";
 
 /// Nombre de caractères le plus grand d'un entier de 64 bits écrit en
@@ -190,6 +203,7 @@ fn affiche_des_reels(m: &fir::Module) -> bool {
             fir::Instr::Ecrire { morceaux, .. } => {
                 morceaux.iter().any(|m| matches!(m, fir::Morceau::Valeur(l) if f.type_de(*l) == fir::Type::Reel))
             }
+            fir::Instr::LeverAvecValeur { valeur, .. } => f.type_de(*valeur) == fir::Type::Reel,
             _ => false,
         })
     })
@@ -268,7 +282,8 @@ fn declarer_soutien(g: &mut Generateur) -> Result<Soutien, String> {
     let nom = "fari_contexte";
     let contexte = g.module.declare_data(nom, Linkage::Local, true, false).map_err(|e| format!("{nom} : {e}"))?;
     let mut d = DataDescription::new();
-    d.define(vec![0; TAILLE_CONTEXTE].into_boxed_slice());
+    let taille = CTX_GLOBALES as usize + 8 * g.m.globales.len();
+    d.define(vec![0; taille].into_boxed_slice());
     d.set_align(16);
     g.module.define_data(contexte, &d).map_err(|e| format!("{nom} : {e}"))?;
     Ok(Soutien {
@@ -405,6 +420,27 @@ impl Ligne {
         let n = o.appeler(b, f, &[pos, v])[0];
         let suite = b.ins().iadd(pos, n);
         b.def_var(self.pos, suite);
+    }
+
+    /// Ajoute le réel aux bits `v`, écrit comme par `dist` ; sans son « .0 »
+    /// final avec `sans_decimale` (réel entier).
+    fn reel(&self, b: &mut FunctionBuilder, o: &mut Outils, v: ir::Value, sans_decimale: bool) {
+        let pos = b.use_var(self.pos);
+        let f = o.s.reel.as_ref().expect("réels affichés").reel;
+        let mut n = o.appeler(b, f, &[pos, v])[0];
+        if sans_decimale {
+            n = b.ins().iadd_imm_s(n, -2);
+        }
+        let suite = b.ins().iadd(pos, n);
+        b.def_var(self.pos, suite);
+    }
+
+    /// Ajoute un texte constant du module (en-tête, longueur, octets) dont
+    /// l'adresse est `t`.
+    fn texte(&self, b: &mut FunctionBuilder, o: &mut Outils, t: ir::Value) {
+        let n = b.ins().load(types::I64, MEM, t, 8);
+        let octets = b.ins().iadd_imm_s(t, 16);
+        self.octets(b, o, octets, n);
     }
 
     /// Longueur de la ligne.
@@ -915,6 +951,9 @@ struct Rapport {
     codes: BTreeSet<u64>,
     /// Longueur du plus long message texte (avec sa suggestion).
     texte_max: usize,
+    /// Longueur des deux textes les plus longs d'un message avec une valeur
+    /// ([`CODE_VALEUR`]).
+    valeur_max: usize,
 }
 
 const RAPPORT_DEBUT: &str = "✦ Sagrament rompu — [";
@@ -967,6 +1006,7 @@ impl Rapport {
         }
         let mut codes = BTreeSet::new();
         let mut texte_max = 0;
+        let mut valeur_max = 0;
         let depasse = |op: u64| code_erreur::DEPASSEMENT | op << 8;
         for f in &m.fonctions {
             for b in &f.blocs {
@@ -993,6 +1033,16 @@ impl Rapport {
                         fir::Instr::OpReel { op: fir::OpReel::Modulo, .. } => {
                             codes.insert(code_erreur::MODULO_PAR_ZERO);
                         }
+                        fir::Instr::LeverAvecValeur { avant, valeur, apres, sans_decimale, .. } => {
+                            let t = |x: &fir::Texte| m.textes[x.0 as usize].len();
+                            let genre = match (f.type_de(*valeur), sans_decimale) {
+                                (fir::Type::Reel, true) => VALEUR_REEL_SANS_DECIMALE,
+                                (fir::Type::Reel, false) => VALEUR_REEL,
+                                _ => VALEUR_ENTIER,
+                            };
+                            codes.insert(CODE_VALEUR | genre << 8);
+                            valeur_max = valeur_max.max(t(avant) + t(apres));
+                        }
                         fir::Instr::Lever { erreur, .. } => match erreur {
                             fir::Erreur::CessarHorsBoucle => { codes.insert(code_erreur::CESSAR_HORS_BOUCLE); }
                             fir::Erreur::AvantHorsBoucle => { codes.insert(code_erreur::AVANT_HORS_BOUCLE); }
@@ -1008,7 +1058,7 @@ impl Rapport {
                 }
             }
         }
-        Ok(Rapport { noms, fichiers, codes, texte_max })
+        Ok(Rapport { noms, fichiers, codes, texte_max, valeur_max })
     }
 
     /// Taille la plus grande du rapport (saut de ligne final compris).
@@ -1020,6 +1070,9 @@ impl Rapport {
             .iter()
             .map(|c| match *c {
                 code_erreur::MESSAGE => self.texte_max,
+                c if c & 0xFF == CODE_VALEUR => {
+                    self.valeur_max + if c >> 8 == VALEUR_ENTIER { chiffres } else { affichage_reel::TAILLE_REEL as usize }
+                }
                 code_erreur::EXPOSANT_NEGATIF => EXPOSANT.len() + chiffres + EXPOSANT_FIN.len(),
                 c if c & 0xFF == code_erreur::DEPASSEMENT => DEPASSEMENT.len() + 2 * chiffres + 6 + DEPASSEMENT_FIN.len(),
                 c => message_fixe(c).map_or(0, str::len),
@@ -1127,16 +1180,12 @@ impl Rapport {
             match *code_possible {
                 code_erreur::MESSAGE => {
                     // Textes constants : en-tête (8 octets), longueur, octets.
-                    let n = b.ins().load(types::I64, MEM, x, 8);
-                    let octets = b.ins().iadd_imm_s(x, 16);
-                    ligne.octets(b, o, octets, n);
+                    ligne.texte(b, o, x);
                     let (indice, sans) = (b.create_block(), b.create_block());
                     b.ins().brif(y, indice, &[], sans, &[]);
                     b.switch_to_block(indice);
                     constante(b, o, INDICE);
-                    let n = b.ins().load(types::I64, MEM, y, 8);
-                    let octets = b.ins().iadd_imm_s(y, 16);
-                    ligne.octets(b, o, octets, n);
+                    ligne.texte(b, o, y);
                     constante(b, o, INDICE_FIN);
                     b.ins().jump(sans, &[]);
                     b.switch_to_block(sans);
@@ -1145,6 +1194,15 @@ impl Rapport {
                     constante(b, o, EXPOSANT);
                     ligne.entier(b, o, x);
                     constante(b, o, EXPOSANT_FIN);
+                }
+                c if c & 0xFF == CODE_VALEUR => {
+                    ligne.texte(b, o, x);
+                    match c >> 8 {
+                        VALEUR_ENTIER => ligne.entier(b, o, y),
+                        genre => ligne.reel(b, o, y, genre == VALEUR_REEL_SANS_DECIMALE),
+                    }
+                    let apres = b.ins().load(types::I64, MEM, ctx, CTX_C);
+                    ligne.texte(b, o, apres);
                 }
                 c if c & 0xFF == code_erreur::DEPASSEMENT && c >> 8 == code_erreur::NEGATION => {
                     constante(b, o, DEPASSEMENT);

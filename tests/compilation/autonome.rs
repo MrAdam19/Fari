@@ -85,10 +85,19 @@ fn autonome_refus() {
         ("parametre", "savir f(n):\n    rendre n\nci fine\ndist(f(2))\n", "Ligne 1 — le paramètre « n » de « f » n'a pas de type : écrivez « n: entier »"),
         ("sans_rend", "savir f(n: entier):\n    rendre n + 1\nci fine\ndist(f(2))\n", "Ligne 1 — « f » rend une valeur sans en déclarer le type : écrivez « rend entier »"),
         ("rend_texte", "savir f(n: entier) rend texte:\n    rendre \"a\"\nci fine\n", "Ligne 1 — « f » rend un texte"),
-        ("capture", "quet limite: entier <- 10\nsavir f(n: entier) rend entier:\n    rendre n * limite\nci fine\ndist(f(2))\n", "passez-la en paramètre typé (« limite: entier »)"),
+        ("capture", "quet limite: entier <- 10\nsavir f(n: entier) rend entier:\n    rendre n * limite\nci fine\ndist(f(2))\n", "Ligne 3 — calcul sur « limite », variable du niveau principal lue par « f » : dans la fonction, sa copie est un entier sans type (sans limite). Copiez-la dans une variable typée (« quet k: entier <- limite »)"),
+        ("capture_texte", "quet t <- \"a\"\nsavir f():\n    dist(t)\nci fine\nf()\n", "Ligne 1 — les textes"),
         ("texte", "quet s: texte <- \"a\"\n", "Ligne 1 — « s » est un texte"),
         ("liste", "quet n: entier <- 1\nquet l <- [n, 2]\n", "Ligne 2 — les listes, les dictionnaires et les parcours"),
-        ("predefinie", "quet n: entier <- abs(-3)\n", "Ligne 1 — la fonction prédéfinie « abs »"),
+        ("predefinie", "quet x <- sin(1.0)\n", "Ligne 1 — la fonction prédéfinie « sin »"),
+        ("plancher_dist", "quet x <- 2.5\ndist(plancher(x))\n", "Ligne 2 — « plancher » d'un réel : son résultat est un entier sans limite, ou un réel s'il est infini ; sans runtime, mettez-le dans une variable typée (« quet k: entier <- plancher(…) »)"),
+        ("plancher_compare", "quet x <- 2.5\nsi plafond(x) < 3:\n    dist(1)\nci fine\n", "Ligne 2 — « plafond » d'un réel"),
+        ("abs_entier", "quet n: entier <- 3\ndist(abs(n))\n", "Ligne 2 — « abs » d'un entier : son résultat est sans limite (celui de -9223372036854775808 ne tient pas en 64 bits)"),
+        ("min_mixte", "quet n: entier <- 3\ndist(min(n, 2.5))\n", "Ligne 2 — « min » d'entiers et de réels : son résultat est l'un ou l'autre selon les valeurs ; sans runtime, convertissez les entiers (« reel(n) »)"),
+        ("arrondir_chiffres", "quet n: entier <- 3\nquet x <- 2.5\ndist(arrondir(x, n))\n", "Ligne 3 — les chiffres de « arrondir » : sans runtime, écrivez-les en chiffres"),
+        ("abs_booleen", "dist(abs(vrai))\n", "Ligne 1 — « abs » d'un booléen"),
+        ("resultat_calcul", "quet n: entier <- 3\ndist(max(n, 2) + 1)\n", "Ligne 2 — calcul sur le résultat de « max » : c'est un entier sans type (sans limite). Mettez-le dans une variable typée (« quet k: entier <- max(…) »)"),
+        ("arite", "dist(racine(1.0, 2.0))\n", "Ligne 1 — « racine » avec 2 arguments : sans runtime, il en faut un seul."),
         ("assaier", "assaier:\n    dist(1)\nsi damno e:\n    dist(2)\nci fine\n", "Ligne 1 — « assaier »"),
         ("change_type", "quet r <- 1.5\nr <- vrai\n", "Ligne 2 — « r » change de type (reel puis bool)"),
         ("procedure_valeur", "savir p(n: entier):\n    dist(n)\nci fine\nquet b <- p(1)\n", "Ligne 4 — la valeur de « p », qui ne rend rien"),
@@ -710,4 +719,194 @@ fn autonome_reels_restes_au_hasard() {
         let r = interprete_et_autonome(&format!("restes_hasard_{graine}"), &programme_de_restes(graine.wrapping_mul(0xd1b5_4a32_d192_ed03), 2000));
         assert_eq!(r.code, Some(0), "{}", r.erreurs);
     }
+}
+
+// ─── Fonctions prédéfinies, copies du niveau principal ────────────────────
+
+#[test]
+fn autonome_predefinies() {
+    if !linux() {
+        return;
+    }
+    let r = sans_runtime(
+        "predefinies",
+        "quet z <- 1e308 * 10.0\nquet nan <- z - z\nquet x <- 2.5\nquet n: entier <- -7\n\
+         dist(abs(-x), abs(-0.0), abs(nan), abs(-z), racine(x), racine(16.0), racine(-0.0), racine(z), racine(nan))\n\
+         dist(racine(n * n), racine(0), signe(-x), signe(0.0), signe(-0.0), signe(nan), signe(n), signe(0), signe(-n))\n\
+         dist(entier(x), entier(-x), entier(1e300), entier(-1e300), entier(nan), entier(z), entier(n), reel(n), reel(x))\n\
+         dist(min(x, 1.5, 3.0), max(x, 1.5, 3.0), min(n, 3, -9), max(n, 3, -9), min(x), max(n))\n\
+         dist(min(-0.0, 0.0), min(0.0, -0.0), max(0.0, -0.0), max(-0.0, 0.0), min(nan, 1.0), min(1.0, nan), max(nan, 1.0), max(1.0, nan))\n\
+         dist(arrondir(x, 1), arrondir(-0.04, 1), arrondir(2.675, 2), arrondir(1234.5, -2), arrondir(1e300, 2), arrondir(x, 400), arrondir(x, -400))\n\
+         dist(arrondir(n, 2), plancher(n), plafond(n), troncature(n), arrondir(n))\n\
+         quet k: entier <- plancher(x)\nquet j: entier <- plafond(-x)\nquet p: entier <- arrondir(x)\n\
+         quet q: entier <- arrondir(-x)\nquet t: entier <- troncature(-x)\nquet a: entier <- abs(n)\n\
+         dist(k, j, p, q, t, a)\n\
+         k <- plancher(-0.5)\nj <- plafond(-0.5)\np <- arrondir(0.49999999999999994)\nq <- arrondir(-1.5)\nt <- troncature(1e18 + 0.5)\n\
+         dist(k, j, p, q, t)\n\
+         k <- plancher(9223372036854774784.0)\nj <- plafond(-9223372036854775808.0)\np <- arrondir(4503599627370495.5)\n\
+         dist(k, j, p)\n\
+         savir f(m: entier) rend entier:\n    rendre m\nci fine\n\
+         savir g(y: reel) rend entier:\n    rendre arrondir(y)\nci fine\n\
+         dist(f(plancher(x)), f(abs(n)), g(-2.5), g(1e15 + 0.5))\n\
+         quet s: entier <- signe(-x)\nquet e: entier <- min(n, 3)\nquet fl: entier <- floor(x)\nquet ro: entier <- round(x)\n\
+         quet ce: entier <- ceil(x)\nquet pe: entier <- partie_entiere(-x)\nquet ab: entier <- absolu(n)\n\
+         dist(s + e, fl, ro, ce, pe, ab, minimum(x, 1.0), maximum(x, 1.0), float(n), int(x), en_nombre(-x), sqrt(x))\n",
+    );
+    assert_eq!(r.code, Some(0), "{}", r.erreurs);
+    assert_eq!(
+        r.sortie,
+        "2.5 0.0 NaN ∞ 1.5811388301 4.0 -0.0 ∞ NaN\n\
+         7.0 0.0 -1 0 0 0 -1 0 1\n\
+         2 -2 9223372036854775807 -9223372036854775808 0 9223372036854775807 -7 -7.0 2.5\n\
+         1.5 3.0 -9 3 2.5 -7\n\
+         0.0 -0.0 -0.0 0.0 1.0 NaN 1.0 NaN\n\
+         2.5 -0.0 2.68 1200.0 1000000000000000052504760255204420248704468581108159154915854115511802457988908195786371375080447864043704443832883878176942523235360430575644792184786706982848387200926575803737830233794788090059368953234970799945081119038967640880074652742780142494579258788820056842838115669472196386865459400540160.0 NaN NaN\n\
+         -7 -7 -7 -7 -7\n\
+         2 -2 3 -3 -2 7\n\
+         -1 0 0 -2 1000000000000000000\n\
+         9223372036854774784 -9223372036854775808 4503599627370496\n\
+         2 7 -3 1000000000000001\n\
+         -8 2 3 3 -3 7 1.0 2.5 -7.0 2 -2 1.5811388301\n"
+    );
+}
+
+#[test]
+fn autonome_predefinies_erreurs() {
+    if !linux() {
+        return;
+    }
+    // Entier sans limite ou réel infini vers un `entier` typé : les erreurs
+    // de l'interpréteur, valeur comprise.
+    let fonctions = "savir f(m: entier) rend entier:\n    rendre m\nci fine\nsavir g(y: reel) rend entier:\n    rendre plafond(y)\nci fine\n";
+    for (nom, calcul, message) in [
+        ("plancher_grand", "quet k: entier <- plancher(x * 1e20)", "Variable 'k' : entier de 64 bits attendu, reçu un entier trop grand (valeur : 150000000000000000000)."),
+        ("plancher_2_63", "quet k: entier <- plancher(9223372036854775808.0)", "Variable 'k' : entier de 64 bits attendu, reçu un entier trop grand (valeur : 9223372036854775808)."),
+        ("plafond_negatif", "quet k: entier <- 0\nk <- plafond(-1e300)", "Variable 'k' : entier de 64 bits attendu, reçu un entier trop grand (valeur : -1000000000000000052504760255204420248704468581108159154915854115511802457988908195786371375080447864043704443832883878176942523235360430575644792184786706982848387200926575803737830233794788090059368953234970799945081119038967640880074652742780142494579258788820056842838115669472196386865459400540160)."),
+        ("arrondir_infini", "quet z <- 1e308 * 10.0\nquet k: entier <- arrondir(-z)", "Variable 'k' : type 'entier' attendu, reçu 'reel' (valeur : -∞)."),
+        ("troncature_nan", "quet z <- 1e308 * 10.0\nquet k: entier <- troncature(z - z)", "Variable 'k' : type 'entier' attendu, reçu 'reel' (valeur : NaN)."),
+        ("argument", "dist(f(plancher(x * 1e19)))", "'f' : argument 'm' — entier de 64 bits attendu, reçu un entier trop grand (valeur : 15000000000000000000)."),
+        ("resultat", "dist(g(1e19))", "'g' doit rendre un entier de 64 bits, a rendu un entier trop grand (valeur : 10000000000000000000)."),
+        ("abs_min", "quet m0: entier <- -9223372036854775807\nquet m: entier <- m0 - 1\ndist(f(abs(m)))", "'f' : argument 'm' — entier de 64 bits attendu, reçu un entier trop grand (valeur : 9223372036854775808)."),
+    ] {
+        let source = format!("{fonctions}quet x <- 1.5\ndist(x)\n{calcul}\n");
+        let r = sans_runtime(&format!("predefinies_erreur_{nom}"), &source);
+        let ligne = source.lines().count();
+        assert_eq!((r.sortie.as_str(), r.code), ("1.5\n", Some(1)), "[{nom}] {}", r.erreurs);
+        let ligne = if nom == "resultat" { 5 } else { ligne };
+        assert_eq!(r.erreurs, format!("✦ Sagrament rompu — [prog.fari] Ligne {ligne} — {message}\n"), "[{nom}]");
+    }
+}
+
+/// Différence voulue avec l'interpréteur : la racine d'un négatif. Il écrit
+/// un nombre complexe ; un programme compilé, sans runtime comme avec le
+/// socle, s'arrête sur le même message et le même code de sortie.
+#[test]
+fn autonome_racine_d_un_negatif() {
+    if !linux() {
+        return;
+    }
+    for (nom, source, f, valeur, complexe) in [
+        ("reel", "quet x <- -2.5\ndist(racine(x))\n", "racine", "-2.5", "1.5811388301i\n"),
+        ("entier", "quet n: entier <- -4\ndist(sqrt(n))\n", "sqrt", "-4", "2i\n"),
+    ] {
+        let d = dossier(&format!("n4_racine_{nom}"));
+        std::fs::write(d.join("prog.fari"), source).unwrap();
+        let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+        assert_eq!((interprete.sortie.as_str(), interprete.erreurs.as_str(), interprete.code), (complexe, "", Some(0)), "[{nom}]");
+        let c = compiler(&d);
+        assert!(c.status.success() && mode_autonome(&c), "[{nom}] {}", texte(&c.stderr));
+        let s = compiler_avec(&d, &["--socle"], "prog_socle");
+        assert!(s.status.success() && texte(&s.stderr).contains("mode socle"), "[{nom}] {}", texte(&s.stderr));
+        if lancable() {
+            let autonome = executer(natif(d.join(exe("prog"))).current_dir(&d));
+            let socle = executer(natif(d.join(exe("prog_socle"))).current_dir(&d));
+            assert_eq!(autonome, socle, "[{nom}] sans runtime et socle diffèrent");
+            let message = format!(
+                "✦ Sagrament rompu — [prog.fari] Ligne 2 — le résultat complexe de « {f} » pour {valeur} : pas encore \
+                 pris en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).\n"
+            );
+            assert_eq!((autonome.sortie.as_str(), autonome.erreurs.as_str(), autonome.code), ("", message.as_str(), Some(1)), "[{nom}]");
+        }
+    }
+}
+
+/// Programme qui applique les fonctions prédéfinies à `n` réels et `n`
+/// entiers pris au hasard.
+fn programme_de_predefinies(graine: u64, n: usize) -> String {
+    let mut h = Hasard(graine);
+    let mut s = String::from(
+        "quet x <- 0.0\nquet y <- 0.0\nquet n: entier <- 0\nquet m: entier <- 0\nquet a: entier <- 0\n\
+         quet k1: entier <- 0\nquet k2: entier <- 0\nquet k3: entier <- 0\nquet k4: entier <- 0\n",
+    );
+    for _ in 0..n {
+        let (x, y) = (h.reel(), h.reel());
+        s.push_str(&format!("x <- {x:?}\ny <- {y:?}\n"));
+        s.push_str(
+            "dist(abs(x), racine(abs(x)), signe(x), entier(x), arrondir(x, 1), arrondir(x, 3), arrondir(x, -2), arrondir(x, 12))\n\
+             dist(min(x, y), max(x, y), min(y, x, 0.5), max(-0.5, y, x), reel(entier(x)))\n",
+        );
+        if (-9223372036854775808.0..9223372036854775808.0).contains(&x) {
+            s.push_str("k1 <- plancher(x)\nk2 <- plafond(x)\nk3 <- arrondir(x)\nk4 <- troncature(x)\ndist(k1, k2, k3, k4)\n");
+        }
+        // Entiers : de toutes tailles, sauf -2⁶³ (voir les erreurs).
+        let bits = 1 + h.suivant() % 63;
+        let (p, q) = ((h.suivant() >> (64 - bits)) as i64, (h.suivant() >> (h.suivant() % 64)) as i64);
+        let (p, q) = (if h.suivant().is_multiple_of(2) { -p } else { p }, if h.suivant().is_multiple_of(2) { -q } else { q });
+        s.push_str(&format!(
+            "n <- {p}\nm <- {q}\na <- abs(n)\n\
+             dist(a, signe(n), entier(n), reel(n), racine(reel(a)), min(n, m), max(n, m), min(m, n, 7), plancher(n), arrondir(m, 2))\n"
+        ));
+    }
+    s
+}
+
+#[test]
+fn autonome_predefinies_au_hasard() {
+    if !linux() {
+        return;
+    }
+    // Comparées à l'interpréteur : 6 programmes de 100 tours (200 réels et
+    // 200 entiers chacun). Des programmes courts : la mémoire du compilateur
+    // croît plus vite que la longueur du niveau principal.
+    for graine in 1..=6u64 {
+        let r = interprete_et_autonome(
+            &format!("predefinies_hasard_{graine}"),
+            &programme_de_predefinies(graine.wrapping_mul(0xa076_1d64_78bd_642f), 100),
+        );
+        assert_eq!(r.code, Some(0), "{}", r.erreurs);
+    }
+}
+
+/// Le même, en grand : `FARI_PREDEFINIES_N4=n cargo test --test compilation
+/// autonome_predefinies_en_grand -- --ignored` (n tours, par programmes de 100).
+#[test]
+#[ignore]
+fn autonome_predefinies_en_grand() {
+    let n: usize = std::env::var("FARI_PREDEFINIES_N4").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
+    for (k, debut) in (0..n).step_by(100).enumerate() {
+        let r = interprete_et_autonome(&format!("predefinies_grand_{k}"), &programme_de_predefinies(2000 + k as u64, 100.min(n - debut)));
+        assert_eq!(r.code, Some(0), "{}", r.erreurs);
+    }
+}
+
+#[test]
+fn autonome_copies_du_principal() {
+    if !linux() {
+        return;
+    }
+    // Une fonction copie, à sa définition, les variables du niveau principal
+    // qu'elle lit : chaque appel repart de cette copie, qu'il peut changer
+    // pour lui seul. Un entier y est sans type.
+    let r = sans_runtime(
+        "copies",
+        "quet limite: entier <- 5\nquet taux <- 0.5\nquet actif <- vrai\n\
+         savir f(n: entier) rend entier:\n    quet k: entier <- limite\n    si actif et n < limite:\n        dist(\"f\", n, limite, taux)\n        rendre k * n\n    ci fine\n    rendre k\nci fine\n\
+         limite <- 9\ntaux <- 0.25\n\
+         savir g(x: reel) rend reel:\n    taux <- taux * 2.0\n    actif <- non actif\n    dist(\"g\", taux, actif, limite)\n    rendre x * taux\nci fine\n\
+         savir h() rend bool:\n    rendre limite > 8 et f(1) == 5\nci fine\n\
+         savir maxi(n: entier) rend entier:\n    si n <= 0:\n        rendre limite\n    ci fine\n    rendre maxi(n - 1)\nci fine\n\
+         dist(f(2), f(7), g(4.0), g(4.0), h(), maxi(3), limite, taux, actif)\n",
+    );
+    assert_eq!(r.code, Some(0), "{}", r.erreurs);
+    assert_eq!(r.sortie, "f 2 5 0.5\ng 0.5 faux 9\ng 0.5 faux 9\nf 1 5 0.5\n10 5 2.0 2.0 vrai 9 9 0.25 vrai\n");
 }

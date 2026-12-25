@@ -35,6 +35,7 @@ use fari_ir as fir;
 
 mod affichage_reel;
 mod autonome;
+mod fonctions_reelles;
 mod modulo_reel;
 mod structure;
 pub use affichage_reel::TAILLE_REEL;
@@ -589,7 +590,10 @@ impl<'f> Corps<'f> {
         if n == 0 && self.principale && !self.autonome {
             // Début du programme : fichier source, variables globales.
             let fichier = r.texte(b, self.m.fichier);
-            let globales = b.ins().iconst(types::I64, self.m.globales as i64);
+            if self.m.globales.iter().any(|t| *t != fir::Type::Dyn) {
+                return Err("variable globale typée : seulement sans runtime".into());
+            }
+            let globales = b.ins().iconst(types::I64, self.m.globales.len() as i64);
             self.service(b, Service::Initialiser, &[fichier, globales]);
         }
         for instr in &bloc.instrs {
@@ -880,6 +884,20 @@ impl<'f> Corps<'f> {
                     self.relacher(b, resultats[0], resultats[1]);
                 }
             }
+            // Sans runtime : une valeur typée, dans le contexte.
+            I::LireGlobale { dst, globale } if self.autonome => {
+                let t = match self.f.type_de(*dst) {
+                    fir::Type::Reel => types::F64,
+                    fir::Type::Bool => types::I8,
+                    _ => types::I64,
+                };
+                let v = b.ins().load(t, MEM, self.ctx, autonome::CTX_GLOBALES + 8 * *globale as i32);
+                self.ecrire(b, *dst, v);
+            }
+            I::EcrireGlobale { globale, src } if self.autonome => {
+                let v = self.un(b, *src);
+                b.ins().store(MEM, v, self.ctx, autonome::CTX_GLOBALES + 8 * *globale as i32);
+            }
             I::LireGlobale { dst, globale } => {
                 let base = b.ins().load(types::I64, MEM, self.ctx, fari_abi::CONTEXTE_GLOBALES);
                 let d = (*globale as i32) * 16;
@@ -1138,6 +1156,41 @@ impl<'f> Corps<'f> {
             I::Ecrire { morceaux, echec } => {
                 let s = r.soutien()?.clone();
                 self.ecrire_ligne(b, morceaux, *echec, &s, r)?;
+            }
+            I::FonctionReelle { dst, f, src } => {
+                let x = self.un(b, *src);
+                let v = fonctions_reelles::fonction_reelle(b, *f, x);
+                self.ecrire(b, *dst, v);
+            }
+            I::FonctionEntiere { dst, f, src } => {
+                let x = self.un(b, *src);
+                let v = fonctions_reelles::fonction_entiere(b, *f, x);
+                self.ecrire(b, *dst, v);
+            }
+            I::ReelVersEntier { dst, src } => {
+                let x = self.un(b, *src);
+                let v = b.ins().fcvt_to_sint_sat(types::I64, x);
+                self.ecrire(b, *dst, v);
+            }
+            I::LeverAvecValeur { avant, valeur, apres, sans_decimale, echec } => {
+                if !self.autonome {
+                    return Err("erreur avec une valeur : seulement sans runtime".into());
+                }
+                let a = r.texte(b, *avant);
+                let c = r.texte(b, *apres);
+                let v = self.un(b, *valeur);
+                let (genre, mot) = if self.f.type_de(*valeur) == fir::Type::Reel {
+                    let genre = if *sans_decimale { autonome::VALEUR_REEL_SANS_DECIMALE } else { autonome::VALEUR_REEL };
+                    (genre, b.ins().bitcast(types::I64, MemFlagsData::new(), v))
+                } else {
+                    (autonome::VALEUR_ENTIER, v)
+                };
+                b.ins().store(MEM, c, self.ctx, autonome::CTX_C);
+                self.lever(b, autonome::CODE_VALEUR | genre << 8, a, mot);
+                let bloc = self.bloc_echec(b, *echec);
+                b.ins().jump(bloc, &[]);
+                let suite = b.create_block();
+                b.switch_to_block(suite);
             }
         }
         Ok(())

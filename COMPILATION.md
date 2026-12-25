@@ -409,7 +409,7 @@ quelques instructions écrites à la main (point d'entrée, appel système,
 changement de pile, retour de signal), chacune documentée avec sa source en
 assembleur dans `src/compilateur/lieur_autonome.rs` et vérifiée au
 désassemblage par les tests. L'exécutable n'a aucun fichier précompilé :
-fib(27) donne un exécutable de 4 392 octets (x86-64) ou 4 040 octets
+fib(27) donne un exécutable de 4 400 octets (x86-64) ou 4 048 octets
 (ARM64).
 
 Ce que ce mode accepte aujourd'hui :
@@ -436,12 +436,38 @@ Ce que ce mode accepte aujourd'hui :
   cas limites et 8 000 réels au hasard à chaque lancement (400 000 une
   fois, par le test ignoré `autonome_reels_en_grand`), et le reste de `%`
   sur 4 000 paires ;
+- des fonctions qui lisent des variables `entier`, `reel` ou `bool` du
+  niveau principal : comme l'interpréteur, la fonction en prend une copie
+  à sa définition ; chaque appel repart de cette copie, et ce qu'il y
+  change reste à lui. Dans la fonction, un entier copié est sans type
+  (sans limite) : il s'écrit, se compare, se range dans un `entier` ou se
+  rend, mais un calcul avec lui est refusé, avec ce qu'il faut écrire ;
+- les fonctions prédéfinies `abs`, `min`, `max`, `racine`, `signe`,
+  `entier`, `reel`, `plancher`, `plafond`, `arrondir` et `troncature`
+  (et leurs autres noms : `absolu`, `minimum`, `sqrt`, `floor`, `round`…),
+  sur des entiers et des réels, avec les résultats de l'interpréteur (zéros
+  signés, infinis, NaN, égalités d'arrondi). Comme dans l'interpréteur,
+  leur résultat entier est sans limite : `plancher`, `plafond`, `arrondir`
+  et `troncature` d'un réel, et `abs` d'un entier, vont donc dans un
+  `entier` (variable annotée, argument, résultat d'une fonction
+  `rend entier`), avec l'erreur de l'interpréteur si la valeur n'y tient
+  pas (trop grande, infinie ou NaN) ; les autres résultats entiers
+  (`signe`, `entier`, `min` et `max` d'entiers…) s'écrivent, se comparent
+  ou se rangent dans un `entier`, mais ne se calculent pas directement.
+  `arrondir(x, k)` veut un nombre de chiffres `k` écrit en chiffres, `min`
+  et `max` des valeurs du même type. La racine d'un négatif s'arrête comme
+  avec le socle (voir [Différences voulues](#différences-voulues)). Les
+  tests comparent à l'interpréteur des cas limites, les erreurs, et
+  600 tours au hasard à chaque lancement (200 réels et 200 entiers par
+  programme de 100 tours ; davantage par le test ignoré
+  `autonome_predefinies_en_grand`) ;
 - `lever "texte"`, et une fonction typée qui finit sans rendre ;
 - plusieurs fichiers (`querre`), le rapport d'erreur nommant le bon.
 
 Le reste (`//` et `**` avec un réel, textes dans des variables, listes,
-fonctions prédéfinies, `assaier`…) est refusé avec la ligne et la raison,
-et le mode automatique prend alors le socle.
+les autres fonctions prédéfinies comme `sin`, `min` d'entiers et de réels
+mêlés, `assaier`…) est refusé avec la ligne et la raison, et le mode
+automatique prend alors le socle.
 
 L'exécutable est un PIE statique : pas d'interpréteur (`PT_INTERP`), pas de
 table dynamique, donc aucune relocation à faire au démarrage ; aucun
@@ -576,7 +602,10 @@ FARI_TEST_CIBLE=macos-aarch64 FARI_SOCLE=fari-socle-macos-aarch64 cargo test --t
 Les programmes que le mode automatique compile sans runtime le sont aussi
 avec `--socle` : les deux exécutables doivent faire comme l'interpréteur.
 `tests/compilation/autonome.rs` vérifie en plus le niveau 4 lui-même :
-fib(27) et les opérandes négatifs, chaque erreur des entiers, la fonction
+fib(27) et les opérandes négatifs, chaque erreur des entiers, les réels,
+les fonctions prédéfinies et leurs erreurs, les copies des variables du
+niveau principal, la racine d'un négatif (même message et même code de
+sortie qu'avec le socle), la fonction
 qui finit sans rendre, `lever`, les boucles, les modules, la pile épuisée,
 la sortie fermée, l'en-tête ELF (moins de 8 Ko, pas d'interpréteur ni de
 table dynamique), le désassemblage des instructions écrites à la main
@@ -615,6 +644,21 @@ Pour la même raison, une liste imbriquée très profondément (une liste dans
 une liste, des dizaines de milliers de fois) s'affiche et se compare
 compilée, là où l'interpréteur peut épuiser sa pile. Sa libération ne
 récurse pas : même un million de niveaux se libère sans risque.
+
+### La racine d'un négatif
+
+L'interpréteur calcule `racine(-4)` en nombres complexes et écrit `2i`. Un
+programme compilé, sans runtime comme avec le socle, s'arrête à cet appel :
+la sortie déjà écrite, puis sur la sortie d'erreur
+
+```
+✦ Sagrament rompu — [prog.fari] Ligne 2 — le résultat complexe de « racine » pour -4 : pas encore pris en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).
+```
+
+et le code de sortie 1. Le test `autonome_racine_d_un_negatif` vérifie que
+les deux exécutables donnent exactement la même chose (sortie, message,
+code), pour un réel et pour un entier, et que l'interpréteur, lui, écrit
+le nombre complexe.
 
 ### `arguments()`
 
