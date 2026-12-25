@@ -23,11 +23,12 @@ Options :
 | `-o fichier` | nom de l'exécutable (par défaut : le nom du programme sans `.fari`) |
 | `--ir` | affiche l'IR au lieu de produire l'exécutable |
 | `--cible système` | système visé : `linux-x86_64`, `linux-aarch64` (ARM64 : Raspberry Pi 64 bits, serveurs ARM…), `windows-x86_64`, `macos-aarch64` (Mac à puce Apple) ou `macos-x86_64` (Mac à processeur Intel) ; par défaut, celui de la machine |
-| `--autonome` | exige un exécutable **sans runtime** (niveau 4, Linux seulement) ; sinon, refus avec la première construction qui l'empêche |
+| `--autonome` | exige un exécutable **sans runtime** (niveau 4 : Linux ; Windows x86-64 à l'essai) ; sinon, refus avec la première construction qui l'empêche |
 | `--socle [fichier]` | exige le socle (la runtime incluse), éventuellement ce fichier (voir plus bas) |
 
 Sans `--autonome` ni `--socle`, le mode est choisi tout seul : sans runtime
-quand tout le programme le permet (Linux), le socle sinon. Le compilateur
+quand tout le programme le permet (Linux), le socle sinon (et toujours
+sous Windows et pour macOS, pour l'instant). Le compilateur
 écrit le mode retenu en une ligne sur la sortie d'erreur, avec la raison
 quand ce n'est pas le niveau 4 :
 
@@ -479,6 +480,47 @@ overflow, aborting`) et l'arrêt par SIGABRT (code 134 dans un shell), comme
 l'interpréteur ; la sortie fermée, le code 141 sans rien sur la sortie
 d'erreur.
 
+#### Windows (à l'essai)
+
+`fari compiler --autonome --cible windows-x86_64` produit un `.exe` sans
+runtime ni socle, pour les mêmes programmes. Sans `--autonome`, le mode
+automatique garde le socle sous Windows et le dit : « le niveau 4 n'est pas
+encore complet sous Windows (essai : --autonome) ».
+
+- Tout le code est généré par Cranelift, sans aucune instruction écrite à
+  la main ; `src/compilateur/lieur_autonome_pe.rs` en fait un exécutable
+  PE32+ x86-64 de console. fib(27) : 4 608 octets.
+- Il n'importe que `KERNEL32.dll`, et seulement ces fonctions :
+  `ExitProcess`, `GetLastError`, `GetStdHandle`, `WriteFile`. L'éditeur de
+  liens refuse toute autre importation.
+- Comme le socle : adresse de chargement au hasard (ASLR, `DYNAMIC_BASE`
+  et `HIGH_ENTROPY_VA`), données non exécutables (`NX_COMPAT`). Le code ne
+  contient aucune adresse absolue (l'éditeur de liens n'accepte que des
+  relocations relatives) ; la table des relocations de base n'a qu'un
+  bloc sans correction, qui permet à Windows de déplacer l'image. Aucune
+  section n'est à la fois exécutable et modifiable. Le programme tourne
+  sur la pile du fil principal, réservée à 256 Mo par l'en-tête.
+- Testé : la structure de l'exécutable (importations, relocations,
+  sections, somme de contrôle) ; sous Wine, fib(27) et fib(-5) donnent la
+  sortie, les erreurs et le code de retour de l'interpréteur, et la même
+  image tourne chargée à quatre adresses (0x140000000, 0x180000000,
+  0x200000000, 0x7FF612340000). La CI lance fib sur un vrai Windows, et
+  une copie dont l'adresse préférée est déjà prise (0x7FFE0000), que
+  Windows doit donc déplacer. Wine, lui, ne lance pas une telle copie dans
+  l'installation minimale des tests (il passe alors par son `start.exe`).
+- Pas encore : seul fib est essayé sous Windows ; les autres tests du
+  niveau 4 (erreurs, réels, prédéfinies, pile épuisée, sortie fermée…) ne
+  tournent que sous Linux. La pile épuisée n'est pas encore traitée comme
+  par le socle (son message de Rust et le code `0xC00000FD`). Les erreurs
+  (rapport, code 1) et la sortie fermée (code 141) sont écrites mais pas
+  encore testées sous Windows. Le texte part en octets UTF-8 (`WriteFile`)
+  : redirigé vers un fichier ou un tuyau, c'est ce qu'écrit le socle ; dans
+  une console, le socle passe par `WriteConsoleW`, pas encore le niveau 4
+  (les accents dans une console ne sont pas testés).
+- Non testé : un vrai Windows en local (Wine seulement ; le vrai Windows
+  est celui de la CI) ; Defender et SmartScreen sur la machine d'un
+  utilisateur (l'exécutable n'est pas signé).
+
 ## Le socle
 
 `fari compiler` cherche le socle dans cet ordre :
@@ -609,7 +651,9 @@ sortie qu'avec le socle), la fonction
 qui finit sans rendre, `lever`, les boucles, les modules, la pile épuisée,
 la sortie fermée, l'en-tête ELF (moins de 8 Ko, pas d'interpréteur ni de
 table dynamique), le désassemblage des instructions écrites à la main
-(objdump ou llvm-objdump), l'exécution dans un conteneur vide, et les refus.
+(objdump ou llvm-objdump), l'exécution dans un conteneur vide, et les refus. Pour Windows,
+`autonome_windows_fib` essaie fib compilé avec `--autonome` (voir
+[Windows (à l'essai)](#windows-à-lessai)).
 
 Le serveur Wine permanent évite que les messages des processus que Wine
 lance en arrière-plan (son `explorer.exe`, sans écran) n'arrivent dans les

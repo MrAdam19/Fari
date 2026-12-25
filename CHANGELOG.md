@@ -92,6 +92,19 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut
   écrire) ; `--socle` exige la runtime.
+- **Windows x86-64, à l'essai** : `fari compiler --autonome --cible
+  windows-x86_64` donne un `.exe` sans runtime ni socle (fib(27) : 4 608
+  octets), tout entier généré par Cranelift, qui n'importe que quatre
+  fonctions de `KERNEL32.dll` (`ExitProcess`, `GetLastError`,
+  `GetStdHandle`, `WriteFile`). Adresse de chargement au hasard comme le
+  socle, aucune adresse absolue dans le code. Essayé sous Wine (fib,
+  identique à l'interpréteur, à quatre adresses de chargement) ; la CI le
+  lance sur un vrai Windows, aussi avec une adresse préférée déjà prise.
+  Le mode automatique garde le socle sous Windows (« le niveau 4 n'est pas
+  encore complet sous Windows (essai : --autonome) ») : pile épuisée,
+  erreurs, sortie fermée et console ne sont pas encore traitées ou testées
+  comme avec le socle. Non testés : un vrai Windows en local, Defender et
+  SmartScreen chez un utilisateur.
 - Un seul algorithme d'affichage des réels, sans `fmt`
   (`fari-commun/src/reel.rs`), pour l'interpréteur et la runtime : vérifié
   au bit près contre l'ancien, gardé comme oracle dans les tests (cas
