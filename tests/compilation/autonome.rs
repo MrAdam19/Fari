@@ -134,26 +134,71 @@ fn autonome_et_socle_s_excluent() {
 
 // ─── Exécutables sans runtime ─────────────────────────────────────────────
 
-/// Le niveau 4 ne vise que Linux : ailleurs, ces tests ne s'appliquent pas.
+/// Le niveau 4 vise Linux, et Windows à l'essai (`--autonome`). Pour une
+/// autre cible, ses tests sont marqués « ignored » (`fari_test_macos`,
+/// posé par `build.rs` d'après `FARI_TEST_CIBLE`) ; ceux qui ne valent que
+/// pour Linux (ELF, morceaux écrits à la main, conteneur vide) le sont aussi
+/// pour Windows (`fari_test_windows`).
 fn linux() -> bool {
     cible().starts_with("linux")
 }
 
-/// Compile `source` (mode automatique) : il doit l'être sans runtime ; puis
-/// compare au programme interprété (sortie, erreurs, code), et au même
-/// programme compilé avec le socle (voir `deux_fois`).
+/// Le niveau 4 s'applique-t-il à la cible ?
+fn niveau_4() -> bool {
+    linux() || windows()
+}
+
+/// Compile `prog.fari` de `d` sans runtime : en mode automatique sous
+/// Linux, avec `--autonome` sous Windows (où le mode automatique garde
+/// encore le socle). Le niveau 4 doit avoir été choisi.
+fn compiler_n4(d: &Path) -> Output {
+    let c = if windows() { compiler_avec(d, &["--autonome"], "prog") } else { compiler(d) };
+    assert!(c.status.success() && mode_autonome(&c), "le niveau 4 devait être choisi : {}", texte(&c.stderr));
+    c
+}
+
+/// Compile `source` sans runtime (voir [`compiler_n4`]) ; puis compare au
+/// programme interprété (sortie, erreurs, code), et au même programme
+/// compilé avec le socle : `deux_fois` sous Linux, [`n4_et_socle`] sous
+/// Windows.
 fn sans_runtime(nom: &str, source: &str) -> Execution {
     let d = dossier(&format!("n4_{nom}"));
     std::fs::write(d.join("prog.fari"), source).unwrap();
-    let c = compiler(&d);
-    assert!(c.status.success(), "[{nom}] {}", texte(&c.stderr));
-    assert!(mode_autonome(&c), "[{nom}] le niveau 4 devait être choisi : {}", texte(&c.stderr));
+    compiler_n4(&d);
+    if windows() {
+        return n4_et_socle(&format!("n4_{nom}"), &d, None);
+    }
     deux_fois(&format!("n4_{nom}"), source)
 }
 
+/// Windows : l'exécutable sans runtime déjà compilé dans `d` et le même
+/// programme avec le socle (`--socle`) doivent faire comme l'interpréteur
+/// (sous Wine) ; le premier est exporté pour le vrai Windows de la CI.
+/// `ecart_du_socle` : un écart connu du socle avec l'interpréteur (texte de
+/// l'interpréteur, texte du socle), seul admis dans sa sortie.
+fn n4_et_socle(nom: &str, d: &Path, ecart_du_socle: Option<(&str, &str)>) -> Execution {
+    let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(d));
+    exporter(nom, d, "egal", &interprete);
+    let s = compiler_avec(d, &["--socle"], "prog_socle");
+    assert!(s.status.success() && texte(&s.stderr).contains("mode socle"), "[{nom}] {}", texte(&s.stderr));
+    if lancable() {
+        let autonome = executer(natif(d.join(exe("prog"))).current_dir(d));
+        assert_eq!(autonome, interprete, "[{nom}] le programme compilé sans runtime diffère de l'interpréteur");
+        let mut attendu = Execution { sortie: interprete.sortie.clone(), erreurs: interprete.erreurs.clone(), code: interprete.code };
+        if let Some((de, vers)) = ecart_du_socle {
+            assert_eq!(attendu.sortie.matches(de).count(), 1, "[{nom}] écart introuvable : {de:?}");
+            attendu.sortie = attendu.sortie.replace(de, vers);
+        }
+        let socle = executer(natif(d.join(exe("prog_socle"))).current_dir(d));
+        assert_eq!(socle, attendu, "[{nom}] le programme compilé avec le socle diffère de l'interpréteur");
+    }
+    interprete
+}
+
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_fib_et_nombres_negatifs() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     let r = sans_runtime("fib", "savir fib(n: entier) rend entier:\n    si n < 2:\n        rendre n\n    ci fine\n    rendre fib(n - 1) + fib(n - 2)\nci fine\ndist(fib(27))\ndist(fib(-5))\n");
@@ -172,8 +217,9 @@ fn autonome_fib_et_nombres_negatifs() {
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_erreurs_des_entiers() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     let max = "quet a: entier <- 9223372036854775807\nquet m0: entier <- -9223372036854775807\nquet m: entier <- m0 - 1\n";
@@ -201,8 +247,9 @@ fn autonome_erreurs_des_entiers() {
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_chute_et_lever() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     // Fonction typée qui finit sans rendre : la ligne de l'appel.
@@ -220,8 +267,9 @@ fn autonome_chute_et_lever() {
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_boucles_et_conditions() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     let r = sans_runtime(
@@ -268,26 +316,27 @@ dist("fin", "", "!")
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_modules() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     // Le rapport d'une erreur dans un module nomme le module.
     let d = dossier("n4_modules");
     std::fs::write(d.join("outils.fari"), "savir moitie(n: entier) rend entier:\n    rendre n // (n - n)\nci fine\n").unwrap();
     std::fs::write(d.join("prog.fari"), "querre \"outils\"\ndist(\"avant\")\ndist(moitie(4))\n").unwrap();
-    let c = compiler(&d);
-    assert!(c.status.success() && mode_autonome(&c), "{}", texte(&c.stderr));
+    compiler_n4(&d);
     let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
     assert!(interprete.erreurs.contains("[outils.fari] Ligne 2 — Division entière par zéro."), "{}", interprete.erreurs);
     if lancable() {
-        assert_eq!(executer(natif(d.join("prog")).current_dir(&d)), interprete);
+        assert_eq!(executer(natif(d.join(exe("prog"))).current_dir(&d)), interprete);
     }
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_pile_epuisee() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     // La sortie déjà écrite reste ; puis le message de Rust et SIGABRT.
@@ -298,19 +347,30 @@ fn autonome_pile_epuisee() {
          dist(f(100000))\ndist(f(100000000))\n",
     )
     .unwrap();
-    let c = compiler(&d);
-    assert!(c.status.success() && mode_autonome(&c), "{}", texte(&c.stderr));
+    compiler_n4(&d);
     exporter("n4_pile", &d, "pile", &Execution { sortie: "100000\n".into(), erreurs: String::new(), code: None });
     if !lancable() {
         return;
     }
-    let r = executer(&mut natif(d.join("prog")));
+    let r = executer(&mut natif(d.join(exe("prog"))));
     assert_eq!(r.sortie, "100000\n");
-    assert_eq!(r.code, None, "arrêt par un signal (SIGABRT), comme l'interpréteur");
     // Le message de Rust, au numéro du fil près (et, sous qemu, sa ligne à lui).
     let e = r.erreurs.lines().collect::<Vec<_>>();
     assert_eq!(e[0], "", "{}", r.erreurs);
     assert!(e[1].starts_with("thread 'main' (") && e[1].ends_with(") has overflowed its stack"), "{}", r.erreurs);
+    if windows() {
+        // Comme le socle sous Windows : cette ligne seule, puis l'exception
+        // STATUS_STACK_OVERFLOW (0xC00000FD), exigée sur un vrai Windows par
+        // la CI. Wine ne laisse au fil qu'une page après la page de garde
+        // (il ne tient pas compte de SetThreadStackGuarantee) : son propre
+        // répartiteur d'exceptions y déborde à son tour, et il arrête le fil
+        // avec le code 1 (le socle, dont le programme tourne sur un second
+        // fil, finit alors autrement : 9).
+        assert_eq!(e.len(), 2, "{}", r.erreurs);
+        assert!(matches!(r.code, Some(c) if c == 0xC000_00FD_u32 as i32 || c == 1), "{:?}", r.code);
+        return;
+    }
+    assert_eq!(r.code, None, "arrêt par un signal (SIGABRT), comme l'interpréteur");
     assert_eq!(e[2], "fatal runtime error: stack overflow, aborting", "{}", r.erreurs);
     #[cfg(unix)]
     {
@@ -323,19 +383,19 @@ fn autonome_pile_epuisee() {
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_sortie_fermee() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     let d = dossier("n4_tuyau");
     std::fs::write(d.join("prog.fari"), "de i <- 1 jusques a 1000000:\n    dist(i)\nci fine\n").unwrap();
-    let c = compiler(&d);
-    assert!(c.status.success() && mode_autonome(&c), "{}", texte(&c.stderr));
+    compiler_n4(&d);
     exporter("n4_tuyau", &d, "tuyau", &Execution { sortie: "1\n".into(), erreurs: String::new(), code: Some(141) });
     if !lancable() {
         return;
     }
-    let mut enfant = natif(d.join("prog")).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut enfant = natif(d.join(exe("prog"))).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let mut ligne = String::new();
     BufReader::new(enfant.stdout.take().unwrap()).read_line(&mut ligne).unwrap();
     assert_eq!(ligne, "1\n");
@@ -350,6 +410,7 @@ fn champ(elf: &[u8], o: usize, n: usize) -> u64 {
 }
 
 #[test]
+#[cfg_attr(any(fari_test_windows, fari_test_macos), ignore = "Linux seulement (en-tête ELF)")]
 fn autonome_executable_elf() {
     if !linux() {
         return;
@@ -409,6 +470,7 @@ fn desassembleurs() -> Vec<String> {
 /// Les morceaux de code machine écrits à la main (lieur_autonome.rs) se
 /// désassemblent comme leur source en assembleur.
 #[test]
+#[cfg_attr(any(fari_test_windows, fari_test_macos), ignore = "Linux seulement (morceaux écrits à la main)")]
 fn autonome_amorces_desassemblees() {
     if !linux() {
         return;
@@ -524,6 +586,7 @@ fn autonome_choix_du_mode() {
 }
 
 #[test]
+#[cfg_attr(any(fari_test_windows, fari_test_macos), ignore = "Linux seulement (conteneur à la racine vide)")]
 fn autonome_conteneur_vide() {
     if !linux() || !lancable() {
         return;
@@ -601,8 +664,9 @@ fn programme_de_reels(graine: u64, n: usize) -> String {
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_reels_cas_limites() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     let r = sans_runtime(
@@ -625,19 +689,20 @@ fn autonome_reels_cas_limites() {
 fn interprete_et_autonome(nom: &str, source: &str) -> Execution {
     let d = dossier(&format!("n4_{nom}"));
     std::fs::write(d.join("prog.fari"), source).unwrap();
-    let c = compiler(&d);
-    assert!(c.status.success() && mode_autonome(&c), "[{nom}] {}", texte(&c.stderr));
+    compiler_n4(&d);
     let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+    exporter(&format!("n4_{nom}"), &d, "egal", &interprete);
     if lancable() {
-        let compile = executer(natif(d.join("prog")).current_dir(&d));
+        let compile = executer(natif(d.join(exe("prog"))).current_dir(&d));
         assert!(compile == interprete, "[{nom}] le programme compilé sans runtime diffère de l'interpréteur");
     }
     interprete
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_reels_au_hasard() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     // Comparés à l'interpréteur (fari_commun::reel) : 4 × 2 000 réels.
@@ -681,8 +746,9 @@ fn programme_de_restes(graine: u64, n: usize) -> String {
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_reels_calculs_et_erreurs() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     // Reste du signe du diviseur, zéros signés, infinis et NaN.
@@ -724,8 +790,9 @@ fn autonome_reels_calculs_et_erreurs() {
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_reels_restes_au_hasard() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     for graine in 1..=2u64 {
@@ -737,13 +804,12 @@ fn autonome_reels_restes_au_hasard() {
 // ─── Fonctions prédéfinies, copies du niveau principal ────────────────────
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_predefinies() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
-    let r = sans_runtime(
-        "predefinies",
-        "quet z <- 1e308 * 10.0\nquet nan <- z - z\nquet x <- 2.5\nquet n: entier <- -7\n\
+    let source = "quet z <- 1e308 * 10.0\nquet nan <- z - z\nquet x <- 2.5\nquet n: entier <- -7\n\
          dist(abs(-x), abs(-0.0), abs(nan), abs(-z), racine(x), racine(16.0), racine(-0.0), racine(z), racine(nan))\n\
          dist(racine(n * n), racine(0), signe(-x), signe(0.0), signe(-0.0), signe(nan), signe(n), signe(0), signe(-n))\n\
          dist(entier(x), entier(-x), entier(1e300), entier(-1e300), entier(nan), entier(z), entier(n), reel(n), reel(x))\n\
@@ -763,8 +829,19 @@ fn autonome_predefinies() {
          dist(f(plancher(x)), f(abs(n)), g(-2.5), g(1e15 + 0.5))\n\
          quet s: entier <- signe(-x)\nquet e: entier <- min(n, 3)\nquet fl: entier <- floor(x)\nquet ro: entier <- round(x)\n\
          quet ce: entier <- ceil(x)\nquet pe: entier <- partie_entiere(-x)\nquet ab: entier <- absolu(n)\n\
-         dist(s + e, fl, ro, ce, pe, ab, minimum(x, 1.0), maximum(x, 1.0), float(n), int(x), en_nombre(-x), sqrt(x))\n",
-    );
+         dist(s + e, fl, ro, ce, pe, ab, minimum(x, 1.0), maximum(x, 1.0), float(n), int(x), en_nombre(-x), sqrt(x))\n";
+    let r = if windows() {
+        // Le socle sous Windows arrondit 0.49999999999999994 à 1 (l'interpréteur
+        // et le niveau 4 : 0) : le `round` qu'il contient, venu de la chaîne
+        // MinGW, et non de Wine (le socle n'importe aucune fonction
+        // d'arrondi). Défaut du socle, connu, pas encore corrigé.
+        let d = dossier("n4_predefinies");
+        std::fs::write(d.join("prog.fari"), source).unwrap();
+        compiler_n4(&d);
+        n4_et_socle("n4_predefinies", &d, Some(("\n-1 0 0 -2 1000000000000000000\n", "\n-1 0 1 -2 1000000000000000000\n")))
+    } else {
+        sans_runtime("predefinies", source)
+    };
     assert_eq!(r.code, Some(0), "{}", r.erreurs);
     assert_eq!(
         r.sortie,
@@ -784,8 +861,9 @@ fn autonome_predefinies() {
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_predefinies_erreurs() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     // Entier sans limite ou réel infini vers un `entier` typé : les erreurs
@@ -814,8 +892,9 @@ fn autonome_predefinies_erreurs() {
 /// un nombre complexe ; un programme compilé, sans runtime comme avec le
 /// socle, s'arrête sur le même message et le même code de sortie.
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_racine_d_un_negatif() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     for (nom, source, f, valeur, complexe) in [
@@ -826,19 +905,21 @@ fn autonome_racine_d_un_negatif() {
         std::fs::write(d.join("prog.fari"), source).unwrap();
         let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
         assert_eq!((interprete.sortie.as_str(), interprete.erreurs.as_str(), interprete.code), (complexe, "", Some(0)), "[{nom}]");
-        let c = compiler(&d);
-        assert!(c.status.success() && mode_autonome(&c), "[{nom}] {}", texte(&c.stderr));
+        compiler_n4(&d);
         let s = compiler_avec(&d, &["--socle"], "prog_socle");
         assert!(s.status.success() && texte(&s.stderr).contains("mode socle"), "[{nom}] {}", texte(&s.stderr));
+        let message = format!(
+            "✦ Sagrament rompu — [prog.fari] Ligne 2 — le résultat complexe de « {f} » pour {valeur} : pas encore \
+             pris en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).\n"
+        );
+        // Pour un autre système : ce que fait le socle.
+        let attendu = Execution { sortie: String::new(), erreurs: message.clone(), code: Some(1) };
+        exporter(&format!("n4_racine_{nom}"), &d, "egal", &attendu);
         if lancable() {
             let autonome = executer(natif(d.join(exe("prog"))).current_dir(&d));
             let socle = executer(natif(d.join(exe("prog_socle"))).current_dir(&d));
             assert_eq!(autonome, socle, "[{nom}] sans runtime et socle diffèrent");
-            let message = format!(
-                "✦ Sagrament rompu — [prog.fari] Ligne 2 — le résultat complexe de « {f} » pour {valeur} : pas encore \
-                 pris en charge par les programmes compilés (l'interpréteur l'exécute : « fari programme.fari »).\n"
-            );
-            assert_eq!((autonome.sortie.as_str(), autonome.erreurs.as_str(), autonome.code), ("", message.as_str(), Some(1)), "[{nom}]");
+            assert_eq!(autonome, attendu, "[{nom}]");
         }
     }
 }
@@ -874,8 +955,9 @@ fn programme_de_predefinies(graine: u64, n: usize) -> String {
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_predefinies_au_hasard() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     // Comparées à l'interpréteur : 6 programmes de 100 tours (200 réels et
@@ -903,8 +985,9 @@ fn autonome_predefinies_en_grand() {
 }
 
 #[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
 fn autonome_copies_du_principal() {
-    if !linux() {
+    if !niveau_4() {
         return;
     }
     // Une fonction copie, à sa définition, les variables du niveau principal
@@ -941,6 +1024,7 @@ fn autre_base(exe: &[u8], base: u64) -> Vec<u8> {
 /// oblige le chargeur à la déplacer (Wine, lui, repasse alors par
 /// `start.exe`, que son installation minimale des tests ne sait pas lancer).
 #[test]
+#[cfg_attr(not(fari_test_windows), ignore = "Windows seulement")]
 fn autonome_windows_fib() {
     if !windows() {
         return;
@@ -966,5 +1050,34 @@ fn autonome_windows_fib() {
         let nom = format!("prog_{base:x}.exe");
         std::fs::write(d.join(&nom), autre_base(&exe_, base)).unwrap();
         assert_eq!(executer(natif(d.join(&nom)).current_dir(&d)), interprete, "adresse {base:#x}");
+    }
+}
+
+/// Windows : un texte accentué, sans runtime et avec le socle, exportés
+/// pour le vrai Windows de la CI, qui les lance aussi dans une vraie console
+/// (genre « console ») et lit l'écran : WriteConsoleW, sans changer la page
+/// de code. Sous Wine (sans console dans l'installation des tests), la
+/// sortie redirigée doit être celle de l'interpréteur, octet pour octet.
+#[test]
+#[cfg_attr(not(fari_test_windows), ignore = "Windows seulement")]
+fn autonome_windows_console() {
+    if !windows() {
+        return;
+    }
+    let d = dossier("n4_console");
+    std::fs::write(d.join("prog.fari"), "dist(\"Bonjor, é ç € « Fari »\")\ndist(1, 2.5, vrai)\n").unwrap();
+    compiler_n4(&d);
+    let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+    assert_eq!(interprete.sortie, "Bonjor, é ç € « Fari »\n1 2.5 vrai\n");
+    exporter("n4_console", &d, "console", &interprete);
+    let s = compiler_avec(&d, &["--socle"], "prog_socle");
+    assert!(s.status.success(), "{}", texte(&s.stderr));
+    let socle = dossier("socle_console");
+    std::fs::copy(d.join(exe("prog_socle")), socle.join(exe("prog"))).unwrap();
+    exporter("socle_console", &socle, "console", &interprete);
+    if lancable() {
+        for x in [exe("prog"), exe("prog_socle")] {
+            assert_eq!(executer(natif(d.join(&x)).current_dir(&d)), interprete, "{x}");
+        }
     }
 }
