@@ -302,7 +302,8 @@ fn autonome_textes_memoire() {
         let (n4, socle) = (lancer("prog"), lancer("prog_socle"));
         for (x, o) in [("n4", &n4), ("socle", &socle)] {
             assert_eq!(texte(&o.stdout), attendu.sortie, "[{nom}] {x}");
-            let e = sans_fil(&texte(&o.stderr));
+            // Sous qemu, sa propre ligne sur l'arrêt du programme.
+            let e: String = sans_fil(&texte(&o.stderr)).split_inclusive('\n').filter(|l| !l.starts_with("qemu: uncaught target signal")).collect();
             // Sous Windows, la bibliothèque de Rust écrit `library/alloc\src\…`.
             let e = if windows() { e.replace('\\', "/") } else { e };
             assert_eq!(e, attendu.erreurs, "[{nom}] {x}");
@@ -336,11 +337,16 @@ fn autonome_textes_charge() {
     let petits: i64 = (0..200000i64).map(|i| i % 3000 + 1).sum();
     let grands: i64 = (0..300i64).map(|i| 4 * (250000 + i)).sum();
     assert_eq!(r.sortie, format!("{} 40000\n", petits + grands));
-    let d = dossier("n4_textes_charge");
+    let d = dossier("n4_charge");
     std::fs::write(d.join("prog.fari"), source(200000, 300, 20000)).unwrap();
     compiler_n4(&d);
     if windows() {
+        // Sur le vrai Windows, sous plafond, avec la version socle pour
+        // comparer les pics de mémoire.
         exporter("n4_charge_textes", &d, "charge", &r);
+        let s = compiler_avec(&d, &["--socle"], "prog_socle");
+        assert!(s.status.success(), "{}", texte(&s.stderr));
+        exporter_exe("socle_charge_textes", &d, "prog_socle", "charge", &r);
     }
     if lancable() && linux() && std::env::var_os("FARI_TEST_LANCEUR").is_none() {
         let o = Command::new("sh")

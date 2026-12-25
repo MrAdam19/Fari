@@ -721,26 +721,40 @@ impl Soutiens<'_, '_> {
     }
 }
 
-/// `fari_copier(destination, source, n)` : octet par octet.
+/// `fari_copier(destination, source, n)` : `n` octets, de zones disjointes.
 fn copier(b: &mut FunctionBuilder, p: &[ir::Value]) {
     let (dst, src, n) = (p[0], p[1], p[2]);
-    let test = b.create_block();
-    let corps = b.create_block();
-    let fin = b.create_block();
-    b.append_block_param(test, types::I64);
-    let zero = b.ins().iconst(types::I64, 0);
-    b.ins().jump(test, &[ir::BlockArg::Value(zero)]);
-    b.switch_to_block(test);
-    let i = b.block_params(test)[0];
-    let reste = b.ins().icmp(IntCC::SignedLessThan, i, n);
-    b.ins().brif(reste, corps, &[], fin, &[]);
-    b.switch_to_block(corps);
+    let i64_ = types::I64;
+    let drapeaux = MemFlagsData::new().with_notrap();
+    // Par mots de 8 octets (les deux zones ne se chevauchent jamais), puis
+    // le reste octet par octet.
+    let (mots, mot, octets, octet, fin) = (b.create_block(), b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    b.append_block_param(mots, i64_);
+    b.append_block_param(octets, i64_);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().jump(mots, &[ir::BlockArg::Value(zero)]);
+    b.switch_to_block(mots);
+    let i = b.block_params(mots)[0];
+    let apres = b.ins().iadd_imm_s(i, 8);
+    let plein = b.ins().icmp(IntCC::SignedLessThanOrEqual, apres, n);
+    b.ins().brif(plein, mot, &[], octets, &[ir::BlockArg::Value(i)]);
+    b.switch_to_block(mot);
     let de = b.ins().iadd(src, i);
     let vers = b.ins().iadd(dst, i);
-    let octet = b.ins().uload8(types::I32, MemFlagsData::new().with_notrap(), de, 0);
-    b.ins().istore8(MemFlagsData::new().with_notrap(), octet, vers, 0);
+    let v = b.ins().load(i64_, drapeaux, de, 0);
+    b.ins().store(drapeaux, v, vers, 0);
+    b.ins().jump(mots, &[ir::BlockArg::Value(apres)]);
+    b.switch_to_block(octets);
+    let i = b.block_params(octets)[0];
+    let reste = b.ins().icmp(IntCC::SignedLessThan, i, n);
+    b.ins().brif(reste, octet, &[], fin, &[]);
+    b.switch_to_block(octet);
+    let de = b.ins().iadd(src, i);
+    let vers = b.ins().iadd(dst, i);
+    let o = b.ins().uload8(types::I32, drapeaux, de, 0);
+    b.ins().istore8(drapeaux, o, vers, 0);
     let suivant = b.ins().iadd_imm_s(i, 1);
-    b.ins().jump(test, &[ir::BlockArg::Value(suivant)]);
+    b.ins().jump(octets, &[ir::BlockArg::Value(suivant)]);
     b.switch_to_block(fin);
     b.ins().return_(&[]);
 }
