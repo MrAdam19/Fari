@@ -99,8 +99,9 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   erreurs, programmes au hasard, charge dans 64 Mo d'espace d'adresses) ;
   un mode instrumenté réservé aux tests (`FARI_INSTRUMENTE`) vérifie
   qu'aucun texte n'est perdu ni libéré deux fois. Un texte mêlé à un
-  nombre, l'index et les méthodes des textes restent refusés. Sous
-  Windows : vérifiés sous Wine, pas encore sur le vrai Windows de la CI.
+  nombre, l'index et les méthodes des textes restent refusés. Vérifiés
+  aussi sur le vrai Windows par la CI : mêmes sorties, même arrêt que le
+  socle (`0xC0000409`), charge sous un plafond de 64 Mo (pic 3,4 Mo).
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut

@@ -520,9 +520,11 @@ la traverse).
   (relevé par `fari compiler` dans sa propre bibliothèque), puis le même
   arrêt que le socle.
 - Sous Windows, ces arrêts finissent avec le code `0xC0000409` (celui de
-  l'arrêt d'un programme Rust) ; sous Wine, le niveau 4 et le socle y
-  finissent tous deux avec 9. Sur le vrai Windows, la CI compare le
-  niveau 4 au socle et affiche le code du socle : pas encore vérifié.
+  l'arrêt d'un programme Rust), comme le socle : vérifié sur le vrai
+  Windows par la CI (run 51857110803), où les trois cas (mémoire épuisée
+  et deux tailles impossibles) donnent, sans runtime et avec le socle, le
+  même message au numéro du fil près et ce même code. Sous Wine, les deux
+  finissent avec 9.
 - Les tests comparent à l'interpréteur et au socle un programme qui
   emploie chaque opération et ses cas limites (vide, répétitions nulles ou
   négatives, accents et emoji, textes de 180 000 octets, récursion, valeurs
@@ -531,9 +533,11 @@ la traverse).
   vérifié instrumenté (voir plus bas). Un programme de charge crée et lâche
   200 000 petits textes et 300 textes de 1 Mo, et fait grandir un texte
   jusqu'à 40 000 octets : sous Linux x86-64, il tourne dans 64 Mo d'espace
-  d'adresses. Sur le vrai Windows, la CI le lance dans un « job » qui
-  plafonne sa mémoire engagée à 64 Mo et affiche son pic : pas encore
-  vérifié.
+  d'adresses. Sur le vrai Windows (run 51857110803), lancé dans un
+  « job » qui plafonne sa mémoire engagée à 64 Mo, il donne la sortie de
+  l'interpréteur avec un pic de 3,4 Mo (le socle : 6,3 Mo). Les
+  37 programmes de textes des tests (dont leurs versions instrumentées)
+  y donnent la sortie, les erreurs et le code de l'interpréteur.
 
 ##### Mode instrumenté (tests seulement)
 
