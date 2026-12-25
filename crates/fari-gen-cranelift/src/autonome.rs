@@ -158,7 +158,18 @@ fn appels(architecture: target_lexicon::Architecture) -> Result<Appels, String> 
 /// Fonctions de kernel32 que le soutien appelle sous Windows : les seules
 /// importations d'un programme sans runtime (l'éditeur de liens refuse les
 /// autres, et n'importe que celles que le code désigne).
-pub const KERNEL32: &[&str] = &["ExitProcess", "GetLastError", "GetStdHandle", "WriteFile"];
+pub const KERNEL32: &[&str] = &[
+    "AddVectoredExceptionHandler",
+    "ExitProcess",
+    "GetConsoleMode",
+    "GetCurrentThreadId",
+    "GetLastError",
+    "GetStdHandle",
+    "MultiByteToWideChar",
+    "SetThreadStackGuarantee",
+    "WriteConsoleW",
+    "WriteFile",
+];
 
 /// Préfixe du symbole de la case d'une fonction importée (table des
 /// importations), comme dans les fichiers objets de Windows.
@@ -170,6 +181,17 @@ pub const PREFIXE_IMPORTATION: &str = "__imp_";
 const TUYAU_ROMPU_WINDOWS: [i64; 3] = [109, 232, 233];
 /// GetStdHandle(STD_OUTPUT_HANDLE) : -11 ; STD_ERROR_HANDLE : -12.
 const STD_INPUT_HANDLE: i64 = -10;
+/// Page de code UTF-8, pour MultiByteToWideChar.
+const CP_UTF8: i64 = 65001;
+/// Octets convertis en UTF-16 par appel, vers une console (un tampon de
+/// 2 Ko sur la pile, assez petit pour le message de la pile épuisée).
+const MORCEAU_CONSOLE: i64 = 1024;
+/// EXCEPTION_STACK_OVERFLOW (STATUS_STACK_OVERFLOW).
+const EXCEPTION_STACK_OVERFLOW: i64 = 0xC000_00FD;
+/// Pile gardée pour le gestionnaire d'exceptions quand la pile déborde
+/// (SetThreadStackGuarantee) : ce que réserve la bibliothèque de Rust pour
+/// chacun de ses fils, celui du programme dans le socle compris.
+const PILE_GARANTIE: i64 = 0x5000;
 
 /// Système visé : Linux (appels système, par un morceau écrit à la main)
 /// ou Windows (fonctions de kernel32, par la table des importations).
@@ -198,12 +220,23 @@ pub(crate) struct Soutien {
     linux: Option<SoutienLinux>,
     /// Windows : cases des fonctions de kernel32 ([`KERNEL32`]).
     kernel32: HashMap<&'static str, DataId>,
+    /// Windows : gestionnaire d'exceptions et écriture vers une console.
+    windows: Option<SoutienWindows>,
     /// Affichage des réels (`affichage_reel`), seulement si le programme
     /// en affiche : `fari_reel(destination, bits) -> n`.
     pub reel: Option<Reels>,
     /// `fari_modulo_reel(x, y) -> reste` (`modulo_reel`, bits des réels),
     /// seulement si le programme en calcule.
     pub modulo_reel: Option<FuncId>,
+}
+
+/// Ce qui n'existe que sous Windows.
+#[derive(Clone)]
+struct SoutienWindows {
+    /// `fari_exception(pointeurs) -> 0` : pile épuisée.
+    exception: FuncId,
+    /// `fari_ecrire_console(poignee, adresse, n) -> 0 ou -code`.
+    console: FuncId,
 }
 
 /// Ce qui n'existe que sous Linux.
@@ -277,6 +310,7 @@ fn declarer_soutien(g: &mut Generateur, linux: bool) -> Result<Soutien, String> 
     };
     let (deux_rend, trois) = (i64s(2, true), i64s(3, false));
     let (sept_rend, deux, zero) = (i64s(7, true), i64s(2, false), i64s(0, false));
+    let trois_rend = i64s(3, true);
     let fonctions: [(&str, Linkage, Signature); 8] = [
         ("fari_copier", Linkage::Local, i64s(3, false)),
         ("fari_entier", Linkage::Local, i64s(2, true)),
@@ -308,12 +342,19 @@ fn declarer_soutien(g: &mut Generateur, linux: bool) -> Result<Soutien, String> 
     };
     // Windows : la case de chaque fonction importée, remplie au chargement.
     let mut kernel32 = HashMap::new();
+    let mut windows = None;
     if linux.is_none() {
         for nom in KERNEL32 {
             let symbole = format!("{PREFIXE_IMPORTATION}{nom}");
             let id = g.module.declare_data(&symbole, Linkage::Import, false, false).map_err(|e| format!("{symbole} : {e}"))?;
             kernel32.insert(*nom, id);
         }
+        let mut sig = g.module.make_signature();
+        sig.params.push(AbiParam::new(types::I64));
+        sig.returns.push(AbiParam::new(types::I32));
+        let exception = g.module.declare_function("fari_exception", Linkage::Local, &sig).map_err(|e| format!("fari_exception : {e}"))?;
+        let console = g.module.declare_function("fari_ecrire_console", Linkage::Local, &trois_rend).map_err(|e| format!("fari_ecrire_console : {e}"))?;
+        windows = Some(SoutienWindows { exception, console });
     }
     let modulo_reel = if calcule_des_restes(g.m) {
         Some(g.module.declare_function("fari_modulo_reel", Linkage::Local, &deux_rend).map_err(|e| format!("fari_modulo_reel : {e}"))?)
@@ -350,6 +391,7 @@ fn declarer_soutien(g: &mut Generateur, linux: bool) -> Result<Soutien, String> 
         demarrage: ids[7],
         linux,
         kernel32,
+        windows,
         reel,
         modulo_reel,
     })
@@ -579,7 +621,14 @@ impl Soutiens<'_, '_> {
                 self.fonction(l.signal, |b, p, o| signal(b, p, o, pile, pile_fin))?;
                 self.fonction(s.demarrage, |b, _, o| demarrage(b, o))?;
             }
-            None => self.fonction(s.demarrage, |b, _, o| demarrage_windows(b, o))?,
+            None => {
+                let pile = self.constante(DEBORDEMENT_DEBUT.as_bytes())?;
+                let pile_fin = self.constante(DEBORDEMENT_FIN_WINDOWS.as_bytes())?;
+                let w = s.windows.clone().expect("soutien de Windows");
+                self.fonction(w.exception, |b, p, o| exception_windows(b, p, o, pile, pile_fin))?;
+                self.fonction(w.console, ecrire_console)?;
+                self.fonction(s.demarrage, |b, _, o| demarrage_windows(b, o))?;
+            }
         }
         Ok(())
     }
@@ -747,8 +796,12 @@ fn ecrire(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
 }
 
 /// Windows : `fari_ecrire(fd, adresse, n) -> 0 ou -code` sur la sortie
-/// standard (fd 1) ou d'erreur (fd 2) : WriteFile jusqu'à tout écrire ; un
-/// échec rend l'opposé du code de GetLastError.
+/// standard (fd 1) ou d'erreur (fd 2), comme la bibliothèque de Rust (donc
+/// le socle) : vers une console (GetConsoleMode réussit), le texte UTF-8
+/// devient de l'UTF-16 (MultiByteToWideChar) écrit par WriteConsoleW, sans
+/// toucher à la page de code ; ailleurs (fichier, tuyau), les octets tels
+/// quels par WriteFile. Jusqu'à tout écrire ; un échec rend l'opposé du
+/// code de GetLastError.
 fn ecrire_windows(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
     let (fd, adresse, n) = (p[0], p[1], p[2]);
     let (i32_, i64_) = (types::I32, types::I64);
@@ -757,21 +810,45 @@ fn ecrire_windows(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
     let quelle = b.ins().ireduce(i32_, quelle);
     let poignee = o.kernel32(b, "GetStdHandle", &[i32_], Some(i64_), &[quelle]).expect("HANDLE");
     let ecrits = o.zone(b, 4);
-    let boucle = b.create_block();
+    let echec = b.create_block();
+    let fin = b.create_block();
+    let mode = o.zone(b, 4);
+    let console = o.kernel32(b, "GetConsoleMode", &[i64_, i64_], Some(i32_), &[poignee, mode]).expect("BOOL");
+    let (vers_console, boucle) = (b.create_block(), b.create_block());
     b.append_block_param(boucle, i64_);
     b.append_block_param(boucle, i64_);
-    let (reussi, echec, avance, fin) = (b.create_block(), b.create_block(), b.create_block(), b.create_block());
-    b.ins().jump(boucle, &[ir::BlockArg::Value(adresse), ir::BlockArg::Value(n)]);
+    b.ins().brif(console, vers_console, &[], boucle, &[ir::BlockArg::Value(adresse), ir::BlockArg::Value(n)]);
 
+    // Fichier ou tuyau.
+    let (reussi, avance) = (b.create_block(), b.create_block());
     b.switch_to_block(boucle);
-    let (adresse, n) = (b.block_params(boucle)[0], b.block_params(boucle)[1]);
+    let (adresse_f, n_f) = (b.block_params(boucle)[0], b.block_params(boucle)[1]);
     // Au plus 1 Gio par appel (le nombre d'octets est un DWORD).
     let plafond = b.ins().iconst(i64_, 1 << 30);
-    let morceau = b.ins().umin(n, plafond);
+    let morceau = b.ins().umin(n_f, plafond);
     let morceau = b.ins().ireduce(i32_, morceau);
     let nul = b.ins().iconst(i64_, 0);
-    let ok = o.kernel32(b, "WriteFile", &[i64_, i64_, i32_, i64_, i64_], Some(i32_), &[poignee, adresse, morceau, ecrits, nul]).expect("BOOL");
+    let ok = o.kernel32(b, "WriteFile", &[i64_, i64_, i32_, i64_, i64_], Some(i32_), &[poignee, adresse_f, morceau, ecrits, nul]).expect("BOOL");
     b.ins().brif(ok, reussi, &[], echec, &[]);
+    // Rien d'écrit sans erreur : arrêt (ignoré, comme une erreur autre que
+    // le tuyau rompu).
+    b.switch_to_block(reussi);
+    let w = b.ins().uload32(MEM, ecrits, 0);
+    let rien = b.ins().icmp_imm_s(IntCC::Equal, w, 0);
+    b.ins().brif(rien, fin, &[], avance, &[]);
+    b.switch_to_block(avance);
+    let adresse_f = b.ins().iadd(adresse_f, w);
+    let n_f = b.ins().isub(n_f, w);
+    let reste = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, n_f, 0);
+    b.ins().brif(reste, boucle, &[ir::BlockArg::Value(adresse_f), ir::BlockArg::Value(n_f)], fin, &[]);
+
+    // Console : à part, pour que le tampon de la conversion ne pèse pas sur
+    // la pile des autres écritures (le message de la pile épuisée a peu de
+    // place).
+    b.switch_to_block(vers_console);
+    let console = o.s.windows.as_ref().expect("soutien de Windows").console;
+    let r = o.appeler(b, console, &[poignee, adresse, n])[0];
+    b.ins().return_(&[r]);
 
     b.switch_to_block(echec);
     let code = o.kernel32(b, "GetLastError", &[], Some(i32_), &[]).expect("DWORD");
@@ -779,18 +856,99 @@ fn ecrire_windows(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
     let r = b.ins().ineg(code);
     b.ins().return_(&[r]);
 
-    // Rien d'écrit sans erreur : arrêt (ignoré, comme une erreur autre que
-    // le tuyau rompu).
-    b.switch_to_block(reussi);
+    b.switch_to_block(fin);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().return_(&[zero]);
+}
+
+/// Windows : `fari_ecrire_console(poignee, adresse, n) -> 0 ou -code`,
+/// vers une console : le texte UTF-8 en UTF-16 (MultiByteToWideChar, sans
+/// toucher à la page de code), écrit par WriteConsoleW, par morceaux d'au
+/// plus MORCEAU_CONSOLE octets coupés entre deux caractères (chaque octet
+/// donne au plus une unité UTF-16).
+fn ecrire_console(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
+    let (poignee, adresse, n) = (p[0], p[1], p[2]);
+    let (i8_, i32_, i64_) = (types::I8, types::I32, types::I64);
+    let ecrits = o.zone(b, 4);
+    let (echec, fin) = (b.create_block(), b.create_block());
+    let tampon = o.zone(b, 2 * MORCEAU_CONSOLE as u32);
+    let morceaux = b.create_block();
+    b.append_block_param(morceaux, i64_);
+    b.append_block_param(morceaux, i64_);
+    b.ins().jump(morceaux, &[ir::BlockArg::Value(adresse), ir::BlockArg::Value(n)]);
+
+    b.switch_to_block(morceaux);
+    let (adresse_c, n_c) = (b.block_params(morceaux)[0], b.block_params(morceaux)[1]);
+    let (couper, recul, convertir) = (b.create_block(), b.create_block(), b.create_block());
+    b.append_block_param(recul, i64_);
+    b.append_block_param(convertir, i64_);
+    let vide = b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, n_c, 0);
+    b.ins().brif(vide, fin, &[], couper, &[]);
+
+    b.switch_to_block(couper);
+    let plafond = b.ins().iconst(i64_, MORCEAU_CONSOLE);
+    let m = b.ins().umin(n_c, plafond);
+    b.ins().jump(recul, &[ir::BlockArg::Value(m)]);
+    // Tant que l'octet qui suit le morceau continue un caractère
+    // (10xxxxxx), le morceau recule d'un octet.
+    b.switch_to_block(recul);
+    let m = b.block_params(recul)[0];
+    let (lire_suivant, reculer) = (b.create_block(), b.create_block());
+    let coupe = b.ins().icmp(IntCC::UnsignedLessThan, m, n_c);
+    b.ins().brif(coupe, lire_suivant, &[], convertir, &[ir::BlockArg::Value(m)]);
+    b.switch_to_block(lire_suivant);
+    let ou = b.ins().iadd(adresse_c, m);
+    let octet = b.ins().load(i8_, MEM, ou, 0);
+    let haut = b.ins().band_imm_u(octet, 0xC0);
+    let suite = b.ins().icmp_imm_u(IntCC::Equal, haut, 0x80);
+    b.ins().brif(suite, reculer, &[], convertir, &[ir::BlockArg::Value(m)]);
+    b.switch_to_block(reculer);
+    let m1 = b.ins().iadd_imm_s(m, -1);
+    b.ins().jump(recul, &[ir::BlockArg::Value(m1)]);
+
+    b.switch_to_block(convertir);
+    let m = b.block_params(convertir)[0];
+    let cp_utf8 = b.ins().iconst(i32_, CP_UTF8);
+    let zero32 = b.ins().iconst(i32_, 0);
+    let m32 = b.ins().ireduce(i32_, m);
+    let place = b.ins().iconst(i32_, MORCEAU_CONSOLE);
+    let k = o
+        .kernel32(b, "MultiByteToWideChar", &[i32_, i32_, i64_, i32_, i64_, i32_], Some(i32_), &[cp_utf8, zero32, adresse_c, m32, tampon, place])
+        .expect("int");
+    let (unites, fin_morceau) = (b.create_block(), b.create_block());
+    b.append_block_param(unites, i64_);
+    b.append_block_param(unites, i64_);
+    let k64 = b.ins().uextend(i64_, k);
+    let rate = b.ins().icmp_imm_s(IntCC::Equal, k64, 0);
+    b.ins().brif(rate, echec, &[], unites, &[ir::BlockArg::Value(tampon), ir::BlockArg::Value(k64)]);
+    // WriteConsoleW jusqu'à toutes les unités.
+    b.switch_to_block(unites);
+    let (ptr, reste_u) = (b.block_params(unites)[0], b.block_params(unites)[1]);
+    let reste32 = b.ins().ireduce(i32_, reste_u);
+    let nul = b.ins().iconst(i64_, 0);
+    let ok = o.kernel32(b, "WriteConsoleW", &[i64_, i64_, i32_, i64_, i64_], Some(i32_), &[poignee, ptr, reste32, ecrits, nul]).expect("BOOL");
+    let (reussi_c, avance_c) = (b.create_block(), b.create_block());
+    b.ins().brif(ok, reussi_c, &[], echec, &[]);
+    b.switch_to_block(reussi_c);
     let w = b.ins().uload32(MEM, ecrits, 0);
     let rien = b.ins().icmp_imm_s(IntCC::Equal, w, 0);
-    b.ins().brif(rien, fin, &[], avance, &[]);
+    b.ins().brif(rien, fin, &[], avance_c, &[]);
+    b.switch_to_block(avance_c);
+    let deux_w = b.ins().ishl_imm_u(w, 1);
+    let ptr = b.ins().iadd(ptr, deux_w);
+    let reste_u = b.ins().isub(reste_u, w);
+    let encore = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, reste_u, 0);
+    b.ins().brif(encore, unites, &[ir::BlockArg::Value(ptr), ir::BlockArg::Value(reste_u)], fin_morceau, &[]);
+    b.switch_to_block(fin_morceau);
+    let adresse_c = b.ins().iadd(adresse_c, m);
+    let n_c = b.ins().isub(n_c, m);
+    b.ins().jump(morceaux, &[ir::BlockArg::Value(adresse_c), ir::BlockArg::Value(n_c)]);
 
-    b.switch_to_block(avance);
-    let adresse = b.ins().iadd(adresse, w);
-    let n = b.ins().isub(n, w);
-    let reste = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, n, 0);
-    b.ins().brif(reste, boucle, &[ir::BlockArg::Value(adresse), ir::BlockArg::Value(n)], fin, &[]);
+    b.switch_to_block(echec);
+    let code = o.kernel32(b, "GetLastError", &[], Some(i32_), &[]).expect("DWORD");
+    let code = b.ins().uextend(i64_, code);
+    let r = b.ins().ineg(code);
+    b.ins().return_(&[r]);
 
     b.switch_to_block(fin);
     let zero = b.ins().iconst(i64_, 0);
@@ -962,6 +1120,8 @@ fn lancer(b: &mut FunctionBuilder, o: &mut Outils, principale: FuncId) {
 /// Message de Rust quand la pile est épuisée, autour du numéro du fil.
 const DEBORDEMENT_DEBUT: &str = "\nthread 'main' (";
 const DEBORDEMENT_FIN: &str = ") has overflowed its stack\nfatal runtime error: stack overflow, aborting\n";
+/// Sous Windows, la bibliothèque de Rust n'écrit que la première ligne.
+const DEBORDEMENT_FIN_WINDOWS: &str = ") has overflowed its stack\n";
 
 /// `fari_signal(signal, info, contexte)` : SIGSEGV ou SIGBUS. Dans la zone
 /// de garde : message de Rust et arrêt par SIGABRT (code 134). Ailleurs :
@@ -1110,11 +1270,62 @@ fn demarrage(b: &mut FunctionBuilder, o: &mut Outils) {
 
 /// Windows : `fari_demarrage()`, point d'entrée de l'image. Le programme
 /// tourne sur la pile du fil principal, réservée à 256 Mo par l'en-tête de
-/// l'exécutable (comme le fil du socle).
+/// l'exécutable (comme le fil du socle). Comme la bibliothèque de Rust : un
+/// gestionnaire d'exceptions pour la pile épuisée, et de la pile gardée
+/// pour lui.
 fn demarrage_windows(b: &mut FunctionBuilder, o: &mut Outils) {
+    let (i32_, i64_) = (types::I32, types::I64);
+    let exception = o.s.windows.as_ref().expect("soutien de Windows").exception;
+    let gestionnaire = o.adresse_fonction(b, exception);
+    // Appelé en dernier (premier argument nul), comme celui de Rust.
+    let dernier = b.ins().iconst(i32_, 0);
+    o.kernel32(b, "AddVectoredExceptionHandler", &[i32_, i64_], Some(i64_), &[dernier, gestionnaire]);
+    let garantie = o.zone(b, 4);
+    let taille = b.ins().iconst(i32_, PILE_GARANTIE);
+    b.ins().store(MEM, taille, garantie, 0);
+    o.kernel32(b, "SetThreadStackGuarantee", &[i64_], Some(i32_), &[garantie]);
     let lancer = o.s.lancer;
     o.appeler(b, lancer, &[]);
     b.ins().trap(ir::TrapCode::unwrap_user(1));
+}
+
+/// Windows : `fari_exception(pointeurs) -> EXCEPTION_CONTINUE_SEARCH (0)`,
+/// le gestionnaire de la bibliothèque de Rust transcrit : pour une pile
+/// épuisée, le message (`thread 'main' (fil) has overflowed its stack`) ;
+/// puis la main au suivant, et Windows arrête le processus avec le code de
+/// l'exception (0xC00000FD).
+fn exception_windows(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, debut: DataId, fin: DataId) {
+    let (i32_, i64_) = (types::I32, types::I64);
+    // EXCEPTION_POINTERS { ExceptionRecord, ContextRecord } ;
+    // EXCEPTION_RECORD { ExceptionCode : DWORD, … }.
+    let enregistrement = b.ins().load(i64_, MEM, p[0], 0);
+    let code = b.ins().uload32(MEM, enregistrement, 0);
+    let debordement = b.ins().icmp_imm_u(IntCC::Equal, code, EXCEPTION_STACK_OVERFLOW);
+    let (message, suite) = (b.create_block(), b.create_block());
+    b.ins().brif(debordement, message, &[], suite, &[]);
+
+    b.switch_to_block(message);
+    let taille = (DEBORDEMENT_DEBUT.len() + DEBORDEMENT_FIN_WINDOWS.len()) as u32 + CHIFFRES_MAX;
+    let zone = o.zone(b, taille);
+    let ligne = Ligne::nouvelle(b, zone);
+    let fil = o.kernel32(b, "GetCurrentThreadId", &[], Some(i32_), &[]).expect("DWORD");
+    let fil = b.ins().uextend(i64_, fil);
+    let a = o.adresse(b, debut);
+    let l = b.ins().iconst(i64_, DEBORDEMENT_DEBUT.len() as i64);
+    ligne.octets(b, o, a, l);
+    ligne.entier(b, o, fil);
+    let a = o.adresse(b, fin);
+    let l = b.ins().iconst(i64_, DEBORDEMENT_FIN_WINDOWS.len() as i64);
+    ligne.octets(b, o, a, l);
+    let n = ligne.longueur(b);
+    let deux = b.ins().iconst(i64_, 2);
+    let f = o.s.ecrire;
+    o.appeler(b, f, &[deux, zone, n]);
+    b.ins().jump(suite, &[]);
+
+    b.switch_to_block(suite);
+    let continuer = b.ins().iconst(i32_, 0);
+    b.ins().return_(&[continuer]);
 }
 
 /// Rapport d'erreur (`✦ Sagrament rompu — [fichier] Ligne N — message`),
