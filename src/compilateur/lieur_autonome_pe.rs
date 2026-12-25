@@ -428,7 +428,9 @@ mod tests {
             let fin = exe[f..].iter().position(|x| *x == 0).unwrap();
             importees.push(String::from_utf8(exe[f..f + fin].to_vec()).unwrap());
         }
-        assert_eq!(importees, fari_gen_cranelift::KERNEL32);
+        // Sans texte, pas d'allocateur : ni VirtualAlloc ni VirtualFree.
+        let attendues: Vec<&str> = fari_gen_cranelift::KERNEL32.iter().copied().filter(|n| !fari_gen_cranelift::KERNEL32_TEXTES.contains(n)).collect();
+        assert_eq!(importees, attendues);
         assert_eq!(repertoire(REPERTOIRE_IAT).0, u32_a(&exe, d as u32 + 16));
         // Relocations de base : un bloc sans aucune correction.
         let (bloc, taille) = repertoire(REPERTOIRE_RELOCATIONS);

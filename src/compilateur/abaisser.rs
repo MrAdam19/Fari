@@ -256,6 +256,7 @@ fn nom_type(t: Type) -> &'static str {
         Type::Entier => "entier",
         Type::Reel => "reel",
         Type::Bool => "bool",
+        Type::Texte => "texte",
         Type::Dyn => "sans type",
     }
 }
@@ -670,6 +671,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Type::Reel => Constante::Reel(0.0),
             Type::Bool => Constante::Bool(false),
             Type::Dyn => Constante::Nul,
+            Type::Texte => {
+                let texte = self.texte("");
+                let dst = self.f.local(Type::Texte);
+                self.emettre(Instr::TexteConstant { dst, texte });
+                return Val::temp(dst);
+            }
         };
         self.constante(c, t)
     }
@@ -1420,7 +1427,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Cible::Libre => {}
         }
         match self.type_de(v.local) {
-            Type::Reel | Type::Bool => Some(self.local_variable(v)),
+            Type::Reel | Type::Bool | Type::Texte => Some(self.local_variable(v)),
             Type::Entier => {
                 self.refuser(format!(
                     "« {n} » n'a pas de type : sans annotation, un entier est sans limite. Écrivez « quet {n}: entier <- … » \

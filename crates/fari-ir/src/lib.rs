@@ -15,9 +15,12 @@
 //! - Les valeurs typées (`Entier` 64 bits, `Reel`, `Bool`) se calculent sans
 //!   runtime. Les valeurs `Dyn` (texte, entier sans limite, valeur de type
 //!   inconnu…) passent par les services de la runtime.
-//! - Une variable `Dyn` possède sa valeur : y écrire libère l'ancienne, et
-//!   toutes sont libérées à la sortie de la fonction. Le générateur s'en
-//!   charge ; l'IR n'a pas d'instruction de libération.
+//! - Sans runtime (niveau 4), un texte est de type `Texte` : l'adresse d'un
+//!   bloc (compte de références, longueur, octets UTF-8), alloué par le code
+//!   produit lui-même.
+//! - Une variable `Dyn` ou `Texte` possède sa valeur : y écrire libère
+//!   l'ancienne, et toutes sont libérées à la sortie de la fonction. Le
+//!   générateur s'en charge ; l'IR n'a pas d'instruction de libération.
 //! - Une instruction qui peut échouer porte un [`SiEchec`] : la ligne du
 //!   programme à laquelle rattacher l'erreur et, éventuellement, le bloc où
 //!   continuer. Sans bloc, la fonction s'arrête et l'erreur remonte à
@@ -35,6 +38,12 @@ pub enum Type {
     Bool,
     /// Valeur dynamique (voir `fari-abi`).
     Dyn,
+    /// Texte sans runtime (niveau 4 seulement) : l'adresse d'un bloc
+    /// `{compte, longueur}` suivi des octets UTF-8 (l'en-tête des textes de
+    /// la runtime). Un texte écrit dans le programme est une constante
+    /// immortelle ; les autres sont alloués par le code produit et libérés
+    /// quand leur compte tombe à zéro.
+    Texte,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -307,7 +316,9 @@ pub enum Instr {
     DivEntiers { dst: Local, a: Local, b: Local, echec: SiEchec },
     OpReel { dst: Local, op: OpReel, a: Local, b: Local, echec: SiEchec },
     NegReel { dst: Local, src: Local },
-    /// Comparaison de deux locaux du même type typé (`dst` : `Bool`).
+    /// Comparaison de deux locaux du même type typé (`dst` : `Bool`) ; deux
+    /// `Texte` se comparent octet par octet (l'ordre des points de code),
+    /// comme dans l'interpréteur.
     Comparer { dst: Local, op: Cmp, a: Local, b: Local },
     Non { dst: Local, src: Local },
     /// Valeur de vérité d'un `Dyn`.
@@ -418,18 +429,30 @@ pub enum Instr {
     /// `sans_decimale`, un réel entier est écrit sans « .0 » (la valeur d'un
     /// entier trop grand venu d'un réel). Sans runtime seulement.
     LeverAvecValeur { avant: Texte, valeur: Local, apres: Texte, sans_decimale: bool, echec: SiEchec },
-    /// `dist` de valeurs typées (`Entier`, `Reel`, `Bool`) et de textes
-    /// écrits dans le programme : les morceaux bout à bout puis un saut de
-    /// ligne, sur la sortie standard, sans runtime (niveau 4). Échoue si la
-    /// sortie est fermée.
+    /// `dist` de valeurs typées (`Entier`, `Reel`, `Bool`, `Texte`) et de
+    /// textes écrits dans le programme : les morceaux bout à bout puis un
+    /// saut de ligne, sur la sortie standard, sans runtime (niveau 4).
+    /// Échoue si la sortie est fermée.
     Ecrire { morceaux: Vec<Morceau>, echec: SiEchec },
+    /// Texte constant du module dans un local `Texte` (niveau 4).
+    TexteConstant { dst: Local, texte: Texte },
+    /// `a + b` entre deux `Texte` : un texte neuf (niveau 4). La mémoire
+    /// épuisée arrête le programme, comme dans la runtime.
+    Concatener { dst: Local, a: Local, b: Local },
+    /// `texte * fois` (`fois` : `Entier`) : le texte répété, vide si
+    /// `fois <= 0` (niveau 4). Une taille impossible ou la mémoire épuisée
+    /// arrête le programme, comme dans la runtime.
+    Repeter { dst: Local, texte: Local, fois: Local },
+    /// Nombre de caractères d'un `Texte` (`dst` : `Entier`, niveau 4).
+    LongueurTexte { dst: Local, texte: Local },
 }
 
 /// Morceau d'une ligne écrite par [`Instr::Ecrire`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Morceau {
     Texte(Texte),
-    /// Un local `Entier`, `Reel` ou `Bool`, affiché comme par `dist`.
+    /// Un local `Entier`, `Reel`, `Bool` ou `Texte`, affiché comme par
+    /// `dist`.
     Valeur(Local),
 }
 
@@ -469,7 +492,8 @@ impl Instr {
             | Element { dst, .. } | Dict { dst, .. } | Predefinie { dst, .. } | PrendreErreur { dst }
             | MettreDeCote { dst } | Fermeture { dst, .. } | Capture { dst, .. } | AppelValeur { dst, .. }
             | LireArgument { dst, .. } | FonctionReelle { dst, .. } | FonctionEntiere { dst, .. }
-            | ReelVersEntier { dst, .. } => Some(*dst),
+            | ReelVersEntier { dst, .. } | TexteConstant { dst, .. } | Concatener { dst, .. } | Repeter { dst, .. }
+            | LongueurTexte { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
@@ -553,7 +577,7 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
     }
     let local = |l: Local| f.locaux.get(l.0 as usize).copied().ok_or_else(|| format!("local {} inconnu", l.0));
     let bloc = |b: Bloc| if (b.0 as usize) < f.blocs.len() { Ok(()) } else { Err(format!("bloc {} inconnu", b.0)) };
-    let texte = |t: Texte| if (t.0 as usize) < m.textes.len() { Ok(()) } else { Err(format!("texte {} inconnu", t.0)) };
+    let texte = |t: crate::Texte| if (t.0 as usize) < m.textes.len() { Ok(()) } else { Err(format!("texte {} inconnu", t.0)) };
     let est = |l: Local, t: Type, quoi: &str| -> Result<(), String> {
         let lt = local(l)?;
         if lt == t { Ok(()) } else { Err(format!("{quoi} : local {} de type {lt:?}, {t:?} attendu", l.0)) }
@@ -746,6 +770,14 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                     Instr::LireArgument { dst, adresse, .. } => { est(*adresse, Entier, "argument")?; est(*dst, Dyn, "argument") }
                     Instr::NoterLigne { ligne } => est(*ligne, Entier, "ligne"),
                     Instr::EcrireResultat { adresse, src } => { est(*adresse, Entier, "résultat")?; est(*src, Dyn, "résultat") }
+                    Instr::TexteConstant { dst, texte: t } => { texte(*t)?; est(*dst, Texte, "texte constant") }
+                    Instr::Concatener { dst, a, b } => {
+                        est(*a, Texte, "concaténer")?; est(*b, Texte, "concaténer")?; est(*dst, Texte, "concaténer")
+                    }
+                    Instr::Repeter { dst, texte: t, fois } => {
+                        est(*t, Texte, "répéter")?; est(*fois, Entier, "répéter")?; est(*dst, Texte, "répéter")
+                    }
+                    Instr::LongueurTexte { dst, texte: t } => { est(*t, Texte, "longueur")?; est(*dst, Entier, "longueur") }
                     Instr::Ecrire { morceaux, .. } => {
                         for m in morceaux {
                             match m {
@@ -948,6 +980,10 @@ impl fmt::Display for AffInstr<'_> {
                 let s = if *sans_decimale { " sans décimale" } else { "" };
                 write!(f, "lever t{} {}{s} t{}{}", avant.0, v(valeur), apres.0, e(echec))
             }
+            Instr::TexteConstant { dst, texte } => write!(f, "{} = texte t{}", v(dst), texte.0),
+            Instr::Concatener { dst, a, b } => write!(f, "{} = {} +.t {}", v(dst), v(a), v(b)),
+            Instr::Repeter { dst, texte, fois } => write!(f, "{} = {} *.t {}", v(dst), v(texte), v(fois)),
+            Instr::LongueurTexte { dst, texte } => write!(f, "{} = longueur.t {}", v(dst), v(texte)),
         }
     }
 }
@@ -1011,6 +1047,33 @@ mod tests {
         verifier(&m).unwrap();
         autonome(&m).unwrap();
         assert!(m.to_string().contains("écrire t1 v2 [ligne 1]"), "{m}");
+    }
+
+    #[test]
+    fn textes_sans_runtime() {
+        let mut m = Module::default();
+        m.fichier = m.texte("essai.fari");
+        let ab = m.texte("ab");
+        let mut f = Fonction::nouvelle("principal", &[], None);
+        let (a, b, n, k, c) = (f.local(Type::Texte), f.local(Type::Texte), f.local(Type::Entier), f.local(Type::Entier), f.local(Type::Bool));
+        f.blocs[0].instrs = vec![
+            Instr::TexteConstant { dst: a, texte: ab },
+            Instr::Constante { dst: n, val: Constante::Entier(3) },
+            Instr::Repeter { dst: b, texte: a, fois: n },
+            Instr::Concatener { dst: b, a: b, b: a },
+            Instr::LongueurTexte { dst: k, texte: b },
+            Instr::Comparer { dst: c, op: Cmp::Inferieur, a, b },
+            Instr::Ecrire { morceaux: vec![Morceau::Valeur(b), Morceau::Valeur(k), Morceau::Valeur(c)], echec: SiEchec::remonter(1) },
+        ];
+        f.blocs[0].fin = Fin::Rendre(None);
+        m.principale = m.ajouter(f);
+        verifier(&m).unwrap();
+        autonome(&m).unwrap();
+        let texte = m.to_string();
+        assert!(texte.contains("v1 = v0 *.t v2") && texte.contains("v1 = v1 +.t v0") && texte.contains("v3 = longueur.t v1"), "{texte}");
+        // Une longueur de texte n'est pas un texte.
+        m.fonctions[0].blocs[0].instrs.push(Instr::LongueurTexte { dst: a, texte: b });
+        assert!(verifier(&m).unwrap_err().contains("longueur"));
     }
 
     #[test]

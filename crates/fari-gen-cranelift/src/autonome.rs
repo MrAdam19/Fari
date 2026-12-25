@@ -43,6 +43,9 @@ use fari_ir as fir;
 
 use super::{affichage_reel, modulo_reel, Generateur, MEM};
 
+mod textes;
+pub use textes::{emplacement_windows, Emplacements, Instrumentation, ABANDON_WINDOWS, CODE_DOUBLE, CODE_FUITE};
+
 /// Code d'erreur (`CTX_CODE`), 0 : aucune.
 pub const CTX_CODE: i32 = fari_abi::CONTEXTE_ERREUR;
 /// Premier et second mots de l'erreur (opérandes, texte du message…).
@@ -115,6 +118,7 @@ struct Appels {
     write: i64,
     exit_group: i64,
     mmap: i64,
+    munmap: i64,
     mprotect: i64,
     rt_sigaction: i64,
     rt_sigprocmask: i64,
@@ -131,6 +135,7 @@ fn appels(architecture: target_lexicon::Architecture) -> Result<Appels, String> 
             write: 1,
             exit_group: 231,
             mmap: 9,
+            munmap: 11,
             mprotect: 10,
             rt_sigaction: 13,
             rt_sigprocmask: 14,
@@ -143,6 +148,7 @@ fn appels(architecture: target_lexicon::Architecture) -> Result<Appels, String> 
             write: 64,
             exit_group: 94,
             mmap: 222,
+            munmap: 215,
             mprotect: 226,
             rt_sigaction: 134,
             rt_sigprocmask: 135,
@@ -167,9 +173,15 @@ pub const KERNEL32: &[&str] = &[
     "GetStdHandle",
     "MultiByteToWideChar",
     "SetThreadStackGuarantee",
+    "VirtualAlloc",
+    "VirtualFree",
     "WriteConsoleW",
     "WriteFile",
 ];
+
+/// Celles de [`KERNEL32`] qui ne servent qu'aux textes (l'allocateur) :
+/// déclarées seulement si le programme a des textes.
+pub const KERNEL32_TEXTES: &[&str] = &["VirtualAlloc", "VirtualFree"];
 
 /// Préfixe du symbole de la case d'une fonction importée (table des
 /// importations), comme dans les fichiers objets de Windows.
@@ -228,6 +240,9 @@ pub(crate) struct Soutien {
     /// `fari_modulo_reel(x, y) -> reste` (`modulo_reel`, bits des réels),
     /// seulement si le programme en calcule.
     pub modulo_reel: Option<FuncId>,
+    /// Textes (allocateur, références, opérations), seulement si le
+    /// programme en a.
+    pub textes: Option<textes::Textes>,
 }
 
 /// Ce qui n'existe que sous Windows.
@@ -274,12 +289,26 @@ fn affiche_des_reels(m: &fir::Module) -> bool {
     })
 }
 
+/// Réglages d'un programme sans runtime.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Mode instrumenté (tests) : fuites et doubles libérations des textes.
+    pub instrumentation: Instrumentation,
+    /// Emplacements de la panique « capacity overflow » à reproduire.
+    pub emplacements: Emplacements,
+}
+
 /// Produit le fichier objet d'un programme sans runtime (niveau 4) pour
 /// Linux (`triple` : « x86_64-unknown-linux-musl » ou
 /// « aarch64-unknown-linux-musl » : ELF) ou Windows
 /// (« x86_64-pc-windows-gnu » : COFF). Le module doit être autonome
 /// (`fari_ir::autonome`).
 pub fn generer_autonome(m: &fir::Module, triple: &str) -> Result<Vec<u8>, String> {
+    generer_autonome_avec(m, triple, &Options::default())
+}
+
+/// Comme [`generer_autonome`], avec des réglages.
+pub fn generer_autonome_avec(m: &fir::Module, triple: &str, options: &Options) -> Result<Vec<u8>, String> {
     fir::verifier(m).map_err(|e| format!("IR invalide : {e}"))?;
     fir::autonome(m).map_err(|e| format!("IR non autonome : {e}"))?;
     let triple: target_lexicon::Triple = triple.parse().map_err(|e| format!("cible « {triple} » : {e}"))?;
@@ -290,16 +319,16 @@ pub fn generer_autonome(m: &fir::Module, triple: &str) -> Result<Vec<u8>, String
         _ => return Err(format!("sans runtime : Linux (x86-64, ARM64) et Windows (x86-64) seulement (cible « {triple} »)")),
     };
     let mut g = Generateur::nouveau(m, triple, None)?;
-    let soutien = declarer_soutien(&mut g, matches!(sys, Systeme::Linux(_)))?;
+    let soutien = declarer_soutien(&mut g, matches!(sys, Systeme::Linux(_)), options.instrumentation)?;
     g.soutien = Some(soutien.clone());
     g.declarer()?;
     g.definir_tout()?;
     let mut s = Soutiens { g: &mut g, s: soutien, sys, constantes: HashMap::new(), ctx: Context::new(), fctx: FunctionBuilderContext::new() };
-    s.definir()?;
+    s.definir(options)?;
     g.module.finish().emit().map_err(|e| format!("écriture du fichier objet : {e}"))
 }
 
-fn declarer_soutien(g: &mut Generateur, linux: bool) -> Result<Soutien, String> {
+fn declarer_soutien(g: &mut Generateur, linux: bool, instrumentation: Instrumentation) -> Result<Soutien, String> {
     let i64s = |n: usize, rend: bool| {
         let mut sig = g.module.make_signature();
         sig.params.extend((0..n).map(|_| AbiParam::new(types::I64)));
@@ -340,11 +369,15 @@ fn declarer_soutien(g: &mut Generateur, linux: bool) -> Result<Soutien, String> 
     } else {
         None
     };
+    let avec_textes = textes::utilise_des_textes(g.m);
     // Windows : la case de chaque fonction importée, remplie au chargement.
     let mut kernel32 = HashMap::new();
     let mut windows = None;
     if linux.is_none() {
         for nom in KERNEL32 {
+            if KERNEL32_TEXTES.contains(nom) && !avec_textes {
+                continue;
+            }
             let symbole = format!("{PREFIXE_IMPORTATION}{nom}");
             let id = g.module.declare_data(&symbole, Linkage::Import, false, false).map_err(|e| format!("{symbole} : {e}"))?;
             kernel32.insert(*nom, id);
@@ -371,11 +404,14 @@ fn declarer_soutien(g: &mut Generateur, linux: bool) -> Result<Soutien, String> 
     } else {
         None
     };
+    // L'état de l'allocateur des textes suit les variables globales.
+    let fin_globales = CTX_GLOBALES as usize + 8 * g.m.globales.len();
+    let textes = if avec_textes { Some(textes::declarer(g, fin_globales as i32, instrumentation)?) } else { None };
     // Des zéros écrits (pas de `.bss`) : un segment modifiable ordinaire.
     let nom = "fari_contexte";
     let contexte = g.module.declare_data(nom, Linkage::Local, true, false).map_err(|e| format!("{nom} : {e}"))?;
     let mut d = DataDescription::new();
-    let taille = CTX_GLOBALES as usize + 8 * g.m.globales.len();
+    let taille = fin_globales + if avec_textes { textes::TAILLE_ETAT } else { 0 };
     d.define(vec![0; taille].into_boxed_slice());
     d.set_align(16);
     g.module.define_data(contexte, &d).map_err(|e| format!("{nom} : {e}"))?;
@@ -394,6 +430,7 @@ fn declarer_soutien(g: &mut Generateur, linux: bool) -> Result<Soutien, String> 
         windows,
         reel,
         modulo_reel,
+        textes,
     })
 }
 
@@ -588,7 +625,7 @@ impl Ligne {
 }
 
 impl Soutiens<'_, '_> {
-    fn definir(&mut self) -> Result<(), String> {
+    fn definir(&mut self, options: &Options) -> Result<(), String> {
         let s = self.s.clone();
         self.fonction(s.copier, |b, p, _| copier(b, p))?;
         self.fonction(s.entier, entier)?;
@@ -612,8 +649,15 @@ impl Soutiens<'_, '_> {
         let rapport = Rapport::pour(self.g.m)?;
         let constantes = rapport.constantes(self)?;
         self.fonction(s.rapport, |b, p, o| rapport.construire(b, p, o, &constantes))?;
+        if let Some(t) = &s.textes {
+            textes::definir(self, t, &options.emplacements)?;
+        }
         let principale = self.g.fonctions[self.g.m.principale.0 as usize];
-        self.fonction(s.lancer, |b, _, o| lancer(b, o, principale))?;
+        let globales_textes: Vec<i32> = (self.g.m.globales.iter().enumerate())
+            .filter(|(_, t)| **t == fir::Type::Texte)
+            .map(|(i, _)| CTX_GLOBALES + 8 * i as i32)
+            .collect();
+        self.fonction(s.lancer, |b, _, o| lancer(b, o, principale, &globales_textes))?;
         match &s.linux {
             Some(l) => {
                 let pile = self.constante(DEBORDEMENT_DEBUT.as_bytes())?;
@@ -1097,9 +1141,20 @@ fn puissance(b: &mut FunctionBuilder, p: &[ir::Value]) {
 }
 
 /// `fari_lancer()` : le programme, puis la fin (code 0, 141 ou 1).
-fn lancer(b: &mut FunctionBuilder, o: &mut Outils, principale: FuncId) {
+fn lancer(b: &mut FunctionBuilder, o: &mut Outils, principale: FuncId, globales_textes: &[i32]) {
     let ctx = o.contexte(b);
     o.appeler(b, principale, &[ctx]);
+    // Les textes des variables globales, puis (mode instrumenté) le bilan
+    // des fuites : quelle que soit la fin du programme.
+    if let Some(t) = o.s.textes.clone() {
+        for d in globales_textes {
+            let v = b.ins().load(types::I64, MEM, ctx, *d);
+            o.appeler(b, t.relacher, &[ctx, v]);
+        }
+        if let Some(f) = t.bilan {
+            o.appeler(b, f, &[ctx]);
+        }
+    }
     let code = b.ins().load(types::I64, MEM, ctx, CTX_CODE);
     let (ok, autre, sortie, erreur) = (b.create_block(), b.create_block(), b.create_block(), b.create_block());
     let rien = b.ins().icmp_imm_s(IntCC::Equal, code, 0);
@@ -1169,7 +1224,18 @@ fn signal(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, debut: DataI
     let deux = b.ins().iconst(types::I64, 2);
     let f = o.s.ecrire;
     o.appeler(b, f, &[deux, zone, n]);
-    // abort() : SIGABRT par défaut, débloqué, envoyé à ce fil.
+    avorter_linux(b, o);
+}
+
+/// Linux : `abort()` de Rust — SIGABRT à l'action par défaut, débloqué,
+/// envoyé à ce fil (code 134 vu du parent) ; ne revient pas.
+fn avorter_linux(b: &mut FunctionBuilder, o: &mut Outils) {
+    let action = o.zone(b, 32);
+    let zero = b.ins().iconst(types::I64, 0);
+    for d in [0, 8, 16, 24] {
+        b.ins().store(MEM, zero, action, d);
+    }
+    let huit = b.ins().iconst(types::I64, 8);
     let abrt = b.ins().iconst(types::I64, SIGABRT);
     let n = o.a().rt_sigaction;
     o.sys(b, n, &[abrt, action, zero, huit]);
@@ -1181,6 +1247,8 @@ fn signal(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, debut: DataI
     o.sys(b, n, &[debloquer, masque, zero, huit]);
     let n = o.a().getpid;
     let processus = o.sys(b, n, &[]);
+    let n = o.a().gettid;
+    let fil = o.sys(b, n, &[]);
     let n = o.a().tgkill;
     o.sys(b, n, &[processus, fil, abrt]);
     o.sortir(b, 134);
@@ -1680,8 +1748,9 @@ mod tests {
         let objet = generer_autonome(&m, "x86_64-pc-windows-gnu").unwrap();
         assert_eq!(&objet[..2], &[0x64, 0x86]);
         let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
+        // Sans texte, pas d'allocateur : ni VirtualAlloc ni VirtualFree.
         for nom in KERNEL32 {
-            assert!(contient(&format!("{PREFIXE_IMPORTATION}{nom}")), "{nom}");
+            assert_eq!(contient(&format!("{PREFIXE_IMPORTATION}{nom}")), !KERNEL32_TEXTES.contains(nom), "{nom}");
         }
         for symbole in [DEMARRAGE, PRINCIPALE, "fari_contexte"] {
             assert!(contient(symbole), "{symbole}");
@@ -1689,6 +1758,59 @@ mod tests {
         for symbole in [APPEL_SYSTEME, SUR_PILE, RESTAURATEUR, "fari_signal"] {
             assert!(!contient(symbole), "{symbole}");
         }
+    }
+
+    /// Textes : constante, répétition, concaténation, longueur, comparaison,
+    /// `dist`, une fonction `(Texte) -> Texte` et une variable globale.
+    fn module_textes() -> fir::Module {
+        let mut m = fir::Module { textes: vec!["essai.fari".into(), "ab".into()], globales: vec![Type::Texte], ..Default::default() };
+        let mut double = fir::Fonction::nouvelle("double", &[Type::Texte], Some(Type::Texte));
+        let (t, d, g) = (fir::Local(0), double.local(Type::Texte), double.local(Type::Texte));
+        double.blocs[0].instrs = vec![
+            Instr::LireGlobale { dst: g, globale: 0 },
+            Instr::Concatener { dst: d, a: t, b: g },
+        ];
+        double.blocs[0].fin = Fin::Rendre(Some(d));
+        let double = m.ajouter(double);
+        let mut f = fir::Fonction::nouvelle("principale", &[], None);
+        let (a, n, r, c, k, x) = (f.local(Type::Texte), f.local(Type::Entier), f.local(Type::Texte), f.local(Type::Texte), f.local(Type::Entier), f.local(Type::Bool));
+        f.blocs[0].instrs = vec![
+            Instr::TexteConstant { dst: a, texte: fir::Texte(1) },
+            Instr::EcrireGlobale { globale: 0, src: a },
+            Instr::Constante { dst: n, val: Constante::Entier(3) },
+            Instr::Repeter { dst: r, texte: a, fois: n },
+            Instr::Appel { dst: Some(c), fonction: double, args: vec![r], echec: SiEchec::remonter(1) },
+            Instr::Copier { dst: r, src: c },
+            Instr::LongueurTexte { dst: k, texte: c },
+            Instr::Comparer { dst: x, op: fir::Cmp::Inferieur, a, b: c },
+            Instr::Ecrire { morceaux: vec![Morceau::Valeur(c), Morceau::Texte(fir::Texte(1)), Morceau::Valeur(k), Morceau::Valeur(x)], echec: SiEchec::remonter(2) },
+        ];
+        f.blocs[0].fin = Fin::Rendre(None);
+        m.principale = m.ajouter(f);
+        m
+    }
+
+    #[test]
+    fn textes_sur_chaque_systeme() {
+        let m = module_textes();
+        fir::verifier(&m).unwrap();
+        for triple in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-pc-windows-gnu"] {
+            for instrumentation in [Instrumentation::Aucune, Instrumentation::Verifiee, Instrumentation::FuiteVoulue, Instrumentation::DoubleVoulue] {
+                let options = Options { instrumentation, ..Options::default() };
+                let objet = generer_autonome_avec(&m, triple, &options).unwrap_or_else(|e| panic!("{triple} {instrumentation:?} : {e}"));
+                let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
+                assert!(contient("fari_allouer") && contient("memory allocation of ") && contient("capacity overflow"), "{triple}");
+                assert_eq!(contient("fuite de mémoire"), instrumentation.active(), "{triple} {instrumentation:?}");
+                if triple.contains("windows") {
+                    for nom in KERNEL32_TEXTES {
+                        assert!(contient(&format!("{PREFIXE_IMPORTATION}{nom}")), "{nom}");
+                    }
+                }
+            }
+        }
+        // Sans texte, rien de tout cela.
+        let objet = generer_autonome(&module_autonome(), "x86_64-unknown-linux-musl").unwrap();
+        assert!(!objet.windows(12).any(|w| w == b"fari_allouer"));
     }
 
     #[test]

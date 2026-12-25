@@ -39,7 +39,10 @@ mod fonctions_reelles;
 mod modulo_reel;
 mod structure;
 pub use affichage_reel::TAILLE_REEL;
-pub use autonome::{generer_autonome, APPEL_SYSTEME, DEMARRAGE, KERNEL32, PREFIXE_IMPORTATION, RESTAURATEUR, SUR_PILE};
+pub use autonome::{
+    emplacement_windows, generer_autonome, generer_autonome_avec, Emplacements, Instrumentation, Options, ABANDON_WINDOWS, APPEL_SYSTEME,
+    CODE_DOUBLE, CODE_FUITE, DEMARRAGE, KERNEL32, KERNEL32_TEXTES, PREFIXE_IMPORTATION, RESTAURATEUR, SUR_PILE,
+};
 
 /// Le service rend-il une valeur (par une adresse, voir `fari_abi::Genre`) ?
 fn rend_valeur(s: Service) -> bool {
@@ -107,6 +110,16 @@ enum Rep {
     /// ligne qui peut échouer), soit un code proportionnel au nombre de
     /// lignes multiplié par le nombre de locaux.
     Dyn(ir::StackSlot),
+    /// Texte sans runtime : l'adresse de son bloc, dans un mot sur la pile
+    /// (pour la même raison) ; 0 tant que rien n'y est écrit.
+    Texte(ir::StackSlot),
+}
+
+/// Sans runtime : retenir et relâcher un texte (fonctions de soutien).
+#[derive(Clone, Copy)]
+struct RefsTextes {
+    retenir: ir::FuncRef,
+    relacher: ir::FuncRef,
 }
 
 fn type_cl(t: fir::Type) -> Vec<ir::Type> {
@@ -115,6 +128,7 @@ fn type_cl(t: fir::Type) -> Vec<ir::Type> {
         fir::Type::Reel => vec![types::F64],
         fir::Type::Bool => vec![types::I8],
         fir::Type::Dyn => vec![types::I64, types::I64],
+        fir::Type::Texte => vec![types::I64],
     }
 }
 
@@ -220,6 +234,9 @@ impl<'m> Generateur<'m> {
             }
         }
         let config = self.module.isa().frontend_config();
+        if self.soutien.is_none() && (f.locaux.contains(&fir::Type::Texte) || self.m.globales.contains(&fir::Type::Texte)) {
+            return Err(format!("{} : texte sans runtime dans un programme avec runtime", f.nom));
+        }
         {
             let mut refs = Refs {
                 module: &mut self.module,
@@ -232,7 +249,11 @@ impl<'m> Generateur<'m> {
                 cache_s: HashMap::new(),
             };
             let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
-            let mut corps = Corps::nouveau(&mut b, f, self.m, fir::FonctionId(i as u32) == self.m.principale);
+            let textes = match self.soutien.as_ref().and_then(|s| s.textes.as_ref()) {
+                Some(t) => Some(RefsTextes { retenir: refs.soutien_ref(&mut b, t.retenir), relacher: refs.soutien_ref(&mut b, t.relacher) }),
+                None => None,
+            };
+            let mut corps = Corps::nouveau(&mut b, f, self.m, fir::FonctionId(i as u32) == self.m.principale, textes);
             corps.autonome = self.soutien.is_some();
             for (n, bloc) in f.blocs.iter().enumerate() {
                 corps.bloc(&mut b, n, bloc, &mut refs)?;
@@ -312,16 +333,21 @@ impl Refs<'_> {
         self.soutien.ok_or_else(|| "instruction du niveau 4 dans un programme avec runtime".to_string())
     }
 
-    /// Appelle une fonction de soutien (définie dans le même fichier).
-    fn appeler(&mut self, b: &mut FunctionBuilder, f: FuncId, args: &[ir::Value]) -> Vec<ir::Value> {
-        let r = match self.cache_s.get(&f) {
+    /// Référence d'une fonction de soutien dans la fonction en cours.
+    fn soutien_ref(&mut self, b: &mut FunctionBuilder, f: FuncId) -> ir::FuncRef {
+        match self.cache_s.get(&f) {
             Some(r) => *r,
             None => {
                 let r = self.module.declare_func_in_func(f, b.func);
                 self.cache_s.insert(f, r);
                 r
             }
-        };
+        }
+    }
+
+    /// Appelle une fonction de soutien (définie dans le même fichier).
+    fn appeler(&mut self, b: &mut FunctionBuilder, f: FuncId, args: &[ir::Value]) -> Vec<ir::Value> {
+        let r = self.soutien_ref(b, f);
         let appel = b.ins().call(r, args);
         b.inst_results(appel).to_vec()
     }
@@ -346,12 +372,14 @@ struct Corps<'f> {
     /// Sans runtime (niveau 4) : erreurs rangées dans le contexte par le
     /// code lui-même, écriture et puissance par les fonctions de soutien.
     autonome: bool,
+    /// Sans runtime, si le programme a des textes.
+    textes: Option<RefsTextes>,
 }
 
 const MEM: MemFlagsData = MemFlagsData::trusted();
 
 impl<'f> Corps<'f> {
-    fn nouveau(b: &mut FunctionBuilder, f: &'f fir::Fonction, m: &'f fir::Module, principale: bool) -> Corps<'f> {
+    fn nouveau(b: &mut FunctionBuilder, f: &'f fir::Fonction, m: &'f fir::Module, principale: bool, textes: Option<RefsTextes>) -> Corps<'f> {
         let entree = b.create_block();
         b.append_block_params_for_function_params(entree);
         b.switch_to_block(entree);
@@ -361,6 +389,7 @@ impl<'f> Corps<'f> {
         for t in &f.locaux {
             reps.push(match t {
                 fir::Type::Dyn => Rep::Dyn(b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, 16, 3))),
+                fir::Type::Texte => Rep::Texte(b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, 8, 3))),
                 autre => {
                     let ty = type_cl(*autre)[0];
                     Rep::Un(b.declare_var(ty), ty)
@@ -386,6 +415,7 @@ impl<'f> Corps<'f> {
             zone_rendue: None,
             principale,
             autonome: false,
+            textes,
         };
         // Paramètres, puis valeurs initiales (nul, zéro).
         let mut p = 1;
@@ -400,6 +430,10 @@ impl<'f> Corps<'f> {
                         corps.retenir(b, params[p], params[p + 1]);
                         p += 1;
                     }
+                    Rep::Texte(zone) => {
+                        b.ins().stack_store(types::I64, params[p], *zone, 0);
+                        corps.retenir_texte(b, params[p]);
+                    }
                 }
                 p += 1;
             } else {
@@ -413,6 +447,10 @@ impl<'f> Corps<'f> {
                         b.ins().stack_store(types::I64, z, *zone, 0);
                         b.ins().stack_store(types::I64, z, *zone, 8);
                     }
+                    Rep::Texte(zone) => {
+                        let z = b.ins().iconst(types::I64, 0);
+                        b.ins().stack_store(types::I64, z, *zone, 0);
+                    }
                 }
             }
         }
@@ -424,6 +462,7 @@ impl<'f> Corps<'f> {
         match self.reps[l.0 as usize] {
             Rep::Un(v, _) => vec![b.use_var(v)],
             Rep::Dyn(zone) => vec![b.ins().stack_load(types::I64, types::I64, zone, 0), b.ins().stack_load(types::I64, types::I64, zone, 8)],
+            Rep::Texte(zone) => vec![b.ins().stack_load(types::I64, types::I64, zone, 0)],
         }
     }
 
@@ -441,7 +480,29 @@ impl<'f> Corps<'f> {
         match self.reps[l.0 as usize] {
             Rep::Un(var, _) => b.def_var(var, v),
             Rep::Dyn(..) => unreachable!("local Dyn écrit comme typé"),
+            Rep::Texte(..) => unreachable!("local Texte écrit comme typé"),
         }
+    }
+
+    /// Sans runtime : une référence de plus sur le texte `v`.
+    fn retenir_texte(&mut self, b: &mut FunctionBuilder, v: ir::Value) {
+        let t = self.textes.expect("soutien des textes");
+        b.ins().call(t.retenir, &[self.ctx, v]);
+    }
+
+    /// Sans runtime : une référence de moins sur le texte `v`.
+    fn relacher_texte(&mut self, b: &mut FunctionBuilder, v: ir::Value) {
+        let t = self.textes.expect("soutien des textes");
+        b.ins().call(t.relacher, &[self.ctx, v]);
+    }
+
+    /// Écrit un local Texte avec un texte dont on possède la référence :
+    /// l'ancien est relâché (après, pour le cas où c'est le même).
+    fn ecrire_texte(&mut self, b: &mut FunctionBuilder, l: fir::Local, v: ir::Value) {
+        let Rep::Texte(zone) = self.reps[l.0 as usize] else { unreachable!("local non texte écrit comme texte") };
+        let ancien = b.ins().stack_load(types::I64, types::I64, zone, 0);
+        b.ins().stack_store(types::I64, v, zone, 0);
+        self.relacher_texte(b, ancien);
     }
 
     /// Écrit un local Dyn avec une valeur dont on possède la référence :
@@ -454,7 +515,7 @@ impl<'f> Corps<'f> {
                 b.ins().stack_store(types::I64, e, zone, 0);
                 b.ins().stack_store(types::I64, c, zone, 8);
             }
-            Rep::Un(..) => unreachable!("local typé écrit comme Dyn"),
+            Rep::Un(..) | Rep::Texte(..) => unreachable!("local typé écrit comme Dyn"),
         }
     }
 
@@ -611,8 +672,10 @@ impl<'f> Corps<'f> {
                 let vals = match v {
                     Some(l) => {
                         let vals = self.val(b, l);
-                        if self.f.type_de(l) == fir::Type::Dyn {
-                            self.retenir(b, vals[0], vals[1]);
+                        match self.f.type_de(l) {
+                            fir::Type::Dyn => self.retenir(b, vals[0], vals[1]),
+                            fir::Type::Texte => self.retenir_texte(b, vals[0]),
+                            _ => {}
                         }
                         vals
                     }
@@ -681,6 +744,10 @@ impl<'f> Corps<'f> {
                     let (e, c) = self.dyn_(b, *src);
                     self.retenir(b, e, c);
                     self.ecrire_dyn(b, *dst, e, c);
+                } else if self.f.type_de(*src) == fir::Type::Texte {
+                    let v = self.un(b, *src);
+                    self.retenir_texte(b, v);
+                    self.ecrire_texte(b, *dst, v);
                 } else {
                     let v = self.un(b, *src);
                     self.ecrire(b, *dst, v);
@@ -817,7 +884,16 @@ impl<'f> Corps<'f> {
             I::Comparer { dst, op, a, b: rhs } => {
                 let x = self.un(b, *a);
                 let y = self.un(b, *rhs);
-                let v = if self.f.type_de(*a) == fir::Type::Reel { comparer_reels(b, *op, x, y) } else { comparer_entiers(b, *op, x, y) };
+                let v = match self.f.type_de(*a) {
+                    fir::Type::Reel => comparer_reels(b, *op, x, y),
+                    fir::Type::Texte => {
+                        let f = r.soutien()?.textes.as_ref().ok_or("textes sans soutien")?.comparer;
+                        let ordre = r.appeler(b, f, &[x, y])[0];
+                        let zero = b.ins().iconst(types::I64, 0);
+                        comparer_entiers(b, *op, ordre, zero)
+                    }
+                    _ => comparer_entiers(b, *op, x, y),
+                };
                 self.ecrire(b, *dst, v);
             }
             I::Non { dst, src } => {
@@ -875,14 +951,31 @@ impl<'f> Corps<'f> {
                 // En cas d'erreur, le résultat (zéros) n'est pas à libérer.
                 self.verifier_erreur(b, *echec);
                 if let Some(d) = dst {
-                    if self.f.type_de(*d) == fir::Type::Dyn {
-                        self.ecrire_dyn(b, *d, resultats[0], resultats[1]);
-                    } else {
-                        self.ecrire(b, *d, resultats[0]);
+                    match self.f.type_de(*d) {
+                        fir::Type::Dyn => self.ecrire_dyn(b, *d, resultats[0], resultats[1]),
+                        fir::Type::Texte => self.ecrire_texte(b, *d, resultats[0]),
+                        _ => self.ecrire(b, *d, resultats[0]),
                     }
                 } else if self.m.fonction(*fonction).retour == Some(fir::Type::Dyn) {
                     self.relacher(b, resultats[0], resultats[1]);
+                } else if self.m.fonction(*fonction).retour == Some(fir::Type::Texte) {
+                    self.relacher_texte(b, resultats[0]);
                 }
+            }
+            // Sans runtime : un texte, dans le contexte (la globale garde sa
+            // référence).
+            I::LireGlobale { dst, globale } if self.autonome && self.f.type_de(*dst) == fir::Type::Texte => {
+                let v = b.ins().load(types::I64, MEM, self.ctx, autonome::CTX_GLOBALES + 8 * *globale as i32);
+                self.retenir_texte(b, v);
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::EcrireGlobale { globale, src } if self.autonome && self.f.type_de(*src) == fir::Type::Texte => {
+                let v = self.un(b, *src);
+                self.retenir_texte(b, v);
+                let d = autonome::CTX_GLOBALES + 8 * *globale as i32;
+                let ancien = b.ins().load(types::I64, MEM, self.ctx, d);
+                b.ins().store(MEM, v, self.ctx, d);
+                self.relacher_texte(b, ancien);
             }
             // Sans runtime : une valeur typée, dans le contexte.
             I::LireGlobale { dst, globale } if self.autonome => {
@@ -1157,6 +1250,28 @@ impl<'f> Corps<'f> {
                 let s = r.soutien()?.clone();
                 self.ecrire_ligne(b, morceaux, *echec, &s, r)?;
             }
+            I::TexteConstant { dst, texte } => {
+                let v = r.texte(b, *texte);
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::Concatener { dst, a, b: rhs } => {
+                let f = r.soutien()?.textes.as_ref().ok_or("textes sans soutien")?.concatener;
+                let (x, y) = (self.un(b, *a), self.un(b, *rhs));
+                let v = r.appeler(b, f, &[self.ctx, x, y])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::Repeter { dst, texte, fois } => {
+                let f = r.soutien()?.textes.as_ref().ok_or("textes sans soutien")?.repeter;
+                let (x, n) = (self.un(b, *texte), self.un(b, *fois));
+                let v = r.appeler(b, f, &[self.ctx, x, n])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::LongueurTexte { dst, texte } => {
+                let f = r.soutien()?.textes.as_ref().ok_or("textes sans soutien")?.longueur;
+                let x = self.un(b, *texte);
+                let n = r.appeler(b, f, &[x])[0];
+                self.ecrire(b, *dst, n);
+            }
             I::FonctionReelle { dst, f, src } => {
                 let x = self.un(b, *src);
                 let v = fonctions_reelles::fonction_reelle(b, *f, x);
@@ -1199,10 +1314,12 @@ impl<'f> Corps<'f> {
     /// Adresse d'arguments `Dyn` consécutifs sur la pile (deux mots
     /// chacun) ; 0 s'il n'y en a pas.
     /// Sans runtime : `dist` de valeurs typées et de textes. La ligne est
-    /// construite sur la pile (sa taille la plus grande est connue), puis
-    /// écrite d'un seul appel système.
+    /// construite sur la pile (sa taille la plus grande est connue) ou, avec
+    /// des textes calculés, dans un bloc de leur allocateur ; puis écrite
+    /// d'un seul appel système.
     fn ecrire_ligne(&mut self, b: &mut FunctionBuilder, morceaux: &[fir::Morceau], echec: fir::SiEchec, s: &autonome::Soutien, r: &mut Refs) -> Result<(), String> {
         let mut taille = 1u32;
+        let mut textes = Vec::new();
         for m in morceaux {
             taille += match m {
                 fir::Morceau::Texte(t) => self.m.textes[t.0 as usize].len() as u32,
@@ -1210,15 +1327,38 @@ impl<'f> Corps<'f> {
                     fir::Type::Entier => autonome::CHIFFRES_MAX,
                     fir::Type::Bool => 4,
                     fir::Type::Reel => affichage_reel::TAILLE_REEL,
+                    fir::Type::Texte => {
+                        textes.push(*l);
+                        0
+                    }
                     autre => return Err(format!("écrire une valeur de type {autre:?} : pas encore sans runtime")),
                 },
             };
         }
-        let zone = b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, taille, 0));
-        let debut = b.ins().stack_addr(types::I64, zone, 0);
+        let (debut, bloc) = if textes.is_empty() {
+            let zone = b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, taille, 0));
+            (b.ins().stack_addr(types::I64, zone, 0), None)
+        } else {
+            let t = s.textes.as_ref().ok_or("textes sans soutien")?;
+            let mut total = b.ins().iconst(types::I64, i64::from(taille));
+            for l in &textes {
+                let v = self.un(b, *l);
+                let n = b.ins().load(types::I64, MEM, v, 8);
+                total = b.ins().iadd(total, n);
+            }
+            let q = r.appeler(b, t.allouer, &[self.ctx, total])[0];
+            (b.ins().iadd_imm_s(q, 16), Some(q))
+        };
         let mut pos = debut;
         for m in morceaux {
             match m {
+                fir::Morceau::Valeur(l) if self.f.type_de(*l) == fir::Type::Texte => {
+                    let v = self.un(b, *l);
+                    let n = b.ins().load(types::I64, MEM, v, 8);
+                    let octets = b.ins().iadd_imm_s(v, 16);
+                    r.appeler(b, s.copier, &[pos, octets, n]);
+                    pos = b.ins().iadd(pos, n);
+                }
                 fir::Morceau::Texte(t) => {
                     let n = self.m.textes[t.0 as usize].len() as i64;
                     if n == 0 {
@@ -1259,6 +1399,9 @@ impl<'f> Corps<'f> {
         let fin = b.ins().iadd_imm_s(pos, 1);
         let n = b.ins().isub(fin, debut);
         r.appeler(b, s.ecrire_ligne, &[self.ctx, debut, n]);
+        if let Some(q) = bloc {
+            self.relacher_texte(b, q);
+        }
         self.verifier_erreur(b, echec);
         Ok(())
     }
@@ -1423,6 +1566,9 @@ impl<'f> Corps<'f> {
             if *t == fir::Type::Dyn {
                 let (e, c) = self.dyn_(b, fir::Local(n as u32));
                 self.relacher(b, e, c);
+            } else if *t == fir::Type::Texte {
+                let v = self.un(b, fir::Local(n as u32));
+                self.relacher_texte(b, v);
             }
         }
         b.ins().return_(&resultats);
