@@ -193,6 +193,21 @@ jobs:
                   $ok = $ok -and ($erreurs -cmatch '^\nthread ''main'' \(\d+\) has overflowed its stack\n\z')
                 }
                 Write-Host "$($p.BaseName) (pile) : code $code, erreurs : $($erreurs.Replace("`n", '\n'))"
+              } elseif ($genre -eq "memoire") {
+                # Mémoire épuisée ou taille impossible : le message de Rust
+                # (au numéro du fil près ; « library/alloc\src\… » sous
+                # Windows), puis l'arrêt du socle. Un programme sans runtime
+                # (n4_) doit s'arrêter avec le même code que sa version socle
+                # (socle_), affiché : c'est la mesure de ce code.
+                $masquer = { param($e) ($e -creplace "thread 'main' \(\d+\)", "thread 'main' (N)").Replace('\', '/') }
+                $ok = ($sortie -ceq $attendue) -and ((& $masquer $erreurs) -ceq (& $lire "$base.erreurs"))
+                if ($p.BaseName.StartsWith("n4_")) {
+                  $partenaire = Join-Path $p.DirectoryName (($p.BaseName -replace '^n4_', 'socle_') + ".exe")
+                  cmd /c "`"$partenaire`" > `"$fs.socle`" 2> `"$fe.socle`" < NUL"
+                  $code_socle = $LASTEXITCODE
+                  $ok = $ok -and ($code -eq $code_socle) -and ((& $masquer (& $lire "$fe.socle")) -ceq (& $masquer $erreurs))
+                  Write-Host "$($p.BaseName) (memoire) : code $code (0x$('{0:X8}' -f $code)), socle $code_socle (0x$('{0:X8}' -f $code_socle))"
+                }
               } else {
                 $ok = ($sortie -ceq $attendue) -and ($erreurs -ceq (& $lire "$base.erreurs")) -and ("$code" -eq (& $lire "$base.code").Trim())
               }
@@ -316,6 +331,123 @@ jobs:
           }
           if ($vus -lt 2) { throw "trop peu de programmes console : $vus" }
           Write-Host "$vus programmes dans une console, $echecs differences"
+          if ($echecs -gt 0) { exit 1 }
+          exit 0
+
+      # Programmes de genre « charge » (textes créés et lâchés par centaines
+      # de milliers) dans un « job » qui plafonne la mémoire engagée de chaque
+      # processus : 64 Mo pour le niveau 4, 512 Mo pour le socle (mesuré
+      # seulement). Le pic mesuré est affiché ; la sortie, les erreurs et le
+      # code doivent être ceux de l'interpréteur.
+      - name: Lancer les programmes « charge » sous un plafond de mémoire
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public class ResultatPlafond { public uint Code; public ulong Pic; public bool Fini; public string Erreur; }
+          public static class Plafond {
+              [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+              struct STARTUPINFO {
+                  public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+                  public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+                  public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+              }
+              [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+              [StructLayout(LayoutKind.Sequential)] struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr lpSecurityDescriptor; public int bInheritHandle; }
+              [StructLayout(LayoutKind.Sequential)] struct LIMITES_DE_BASE {
+                  public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags;
+                  public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit;
+                  public UIntPtr Affinity; public uint PriorityClass, SchedulingClass;
+              }
+              [StructLayout(LayoutKind.Sequential)] struct COMPTEURS_ES { public ulong Lectures, Ecritures, Autres, OctetsLus, OctetsEcrits, OctetsAutres; }
+              [StructLayout(LayoutKind.Sequential)] struct LIMITES_ETENDUES {
+                  public LIMITES_DE_BASE Base; public COMPTEURS_ES Es;
+                  public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+              }
+              [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateJobObjectW(IntPtr sa, IntPtr nom);
+              [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int classe, ref LIMITES_ETENDUES info, int taille);
+              [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int classe, out LIMITES_ETENDUES info, int taille, IntPtr rendu);
+              [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr processus);
+              [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              static extern IntPtr CreateFileW(string nom, uint acces, uint partage, ref SECURITY_ATTRIBUTES sa, uint disposition, uint drapeaux, IntPtr modele);
+              [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              static extern bool CreateProcessW(string appli, StringBuilder ligne, IntPtr pa, IntPtr ta, bool heriter, uint drapeaux, IntPtr env, string dossier, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+              [DllImport("kernel32.dll")] static extern uint ResumeThread(IntPtr h);
+              [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+              [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h, uint code);
+              [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+              [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+              // Lance `exe` (entrée NUL, sortie et erreurs dans des fichiers)
+              // suspendu, le met dans le job, puis le laisse partir.
+              public static ResultatPlafond Lancer(string exe, string sortie, string erreurs, ulong plafond, uint ms) {
+                  var r = new ResultatPlafond();
+                  IntPtr job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+                  if (job == IntPtr.Zero) { r.Erreur = "CreateJobObjectW : " + Marshal.GetLastWin32Error(); return r; }
+                  var info = new LIMITES_ETENDUES();
+                  // JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                  info.Base.LimitFlags = 0x100 | 0x2000;
+                  info.ProcessMemoryLimit = new UIntPtr(plafond);
+                  int taille = Marshal.SizeOf(typeof(LIMITES_ETENDUES));
+                  // 9 : JobObjectExtendedLimitInformation.
+                  if (!SetInformationJobObject(job, 9, ref info, taille)) { r.Erreur = "SetInformationJobObject : " + Marshal.GetLastWin32Error(); return r; }
+                  var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)), bInheritHandle = 1 };
+                  IntPtr invalide = new IntPtr(-1);
+                  IntPtr hs = CreateFileW(sortie, 0x40000000, 3, ref sa, 2, 0x80, IntPtr.Zero);
+                  IntPtr he = CreateFileW(erreurs, 0x40000000, 3, ref sa, 2, 0x80, IntPtr.Zero);
+                  IntPtr hi = CreateFileW("NUL", 0x80000000, 3, ref sa, 3, 0, IntPtr.Zero);
+                  if (hs == invalide || he == invalide || hi == invalide) { r.Erreur = "CreateFileW : " + Marshal.GetLastWin32Error(); return r; }
+                  var si = new STARTUPINFO { cb = Marshal.SizeOf(typeof(STARTUPINFO)), dwFlags = 0x100, hStdInput = hi, hStdOutput = hs, hStdError = he };
+                  PROCESS_INFORMATION pi;
+                  // CREATE_SUSPENDED : dans le job avant sa première instruction.
+                  if (!CreateProcessW(exe, new StringBuilder("\"" + exe + "\""), IntPtr.Zero, IntPtr.Zero, true, 0x4, IntPtr.Zero, null, ref si, out pi)) {
+                      r.Erreur = "CreateProcess : " + Marshal.GetLastWin32Error(); return r;
+                  }
+                  if (!AssignProcessToJobObject(job, pi.hProcess)) {
+                      r.Erreur = "AssignProcessToJobObject : " + Marshal.GetLastWin32Error();
+                      TerminateProcess(pi.hProcess, 1);
+                      return r;
+                  }
+                  ResumeThread(pi.hThread);
+                  r.Fini = WaitForSingleObject(pi.hProcess, ms) == 0;
+                  if (!r.Fini) { TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 10000); }
+                  GetExitCodeProcess(pi.hProcess, out r.Code);
+                  LIMITES_ETENDUES lu;
+                  if (QueryInformationJobObject(job, 9, out lu, taille, IntPtr.Zero)) { r.Pic = lu.PeakProcessMemoryUsed.ToUInt64(); }
+                  CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(hs); CloseHandle(he); CloseHandle(hi); CloseHandle(job);
+                  return r;
+              }
+          }
+          '@
+          $echecs = 0
+          $vus = 0
+          $lire = { param($f) [IO.File]::ReadAllText($f) }
+          foreach ($p in Get-ChildItem programmes -Filter *.exe) {
+            $base = Join-Path $p.DirectoryName $p.BaseName
+            if ((& $lire "$base.genre").Trim() -ne "charge") { continue }
+            $vus++
+            $plafond = if ($p.BaseName.StartsWith("n4_")) { 64MB } else { 512MB }
+            $fs = Join-Path $env:RUNNER_TEMP "$($p.BaseName).charge.sortie"
+            $fe = Join-Path $env:RUNNER_TEMP "$($p.BaseName).charge.erreurs"
+            $debut = Get-Date
+            $r = [Plafond]::Lancer($p.FullName, $fs, $fe, $plafond, 240000)
+            $duree = [int]((Get-Date) - $debut).TotalMilliseconds
+            if ($r.Erreur) { Write-Host "::error::$($p.BaseName) : $($r.Erreur)"; $echecs++; continue }
+            $sortie = & $lire $fs
+            $erreurs = & $lire $fe
+            $ok = $r.Fini -and ($sortie -ceq (& $lire "$base.sortie")) -and ($erreurs -ceq (& $lire "$base.erreurs")) -and ("$($r.Code)" -eq (& $lire "$base.code").Trim())
+            Write-Host "$($p.BaseName) (charge) : code $($r.Code), pic $([math]::Round($r.Pic / 1MB, 1)) Mo (plafond $($plafond / 1MB) Mo), $duree ms"
+            if (-not $ok) {
+              $echecs++
+              Write-Host "::error::$($p.BaseName) (charge) : fini $($r.Fini), code $($r.Code)"
+              Write-Host "--- sortie ---"; Write-Host $sortie
+              Write-Host "--- erreurs ---"; Write-Host $erreurs
+            }
+          }
+          if ($vus -lt 2) { throw "trop peu de programmes charge : $vus" }
+          Write-Host "$vus programmes sous plafond, $echecs differences"
           if ($echecs -gt 0) { exit 1 }
           exit 0
 
