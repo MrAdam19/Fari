@@ -249,10 +249,8 @@ impl<'m> Generateur<'m> {
                 cache_s: HashMap::new(),
             };
             let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
-            let textes = match self.soutien.as_ref().and_then(|s| s.textes.as_ref()) {
-                Some(t) => Some(RefsTextes { retenir: refs.soutien_ref(&mut b, t.retenir), relacher: refs.soutien_ref(&mut b, t.relacher) }),
-                None => None,
-            };
+            let textes = (self.soutien.as_ref().and_then(|s| s.textes.as_ref()))
+                .map(|t| RefsTextes { retenir: refs.soutien_ref(&mut b, t.retenir), relacher: refs.soutien_ref(&mut b, t.relacher) });
             let mut corps = Corps::nouveau(&mut b, f, self.m, fir::FonctionId(i as u32) == self.m.principale, textes);
             corps.autonome = self.soutien.is_some();
             for (n, bloc) in f.blocs.iter().enumerate() {

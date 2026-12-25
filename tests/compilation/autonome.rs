@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "autonome/textes.rs"]
+mod textes;
+
 /// `fari compiler prog.fari --autonome --ir` dans un dossier neuf.
 fn ir_autonome(nom: &str, source: &str) -> Output {
     let d = dossier(nom);
@@ -84,10 +87,25 @@ fn autonome_refus() {
         ("chiffres", "dist(7 // 2)\n", "Ligne 1 — calcul entre entiers écrits en chiffres"),
         ("parametre", "savir f(n):\n    rendre n\nci fine\ndist(f(2))\n", "Ligne 1 — le paramètre « n » de « f » n'a pas de type : écrivez « n: entier »"),
         ("sans_rend", "savir f(n: entier):\n    rendre n + 1\nci fine\ndist(f(2))\n", "Ligne 1 — « f » rend une valeur sans en déclarer le type : écrivez « rend entier »"),
-        ("rend_texte", "savir f(n: entier) rend texte:\n    rendre \"a\"\nci fine\n", "Ligne 1 — « f » rend un texte"),
         ("capture", "quet limite: entier <- 10\nsavir f(n: entier) rend entier:\n    rendre n * limite\nci fine\ndist(f(2))\n", "Ligne 3 — calcul sur « limite », variable du niveau principal lue par « f » : dans la fonction, sa copie est un entier sans type (sans limite). Copiez-la dans une variable typée (« quet k: entier <- limite »)"),
-        ("capture_texte", "quet t <- \"a\"\nsavir f():\n    dist(t)\nci fine\nf()\n", "Ligne 1 — les textes"),
-        ("texte", "quet s: texte <- \"a\"\n", "Ligne 1 — « s » est un texte"),
+        // Textes : seulement comparés, mis bout à bout, répétés, mesurés et
+        // écrits.
+        ("texte_plus_nombre", "quet t <- \"a\"\nquet n: entier <- 1\ndist(t + n)\n", "Ligne 3 — « + » d'un texte et d'un « entier » (la valeur mise en texte)"),
+        ("texte_compare_mixte", "quet t <- \"a\"\nsi t = 1:\n    dist(1)\nci fine\n", "Ligne 2 — comparer un texte et un « entier »"),
+        ("texte_verite", "quet t <- \"a\"\nsi t:\n    dist(1)\nci fine\n", "Ligne 2 — la valeur de vérité d'un texte (vrai s'il n'est pas vide)"),
+        ("texte_repete_reel", "dist(\"ab\" * 2.0)\n", "Ligne 1 — « * » d'un texte et d'un « reel »"),
+        ("texte_moins", "dist(\"a\" - \"b\")\n", "Ligne 1 — ce calcul avec un texte"),
+        ("texte_dans", "dist(\"a\" in \"abc\")\n", "Ligne 1 — « in » avec un texte"),
+        ("texte_index", "quet t <- \"ab\"\ndist(t[0])\n", "Ligne 2 — l'index d'un texte (« t[i] »)"),
+        ("texte_methode", "quet t <- \"ab\"\ndist(t.majuscules())\n", "Ligne 2 — la méthode « majuscules » d'un texte"),
+        ("texte_lever", "quet t <- \"ab\"\nlever t\n", "Ligne 2 — « lever » d'un texte calculé"),
+        ("texte_change_type", "quet t <- \"a\"\nt <- 2\n", "Ligne 2 — « t » change de type (texte puis entier)"),
+        ("texte_annote", "quet t: texte <- 1\n", "Ligne 1 — un « entier » là où « texte » est attendu"),
+        ("texte_liste", "quet l <- [\"a\"]\n", "Ligne 1 — les listes, les dictionnaires et les parcours"),
+        ("texte_melange", "quet t <- \"a\"\nquet b <- vrai\nquet x <- t si b autrement 1.5\n", "Ligne 3 — un texte employé avec une valeur sans type"),
+        ("longueur_entier", "quet n: entier <- 1\ndist(longueur(n))\n", "Ligne 2 — « longueur » d'un « entier » (seuls les textes en ont une)"),
+        ("entier_texte", "dist(entier(\"3\"))\n", "Ligne 1 — « entier » d'un texte"),
+        ("longueur_calcul", "dist(longueur(\"ab\") + 1)\n", "Ligne 1 — calcul sur le résultat de « longueur »"),
         ("liste", "quet n: entier <- 1\nquet l <- [n, 2]\n", "Ligne 2 — les listes, les dictionnaires et les parcours"),
         ("predefinie", "quet x <- sin(1.0)\n", "Ligne 1 — la fonction prédéfinie « sin »"),
         ("plancher_dist", "quet x <- 2.5\ndist(plancher(x))\n", "Ligne 2 — « plancher » d'un réel : son résultat est un entier sans limite, ou un réel s'il est infini ; sans runtime, mettez-le dans une variable typée (« quet k: entier <- plancher(…) »)"),

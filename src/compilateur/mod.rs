@@ -106,12 +106,75 @@ fn rapport_avec(titre: &str, fichiers: &[String], e: analyse::Erreur) -> String 
 
 /// Exécutable sans runtime (niveau 4) : ELF (Linux) ou PE (Windows).
 pub fn vers_executable_autonome(ir: &fari_ir::Module, triple: &str) -> Result<Vec<u8>, String> {
-    let objet = fari_gen_cranelift::generer_autonome(ir, triple)?;
+    vers_executable_autonome_avec(ir, triple, Instrumentation::Aucune)
+}
+
+/// Comme [`vers_executable_autonome`], éventuellement instrumenté (tests).
+pub fn vers_executable_autonome_avec(ir: &fari_ir::Module, triple: &str, instrumentation: Instrumentation) -> Result<Vec<u8>, String> {
+    let textes = ir.globales.contains(&fari_ir::Type::Texte) || ir.fonctions.iter().any(|f| f.locaux.contains(&fari_ir::Type::Texte));
+    let emplacements = if textes { emplacements_de_rust().clone() } else { fari_gen_cranelift::Emplacements::default() };
+    let options = fari_gen_cranelift::Options { instrumentation, emplacements };
+    let objet = fari_gen_cranelift::generer_autonome_avec(ir, triple, &options)?;
     if triple.contains("-windows") {
         lieur_autonome_pe::lier_autonome_pe(&objet)
     } else {
         lieur_autonome::lier_autonome(&objet)
     }
+}
+
+pub use fari_gen_cranelift::Instrumentation;
+
+/// Emplacements, dans la bibliothèque de Rust de ce `fari`, de la panique
+/// « capacity overflow » de `str::repeat`, que l'interpréteur et le socle
+/// donnent pour une répétition d'une taille impossible : relevés une fois,
+/// en la provoquant (sans rien allouer : la taille est refusée avant).
+fn emplacements_de_rust() -> &'static fari_gen_cranelift::Emplacements {
+    static E: std::sync::OnceLock<fari_gen_cranelift::Emplacements> = std::sync::OnceLock::new();
+    E.get_or_init(|| {
+        let releve = |f: fn()| -> Option<String> {
+            let lieu = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let l = lieu.clone();
+            let avant = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                if let (Some(p), Ok(mut l)) = (info.location(), l.lock()) {
+                    *l = Some(format!("{}:{}:{}", p.file(), p.line(), p.column()));
+                }
+            }));
+            let _ = std::panic::catch_unwind(f);
+            std::panic::set_hook(avant);
+            lieu.lock().ok().and_then(|l| l.clone())
+        };
+        let defaut = fari_gen_cranelift::Emplacements::default();
+        fari_gen_cranelift::Emplacements {
+            // Comme `s.repeat(n.max(0) as usize)` de l'interpréteur : la
+            // taille dépasse un mot, puis `isize::MAX`.
+            produit: releve(|| drop(std::hint::black_box("abc").repeat(std::hint::black_box(i64::MAX as usize))))
+                .unwrap_or(defaut.produit),
+            capacite: releve(|| drop(std::hint::black_box("ab").repeat(std::hint::black_box(1usize << 62))))
+                .unwrap_or(defaut.capacite),
+        }
+    })
+}
+
+/// Variable d'environnement du mode instrumenté (réservé aux tests ; voir
+/// COMPILATION.md) : `1`, `fuite` ou `double`.
+pub const VARIABLE_INSTRUMENTE: &str = "FARI_INSTRUMENTE";
+
+/// Le mode instrumenté demandé par [`VARIABLE_INSTRUMENTE`], et sa valeur.
+fn instrumentation_demandee() -> Result<(Instrumentation, String), String> {
+    let v = match std::env::var(VARIABLE_INSTRUMENTE) {
+        Ok(v) => v,
+        Err(std::env::VarError::NotPresent) => return Ok((Instrumentation::Aucune, String::new())),
+        Err(std::env::VarError::NotUnicode(_)) => return Err(format!("fari compiler : {VARIABLE_INSTRUMENTE} n'est pas un texte UTF-8")),
+    };
+    let i = match v.as_str() {
+        "" => Instrumentation::Aucune,
+        "1" => Instrumentation::Verifiee,
+        "fuite" => Instrumentation::FuiteVoulue,
+        "double" => Instrumentation::DoubleVoulue,
+        autre => return Err(format!("fari compiler : {VARIABLE_INSTRUMENTE}=« {autre} » inconnu (1, fuite ou double ; réservé aux tests)")),
+    };
+    Ok((i, v))
 }
 
 /// Début du message d'un refus du niveau 4.
@@ -242,6 +305,17 @@ pub fn lancer(args: &[String]) -> i32 {
         eprintln!("{USAGE}");
         return 2;
     };
+    let (instrumentation, valeur) = match instrumentation_demandee() {
+        Ok(i) => i,
+        Err(e) => { eprintln!("{e}"); return 2; }
+    };
+    // La ligne du mode signale le mode instrumenté (sans effet sur le socle).
+    let mode_autonome = if instrumentation.active() {
+        format!("{MODE_AUTONOME}, instrumenté ({VARIABLE_INSTRUMENTE}={valeur}, pour les tests)")
+    } else {
+        MODE_AUTONOME.to_string()
+    };
+    let sans_effet = if instrumentation.active() { format!(" ; {VARIABLE_INSTRUMENTE} sans effet (niveau 4 seulement)") } else { String::new() };
     if autonome && force_socle {
         eprintln!("fari compiler : --autonome (sans runtime) et --socle (avec la runtime) s'excluent\n{USAGE}");
         return 2;
@@ -298,13 +372,13 @@ pub fn lancer(args: &[String]) -> i32 {
             Err(e) => { eprintln!("{e}"); return 1; }
             Ok(Ok(compile)) => {
                 if ir {
-                    eprintln!("{MODE_AUTONOME}");
+                    eprintln!("{mode_autonome}");
                     print!("{}", compile.ir);
                     return 0;
                 }
-                match vers_executable_autonome(&compile.ir, triple) {
+                match vers_executable_autonome_avec(&compile.ir, triple, instrumentation) {
                     Ok(x) => {
-                        eprintln!("{MODE_AUTONOME}");
+                        eprintln!("{mode_autonome}");
                         return ecrire(&x);
                     }
                     Err(e) if autonome => { eprintln!("fari compiler : {e}"); return 1; }
@@ -324,7 +398,7 @@ pub fn lancer(args: &[String]) -> i32 {
         Ok(c) => c,
         Err(e) => { eprintln!("{e}"); return 1; }
     };
-    eprintln!("{MODE_SOCLE} — {raison}");
+    eprintln!("{MODE_SOCLE} — {raison}{sans_effet}");
     if ir {
         print!("{}", compile.ir);
         return 0;

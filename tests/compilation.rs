@@ -2878,9 +2878,9 @@ fn socle_telecharge() {
     if std::fs::hard_link(FARI, &fari).is_err() {
         std::fs::copy(FARI, &fari).unwrap();
     }
-    // Un programme qui demande la runtime (texte dans une variable) : sinon,
-    // compilé sans runtime (niveau 4), il n'aurait pas besoin du socle.
-    std::fs::write(d.join("prog.fari"), "quet t <- \"socle venu de la release\"\ndist t\n").unwrap();
+    // Un programme qui demande la runtime (une liste) : sinon, compilé sans
+    // runtime (niveau 4), il n'aurait pas besoin du socle.
+    std::fs::write(d.join("prog.fari"), "quet l <- [\"socle venu de la release\"]\ndist l[1]\n").unwrap();
     let socle_octets = std::fs::read(socle()).unwrap();
     let empreinte: String = sha2::Sha256::digest(&socle_octets).iter().map(|o| format!("{o:02x}")).collect();
     let v = env!("CARGO_PKG_VERSION");
