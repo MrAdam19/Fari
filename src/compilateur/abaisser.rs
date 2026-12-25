@@ -2159,7 +2159,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// Sans runtime, `a op b` avec un texte : deux textes comparés ou mis
-    /// bout à bout, un texte répété un nombre (entier) de fois ; le reste
+    /// bout à bout, un texte et un nombre ou un booléen mis bout à bout (la
+    /// valeur écrite comme `dist` l'écrit, ce qui fait aussi les textes
+    /// interpolés), un texte répété un nombre (entier) de fois ; le reste
     /// est refusé.
     fn binop_texte(&mut self, op: &BinOp, a: Val, b: Val) -> Val {
         let (ta, tb) = (self.type_de(a.local), self.type_de(b.local));
@@ -2189,9 +2191,15 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.emettre(Instr::Concatener { dst, a: a.local, b: b.local });
                 Val::temp(dst)
             }
+            BinOp::Add if matches!(autre, Type::Entier | Type::Reel | Type::Bool) => {
+                let (x, y) = (self.vers_texte(a), self.vers_texte(b));
+                let dst = self.f.local(Type::Texte);
+                self.emettre(Instr::Concatener { dst, a: x.local, b: y.local });
+                Val::temp(dst)
+            }
             BinOp::Add => {
                 self.refuser(format!(
-                    "« + » d'un texte et d'un « {} » (la valeur mise en texte) : {SANS_RUNTIME}.", nom_type(autre)));
+                    "« + » d'un texte et d'une valeur « {} » (la valeur mise en texte) : {SANS_RUNTIME}.", nom_type(autre)));
                 self.valeur_morte(Type::Texte)
             }
             BinOp::Mul if autre == Type::Entier => {
@@ -2215,6 +2223,24 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.valeur_morte(Type::Texte)
             }
         }
+    }
+
+    /// Sans runtime, un entier, un réel ou un booléen écrit en texte, comme
+    /// `dist` l'écrit ; un texte reste lui-même. Un entier écrit en chiffres
+    /// devient un texte constant.
+    fn vers_texte(&mut self, v: Val) -> Val {
+        let t = self.type_de(v.local);
+        if t == Type::Texte {
+            return v;
+        }
+        let dst = self.f.local(Type::Texte);
+        if let (Type::Entier, Some(n)) = (t, v.entier) {
+            let texte = self.texte(&n.to_string());
+            self.emettre(Instr::TexteConstant { dst, texte });
+        } else {
+            self.emettre(Instr::VersTexte { dst, src: v.local });
+        }
+        Val::temp(dst)
     }
 
     /// `a et b`, `a ou b` : court-circuit, résultat booléen.
@@ -2306,6 +2332,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     fn predefinie_autonome(&mut self, nom: &str, args: &'p [Expr], ligne_appel: usize, vers_entier: bool) -> Result<Option<Val>, Erreur> {
         if matches!(nom, "longueur" | "len") {
             return self.longueur_autonome(nom, args).map(Some);
+        }
+        if matches!(nom, "texte" | "str" | "en_chaine" | "chaine") {
+            return self.texte_autonome(nom, args).map(Some);
         }
         let Some(genre) = Numerique::de(nom) else { return Ok(None) };
         let mut valeurs = Vec::with_capacity(args.len());
@@ -2505,6 +2534,28 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let dst = self.f.local(Type::Entier);
         self.emettre(Instr::LongueurTexte { dst, texte: texte.local });
         Ok(self.libre(dst, nom))
+    }
+
+    /// Sans runtime, `texte(x)` d'un entier, d'un réel, d'un booléen ou d'un
+    /// texte : la valeur écrite comme `dist` l'écrit.
+    fn texte_autonome(&mut self, nom: &str, args: &'p [Expr]) -> Result<Val, Erreur> {
+        let mut valeurs = Vec::with_capacity(args.len());
+        for a in args {
+            valeurs.push(self.expr(a)?);
+        }
+        match valeurs.as_slice() {
+            [v] if self.type_de(v.local) != Type::Dyn => Ok(self.vers_texte(*v)),
+            [_] => {
+                self.refuser(format!("« {nom} » d'une valeur sans type : {SANS_RUNTIME}."));
+                Ok(self.valeur_morte(Type::Texte))
+            }
+            _ => {
+                let n = valeurs.len();
+                let s = if n > 1 { "s" } else { "" };
+                self.refuser(format!("« {nom} » avec {n} argument{s} : sans runtime, il en faut un seul."));
+                Ok(self.valeur_morte(Type::Texte))
+            }
+        }
     }
 
     fn libre(&mut self, l: fir::Local, nom: &str) -> Val {

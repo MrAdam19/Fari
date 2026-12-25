@@ -88,9 +88,13 @@ fn autonome_refus() {
         ("parametre", "savir f(n):\n    rendre n\nci fine\ndist(f(2))\n", "Ligne 1 — le paramètre « n » de « f » n'a pas de type : écrivez « n: entier »"),
         ("sans_rend", "savir f(n: entier):\n    rendre n + 1\nci fine\ndist(f(2))\n", "Ligne 1 — « f » rend une valeur sans en déclarer le type : écrivez « rend entier »"),
         ("capture", "quet limite: entier <- 10\nsavir f(n: entier) rend entier:\n    rendre n * limite\nci fine\ndist(f(2))\n", "Ligne 3 — calcul sur « limite », variable du niveau principal lue par « f » : dans la fonction, sa copie est un entier sans type (sans limite). Copiez-la dans une variable typée (« quet k: entier <- limite »)"),
-        // Textes : seulement comparés, mis bout à bout, répétés, mesurés et
-        // écrits.
-        ("texte_plus_nombre", "quet t <- \"a\"\nquet n: entier <- 1\ndist(t + n)\n", "Ligne 3 — « + » d'un texte et d'un « entier » (la valeur mise en texte)"),
+        // Textes : seulement comparés, mis bout à bout (entre eux ou avec un
+        // nombre ou un booléen), répétés, mesurés, mis en texte et écrits.
+        ("texte_plus_liste", "quet t <- \"a\"\ndist(t + [1])\n", "Ligne 2 — « + » d'un texte et d'une valeur « sans type » (la valeur mise en texte)"),
+        ("texte_plus_nul", "dist(\"a\" + nul)\n", "Ligne 1 — « + » d'un texte et d'une valeur « sans type »"),
+        ("texte_sans_argument", "dist(texte())\n", "Ligne 1 — « texte » avec 0 argument : sans runtime, il en faut un seul."),
+        ("texte_deux_arguments", "dist(str(1, 2))\n", "Ligne 1 — « str » avec 2 arguments : sans runtime, il en faut un seul."),
+        ("texte_sans_type", "dist(texte([1]))\n", "Ligne 1 — « texte » d'une valeur sans type"),
         ("texte_compare_mixte", "quet t <- \"a\"\nsi t = 1:\n    dist(1)\nci fine\n", "Ligne 2 — comparer un texte et un « entier »"),
         ("texte_verite", "quet t <- \"a\"\nsi t:\n    dist(1)\nci fine\n", "Ligne 2 — la valeur de vérité d'un texte (vrai s'il n'est pas vide)"),
         ("texte_repete_reel", "dist(\"ab\" * 2.0)\n", "Ligne 1 — « * » d'un texte et d'un « reel »"),

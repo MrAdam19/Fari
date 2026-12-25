@@ -2,7 +2,8 @@
 //! mesurés, écrits ; variables, paramètres, résultats, copies du niveau
 //! principal), avec leur allocateur : comparés à l'interpréteur et au socle,
 //! instrumentés (fuites, doubles libérations), mémoire épuisée, tailles
-//! impossibles et charge.
+//! impossibles et charge. Puis les nombres et les booléens mis en texte
+//! (`texte + nombre`, textes interpolés, `texte(x)`), de même.
 
 use super::*;
 
@@ -140,6 +141,9 @@ fn autonome_textes_erreurs() {
         ("sans_rendre", "quet t <- oui(vrai) * 2\ndist(t, oui(faux) + t)\n", "Ligne 11 — 'oui' doit rendre 'texte', a rendu 'noient' (valeur : nul).\n"),
         ("lever", "quet t <- \"a\" * 1000\nsi longueur(t) > 10:\n    lever \"trop long\"\nci fine\n", "Ligne 12 — trop long\n"),
         ("boucle", "quet t <- \"\"\nquet i: entier <- 3\nin quant vrai:\n    t <- t + div(i)\n    i <- i - 1\nci fine\n", "Ligne 2 — Division entière par zéro.\n"),
+        // Des nombres mis en texte, puis l'erreur.
+        ("conversion", "quet n: entier <- 0\nquet t <- \"a\" + 7 + vrai + 2.5\ndist(t + (10 // n))\n", "Ligne 12 — Division entière par zéro.\n"),
+        ("interpolation", "quet k: entier <- 2\nin quant vrai:\n    dist(\"k = {k}, q = {div(k)}\")\n    k <- k - 1\nci fine\n", "Ligne 2 — Division entière par zéro.\n"),
     ] {
         let r = textes_verifies(&format!("textes_erreur_{nom}"), &format!("{fonctions}{suite}"));
         assert_eq!(r.code, Some(1), "[{nom}] {}", r.erreurs);
@@ -360,4 +364,207 @@ fn autonome_textes_charge() {
     }
     // Instrumenté (les blocs libérés n'y sont jamais repris) : plus court.
     textes_verifies("textes_charge_instrumente", &source(5000, 5, 2000));
+}
+
+/// Les nombres et les booléens mis en texte : `texte + nombre` dans les deux
+/// sens, textes interpolés (et plus de 64 morceaux, coupés en paquets par
+/// l'analyseur), `texte(x)` et ses autres noms ; entiers extrêmes, réels
+/// particuliers (zéros signés, infinis, NaN, très grands et très petits),
+/// entiers sans type (variable de boucle, résultat d'une prédéfinie, copie
+/// du niveau principal), paramètres, résultats et récursion.
+const CONVERSIONS: &str = r#"quet n: entier <- -42
+quet z: entier <- 0
+quet grand: entier <- 9223372036854775807
+quet petit: entier <- -9223372036854775807
+petit <- petit - 1
+quet r <- 2.5
+quet b <- vrai
+quet t <- "x"
+quet vide <- ""
+dist(t + n, n + t, t + z, t + r, r + t, t + b, b + t, faux + vide, vide + 0, "a" + 5, -7 + "z")
+dist("n = {n}, r = {r}, b = {b}, t = {t}, vide = [{vide}]")
+dist(texte(n), texte(r), texte(b), texte(t), str(1.0), chaine(-0.0), en_chaine(faux), texte(texte(n) + texte(r)))
+dist("{grand} {petit}", longueur(texte(grand)), longueur("{petit}"))
+quet inf <- infini
+quet nan <- inf - inf
+dist("{inf} {-inf} {nan} {0.0} {-0.0} {2.0} {1e16} {1e15} {1e-5} {1e-7} {0.1 + 0.2} {1.0 / 3.0} {r / 3.0}")
+dist("{1e300}")
+dist("{-1.7976931348623157e308}", longueur("{5e-324}"), longueur(texte(1e300) * 3))
+dist("{{littéral}} {n}{n}{{{n}}}")
+dist("{n * 2} {r * 2} {n < 0} {t + t} {t * 3} {longueur(t)} {z = 0}")
+savir f(x: entier) rend texte:
+    rendre "<" + x + ">"
+ci fine
+savir g(x: reel, y: bool) rend texte:
+    rendre "g({x}, {y})"
+ci fine
+savir h(t: texte, k: entier) rend texte:
+    si k = 0:
+        rendre t
+    ci fine
+    rendre h(t + k, k - 1)
+ci fine
+dist(f(3) + f(-1), g(0.5, faux), g(-0.0, vrai), h("", 5), h("é", 3))
+de i <- 1 jusques a 3:
+    dist("tour {i} : " + texte(i) + i)
+ci fine
+savir globale() rend texte:
+    rendre "n vaut {n}, r vaut {r}, b vaut {b}"
+ci fine
+dist(globale())
+quet s <- ""
+quet k: entier <- 0
+in quant k < 200:
+    s <- s + k
+    k <- k + 1
+ci fine
+dist(longueur(s), s * 0 + "fin")
+quet l: entier <- longueur(s)
+dist("longueur {l}, signe {signe(n)}, min {min(n, z)}, longueur de s {longueur(s)}")
+quet m <- "" + b
+m <- m + (n > 0)
+dist(m, m = "vraifaux", texte(n) = "-42", "{r}" < "3")
+"#;
+
+/// [`CONVERSIONS`], puis une ligne de plus de 64 morceaux interpolés.
+fn conversions() -> String {
+    format!("{CONVERSIONS}dist(\"{}\")\n", "[{n}|{r}|{b}]".repeat(30))
+}
+
+#[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
+fn autonome_textes_conversions() {
+    if !niveau_4() {
+        return;
+    }
+    let r = textes_verifies("conversions", &conversions());
+    assert_eq!(r.code, Some(0), "{}", r.erreurs);
+    let lignes: Vec<&str> = r.sortie.lines().collect();
+    assert_eq!(lignes[0], "x-42 -42x x0 x2.5 2.5x xvrai vraix faux 0 a5 -7z");
+    assert_eq!(lignes[1], "n = -42, r = 2.5, b = vrai, t = x, vide = []");
+    assert_eq!(lignes[2], "-42 2.5 vrai x 1.0 -0.0 faux -422.5");
+    assert_eq!(lignes[3], "9223372036854775807 -9223372036854775808 19 20");
+    assert_eq!(lignes.last().copied(), Some("[-42|2.5|vrai]".repeat(30).as_str()));
+}
+
+/// Programmes au hasard (germe fixe) qui mettent des nombres et des
+/// booléens en texte : chacun comparé à l'interpréteur et au socle, puis
+/// instrumenté.
+#[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
+fn autonome_textes_conversions_au_hasard() {
+    if !niveau_4() {
+        return;
+    }
+    let mut germe: u64 = 0xc0_7e47e5;
+    let mut hasard = move |n: usize| {
+        germe = germe.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (germe >> 33) as usize % n
+    };
+    let morceaux = ["\"\"", "\"a\"", "\"é\"", "\"😀\"", "\"-\""];
+    let (programmes, instructions) = if lancable() && std::env::var_os("FARI_TEST_LANCEUR").is_some() { (3, 60) } else { (10, 60) };
+    for p in 0..programmes {
+        let mut s = String::from(
+            "quet t0 <- \"x\"\nquet t1 <- \"\"\nquet t2 <- \"é\"\nquet n: entier <- 7\nquet r <- 0.1\nquet b <- faux\n");
+        for _ in 0..instructions {
+            let terme = |h: &mut dyn FnMut(usize) -> usize| -> String {
+                let v = h(3);
+                match h(10) {
+                    0 => morceaux[h(morceaux.len())].to_string(),
+                    1 => format!("t{v}"),
+                    2 => "\"{n}\"".to_string(),
+                    3 => "\"{r}\"".to_string(),
+                    4 => "\"{b}|{n}\"".to_string(),
+                    5 => "texte(n)".to_string(),
+                    6 => format!("(\"(\" + t{v} + n + \")\")"),
+                    7 => format!("(n + t{v})"),
+                    8 => format!("(b + t{v} + r)"),
+                    _ => format!("\"{{t{v}}}{{r}}\""),
+                }
+            };
+            let a = terme(&mut hasard);
+            let c = terme(&mut hasard);
+            match hasard(8) {
+                0..=2 => s.push_str(&format!("t{} <- {a} + {c}\n", hasard(3))),
+                3 => s.push_str("n <- (n * 7 + 3) % 1000 - 500\n"),
+                4 => s.push_str(&format!("r <- r * {} - 0.25\nsi r > 1000000.0 ou r < -1000000.0:\n    r <- 0.1\nci fine\n", [1.5, -2.0, 0.3, 7.0][hasard(4)])),
+                5 => s.push_str(if hasard(2) == 0 { "b <- non b\n" } else { "b <- n > 0\n" }),
+                6 => s.push_str(&format!("dist({a}, {c}, {a} = {c}, longueur({a}))\n")),
+                _ => s.push_str(&format!("dist(\"{{n}} {{r}} {{b}} {{t{}}}\")\n", hasard(3))),
+            }
+            for v in 0..3 {
+                s.push_str(&format!("si longueur(t{v}) > 60:\n    t{v} <- \"r\"\nci fine\n"));
+            }
+        }
+        s.push_str("dist(t0, t1, t2, n, r, b)\n");
+        let r = textes_verifies(&format!("conversions_hasard_{p}"), &s);
+        assert_eq!(r.code, Some(0), "[{p}] {}\n{s}", r.erreurs);
+    }
+}
+
+/// Charge des mises en texte : des centaines de milliers de textes faits de
+/// nombres et de booléens, des réels jusqu'à 300 chiffres, et un texte qui
+/// grandit par interpolation, dans une mémoire bornée (sous Linux, 64 Mo
+/// d'espace d'adresses ; sur le vrai Windows, sous le plafond de la CI).
+/// Puis le même programme instrumenté, plus court.
+#[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
+fn autonome_textes_conversions_charge() {
+    if !niveau_4() {
+        return;
+    }
+    let source = |tours: i64, reels: i64, croissance: i64| r#"quet total: entier <- 0
+quet i: entier <- 0
+in quant i < TOURS:
+    quet t <- "n=" + i + " r=" + (i / 7) + " b=" + (i % 3 = 0) + " {i * 2}"
+    quet l: entier <- longueur(t)
+    total <- total + l
+    i <- i + 1
+ci fine
+quet x <- 1.0
+i <- 0
+in quant i < REELS:
+    quet u <- texte(x) + texte(-x)
+    quet l: entier <- longueur(u)
+    total <- total + l
+    x <- x * 1.37
+    si x > 1e300:
+        x <- 1.0
+    ci fine
+    i <- i + 1
+ci fine
+quet s <- ""
+i <- 0
+in quant i < CROISSANCE:
+    s <- s + "{i % 10}"
+    i <- i + 1
+ci fine
+dist(total, longueur(s))
+"#
+    .replace("TOURS", &tours.to_string())
+    .replace("REELS", &reels.to_string())
+    .replace("CROISSANCE", &croissance.to_string());
+    let r = sans_runtime("conversions_charge", &source(200000, 100000, 20000));
+    assert_eq!(r.code, Some(0), "{}", r.erreurs);
+    assert!(r.sortie.ends_with(" 20000\n"), "{}", r.sortie);
+    let d = dossier("n4_conversions_charge");
+    std::fs::write(d.join("prog.fari"), source(200000, 100000, 20000)).unwrap();
+    compiler_n4(&d);
+    if windows() {
+        exporter("n4_charge_conversions", &d, "charge", &r);
+        let s = compiler_avec(&d, &["--socle"], "prog_socle");
+        assert!(s.status.success(), "{}", texte(&s.stderr));
+        exporter_exe("socle_charge_conversions", &d, "prog_socle", "charge", &r);
+    }
+    if lancable() && linux() && std::env::var_os("FARI_TEST_LANCEUR").is_none() {
+        let o = Command::new("sh")
+            .args(["-c", "ulimit -v 65536 && exec ./prog"])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(texte(&o.stdout), r.sortie, "{}", texte(&o.stderr));
+        assert!(o.status.success());
+    }
+    textes_verifies("conversions_charge_instrumente", &source(3000, 2000, 1000));
 }
