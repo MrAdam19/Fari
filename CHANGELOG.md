@@ -98,10 +98,20 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   l'interpréteur. Comparés à l'interpréteur et au socle (cas limites,
   erreurs, programmes au hasard, charge dans 64 Mo d'espace d'adresses) ;
   un mode instrumenté réservé aux tests (`FARI_INSTRUMENTE`) vérifie
-  qu'aucun texte n'est perdu ni libéré deux fois. Un texte mêlé à un
-  nombre, l'index et les méthodes des textes restent refusés. Vérifiés
-  aussi sur le vrai Windows par la CI : mêmes sorties, même arrêt que le
-  socle (`0xC0000409`), charge sous un plafond de 64 Mo (pic 3,4 Mo).
+  qu'aucun texte n'est perdu ni libéré deux fois. L'index et les
+  méthodes des textes restent refusés. Vérifiés aussi sur le vrai Windows
+  par la CI : mêmes sorties, même arrêt que le socle (`0xC0000409`),
+  charge sous un plafond de 64 Mo (pic 3,4 Mo).
+- **Nombres et booléens mis en texte sans runtime** : `+` entre un texte
+  et un entier, un réel ou un booléen (dans les deux ordres), donc les
+  textes interpolés (`"n = {n}"`, sans mise en forme), et `texte(x)`
+  (`str`, `chaine`, `en_chaine`). La valeur s'écrit comme `dist` l'écrit,
+  par les mêmes fonctions ; un booléen devient une constante, sans
+  allocation. Comparés à l'interpréteur et au socle (entiers extrêmes,
+  réels particuliers, plus de 64 morceaux interpolés, erreurs, programmes
+  au hasard, charge dans 64 Mo d'espace d'adresses, mode instrumenté),
+  sous Linux x86-64, ARM64 (qemu) et Wine ; pas encore sur le vrai
+  Windows de la CI.
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut

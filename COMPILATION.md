@@ -469,12 +469,17 @@ Ce que ce mode accepte aujourd'hui :
   les deux ordres ; vide pour 0 ou moins), les comparaisons de deux textes
   (dans l'ordre des octets UTF-8, comme l'interpréteur), `longueur` (en
   caractères ; son résultat est un entier sans type, comme celui des
-  autres prédéfinies) ; voir [Textes sans runtime](#textes-sans-runtime) ;
+  autres prédéfinies) ; `+` entre un texte et un entier, un réel ou un
+  booléen (dans les deux ordres : la valeur écrite comme `dist` l'écrit),
+  donc les textes interpolés (`"n = {n}"`, sans mise en forme), et
+  `texte(x)` (ou `str`, `chaine`, `en_chaine`) d'un entier, d'un réel,
+  d'un booléen ou d'un texte ; voir
+  [Textes sans runtime](#textes-sans-runtime) ;
 - `lever "texte"`, et une fonction typée qui finit sans rendre ;
 - plusieurs fichiers (`querre`), le rapport d'erreur nommant le bon.
 
-Le reste (`//` et `**` avec un réel, un texte mêlé à un nombre comme
-`t + 1` ou `"n = {n}"`, la valeur de vérité d'un texte, l'index, les
+Le reste (`//` et `**` avec un réel, un texte mêlé à une valeur sans type
+comme une liste ou `nul`, la valeur de vérité d'un texte, l'index, les
 tranches et les méthodes des textes, `entier(t)`, listes, les autres
 fonctions prédéfinies comme `sin`, `min` d'entiers et de réels mêlés,
 `assaier`…) est refusé avec la ligne et la raison, et le mode automatique
@@ -514,6 +519,13 @@ la traverse).
   exactement la sortie de l'interpréteur et du socle. Un épuisement
   progressif peut s'arrêter à une autre opération qu'avec le socle (les
   deux allocateurs diffèrent), avec le même message.
+- Un entier, un réel ou un booléen mis en texte (`t + n`, `"{r}"`,
+  `texte(b)`) s'écrit comme `dist` l'écrit, par les mêmes fonctions : les
+  chiffres vont dans une zone de la pile, puis dans un texte neuf de la
+  taille exacte. Un booléen devient l'une des deux constantes « vrai » et
+  « faux », sans rien allouer ; un entier écrit en chiffres, un texte
+  constant. Ces fonctions et ces constantes ne sont dans l'exécutable que
+  si le programme en a besoin.
 - Une répétition d'une taille impossible (au-delà d'un mot, ou de
   `isize::MAX` octets) donne la panique de Rust (`capacity overflow`), à
   l'emplacement de la bibliothèque de Rust que l'interpréteur donnerait
@@ -538,6 +550,18 @@ la traverse).
   l'interpréteur avec un pic de 3,4 Mo (le socle : 6,3 Mo). Les
   37 programmes de textes des tests (dont leurs versions instrumentées)
   y donnent la sortie, les erreurs et le code de l'interpréteur.
+- Les mises en texte ont leurs propres tests, eux aussi comparés à
+  l'interpréteur et au socle et vérifiés instrumentés : un programme qui
+  emploie chaque forme (entiers extrêmes, zéros signés, infinis, NaN,
+  réels de plus de 300 chiffres, entiers sans type, accolades doublées,
+  plus de 64 morceaux interpolés, fonctions et récursion), les erreurs au
+  milieu des mises en texte, et des programmes au hasard. Leur programme
+  de charge met 200 000 fois des nombres et des booléens en texte, écrit
+  100 000 fois deux réels (jusqu'à 300 chiffres), et fait grandir un
+  texte par interpolation jusqu'à 20 000 octets : sous Linux x86-64, il
+  tourne dans 64 Mo d'espace d'adresses, en 0,47 s (le socle : 1,57 s),
+  avec un pic de 5,6 Mo pour les deux. Sur le vrai Windows, la CI le lance
+  sous le même plafond de 64 Mo : pas encore vérifié.
 
 ##### Mode instrumenté (tests seulement)
 
@@ -755,8 +779,8 @@ fib(27) et les opérandes négatifs, chaque erreur des entiers, les réels,
 les fonctions prédéfinies et leurs erreurs, les copies des variables du
 niveau principal, la racine d'un négatif (même message et même code de
 sortie qu'avec le socle), les textes (`tests/compilation/autonome/textes.rs` :
-opérations, erreurs, programmes au hasard, mode instrumenté, mémoire
-épuisée, tailles impossibles, charge), la fonction
+opérations, mises en texte, erreurs, programmes au hasard, mode
+instrumenté, mémoire épuisée, tailles impossibles, charge), la fonction
 qui finit sans rendre, `lever`, les boucles, les modules, la pile épuisée,
 la sortie fermée, l'en-tête ELF (moins de 8 Ko, pas d'interpréteur ni de
 table dynamique), le désassemblage des instructions écrites à la main
