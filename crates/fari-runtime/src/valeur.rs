@@ -183,29 +183,9 @@ pub fn grand_vers_reel(n: &BigInt) -> f64 {
     n.to_f64().unwrap_or(if n.sign() == num_bigint::Sign::Minus { f64::NEG_INFINITY } else { f64::INFINITY })
 }
 
-/// Affichage d'un réel, identique à l'interpréteur (`Value::to_display`).
+/// Affichage d'un réel, identique à l'interpréteur (`fari_commun::reel`).
 pub fn afficher_reel(f: f64) -> String {
-    if f.is_infinite() {
-        return if f > 0.0 { "∞".to_string() } else { "-∞".to_string() };
-    }
-    if !f.is_finite() {
-        return format!("{}", f);
-    }
-    if f.fract() == 0.0 {
-        return format!("{:.1}", f);
-    }
-    let s = format!("{:.10}", f);
-    let s = s.trim_end_matches('0');
-    let s = s.trim_end_matches('.');
-    let court = format!("{}", f);
-    let s = if !court.contains(['e', 'E']) && court.len() < s.len() { court.as_str() } else { s };
-    if s.is_empty() || s == "-" || s == "-0" {
-        "0.0".to_string()
-    } else if s.contains('.') {
-        s.to_string()
-    } else {
-        format!("{s}.0")
-    }
+    fari_commun::reel::afficher(f)
 }
 
 #[cfg(test)]

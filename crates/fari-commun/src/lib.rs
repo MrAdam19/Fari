@@ -15,6 +15,7 @@ pub mod environnement;
 pub mod hasard;
 #[cfg(feature = "nombres")]
 pub mod nombres;
+pub mod reel;
 pub mod suggestion;
 pub mod texte;
 pub mod tranche;

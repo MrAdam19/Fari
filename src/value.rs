@@ -277,23 +277,8 @@ impl Value {
             Value::Bool(true) => "vrai".to_string(),
             Value::Bool(false) => "faux".to_string(),
             Value::Int(n) => n.to_string(),
-            Value::Float(f) => {
-                // ∞ s'écrit et se relit tel quel en Fari.
-                if f.is_infinite() { return if *f > 0.0 { "∞".to_string() } else { "-∞".to_string() }; }
-                if !f.is_finite() { return format!("{}", f); }
-                if f.fract() == 0.0 { return format!("{:.1}", f); }
-                // Limit to 10 significant digits and trim trailing zeros
-                let s = format!("{:.10}", f);
-                let s = s.trim_end_matches('0');
-                let s = s.trim_end_matches('.');
-                // Grand réel : l'écriture la plus courte qui se relit à
-                // l'identique évite le bruit (2461222.916667, pas …6669999).
-                let court = format!("{}", f);
-                let s = if !court.contains(['e', 'E']) && court.len() < s.len() { court.as_str() } else { s };
-                // Un réel garde sa marque : 2.99999999999 s'affiche 3.0.
-                if s.is_empty() || s == "-" || s == "-0" { "0.0".to_string() }
-                else if s.contains('.') { s.to_string() } else { format!("{s}.0") }
-            }
+            // Règle commune aux deux modes et au niveau 4 (`fari_commun::reel`).
+            Value::Float(f) => fari_commun::reel::afficher(*f),
             Value::Str(s) => s.clone(),
             // Conteneurs : leurs éléments sont copiés puis affichés sans
             // tenir le verrou ; un conteneur qui se contient s'affiche
