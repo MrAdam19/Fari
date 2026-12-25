@@ -832,9 +832,10 @@ fn autonome_predefinies() {
          dist(s + e, fl, ro, ce, pe, ab, minimum(x, 1.0), maximum(x, 1.0), float(n), int(x), en_nombre(-x), sqrt(x))\n";
     let r = if windows() {
         // Le socle sous Windows arrondit 0.49999999999999994 à 1 (l'interpréteur
-        // et le niveau 4 : 0) : le `round` qu'il contient, venu de la chaîne
-        // MinGW, et non de Wine (le socle n'importe aucune fonction
-        // d'arrondi). Défaut du socle, connu, pas encore corrigé.
+        // et le niveau 4 : 0). `f64::round` de Rust y appelle le `round` de
+        // mingw-w64 (libmsvcrt.a), lié dans l'exécutable : ni Wine ni une DLL
+        // de Windows n'y sont pour rien. Défaut du socle, connu, pas encore
+        // corrigé.
         let d = dossier("n4_predefinies");
         std::fs::write(d.join("prog.fari"), source).unwrap();
         compiler_n4(&d);
@@ -1053,7 +1054,8 @@ fn autonome_windows_fib() {
     }
 }
 
-/// Windows : un texte accentué, sans runtime et avec le socle, exportés
+/// Windows : un texte accentué (et une longue ligne), sans runtime et avec
+/// le socle, exportés
 /// pour le vrai Windows de la CI, qui les lance aussi dans une vraie console
 /// (genre « console ») et lit l'écran : WriteConsoleW, sans changer la page
 /// de code. Sous Wine (sans console dans l'installation des tests), la
@@ -1065,10 +1067,14 @@ fn autonome_windows_console() {
         return;
     }
     let d = dossier("n4_console");
-    std::fs::write(d.join("prog.fari"), "dist(\"Bonjor, é ç € « Fari »\")\ndist(1, 2.5, vrai)\n").unwrap();
+    // 2 501 caractères, 5 000 octets : vers une console, le texte part par
+    // morceaux de 1 Ko au plus, coupés entre deux caractères ; ici les
+    // coupures tombent au milieu d'un « € » (motif de 6 octets).
+    let longue = "aé€".repeat(833) + "aé";
+    std::fs::write(d.join("prog.fari"), format!("dist(\"Bonjor, é ç € « Fari »\")\ndist(1, 2.5, vrai)\ndist(\"{longue}\")\n")).unwrap();
     compiler_n4(&d);
     let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
-    assert_eq!(interprete.sortie, "Bonjor, é ç € « Fari »\n1 2.5 vrai\n");
+    assert_eq!(interprete.sortie, format!("Bonjor, é ç € « Fari »\n1 2.5 vrai\n{longue}\n"));
     exporter("n4_console", &d, "console", &interprete);
     let s = compiler_avec(&d, &["--socle"], "prog_socle");
     assert!(s.status.success(), "{}", texte(&s.stderr));

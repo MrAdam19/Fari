@@ -270,12 +270,16 @@ jobs:
                   r.PageApres = GetConsoleOutputCP();
                   CONSOLE_SCREEN_BUFFER_INFO info;
                   if (!GetConsoleScreenBufferInfo(sortie, out info)) { r.Erreur = "GetConsoleScreenBufferInfo : " + Marshal.GetLastWin32Error(); return r; }
+                  // Une rangée pleine (dernier caractère autre qu'une espace)
+                  // continue sur la suivante : la console a replié la ligne.
                   var texte = new StringBuilder();
                   var tampon = new char[info.dwSize.X];
                   for (short y = 0; y <= info.dwCursorPosition.Y; y++) {
                       uint lus;
                       ReadConsoleOutputCharacterW(sortie, tampon, (uint)tampon.Length, new COORD { X = 0, Y = y }, out lus);
-                      texte.Append(new string(tampon, 0, (int)lus).TrimEnd(' ')).Append('\n');
+                      var rangee = new string(tampon, 0, (int)lus);
+                      if (lus == tampon.Length && rangee[rangee.Length - 1] != ' ') { texte.Append(rangee); }
+                      else { texte.Append(rangee.TrimEnd(' ')).Append('\n'); }
                   }
                   CloseHandle(sortie); CloseHandle(entree);
                   FreeConsole();
@@ -295,7 +299,9 @@ jobs:
             if ($r.Erreur) { Write-Host "::error::$($p.BaseName) : $($r.Erreur)"; $echecs++; continue }
             $ecran = $r.Ecran.TrimEnd("`n") + "`n"
             $ok = ($ecran -ceq $attendue) -and ($r.Code -eq 0) -and ($r.PageAvant -eq $r.PageApres)
-            Write-Host "$($p.BaseName) (console) : code $($r.Code), page de code $($r.PageAvant) puis $($r.PageApres), écran : $($ecran.Replace("`n", '\n'))"
+            $montre = $ecran.Replace("`n", '\n')
+            if ($montre.Length -gt 120) { $montre = $montre.Substring(0, 120) + "… ($($ecran.Length) caractères)" }
+            Write-Host "$($p.BaseName) (console) : code $($r.Code), page de code $($r.PageAvant) puis $($r.PageApres), écran : $montre"
             if (-not $ok) {
               $echecs++
               Write-Host "::error::$($p.BaseName) (console) : écran différent"
