@@ -451,6 +451,42 @@ jobs:
           if ($echecs -gt 0) { exit 1 }
           exit 0
 
+      # Sous Wine, ce programme instrumenté a planté une fois (faute de page
+      # dans Wine après le message d'erreur), sans se reproduire ensuite.
+      # Ici, 200 lancements sur le vrai Windows : le premier résultat
+      # inattendu (sortie, erreurs ou code) arrête l'étape.
+      - name: Lancer 200 fois le programme instrumenté qui a planté sous Wine
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $nom = "n4_instrumente_textes_erreur_sans_rendre"
+          $exe = Join-Path (Resolve-Path programmes) "$nom.exe"
+          if (-not (Test-Path $exe)) { throw "programme absent : $nom" }
+          $lire = { param($f) [IO.File]::ReadAllText($f) }
+          $base = Join-Path (Resolve-Path programmes) $nom
+          $sortie_attendue = & $lire "$base.sortie"
+          $erreurs_attendues = & $lire "$base.erreurs"
+          $code_attendu = (& $lire "$base.code").Trim()
+          $fs = Join-Path $env:RUNNER_TEMP "$nom.200.sortie"
+          $fe = Join-Path $env:RUNNER_TEMP "$nom.200.erreurs"
+          $debut = Get-Date
+          for ($i = 1; $i -le 200; $i++) {
+            cmd /c "`"$exe`" > `"$fs`" 2> `"$fe`" < NUL"
+            $code = $LASTEXITCODE
+            $sortie = & $lire $fs
+            $erreurs = & $lire $fe
+            if (($sortie -cne $sortie_attendue) -or ($erreurs -cne $erreurs_attendues) -or ("$code" -ne $code_attendu)) {
+              Write-Host "::error::$nom : lancement $i sur 200, code $code (0x$('{0:X8}' -f $code)), attendu $code_attendu"
+              Write-Host "--- sortie ---"; Write-Host $sortie
+              Write-Host "--- erreurs ---"; Write-Host $erreurs
+              Write-Host "--- erreurs attendues ---"; Write-Host $erreurs_attendues
+              exit 1
+            }
+          }
+          $duree = [int]((Get-Date) - $debut).TotalSeconds
+          Write-Host "$nom : 200 lancements, tous code $code_attendu avec la sortie et les erreurs attendues ($duree s)"
+          exit 0
+
   # macOS : les socles (ARM64 et x86-64) se construisent sur un Mac ; les
   # programmes sont compilés sous Linux avec eux, puis lancés sur un Mac.
   # « macos-15 » plutôt que « macos-latest » : version fixe, pour que le socle
