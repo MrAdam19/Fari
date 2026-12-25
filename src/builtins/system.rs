@@ -307,11 +307,13 @@ pub fn env_tout(_line: usize) -> FariResult<Value> {
 pub fn env_definir(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let key = args.first().map(|v| v.to_display()).ok_or_else(|| FariError::at("env_definir(): clé requise.", line))?;
     let val = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+    fari_commun::environnement::verifier("env_definir", &key, Some(&val)).map_err(|m| FariError::at(m, line))?;
     std::env::set_var(&key, &val);
     Ok(Value::Null)
 }
 pub fn env_supprimer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let key = args.first().map(|v| v.to_display()).ok_or_else(|| FariError::at("env_supprimer(): clé requise.", line))?;
+    fari_commun::environnement::verifier("env_supprimer", &key, None).map_err(|m| FariError::at(m, line))?;
     std::env::remove_var(&key);
     Ok(Value::Null)
 }

@@ -263,6 +263,8 @@ pub unsafe fn appeler(numero: u64, args: &[Valeur], ligne: usize) -> Resultat {
         | Fonction::VariableSysteme
         | Fonction::EnvContient
         | Fonction::EnvTout
+        | Fonction::EnvDefinir
+        | Fonction::EnvSupprimer
         | Fonction::SystemeOs
         | Fonction::SystemeMachine
         | Fonction::FariVersion

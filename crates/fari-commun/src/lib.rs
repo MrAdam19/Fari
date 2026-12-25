@@ -11,6 +11,7 @@
 extern crate alloc;
 
 pub mod encodage;
+pub mod environnement;
 pub mod hasard;
 #[cfg(feature = "nombres")]
 pub mod nombres;

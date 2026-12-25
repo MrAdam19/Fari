@@ -13,6 +13,7 @@ use std::io::Write;
 
 use fari_abi::predefinie::Fonction;
 use fari_abi::Valeur;
+use fari_commun::environnement;
 use fari_commun::hasard::Hasard;
 use indexmap::IndexMap;
 
@@ -192,6 +193,19 @@ pub unsafe fn appeler(fonction: Fonction, nom: &str, args: &[Valeur], ligne: usi
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, objets::texte(&v.into_string().ok()?))))
                 .collect();
             Ok(objets::dict(entrees))
+        }
+        Fonction::EnvDefinir => {
+            let cle = premier.map(|v| v.afficher()).ok_or_else(|| at("env_definir(): clé requise."))?;
+            let val = args.get(1).map(|v| vue(*v).afficher()).unwrap_or_default();
+            environnement::verifier("env_definir", &cle, Some(&val)).map_err(|m| at(&m))?;
+            std::env::set_var(&cle, &val);
+            Ok(NUL)
+        }
+        Fonction::EnvSupprimer => {
+            let cle = premier.map(|v| v.afficher()).ok_or_else(|| at("env_supprimer(): clé requise."))?;
+            environnement::verifier("env_supprimer", &cle, None).map_err(|m| at(&m))?;
+            std::env::remove_var(&cle);
+            Ok(NUL)
         }
         Fonction::SystemeOs => Ok(objets::texte(std::env::consts::OS)),
         Fonction::SystemeMachine => Ok(objets::texte(std::env::consts::ARCH)),

@@ -150,8 +150,16 @@ Options :
   suite. Sans graine, il est semé par le hasard du système.
 - **Système** : `attendre`, `arguments` (`args_ligne`), `sortir`
   (`quitter`), `erreur` (`lever_erreur`), `variable_systeme` (`env_var`),
-  `env_contient`, `env_obtenir_tout`, `systeme_os`, `systeme_machine`
-  (`systeme_processeur`), `fari_version`, `timestamp`.
+  `env_contient`, `env_obtenir_tout`, `env_definir`, `env_supprimer`,
+  `systeme_os`, `systeme_machine` (`systeme_processeur`), `fari_version`,
+  `timestamp`.
+  Sous Windows, les noms des variables d'environnement ne distinguent pas
+  les majuscules : `env_contient("path")`, `env_var("path")` et
+  `env_definir("path", …)` touchent la variable `Path`. En revanche, les
+  clés du dictionnaire de `env_obtenir_tout()` gardent la vraie casse du
+  système (`Path`, et non `PATH`) : `env_obtenir_tout()["PATH"]` est une
+  erreur sous Windows. Pour lire une variable, préférez `env_var`. Il en
+  va de même dans l'interpréteur.
 - **Noms libres** : un nom défini nulle part dans le programme donne,
   comme dans l'interpréteur, l'erreur « Variable 'x' inconnue. » quand il
   est lu, avec la même suggestion (« Vouliez-vous dire « compteur » ? »).

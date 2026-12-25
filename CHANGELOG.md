@@ -189,6 +189,9 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   d'environnement qui n'est pas en UTF-8 : elle est laissée de côté
   (`variable_systeme` la rend `nul`), comme dans les programmes compilés.
   Même correction pour `export` et la complétion des `$VAR` du shell.
+- **`env_definir("", …)`**, un nom avec « = » ou un caractère nul (et
+  `env_supprimer` sur ces noms) : message « nom de variable invalide » au
+  lieu d'un plantage ; de même pour une valeur avec un caractère nul.
 - **`sinus`, `cosinus`, `tangente`** (et `sin`, `cos`, `tan` du calcul
   symbolique) : un même code pur Rust (crate `libm`, dans `fari-commun`)
   dans l'interpréteur et les programmes compilés, sur tous les systèmes.
@@ -319,8 +322,11 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   suite que l'interpréteur.
 - **Système** compilé : `attendre`, `arguments` (l'exécutable d'abord,
   comme un programme empaqueté), `sortir`, `erreur`, `variable_systeme`,
-  `env_contient`, `env_obtenir_tout`, `systeme_os`, `systeme_machine`,
-  `fari_version`, `timestamp`.
+  `env_contient`, `env_obtenir_tout`, `env_definir`, `env_supprimer`,
+  `systeme_os`, `systeme_machine`, `fari_version`, `timestamp`. Sous
+  Windows, `env_contient` ignore la casse du nom, mais les clés de
+  `env_obtenir_tout()` gardent la vraie casse (`Path`) : le test du corpus
+  lit donc une variable qu'il définit lui-même.
 - **Noms libres** : un nom défini nulle part donne, à l'exécution, l'erreur
   de l'interpréteur « Variable 'x' inconnue. » avec la même suggestion ;
   refusé seulement si la suggestion dépendrait de la fonction appelante
