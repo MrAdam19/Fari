@@ -420,19 +420,28 @@ Ce que ce mode accepte aujourd'hui :
   de leur valeur (`quet r <- 2.5`). Un entier non annoté est refusé, avec
   ce qu'il faut écrire (`quet n: entier <- …`) : sans annotation, un entier
   est sans limite et demande la runtime ;
-- `+ - * / // % **` et la négation, avec les mêmes erreurs que
-  l'interpréteur (dépassement, division et modulo par zéro, exposant
+- `+ - * / // % **` et la négation entre entiers, avec les mêmes erreurs
+  que l'interpréteur (dépassement, division et modulo par zéro, exposant
   négatif) ; les comparaisons, `et`, `ou`, `non` ;
+- les réels : `+ - * / %` et la négation, mêlés ou non à des entiers
+  (`n + 2.5`, `n / 2`), avec les infinis, NaN, `-0.0`, et les erreurs de
+  division et de modulo par zéro ; le reste de `%` est celui de
+  l'interpréteur (`fmod` de musl transcrit, puis le signe du diviseur) ;
 - `si`, `altresi`, les boucles `de … jusques a … pas …` et `in quant`,
   `cessar`, `avant` ;
 - `dist` avec une ou plusieurs valeurs (textes écrits tels quels, entiers,
-  booléens) ; une écriture par ligne ;
+  réels, booléens) ; une écriture par ligne. Les réels s'écrivent avec
+  l'algorithme de l'interpréteur (`fari-commun/src/reel.rs`), transcrit
+  ligne à ligne en code Cranelift : les tests comparent les deux sur des
+  cas limites et 8 000 réels au hasard à chaque lancement (400 000 une
+  fois, par le test ignoré `autonome_reels_en_grand`), et le reste de `%`
+  sur 4 000 paires ;
 - `lever "texte"`, et une fonction typée qui finit sans rendre ;
 - plusieurs fichiers (`querre`), le rapport d'erreur nommant le bon.
 
-Le reste (afficher un réel, textes dans des variables, listes, fonctions
-prédéfinies, `assaier`…) est refusé avec la ligne et la raison, et le mode
-automatique prend alors le socle.
+Le reste (`//` et `**` avec un réel, textes dans des variables, listes,
+fonctions prédéfinies, `assaier`…) est refusé avec la ligne et la raison,
+et le mode automatique prend alors le socle.
 
 L'exécutable est un PIE statique : pas d'interpréteur (`PT_INTERP`), pas de
 table dynamique, donc aucune relocation à faire au démarrage ; aucun

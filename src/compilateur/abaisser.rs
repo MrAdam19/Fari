@@ -1817,6 +1817,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             BinOp::Sub => Some(fir::OpReel::Soustraire),
             BinOp::Mul => Some(fir::OpReel::Multiplier),
             BinOp::Div => Some(fir::OpReel::Diviser),
+            BinOp::Mod if self.s.autonome => Some(fir::OpReel::Modulo),
             _ => None,
         };
         if let Some(r) = reel.filter(|_| numerique(ta) && numerique(tb) && (ta == Type::Reel || tb == Type::Reel)) {
@@ -1836,8 +1837,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         if self.s.autonome {
             if ta == Type::Entier && tb == Type::Entier {
                 self.refuser_calcul_libre(&[a.local, b.local]);
+            } else if numerique(ta) && numerique(tb) && *op == BinOp::FloorDiv {
+                self.refuser(format!(
+                    "« // » avec un réel : son résultat est un entier ou un réel selon sa taille ; {SANS_RUNTIME}. \
+                     Écrivez « plancher(a / b) »"
+                ));
             } else if numerique(ta) && numerique(tb) {
-                self.refuser(format!("« // », « % » et « ** » avec un réel : {SANS_RUNTIME}."));
+                self.refuser(format!("« ** » avec un réel (puissance réelle) : {SANS_RUNTIME}."));
             } else if ta == Type::Bool || tb == Type::Bool {
                 self.refuser("calcul avec un booléen : sans runtime, il faut des nombres (écrivez « 1 si b autrement 0 »).");
             }
@@ -2036,10 +2042,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 continue;
             }
             let v = self.expr(a)?;
-            match self.type_de(v.local) {
-                Type::Entier | Type::Bool => {}
-                Type::Reel => self.refuser(format!("afficher un réel : {SANS_RUNTIME}, prochaine étape.")),
-                Type::Dyn => self.refuser(format!("afficher une valeur sans type : {SANS_RUNTIME}.")),
+            if self.type_de(v.local) == Type::Dyn {
+                self.refuser(format!("afficher une valeur sans type : {SANS_RUNTIME}."));
             }
             if !texte.is_empty() {
                 morceaux.push(fir::Morceau::Texte(self.texte(&std::mem::take(&mut texte))));

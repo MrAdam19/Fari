@@ -90,12 +90,12 @@ fn autonome_refus() {
         ("liste", "quet n: entier <- 1\nquet l <- [n, 2]\n", "Ligne 2 — les listes, les dictionnaires et les parcours"),
         ("predefinie", "quet n: entier <- abs(-3)\n", "Ligne 1 — la fonction prédéfinie « abs »"),
         ("assaier", "assaier:\n    dist(1)\nsi damno e:\n    dist(2)\nci fine\n", "Ligne 1 — « assaier »"),
-        ("reel_affiche", "quet r <- 2.5\ndist(r)\n", "Ligne 2 — afficher un réel"),
         ("change_type", "quet r <- 1.5\nr <- vrai\n", "Ligne 2 — « r » change de type (reel puis bool)"),
         ("procedure_valeur", "savir p(n: entier):\n    dist(n)\nci fine\nquet b <- p(1)\n", "Ligne 4 — la valeur de « p », qui ne rend rien"),
         ("valeur_dist", "quet b <- dist(1)\n", "Ligne 1 — la valeur de « dist »"),
         ("bool_calcul", "quet b <- vrai\nquet n: entier <- 1\ndist(n + b)\n", "Ligne 3 — calcul avec un booléen"),
-        ("reel_modulo", "quet r <- 2.5\nquet s <- r % 2.0\n", "Ligne 2 — « // », « % » et « ** » avec un réel"),
+        ("reel_plancher", "quet r <- 2.5\nquet s <- r // 2.0\n", "Ligne 2 — « // » avec un réel : son résultat est un entier ou un réel selon sa taille"),
+        ("reel_puissance", "quet r <- 2.5\nquet s <- r ** 2.0\n", "Ligne 2 — « ** » avec un réel (puissance réelle)"),
         ("sans_valeur", "quet z\n", "Ligne 1 — « z » est déclarée sans valeur"),
         ("fonction_valeur", "savir f(n: entier) rend entier:\n    rendre n\nci fine\nquet g <- f\n", "« f » est employée comme valeur"),
         ("mauvais_type", "quet v: bool <- 1\n", "Ligne 1 — un « entier » là où « bool » est attendu"),
@@ -525,5 +525,189 @@ fn autonome_conteneur_vide() {
         Ok(o) if o.status.success() => assert_eq!(texte(&o.stdout), "vide 42\n"),
         Ok(o) => eprintln!("bwrap indisponible ici : {}", texte(&o.stderr)),
         Err(e) => eprintln!("bwrap absent : {e}"),
+    }
+}
+
+// ─── Réels ────────────────────────────────────────────────────────────────
+
+/// Générateur reproductible (xorshift64*), le même que celui des tests de
+/// `fari_commun::reel`.
+struct Hasard(u64);
+
+impl Hasard {
+    fn suivant(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    /// Un réel fini : bits quelconques, ou valeur d'ordre de grandeur
+    /// courant (2⁻⁴⁰ à 2⁷⁰), décimal court, égalité d'arrondi, entier
+    /// autour de 2⁵³, 2⁶³ ou 2⁶⁴.
+    fn reel(&mut self) -> f64 {
+        let h = self.suivant();
+        let x = match h % 6 {
+            0 => f64::from_bits(self.suivant()),
+            1 | 2 => {
+                let m = self.suivant() >> 11;
+                let e = (self.suivant() % 111) as i32 - 40;
+                (m as f64 / (1u64 << 53) as f64) * 2f64.powi(e)
+            }
+            3 => (self.suivant() % 2_000_000_001) as f64 / 10f64.powi((self.suivant() % 12) as i32),
+            4 => (self.suivant() % (1 << 40)) as f64 / (1u64 << (self.suivant() % 45)) as f64,
+            _ => {
+                let base = [9007199254740992.0, 9223372036854775808.0, 18446744073709551616.0][(self.suivant() % 3) as usize];
+                base + (self.suivant() % 4097) as f64 * 2.0 - 4096.0
+            }
+        };
+        let x = if h >> 63 == 1 { -x } else { x };
+        if x.is_finite() { x } else { 1.5 }
+    }
+}
+
+/// Programme qui affiche `n` réels pris au hasard (graine `graine`), huit
+/// par ligne : leurs littéraux (`{:?}`) se relisent à l'identique.
+fn programme_de_reels(graine: u64, n: usize) -> String {
+    let mut h = Hasard(graine);
+    let mut s = String::new();
+    for ligne in 0..n.div_ceil(8) {
+        let valeurs: Vec<String> = (0..8.min(n - 8 * ligne)).map(|_| format!("{:?}", h.reel())).collect();
+        s.push_str(&format!("dist({})\n", valeurs.join(", ")));
+    }
+    s
+}
+
+#[test]
+fn autonome_reels_cas_limites() {
+    if !linux() {
+        return;
+    }
+    let r = sans_runtime(
+        "reels_limites",
+        "quet a <- 0.1 + 0.2\ndist(a)\ndist(1.5, -2.25, 0.0, -0.0, 0.5, -0.5)\n\
+         quet z <- 1e300\ndist(z, z * 10.0, -z * z, z * z - z * z, -(z * z - z * z))\n\
+         dist(0.00048828125, 0.00146484375, 1125899906842624.25, 2461222.9166666665, 2.99999999999)\n\
+         dist(5e-324, -5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, -1.7976931348623157e308)\n\
+         dist(9007199254740993.0, 9223372036854775808.0, 18446744073709551616.0, 1e21, 1e22, 1e-7, 1e-10, 1e-11)\n\
+         dist(4503599627370496.5, 4503599627370497.5, 524288.1, 524287.9, 0.99999999995, 0.99999999994999)\n\
+         quet n: entier <- 7\nquet r <- n / 2\ndist(\"n / 2 =\", r, n / 3, 1.0 / 7.0 * 1e15, n, vrai)\n",
+    );
+    assert_eq!(r.code, Some(0), "{}", r.erreurs);
+    assert!(r.sortie.starts_with("0.3\n1.5 -2.25 0.0 -0.0 0.5 -0.5\n"), "{}", r.sortie);
+    assert!(r.sortie.contains(" -∞ NaN NaN\n"), "{}", r.sortie);
+}
+
+/// Compile `source` sans runtime et compare au programme interprété
+/// (sans passer par le socle, trop lent à compiler pour ces gros programmes).
+fn interprete_et_autonome(nom: &str, source: &str) -> Execution {
+    let d = dossier(&format!("n4_{nom}"));
+    std::fs::write(d.join("prog.fari"), source).unwrap();
+    let c = compiler(&d);
+    assert!(c.status.success() && mode_autonome(&c), "[{nom}] {}", texte(&c.stderr));
+    let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+    if lancable() {
+        let compile = executer(natif(d.join("prog")).current_dir(&d));
+        assert!(compile == interprete, "[{nom}] le programme compilé sans runtime diffère de l'interpréteur");
+    }
+    interprete
+}
+
+#[test]
+fn autonome_reels_au_hasard() {
+    if !linux() {
+        return;
+    }
+    // Comparés à l'interpréteur (fari_commun::reel) : 4 × 2 000 réels.
+    for graine in 1..=4u64 {
+        let r = interprete_et_autonome(&format!("reels_hasard_{graine}"), &programme_de_reels(graine.wrapping_mul(0x9e37_79b9_7f4a_7c15), 2000));
+        assert_eq!(r.code, Some(0), "{}", r.erreurs);
+        assert_eq!(r.sortie.lines().count(), 250);
+    }
+}
+
+/// Le même, en grand : `FARI_REELS_N4=n cargo test --test compilation
+/// autonome_reels_en_grand -- --ignored` (n réels, par programmes de 4 000).
+#[test]
+#[ignore]
+fn autonome_reels_en_grand() {
+    let n: usize = std::env::var("FARI_REELS_N4").ok().and_then(|v| v.parse().ok()).unwrap_or(400_000);
+    for (k, debut) in (0..n).step_by(4000).enumerate() {
+        let r = interprete_et_autonome(&format!("reels_grand_{k}"), &programme_de_reels(1000 + k as u64, 4000.min(n - debut)));
+        assert_eq!(r.code, Some(0), "{}", r.erreurs);
+    }
+}
+
+/// Programme qui affiche `n` restes `a % b` de réels pris au hasard.
+fn programme_de_restes(graine: u64, n: usize) -> String {
+    let mut h = Hasard(graine);
+    let mut s = String::new();
+    for ligne in 0..n.div_ceil(5) {
+        let restes: Vec<String> = (0..5.min(n - 5 * ligne))
+            .map(|_| {
+                let a = h.reel();
+                let b = match h.reel() {
+                    0.0 => 1.5,
+                    b => b,
+                };
+                format!("{a:?} % ({b:?})")
+            })
+            .collect();
+        s.push_str(&format!("dist({})\n", restes.join(", ")));
+    }
+    s
+}
+
+#[test]
+fn autonome_reels_calculs_et_erreurs() {
+    if !linux() {
+        return;
+    }
+    // Reste du signe du diviseur, zéros signés, infinis et NaN.
+    let r = sans_runtime(
+        "reels_restes",
+        "dist(5.5 % 2.0, -5.5 % 2.0, 5.5 % -2.0, -5.5 % -2.0, 0.0 % 3.0, -0.0 % 3.0, 4.0 % 2.0, -4.0 % 2.0)\n\
+         dist(1e300 % 3.0, 5e-324 % 1e-320, 1e-320 % 5e-324, 1.7976931348623157e308 % 5e-324)\n\
+         quet z <- 1e308 * 10.0\ndist(z % 2.0, 2.0 % z, -2.0 % z, (z - z) % 2.0, 3.0 % (z - z))\n\
+         quet n: entier <- 7\nquet x <- 2.5\ndist(n % x, x % n, -n % x)\n",
+    );
+    assert_eq!(r.code, Some(0), "{}", r.erreurs);
+    assert!(r.sortie.starts_with("1.5 0.5 -0.5 -1.5 0.0 -0.0 0.0 -0.0\n"), "{}", r.sortie);
+    // Fonctions de réels, NaN dans une condition, chute d'une fonction réelle.
+    let r = sans_runtime(
+        "reels_fonctions",
+        "savir moyenne(a: reel, b: reel) rend reel:\n    rendre (a + b) / 2.0\nci fine\n\
+         savir positif(x: reel) rend bool:\n    rendre x > 0.0\nci fine\n\
+         savir chute(x: reel) rend reel:\n    si x > 0.0:\n        rendre x\n    ci fine\nci fine\n\
+         dist(moyenne(1.0, 2.0), positif(-0.0), positif(5e-324))\n\
+         quet z <- 1e308 * 10.0\nquet nan <- z - z\n\
+         si nan:\n    dist(\"NaN est vrai\", nan = nan, nan != nan, nan < 1.0)\nci fine\n\
+         si -0.0:\n    dist(\"jamais\")\nci fine\n\
+         dist(chute(1.5))\ndist(chute(-1.5))\n",
+    );
+    assert_eq!(r.sortie, "1.5 faux vrai\nNaN est vrai faux vrai faux\n1.5\n");
+    assert_eq!(r.erreurs, "✦ Sagrament rompu — [prog.fari] Ligne 22 — 'chute' doit rendre 'reel', a rendu 'noient' (valeur : nul).\n");
+    // Division et reste par zéro.
+    for (nom, calcul, message) in [
+        ("division", "dist(x / 0.0)", "Division par zéro."),
+        ("division_moins_zero", "dist(x / -0.0)", "Division par zéro."),
+        ("reste", "dist(x % 0.0)", "Modulo par zéro."),
+        ("entier_par_reel", "quet n: entier <- 3\ndist(n / (x - x))", "Division par zéro."),
+    ] {
+        let r = sans_runtime(&format!("reels_erreur_{nom}"), &format!("quet x <- 1.5\ndist(x)\n{calcul}\n"));
+        let ligne = 3 + calcul.matches('\n').count();
+        assert_eq!((r.sortie.as_str(), r.code), ("1.5\n", Some(1)), "[{nom}]");
+        assert_eq!(r.erreurs, format!("✦ Sagrament rompu — [prog.fari] Ligne {ligne} — {message}\n"), "[{nom}]");
+    }
+}
+
+#[test]
+fn autonome_reels_restes_au_hasard() {
+    if !linux() {
+        return;
+    }
+    for graine in 1..=2u64 {
+        let r = interprete_et_autonome(&format!("restes_hasard_{graine}"), &programme_de_restes(graine.wrapping_mul(0xd1b5_4a32_d192_ed03), 2000));
+        assert_eq!(r.code, Some(0), "{}", r.erreurs);
     }
 }

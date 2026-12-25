@@ -39,7 +39,7 @@ use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use fari_abi::{erreur as code_erreur, operation};
 use fari_ir as fir;
 
-use super::{Generateur, MEM};
+use super::{affichage_reel, modulo_reel, Generateur, MEM};
 
 /// Code d'erreur (`CTX_CODE`), 0 : aucune.
 pub const CTX_CODE: i32 = fari_abi::CONTEXTE_ERREUR;
@@ -162,6 +162,37 @@ pub(crate) struct Soutien {
     appel_systeme: FuncId,
     sur_pile: FuncId,
     restaurateur: FuncId,
+    /// Affichage des réels (`affichage_reel`), seulement si le programme
+    /// en affiche : `fari_reel(destination, bits) -> n`.
+    pub reel: Option<Reels>,
+    /// `fari_modulo_reel(x, y) -> reste` (`modulo_reel`, bits des réels),
+    /// seulement si le programme en calcule.
+    pub modulo_reel: Option<FuncId>,
+}
+
+/// Le programme calcule-t-il un reste entre réels ?
+fn calcule_des_restes(m: &fir::Module) -> bool {
+    m.fonctions.iter().flat_map(|f| &f.blocs).flat_map(|b| &b.instrs).any(|i| matches!(i, fir::Instr::OpReel { op: fir::OpReel::Modulo, .. }))
+}
+
+/// Fonctions de l'affichage des réels.
+#[derive(Clone)]
+pub(crate) struct Reels {
+    pub reel: FuncId,
+    naturel: FuncId,
+    chiffres: FuncId,
+}
+
+/// Le programme affiche-t-il un réel ?
+fn affiche_des_reels(m: &fir::Module) -> bool {
+    m.fonctions.iter().any(|f| {
+        f.blocs.iter().flat_map(|b| &b.instrs).any(|i| match i {
+            fir::Instr::Ecrire { morceaux, .. } => {
+                morceaux.iter().any(|m| matches!(m, fir::Morceau::Valeur(l) if f.type_de(*l) == fir::Type::Reel))
+            }
+            _ => false,
+        })
+    })
 }
 
 /// Produit le fichier objet d'un programme sans runtime (niveau 4) pour
@@ -213,10 +244,26 @@ fn declarer_soutien(g: &mut Generateur) -> Result<Soutien, String> {
         (SUR_PILE, Linkage::Import, i64s(2, false)),
         (RESTAURATEUR, Linkage::Import, i64s(0, false)),
     ];
+    let (deux_rend, trois) = (i64s(2, true), i64s(3, false));
     let mut ids = Vec::new();
     for (nom, liaison, sig) in fonctions {
         ids.push(g.module.declare_function(nom, liaison, &sig).map_err(|e| format!("{nom} : {e}"))?);
     }
+    let modulo_reel = if calcule_des_restes(g.m) {
+        Some(g.module.declare_function("fari_modulo_reel", Linkage::Local, &deux_rend).map_err(|e| format!("fari_modulo_reel : {e}"))?)
+    } else {
+        None
+    };
+    let reel = if affiche_des_reels(g.m) {
+        let mut declarer = |nom: &str, sig: &Signature| g.module.declare_function(nom, Linkage::Local, sig).map_err(|e| format!("{nom} : {e}"));
+        Some(Reels {
+            reel: declarer("fari_reel", &deux_rend)?,
+            naturel: declarer("fari_naturel", &deux_rend)?,
+            chiffres: declarer("fari_chiffres", &trois)?,
+        })
+    } else {
+        None
+    };
     // Des zéros écrits (pas de `.bss`) : un segment modifiable ordinaire.
     let nom = "fari_contexte";
     let contexte = g.module.declare_data(nom, Linkage::Local, true, false).map_err(|e| format!("{nom} : {e}"))?;
@@ -238,6 +285,8 @@ fn declarer_soutien(g: &mut Generateur) -> Result<Soutien, String> {
         appel_systeme: ids[9],
         sur_pile: ids[10],
         restaurateur: ids[11],
+        reel,
+        modulo_reel,
     })
 }
 
@@ -373,6 +422,20 @@ impl Soutiens<'_, '_> {
         self.fonction(s.ecrire, ecrire)?;
         self.fonction(s.ecrire_ligne, ecrire_ligne)?;
         self.fonction(s.puissance, |b, p, _| puissance(b, p))?;
+        if let Some(f) = s.modulo_reel {
+            self.fonction(f, |b, p, _| modulo_reel::modulo_reel(b, p))?;
+        }
+        if let Some(r) = &s.reel {
+            self.fonction(r.chiffres, |b, p, _| affichage_reel::chiffres(b, p))?;
+            self.fonction(r.naturel, |b, p, o| {
+                let c = o.fonction(b, r.chiffres);
+                affichage_reel::naturel(b, p, c)
+            })?;
+            self.fonction(r.reel, |b, p, o| {
+                let (n, c) = (o.fonction(b, r.naturel), o.fonction(b, r.chiffres));
+                affichage_reel::reel(b, p, n, c)
+            })?;
+        }
         let rapport = Rapport::pour(self.g.m)?;
         let constantes = rapport.constantes(self)?;
         self.fonction(s.rapport, |b, p, o| rapport.construire(b, p, o, &constantes))?;
@@ -926,6 +989,9 @@ impl Rapport {
                         fir::Instr::NegEntier { .. } => { codes.insert(depasse(code_erreur::NEGATION)); }
                         fir::Instr::DivEntiers { .. } | fir::Instr::OpReel { op: fir::OpReel::Diviser, .. } => {
                             codes.insert(code_erreur::DIVISION_PAR_ZERO);
+                        }
+                        fir::Instr::OpReel { op: fir::OpReel::Modulo, .. } => {
+                            codes.insert(code_erreur::MODULO_PAR_ZERO);
                         }
                         fir::Instr::Lever { erreur, .. } => match erreur {
                             fir::Erreur::CessarHorsBoucle => { codes.insert(code_erreur::CESSAR_HORS_BOUCLE); }

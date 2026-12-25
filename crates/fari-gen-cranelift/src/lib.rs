@@ -33,7 +33,11 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use fari_abi::{erreur as code_erreur, etiquette, verification, Genre, Service};
 use fari_ir as fir;
 
+mod affichage_reel;
 mod autonome;
+mod modulo_reel;
+mod structure;
+pub use affichage_reel::TAILLE_REEL;
 pub use autonome::{generer_autonome, APPEL_SYSTEME, DEMARRAGE, RESTAURATEUR, SUR_PILE};
 
 /// Le service rend-il une valeur (par une adresse, voir `fari_abi::Genre`) ?
@@ -779,6 +783,25 @@ impl<'f> Corps<'f> {
                         self.lever_si(b, nul, code_erreur::DIVISION_PAR_ZERO, z, z, *echec);
                         b.ins().fdiv(x, y)
                     }
+                    fir::OpReel::Modulo => {
+                        let f = r.soutien()?.modulo_reel.ok_or("modulo de réels : seulement sans runtime")?;
+                        let zero = b.ins().f64const(0.0);
+                        let nul = b.ins().fcmp(FloatCC::Equal, y, zero);
+                        let z = b.ins().iconst(types::I64, 0);
+                        self.lever_si(b, nul, code_erreur::MODULO_PAR_ZERO, z, z, *echec);
+                        // fmod (exact), puis le reste prend le signe du
+                        // diviseur : r ≠ 0 et de signe contraire → r + y.
+                        let (xb, yb) = (b.ins().bitcast(types::I64, MemFlagsData::new(), x), b.ins().bitcast(types::I64, MemFlagsData::new(), y));
+                        let rb = r.appeler(b, f, &[xb, yb])[0];
+                        let reste = b.ins().bitcast(types::F64, MemFlagsData::new(), rb);
+                        let non_nul = b.ins().fcmp(FloatCC::NotEqual, reste, zero);
+                        let r_negatif = b.ins().fcmp(FloatCC::LessThan, reste, zero);
+                        let y_negatif = b.ins().fcmp(FloatCC::LessThan, y, zero);
+                        let contraire = b.ins().bxor(r_negatif, y_negatif);
+                        let ajuster = b.ins().band(non_nul, contraire);
+                        let somme = b.ins().fadd(reste, y);
+                        b.ins().select(ajuster, somme, reste)
+                    }
                 };
                 self.ecrire(b, *dst, v);
             }
@@ -1133,6 +1156,7 @@ impl<'f> Corps<'f> {
                 fir::Morceau::Valeur(l) => match self.f.type_de(*l) {
                     fir::Type::Entier => autonome::CHIFFRES_MAX,
                     fir::Type::Bool => 4,
+                    fir::Type::Reel => affichage_reel::TAILLE_REEL,
                     autre => return Err(format!("écrire une valeur de type {autre:?} : pas encore sans runtime")),
                 },
             };
@@ -1162,6 +1186,13 @@ impl<'f> Corps<'f> {
                     let mot = b.ins().select(v, vrai, faux);
                     b.ins().store(MemFlagsData::new().with_notrap(), mot, pos, 0);
                     pos = b.ins().iadd_imm_s(pos, 4);
+                }
+                fir::Morceau::Valeur(l) if self.f.type_de(*l) == fir::Type::Reel => {
+                    let v = self.un(b, *l);
+                    let bits = b.ins().bitcast(types::I64, MemFlagsData::new(), v);
+                    let f = s.reel.as_ref().ok_or("affichage des réels non déclaré")?.reel;
+                    let n = r.appeler(b, f, &[pos, bits])[0];
+                    pos = b.ins().iadd(pos, n);
                 }
                 fir::Morceau::Valeur(l) => {
                     let v = self.un(b, *l);

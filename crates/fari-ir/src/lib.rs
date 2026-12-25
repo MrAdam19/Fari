@@ -186,6 +186,10 @@ pub enum OpReel {
     Multiplier,
     /// Par zéro : erreur (pas d'infini).
     Diviser,
+    /// Reste du signe du diviseur ; par zéro : erreur. Seulement sans
+    /// runtime (avec la runtime, `%` entre réels est une opération
+    /// dynamique).
+    Modulo,
 }
 
 /// Opérations dynamiques (les règles complètes de Fari, dans la runtime).

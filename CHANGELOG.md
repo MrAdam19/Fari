@@ -72,6 +72,11 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   boucles, `cessar`, `avant`, récursion, `dist`, `lever`, modules. Mêmes
   sorties, messages et codes que l'interpréteur, pile épuisée (message de
   Rust, SIGABRT) et sortie fermée (141) comprises.
+- Réels sans runtime : affichage (l'algorithme de l'interpréteur,
+  transcrit en code Cranelift, comparé à lui sur des réels au hasard),
+  `%` entre réels (`fmod` de musl transcrit), calculs mêlés d'entiers,
+  infinis, NaN, division et modulo par zéro. `//` et `**` avec un réel
+  restent refusés.
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut
