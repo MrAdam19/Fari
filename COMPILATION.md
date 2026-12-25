@@ -768,3 +768,10 @@ l'on compare deux structures circulaires distinctes.
   demandent 205 Mo sans runtime et 799 Mo avec le socle ; 4 800 lignes,
   634 Mo sans runtime. Les tests au hasard emploient donc des programmes
   courts.
+- Les arrondis passent par libm (`fari-commun`), les mêmes partout, sauf
+  dans le module science de l'interpréteur : les arrondis de grandeurs
+  avec unités (`arrondir`, `plancher`, `plafond`, `troncature`) gardent
+  ceux de la bibliothèque du système. Un `fari.exe` construit avec
+  mingw-w64 y arrondirait 0.49999999999999994 à 1. Les releases ne
+  publient pour Windows que le socle, pas l'interpréteur, et ce module
+  n'est pas compilé (voir plus haut).
