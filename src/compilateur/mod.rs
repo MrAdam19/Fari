@@ -263,8 +263,7 @@ pub fn lancer(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(e) => { eprintln!("✦ Sagrament rompu — impossible de lire '{source}': {e}"); return 1; }
     };
-    // Le niveau 4 : complet sous Linux ; à l'essai sous Windows x86-64
-    // (seulement avec --autonome) ; pas encore pour macOS.
+    // Le niveau 4 : Linux et Windows x86-64 ; pas encore macOS.
     let linux = cible.starts_with("linux-");
     let windows = cible == "windows-x86_64";
     if autonome && !linux && !windows {
@@ -291,15 +290,10 @@ pub fn lancer(args: &[String]) -> i32 {
         }
     };
 
-    // Mode automatique : sans runtime si tout le programme le permet (Linux).
-    let mut raison = if force_socle {
-        "demandé par --socle".to_string()
-    } else if windows {
-        "le niveau 4 n'est pas encore complet sous Windows (essai : --autonome)".to_string()
-    } else {
-        "le niveau 4 ne vise pas encore macOS".to_string()
-    };
-    if (linux || autonome) && !force_socle {
+    // Mode automatique : sans runtime si tout le programme le permet (Linux,
+    // Windows) ; sinon le socle, avec la raison.
+    let mut raison = if force_socle { "demandé par --socle" } else { "le niveau 4 ne vise pas encore macOS" }.to_string();
+    if (linux || windows) && !force_socle {
         match vers_ir_autonome(&texte, &source) {
             Err(e) => { eprintln!("{e}"); return 1; }
             Ok(Ok(compile)) => {

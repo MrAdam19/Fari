@@ -148,11 +148,10 @@ fn niveau_4() -> bool {
     linux() || windows()
 }
 
-/// Compile `prog.fari` de `d` sans runtime : en mode automatique sous
-/// Linux, avec `--autonome` sous Windows (où le mode automatique garde
-/// encore le socle). Le niveau 4 doit avoir été choisi.
+/// Compile `prog.fari` de `d` en mode automatique : le niveau 4 doit avoir
+/// été choisi.
 fn compiler_n4(d: &Path) -> Output {
-    let c = if windows() { compiler_avec(d, &["--autonome"], "prog") } else { compiler(d) };
+    let c = compiler(d);
     assert!(c.status.success() && mode_autonome(&c), "le niveau 4 devait être choisi : {}", texte(&c.stderr));
     c
 }
@@ -540,14 +539,10 @@ fn autonome_choix_du_mode() {
     assert!(c.status.success(), "{}", texte(&c.stderr));
     let e = texte(&c.stderr);
     assert_eq!(e.lines().count(), 1, "{e}");
-    // Windows : le niveau 4 seulement à l'essai (--autonome) ; macOS : pas
-    // encore.
-    const WINDOWS: &str = "fari compiler : mode socle (runtime incluse) — le niveau 4 n'est pas encore complet sous Windows (essai : --autonome)\n";
+    // macOS : le niveau 4 pas encore.
     const MACOS: &str = "fari compiler : mode socle (runtime incluse) — le niveau 4 ne vise pas encore macOS\n";
-    if linux() {
+    if niveau_4() {
         assert!(e.starts_with("fari compiler : mode socle (runtime incluse) — sans runtime impossible : [prog.fari] Ligne 1 — « t » n'a pas de type"), "{e}");
-    } else if windows() {
-        assert_eq!(e, WINDOWS);
     } else {
         assert_eq!(e, MACOS);
     }
@@ -565,14 +560,12 @@ fn autonome_choix_du_mode() {
     let s = compiler_avec(&d, &["--socle"], "prog");
     assert!(s.status.success(), "{}", texte(&s.stderr));
     assert_eq!(texte(&s.stderr), "fari compiler : mode socle (runtime incluse) — demandé par --socle\n");
-    // Un programme typé, en mode automatique : sans runtime sous Linux ; le
-    // socle ailleurs, avec la raison exacte.
+    // Un programme typé, en mode automatique : sans runtime sous Linux et
+    // Windows ; le socle sous macOS, avec la raison exacte.
     let c = compiler(&d);
     assert!(c.status.success(), "{}", texte(&c.stderr));
-    if linux() {
-        assert!(mode_autonome(&c));
-    } else if windows() {
-        assert_eq!(texte(&c.stderr), WINDOWS);
+    if niveau_4() {
+        assert!(mode_autonome(&c), "{}", texte(&c.stderr));
     } else {
         assert_eq!(texte(&c.stderr), MACOS);
     }
@@ -1051,7 +1044,7 @@ fn autonome_windows_fib() {
     let source = "savir fib(n: entier) rend entier:\n    si n < 2:\n        rendre n\n    ci fine\n    rendre fib(n - 1) + fib(n - 2)\nci fine\ndist(fib(27))\ndist(fib(-5))\n";
     let d = dossier("n4_windows_fib");
     std::fs::write(d.join("prog.fari"), source).unwrap();
-    let c = compiler_avec(&d, &["--autonome"], "prog");
+    let c = compiler(&d);
     assert!(c.status.success() && mode_autonome(&c), "{}", texte(&c.stderr));
     let exe_ = std::fs::read(d.join(exe("prog"))).unwrap();
     assert!(exe_.len() < 8192, "{} octets", exe_.len());
