@@ -1270,6 +1270,30 @@ impl<'f> Corps<'f> {
                 let n = r.appeler(b, f, &[x])[0];
                 self.ecrire(b, *dst, n);
             }
+            I::VersTexte { dst, src } => {
+                let t = r.soutien()?.textes.as_ref().ok_or("textes sans soutien")?;
+                let (entier, reel, booleens) = (t.depuis_entier, t.depuis_reel, t.booleens);
+                let x = self.un(b, *src);
+                let v = match self.f.type_de(*src) {
+                    fir::Type::Entier => {
+                        let f = entier.ok_or("mise en texte des entiers non déclarée")?;
+                        r.appeler(b, f, &[self.ctx, x])[0]
+                    }
+                    fir::Type::Reel => {
+                        let f = reel.ok_or("mise en texte des réels non déclarée")?;
+                        let bits = b.ins().bitcast(types::I64, MemFlagsData::new(), x);
+                        r.appeler(b, f, &[self.ctx, bits])[0]
+                    }
+                    fir::Type::Bool => {
+                        // Une des deux constantes : rien à allouer.
+                        let [vrai, faux] = booleens.ok_or("mise en texte des booléens non déclarée")?;
+                        let (a, c) = (r.adresse(b, vrai), r.adresse(b, faux));
+                        b.ins().select(x, a, c)
+                    }
+                    autre => return Err(format!("mettre en texte une valeur de type {autre:?}")),
+                };
+                self.ecrire_texte(b, *dst, v);
+            }
             I::FonctionReelle { dst, f, src } => {
                 let x = self.un(b, *src);
                 let v = fonctions_reelles::fonction_reelle(b, *f, x);

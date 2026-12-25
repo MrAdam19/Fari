@@ -284,6 +284,7 @@ fn affiche_des_reels(m: &fir::Module) -> bool {
                 morceaux.iter().any(|m| matches!(m, fir::Morceau::Valeur(l) if f.type_de(*l) == fir::Type::Reel))
             }
             fir::Instr::LeverAvecValeur { valeur, .. } => f.type_de(*valeur) == fir::Type::Reel,
+            fir::Instr::VersTexte { src, .. } => f.type_de(*src) == fir::Type::Reel,
             _ => false,
         })
     })
@@ -406,7 +407,11 @@ fn declarer_soutien(g: &mut Generateur, linux: bool, instrumentation: Instrument
     };
     // L'état de l'allocateur des textes suit les variables globales.
     let fin_globales = CTX_GLOBALES as usize + 8 * g.m.globales.len();
-    let textes = if avec_textes { Some(textes::declarer(g, fin_globales as i32, instrumentation)?) } else { None };
+    let textes = if avec_textes {
+        Some(textes::declarer(g, fin_globales as i32, instrumentation, textes::mises_en_texte(g.m))?)
+    } else {
+        None
+    };
     // Des zéros écrits (pas de `.bss`) : un segment modifiable ordinaire.
     let nom = "fari_contexte";
     let contexte = g.module.declare_data(nom, Linkage::Local, true, false).map_err(|e| format!("{nom} : {e}"))?;
@@ -1788,6 +1793,7 @@ mod tests {
         let double = m.ajouter(double);
         let mut f = fir::Fonction::nouvelle("principale", &[], None);
         let (a, n, r, c, k, x) = (f.local(Type::Texte), f.local(Type::Entier), f.local(Type::Texte), f.local(Type::Texte), f.local(Type::Entier), f.local(Type::Bool));
+        let (y, e) = (f.local(Type::Reel), f.local(Type::Texte));
         f.blocs[0].instrs = vec![
             Instr::TexteConstant { dst: a, texte: fir::Texte(1) },
             Instr::EcrireGlobale { globale: 0, src: a },
@@ -1798,6 +1804,12 @@ mod tests {
             Instr::LongueurTexte { dst: k, texte: c },
             Instr::Comparer { dst: x, op: fir::Cmp::Inferieur, a, b: c },
             Instr::Ecrire { morceaux: vec![Morceau::Valeur(c), Morceau::Texte(fir::Texte(1)), Morceau::Valeur(k), Morceau::Valeur(x)], echec: SiEchec::remonter(2) },
+            // Mises en texte d'un entier, d'un réel et d'un booléen.
+            Instr::Constante { dst: y, val: Constante::Reel(2.5) },
+            Instr::VersTexte { dst: e, src: k },
+            Instr::VersTexte { dst: e, src: y },
+            Instr::VersTexte { dst: e, src: x },
+            Instr::Ecrire { morceaux: vec![Morceau::Valeur(e)], echec: SiEchec::remonter(3) },
         ];
         f.blocs[0].fin = Fin::Rendre(None);
         m.principale = m.ajouter(f);
@@ -1814,6 +1826,7 @@ mod tests {
                 let objet = generer_autonome_avec(&m, triple, &options).unwrap_or_else(|e| panic!("{triple} {instrumentation:?} : {e}"));
                 let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
                 assert!(contient("fari_allouer") && contient("memory allocation of ") && contient("capacity overflow"), "{triple}");
+                assert!(contient("fari_texte_entier") && contient("fari_texte_reel") && contient("fari_texte_vrai"), "{triple}");
                 assert_eq!(contient("fuite de mémoire"), instrumentation.active(), "{triple} {instrumentation:?}");
                 if triple.contains("windows") {
                     for nom in KERNEL32_TEXTES {
@@ -1822,6 +1835,13 @@ mod tests {
                 }
             }
         }
+        // Sans mise en texte, ni ses fonctions ni ses constantes.
+        let mut sans = module_textes();
+        let principale = sans.principale.0 as usize;
+        sans.fonctions[principale].blocs[0].instrs.truncate(9);
+        let objet = generer_autonome(&sans, "x86_64-unknown-linux-musl").unwrap();
+        let contient = |s: &[u8]| objet.windows(s.len()).any(|w| w == s);
+        assert!(!contient(b"fari_texte_entier") && !contient(b"fari_texte_reel") && !contient(b"fari_texte_vrai"));
         // Sans texte, rien de tout cela.
         let objet = generer_autonome(&module_autonome(), "x86_64-unknown-linux-musl").unwrap();
         assert!(!objet.windows(12).any(|w| w == b"fari_allouer"));

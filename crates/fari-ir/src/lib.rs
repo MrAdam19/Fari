@@ -445,6 +445,10 @@ pub enum Instr {
     Repeter { dst: Local, texte: Local, fois: Local },
     /// Nombre de caractères d'un `Texte` (`dst` : `Entier`, niveau 4).
     LongueurTexte { dst: Local, texte: Local },
+    /// Un `Entier`, un `Reel` ou un `Bool` écrit en texte, comme `dist`
+    /// l'écrit (`dst` : `Texte`, niveau 4). La mémoire épuisée arrête le
+    /// programme, comme dans la runtime.
+    VersTexte { dst: Local, src: Local },
 }
 
 /// Morceau d'une ligne écrite par [`Instr::Ecrire`].
@@ -493,7 +497,7 @@ impl Instr {
             | MettreDeCote { dst } | Fermeture { dst, .. } | Capture { dst, .. } | AppelValeur { dst, .. }
             | LireArgument { dst, .. } | FonctionReelle { dst, .. } | FonctionEntiere { dst, .. }
             | ReelVersEntier { dst, .. } | TexteConstant { dst, .. } | Concatener { dst, .. } | Repeter { dst, .. }
-            | LongueurTexte { dst, .. } => Some(*dst),
+            | LongueurTexte { dst, .. } | VersTexte { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
@@ -778,6 +782,13 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         est(*t, Texte, "répéter")?; est(*fois, Entier, "répéter")?; est(*dst, Texte, "répéter")
                     }
                     Instr::LongueurTexte { dst, texte: t } => { est(*t, Texte, "longueur")?; est(*dst, Entier, "longueur") }
+                    Instr::VersTexte { dst, src } => {
+                        let t = local(*src)?;
+                        if !matches!(t, Entier | Reel | Bool) {
+                            return Err(format!("mise en texte d'une valeur de type {t:?}"));
+                        }
+                        est(*dst, Texte, "mise en texte")
+                    }
                     Instr::Ecrire { morceaux, .. } => {
                         for m in morceaux {
                             match m {
@@ -984,6 +995,7 @@ impl fmt::Display for AffInstr<'_> {
             Instr::Concatener { dst, a, b } => write!(f, "{} = {} +.t {}", v(dst), v(a), v(b)),
             Instr::Repeter { dst, texte, fois } => write!(f, "{} = {} *.t {}", v(dst), v(texte), v(fois)),
             Instr::LongueurTexte { dst, texte } => write!(f, "{} = longueur.t {}", v(dst), v(texte)),
+            Instr::VersTexte { dst, src } => write!(f, "{} = en_texte {}", v(dst), v(src)),
         }
     }
 }
@@ -1074,6 +1086,20 @@ mod tests {
         // Une longueur de texte n'est pas un texte.
         m.fonctions[0].blocs[0].instrs.push(Instr::LongueurTexte { dst: a, texte: b });
         assert!(verifier(&m).unwrap_err().contains("longueur"));
+        // Un entier, un réel ou un booléen se met en texte ; pas un texte.
+        m.fonctions[0].blocs[0].instrs.pop();
+        let r = m.fonctions[0].local(Type::Reel);
+        m.fonctions[0].blocs[0].instrs.extend([
+            Instr::Constante { dst: r, val: Constante::Reel(2.5) },
+            Instr::VersTexte { dst: a, src: k },
+            Instr::VersTexte { dst: a, src: r },
+            Instr::VersTexte { dst: b, src: c },
+        ]);
+        verifier(&m).unwrap();
+        autonome(&m).unwrap();
+        assert!(m.to_string().contains("v0 = en_texte v5"), "{m}");
+        m.fonctions[0].blocs[0].instrs.push(Instr::VersTexte { dst: a, src: b });
+        assert!(verifier(&m).unwrap_err().contains("mise en texte"));
     }
 
     #[test]

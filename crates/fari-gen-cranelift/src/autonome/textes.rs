@@ -158,6 +158,13 @@ pub(crate) struct Textes {
     pub bilan: Option<FuncId>,
     /// `fari_double_liberation()` : en mode instrumenté seulement.
     double: Option<FuncId>,
+    /// `fari_texte_entier(ctx, n) -> t` : `n` en décimal, comme `dist`
+    /// l'écrit (si le programme met des entiers en texte).
+    pub depuis_entier: Option<FuncId>,
+    /// `fari_texte_reel(ctx, bits) -> t` : le réel comme `dist` l'écrit.
+    pub depuis_reel: Option<FuncId>,
+    /// « vrai » et « faux » (constantes immortelles).
+    pub booleens: Option<[DataId; 2]>,
     /// Le texte vide (constante immortelle).
     vide: DataId,
     /// Début de l'état de l'allocateur dans le contexte.
@@ -170,7 +177,45 @@ pub(super) fn utilise_des_textes(m: &fari_ir::Module) -> bool {
     m.globales.contains(&fari_ir::Type::Texte) || m.fonctions.iter().any(|f| f.locaux.contains(&fari_ir::Type::Texte))
 }
 
-pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation) -> Result<Textes, String> {
+/// Types des valeurs que le programme met en texte (`VersTexte`).
+#[derive(Clone, Copy, Default)]
+pub(super) struct MisesEnTexte {
+    pub entier: bool,
+    pub reel: bool,
+    pub booleen: bool,
+}
+
+pub(super) fn mises_en_texte(m: &fari_ir::Module) -> MisesEnTexte {
+    let mut r = MisesEnTexte::default();
+    for f in &m.fonctions {
+        for i in f.blocs.iter().flat_map(|b| &b.instrs) {
+            if let fari_ir::Instr::VersTexte { src, .. } = i {
+                match f.type_de(*src) {
+                    fari_ir::Type::Entier => r.entier = true,
+                    fari_ir::Type::Reel => r.reel = true,
+                    fari_ir::Type::Bool => r.booleen = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    r
+}
+
+/// Texte constant immortel (en-tête de la runtime, puis les octets).
+fn constante_immortelle(g: &mut Generateur, nom: &str, texte: &str) -> Result<DataId, String> {
+    let id = g.module.declare_data(nom, Linkage::Local, false, false).map_err(|e| format!("{nom} : {e}"))?;
+    let mut d = DataDescription::new();
+    let mut octets = (fari_abi::IMMORTEL as u64).to_le_bytes().to_vec();
+    octets.extend_from_slice(&(texte.len() as u64).to_le_bytes());
+    octets.extend_from_slice(texte.as_bytes());
+    d.define(octets.into_boxed_slice());
+    d.set_align(8);
+    g.module.define_data(id, &d).map_err(|e| format!("{nom} : {e}"))?;
+    Ok(id)
+}
+
+pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation, mises: MisesEnTexte) -> Result<Textes, String> {
     let sig = |g: &Generateur, n: usize, rend: bool| {
         let mut s: Signature = g.module.make_signature();
         s.params.extend((0..n).map(|_| AbiParam::new(types::I64)));
@@ -199,14 +244,14 @@ pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation) -> 
     } else {
         (None, None)
     };
-    let nom = "fari_texte_vide";
-    let vide = g.module.declare_data(nom, Linkage::Local, false, false).map_err(|e| format!("{nom} : {e}"))?;
-    let mut d = DataDescription::new();
-    let mut octets = (fari_abi::IMMORTEL as u64).to_le_bytes().to_vec();
-    octets.extend_from_slice(&0u64.to_le_bytes());
-    d.define(octets.into_boxed_slice());
-    d.set_align(8);
-    g.module.define_data(vide, &d).map_err(|e| format!("{nom} : {e}"))?;
+    let depuis_entier = if mises.entier { Some(declarer("fari_texte_entier", 2, true)?) } else { None };
+    let depuis_reel = if mises.reel { Some(declarer("fari_texte_reel", 2, true)?) } else { None };
+    let vide = constante_immortelle(g, "fari_texte_vide", "")?;
+    let booleens = if mises.booleen {
+        Some([constante_immortelle(g, "fari_texte_vrai", "vrai")?, constante_immortelle(g, "fari_texte_faux", "faux")?])
+    } else {
+        None
+    };
     Ok(Textes {
         allouer,
         liberer,
@@ -221,6 +266,9 @@ pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation) -> 
         avorter,
         bilan,
         double,
+        depuis_entier,
+        depuis_reel,
+        booleens,
         vide,
         base,
         mode,
@@ -246,6 +294,22 @@ pub(super) fn definir(s: &mut Soutiens, t: &Textes, emplacements: &Emplacements)
     s.fonction(t.repeter, |b, p, o| repeter(b, p, o, t))?;
     s.fonction(t.comparer, |b, p, _| comparer(b, p))?;
     s.fonction(t.longueur, |b, p, _| longueur(b, p))?;
+    if let Some(f) = t.depuis_entier {
+        s.fonction(f, |b, p, o| {
+            let zone = o.zone(b, CHIFFRES_MAX);
+            let ecrire = o.s.entier;
+            let n = o.appeler(b, ecrire, &[zone, p[1]])[0];
+            nouveau_texte(b, o, t, p[0], zone, n);
+        })?;
+    }
+    if let Some(f) = t.depuis_reel {
+        s.fonction(f, |b, p, o| {
+            let zone = o.zone(b, crate::affichage_reel::TAILLE_REEL);
+            let ecrire = o.s.reel.as_ref().expect("affichage des réels déclaré").reel;
+            let n = o.appeler(b, ecrire, &[zone, p[1]])[0];
+            nouveau_texte(b, o, t, p[0], zone, n);
+        })?;
+    }
     s.fonction(t.epuisee, |b, p, o| memoire_epuisee(b, p, o, t, &memoire))?;
     s.fonction(t.capacite, |b, p, o| capacite_impossible(b, p, o, t, &panique, longueurs))?;
     s.fonction(t.avorter, |b, _, o| {
@@ -521,6 +585,16 @@ fn retenir(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes,
     }
     b.switch_to_block(fin);
     b.ins().return_(&[]);
+}
+
+/// Rend un texte neuf : les `n` octets écrits à `zone` (jamais vide).
+fn nouveau_texte(b: &mut FunctionBuilder, o: &mut Outils, t: &Textes, ctx: ir::Value, zone: ir::Value, n: ir::Value) {
+    let f = t.allouer;
+    let q = o.appeler(b, f, &[ctx, n])[0];
+    let d = b.ins().iadd_imm_s(q, 16);
+    let copier = o.s.copier;
+    o.appeler(b, copier, &[d, zone, n]);
+    b.ins().return_(&[q]);
 }
 
 /// `fari_concatener(ctx, a, b) -> a + b`. Avec un texte vide, l'autre
