@@ -8,14 +8,16 @@ use num_bigint::{BigInt, Sign};
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
-// ─── Sinus, cosinus, tangente ────────────────────────────────────────────
+// ─── Fonctions réelles ───────────────────────────────────────────────────
 
-// Ceux de musl, écrits en Rust (crate `libm`), pour l'interpréteur comme
-// pour les programmes compilés, sur tous les systèmes. Ceux de la
+// Celles de musl, écrites en Rust (crate `libm`), pour l'interpréteur comme
+// pour les programmes compilés, sur tous les systèmes. Celles de la
 // bibliothèque du système diffèrent d'un système à l'autre (glibc, musl,
-// MinGW, Apple) : avec eux, un même calcul pouvait changer au dernier
-// chiffre entre les deux modes, et MinGW se trompe pour les très grands
-// arguments (`cos(2 ** 70)`).
+// MinGW, Apple) : avec elles, un même calcul pouvait changer au dernier
+// chiffre entre les deux modes (l'interpréteur sous Linux prenait glibc, les
+// programmes compilés musl), et MinGW se trompe pour les très grands
+// arguments (`cos(2 ** 70)`). La racine carrée n'en fait pas partie : elle
+// est exacte (arrondie au plus près) partout.
 
 pub fn sin(x: f64) -> f64 {
     libm::sin(x)
@@ -27,6 +29,87 @@ pub fn cos(x: f64) -> f64 {
 
 pub fn tan(x: f64) -> f64 {
     libm::tan(x)
+}
+
+pub fn asin(x: f64) -> f64 {
+    libm::asin(x)
+}
+
+pub fn acos(x: f64) -> f64 {
+    libm::acos(x)
+}
+
+pub fn atan(x: f64) -> f64 {
+    libm::atan(x)
+}
+
+/// Angle de `(x, y)` : `atan2(y, x)`.
+pub fn atan2(y: f64, x: f64) -> f64 {
+    libm::atan2(y, x)
+}
+
+pub fn sinh(x: f64) -> f64 {
+    libm::sinh(x)
+}
+
+pub fn cosh(x: f64) -> f64 {
+    libm::cosh(x)
+}
+
+pub fn tanh(x: f64) -> f64 {
+    libm::tanh(x)
+}
+
+pub fn asinh(x: f64) -> f64 {
+    libm::asinh(x)
+}
+
+pub fn acosh(x: f64) -> f64 {
+    libm::acosh(x)
+}
+
+pub fn atanh(x: f64) -> f64 {
+    libm::atanh(x)
+}
+
+pub fn exp(x: f64) -> f64 {
+    libm::exp(x)
+}
+
+/// Logarithme népérien.
+pub fn ln(x: f64) -> f64 {
+    libm::log(x)
+}
+
+pub fn log10(x: f64) -> f64 {
+    libm::log10(x)
+}
+
+pub fn log2(x: f64) -> f64 {
+    libm::log2(x)
+}
+
+/// Logarithme de `x` en base `b`, deux réels : `log10` et `log2` pour les
+/// bases 10 et 2 (exacts sur leurs puissances : `log(1000.0)` vaut 3), sinon
+/// `ln(x) / ln(b)`.
+pub fn logarithme(x: f64, b: f64) -> f64 {
+    if b == 10.0 {
+        log10(x)
+    } else if b == 2.0 {
+        log2(x)
+    } else {
+        ln(x) / ln(b)
+    }
+}
+
+/// `x ** y` entre réels (mêmes cas particuliers que `pow` en C).
+pub fn puissance(x: f64, y: f64) -> f64 {
+    libm::pow(x, y)
+}
+
+/// Racine cubique.
+pub fn cbrt(x: f64) -> f64 {
+    libm::cbrt(x)
 }
 
 // ─── Primalité ───────────────────────────────────────────────────────────
@@ -237,7 +320,7 @@ pub fn gamma(x: f64) -> f64 {
     for (i, c) in LANCZOS.iter().enumerate().skip(1) {
         a += c / (x + i as f64);
     }
-    (2.0 * std::f64::consts::PI).sqrt() * t.powf(x + 0.5) * (-t).exp() * a
+    (2.0 * std::f64::consts::PI).sqrt() * puissance(t, x + 0.5) * exp(-t) * a
 }
 
 /// ln|Γ(x)|.
@@ -246,7 +329,7 @@ pub fn lgamma(x: f64) -> f64 {
         return f64::INFINITY;
     }
     if x < 0.5 {
-        return (std::f64::consts::PI / sin(std::f64::consts::PI * x).abs()).ln() - lgamma(1.0 - x);
+        return ln(std::f64::consts::PI / sin(std::f64::consts::PI * x).abs()) - lgamma(1.0 - x);
     }
     let x = x - 1.0;
     let mut a = LANCZOS[0];
@@ -254,12 +337,12 @@ pub fn lgamma(x: f64) -> f64 {
     for (i, c) in LANCZOS.iter().enumerate().skip(1) {
         a += c / (x + i as f64);
     }
-    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
+    0.5 * ln(2.0 * std::f64::consts::PI) + (x + 0.5) * ln(t) - t + ln(a)
 }
 
 /// Coefficients C(x, y) de réels : exp(ln Γ(x+1) − ln Γ(y+1) − ln Γ(x−y+1)).
 pub fn binomial_reel(x: f64, y: f64) -> f64 {
-    (lgamma(x + 1.0) - lgamma(y + 1.0) - lgamma(x - y + 1.0)).exp()
+    exp(lgamma(x + 1.0) - lgamma(y + 1.0) - lgamma(x - y + 1.0))
 }
 
 // ─── Logarithmes et arrondis ─────────────────────────────────────────────
@@ -273,7 +356,7 @@ pub fn ln_grand(n: &BigInt) -> Option<f64> {
     let bits = n.bits();
     let decal = bits.saturating_sub(64);
     let tete: BigInt = n >> decal;
-    Some(tete.to_f64()?.ln() + decal as f64 * std::f64::consts::LN_2)
+    Some(ln(tete.to_f64()?) + decal as f64 * std::f64::consts::LN_2)
 }
 
 /// Logarithme entier exact : `k` si x = bᵏ (x > 0, b > 1), sinon `None`

@@ -526,7 +526,7 @@ impl Value {
         if let Some(r) = crate::maths::operer(&BinOp::Pow, self, other) { return r; }
         let a = self.to_number().ok_or_else(|| FariError::new("**: nombre requis"))?;
         let b = other.to_number().ok_or_else(|| FariError::new("**: nombre requis"))?;
-        Ok(Value::Float(a.powf(b)))
+        Ok(Value::Float(fari_commun::nombres::puissance(a, b)))
     }
 
     pub fn neg(&self) -> Result<Value, FariError> {

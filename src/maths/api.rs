@@ -1035,7 +1035,7 @@ fn f_sec(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> { inverse_de(un(
 fn f_csc(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> { inverse_de(un(a)?, Fonc::Sin) }
 
 fn atan2(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
-    Ok(Value::Float(reel(a, 0, "y")?.atan2(reel(a, 1, "x")?)))
+    Ok(Value::Float(fari_commun::nombres::atan2(reel(a, 0, "y")?, reel(a, 1, "x")?)))
 }
 
 fn hypot(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {

@@ -8,6 +8,7 @@
 use std::cmp::Ordering;
 
 use fari_abi::Valeur;
+use fari_commun::nombres as reels;
 use num_bigint::{BigInt, Sign};
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
@@ -149,7 +150,7 @@ fn entiers(op: Op, a: V, b: V) -> Resultat {
                     if x == 0 {
                         return Err("Division par zéro (0 à une puissance négative).".into());
                     }
-                    return Ok(valeur::reel((x as f64).powf(y as f64)));
+                    return Ok(valeur::reel(reels::puissance(x as f64, y as f64)));
                 }
                 u32::try_from(y).ok().and_then(|e| x.checked_pow(e))
             }
@@ -191,7 +192,7 @@ fn puissance_entiere(x: &BigInt, y: &BigInt) -> Resultat {
         if x.is_zero() {
             return Err("Division par zéro (0 à une puissance négative).".into());
         }
-        return Ok(valeur::reel(grand_vers_reel(x).powf(grand_vers_reel(y))));
+        return Ok(valeur::reel(reels::puissance(grand_vers_reel(x), grand_vers_reel(y))));
     }
     if x.is_zero() {
         return Ok(valeur::entier(if y.is_zero() { 1 } else { 0 }));
@@ -269,7 +270,7 @@ fn reels(op: Op, x: f64, y: f64) -> Resultat {
                     "Puissance : {} ** {} est un nombre complexe, pas encore pris en charge par les programmes compilés.",
                     valeur::afficher_reel(x), valeur::afficher_reel(y)));
             }
-            x.powf(y)
+            reels::puissance(x, y)
         }
     }))
 }
@@ -399,7 +400,7 @@ pub fn puissance(a: V, b: V) -> Resultat {
     }
     let x = a.en_nombre().ok_or("**: nombre requis")?;
     let y = b.en_nombre().ok_or("**: nombre requis")?;
-    Ok(valeur::reel(x.powf(y)))
+    Ok(valeur::reel(reels::puissance(x, y)))
 }
 
 pub fn oppose(a: V) -> Resultat {

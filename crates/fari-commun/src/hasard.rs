@@ -8,6 +8,8 @@
 //! identifiants uniques prennent le hasard du système.
 
 use alloc::vec::Vec;
+#[cfg(feature = "nombres")]
+use crate::nombres::{cos, ln};
 
 /// État du générateur (jamais entièrement nul).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,14 +111,15 @@ impl Hasard {
 
 /// Tirages selon une loi (calculs sur les réels : option `nombres`). Les
 /// formules sont celles qu'avait l'interpréteur, opération par opération :
-/// deux formules algébriquement égales n'arrondissent pas pareil.
+/// deux formules algébriquement égales n'arrondissent pas pareil ; `ln` et
+/// `cos` sont ceux de `nombres` (le même code sur tous les systèmes).
 #[cfg(feature = "nombres")]
 impl Hasard {
     /// Loi normale par Box–Muller : `alea_normale(μ, σ)`.
     pub fn normale(&mut self, mu: f64, sigma: f64) -> f64 {
         let u1 = self.reel_non_nul();
         let u2 = self.reel();
-        mu + sigma * (-2.0 * u1.ln()).sqrt() * (2.0 * core::f64::consts::PI * u2).cos()
+        mu + sigma * (-2.0 * ln(u1)).sqrt() * cos(2.0 * core::f64::consts::PI * u2)
     }
 
     /// Loi normale par Box–Muller, l'écart ramené à la loi centrée réduite
@@ -124,13 +127,13 @@ impl Hasard {
     pub fn gaussien(&mut self, mu: f64, sigma: f64) -> f64 {
         let u1 = self.reel_non_nul();
         let u2 = self.reel();
-        let z = (-2.0 * u1.ln()).sqrt() * (2.0 * core::f64::consts::PI * u2).cos();
+        let z = (-2.0 * ln(u1)).sqrt() * cos(2.0 * core::f64::consts::PI * u2);
         mu + sigma * z
     }
 
     /// Loi exponentielle de paramètre λ.
     pub fn exponentielle(&mut self, lambda: f64) -> f64 {
-        -self.reel_non_nul().ln() / lambda
+        -ln(self.reel_non_nul()) / lambda
     }
 }
 

@@ -263,7 +263,7 @@ fn operer_entiers(op: &BinOp, a: &Value, b: &Value) -> FariResult<Value> {
             BinOp::Pow => {
                 if y < 0 {
                     if x == 0 { return Err(err("Division par zéro (0 à une puissance négative).")); }
-                    return Ok(Value::Float((x as f64).powf(y as f64)));
+                    return Ok(Value::Float(fari_commun::nombres::puissance(x as f64, y as f64)));
                 }
                 u32::try_from(y).ok().and_then(|e| x.checked_pow(e)).map(Value::Int)
             }
@@ -298,7 +298,7 @@ fn operer_entiers(op: &BinOp, a: &Value, b: &Value) -> FariResult<Value> {
 fn puissance_entiere(x: &BigInt, y: &BigInt) -> FariResult<Value> {
     if y.is_negative() {
         if x.is_zero() { return Err(err("Division par zéro (0 à une puissance négative).")); }
-        return Ok(Value::Float(grand_vers_f64(x).powf(grand_vers_f64(y))));
+        return Ok(Value::Float(fari_commun::nombres::puissance(grand_vers_f64(x), grand_vers_f64(y))));
     }
     // Bases qui ne grandissent pas.
     if x.is_zero() { return Ok(Value::Int(if y.is_zero() { 1 } else { 0 })); }
@@ -371,7 +371,7 @@ fn operer_reels(op: &BinOp, x: f64, y: f64, a: &Value, b: &Value) -> FariResult<
                 let c = Complex64::new(x, 0.0).powf(y);
                 return Ok(Value::Complexe(nettoyer(c)));
             }
-            x.powf(y)
+            fari_commun::nombres::puissance(x, y)
         }
         _ => return Err(err("Opération inconnue sur des réels.")),
     }))

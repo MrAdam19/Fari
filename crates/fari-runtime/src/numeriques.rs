@@ -105,17 +105,17 @@ impl Fonc {
             Fonc::Sin => nombres::sin(x),
             Fonc::Cos => nombres::cos(x),
             Fonc::Tan => nombres::tan(x),
-            Fonc::Asin => x.asin(),
-            Fonc::Acos => x.acos(),
-            Fonc::Atan => x.atan(),
-            Fonc::Sinh => x.sinh(),
-            Fonc::Cosh => x.cosh(),
-            Fonc::Tanh => x.tanh(),
-            Fonc::Asinh => x.asinh(),
-            Fonc::Acosh => x.acosh(),
-            Fonc::Atanh => x.atanh(),
-            Fonc::Exp => x.exp(),
-            Fonc::Ln => x.ln(),
+            Fonc::Asin => nombres::asin(x),
+            Fonc::Acos => nombres::acos(x),
+            Fonc::Atan => nombres::atan(x),
+            Fonc::Sinh => nombres::sinh(x),
+            Fonc::Cosh => nombres::cosh(x),
+            Fonc::Tanh => nombres::tanh(x),
+            Fonc::Asinh => nombres::asinh(x),
+            Fonc::Acosh => nombres::acosh(x),
+            Fonc::Atanh => nombres::atanh(x),
+            Fonc::Exp => nombres::exp(x),
+            Fonc::Ln => nombres::ln(x),
             Fonc::Signe => {
                 if x > 0.0 {
                     1.0
@@ -177,7 +177,7 @@ pub unsafe fn appeler(fonction: Fonction, nom: &str, args: &[Valeur], ligne: usi
         }
         Fonction::Puissance => {
             let (a, b) = (nombre(0, "puissance")?, nombre(1, "puissance")?);
-            return Ok(valeur::reel(a.powf(b)));
+            return Ok(valeur::reel(nombres::puissance(a, b)));
         }
         Fonction::Pi => return Ok(valeur::reel(std::f64::consts::PI)),
         Fonction::E => return Ok(valeur::reel(std::f64::consts::E)),
@@ -224,7 +224,7 @@ unsafe fn calcul(fonction: Fonction, nom: &str, args: &[Valeur]) -> Calcul {
         }),
         Fonction::Atan2 => {
             let (y, x) = (reel_arg(args, 0, "y")?, reel_arg(args, 1, "x")?);
-            Ok(valeur::reel(y.atan2(x)))
+            Ok(valeur::reel(nombres::atan2(y, x)))
         }
         Fonction::Pgcd => {
             let v = tous(args);
@@ -459,7 +459,7 @@ fn grand_ln(v: V) -> Option<f64> {
         V::Grand(n) if n.is_positive() => nombres::ln_grand(n),
         autre => {
             let x = autre.en_nombre()?;
-            Some(if x < 0.0 { f64::NAN } else { x.ln() })
+            Some(if x < 0.0 { f64::NAN } else { nombres::ln(x) })
         }
     }
 }
@@ -488,6 +488,15 @@ unsafe fn log(nom: &str, args: &[Valeur]) -> Calcul {
         let lb = grand_ln(vue(base)).ok_or_else(|| "log : base invalide".to_string())?;
         if lx.is_nan() {
             return Err(complexe(nom, v));
+        }
+        // Deux réels ordinaires : log10 et log2 exacts sur les puissances
+        // (même calcul que l'interpréteur).
+        let ordinaire = |v: V| match v {
+            V::Entier(_) | V::Reel(_) | V::Bool(_) => v.en_nombre(),
+            _ => None,
+        };
+        if let (Some(xr), Some(br)) = (ordinaire(vue(v)), ordinaire(vue(base))) {
+            return Ok(valeur::reel(nombres::logarithme(xr, br)));
         }
         Ok(valeur::reel(lx / lb))
     })

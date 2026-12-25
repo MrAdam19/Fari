@@ -1943,6 +1943,24 @@ fn valeurs_par_defaut() {
 
 // ─── Fonctions numériques ─────────────────────────────────────────────────
 
+/// Fonctions réelles non exactes : le même code (crate `libm`, dans
+/// `fari-commun`) dans les deux modes et sur tous les systèmes. `dist`
+/// arrondit à 10 décimales ; `bits` montre donc l'exposant et les 53 bits
+/// de chaque résultat. Avant, sous Linux, l'interpréteur prenait glibc et
+/// les programmes compilés musl : 33 de ces 486 valeurs différaient.
+#[test]
+fn fonctions_reelles_au_bit_pres() {
+    let r = deux_fois("reelles_au_bit_pres",
+        "savir bits(r):\n    si r = 0 ou non (r = r) ou abs(r) = ∞:\n        rendre r\n    ci fine\n    quet e <- plancher(log2(abs(r)))\n    rendre [e, entier(r / 2 ** e * 2 ** 52)]\nci fine\nquet xs <- [-1e300, -745.1, -700.5, -20.25, -3.7, -1.0, -0.75, -0.5, -1e-8, -1e-300, 0.0, 1e-310, 1e-8, 0.1, 0.3, 0.5, 0.7, 0.999, 1.0, 1.5, 2.5, 3.7, 10.0, 20.25, 88.7, 300.3, 700.5, 709.7, 1e10, 1e300]\nquet u <- [-1.0, -0.999, -0.75, -0.5, -0.3, -1e-8, 0.0, 1e-8, 0.1, 0.3, 0.5, 0.7, 0.999, 1.0]\nquet p <- [1e-310, 1e-8, 0.1, 0.3, 0.5, 0.7, 0.999, 1.0, 1.5, 2.5, 3.7, 10.0, 20.25, 88.7, 1000.0, 1e10, 1e300]\npor cadhuna x in xs:\n    dist(x, bits(atan(x)), bits(sinh(x)), bits(cosh(x)), bits(tanh(x)), bits(asinh(x)), bits(exp(x)), bits(atan2(x, 0.7)), bits(atan2(-1.5, x)))\nci fine\npor cadhuna x in u:\n    dist(x, bits(asin(x)), bits(acos(x)), bits(atanh(x)))\nci fine\npor cadhuna x in p:\n    dist(x, bits(ln(x)), bits(log(x)), bits(log10(x)), bits(log2(x)), bits(log(x, 3)), bits(log(x, 0.5)), bits(acosh(x + 1)))\n    dist(x, bits(x ** 0.5), bits(x ** 1.7), bits(x ** -2.3), bits(1.0001 ** x), bits(puissance(x, 3.3)), bits(7 ** -x))\nci fine\n");
+    assert_eq!((r.erreurs.as_str(), r.code), ("", Some(0)), "[reelles_au_bit_pres]");
+    assert_eq!(r.sortie.lines().count(), 78, "[reelles_au_bit_pres]");
+    // log10 et log2 exacts sur leurs puissances (`dist` arrondirait
+    // 2.9999999999999996 en 3.0 : on compare donc).
+    identique("reelles_log_exacts",
+        "dist(log(1000.0) = 3, log10(1e300) = 300, log2(1024.0) = 10, log(0.001) = -3, log2(0.125) = -3, log(8.0, 2) = 3, log(100.0, 10.0) = 2)\n",
+        "vrai vrai vrai vrai vrai vrai vrai\n");
+}
+
 #[test]
 fn fonctions_numeriques() {
     // Celles du module de mathématiques de l'interpréteur pour les nombres

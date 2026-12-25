@@ -61,15 +61,15 @@ pub fn racine(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn puissance(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let a = num_arg(&args, 0, "puissance", line)?;
     let b = num_arg(&args, 1, "puissance", line)?;
-    Ok(Value::Float(a.powf(b)))
+    Ok(Value::Float(fari_commun::nombres::puissance(a, b)))
 }
 pub fn logarithme(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = num_arg(&args, 0, "log", line)?;
     let base = args.get(1).and_then(|v| v.to_number()).unwrap_or(10.0);
-    Ok(Value::Float(n.log(base)))
+    Ok(Value::Float(fari_commun::nombres::logarithme(n, base)))
 }
-pub fn ln(args: Vec<Value>, line: usize) -> FariResult<Value> { Ok(Value::Float(num_arg(&args, 0, "ln", line)?.ln())) }
-pub fn log2(args: Vec<Value>, line: usize) -> FariResult<Value> { Ok(Value::Float(num_arg(&args, 0, "log2", line)?.log2())) }
+pub fn ln(args: Vec<Value>, line: usize) -> FariResult<Value> { Ok(Value::Float(fari_commun::nombres::ln(num_arg(&args, 0, "ln", line)?))) }
+pub fn log2(args: Vec<Value>, line: usize) -> FariResult<Value> { Ok(Value::Float(fari_commun::nombres::log2(num_arg(&args, 0, "log2", line)?))) }
 pub fn sinus(args: Vec<Value>, line: usize) -> FariResult<Value> { Ok(Value::Float(fari_commun::nombres::sin(num_arg(&args, 0, "sin", line)?))) }
 pub fn cosinus(args: Vec<Value>, line: usize) -> FariResult<Value> { Ok(Value::Float(fari_commun::nombres::cos(num_arg(&args, 0, "cos", line)?))) }
 pub fn tangente(args: Vec<Value>, line: usize) -> FariResult<Value> { Ok(Value::Float(fari_commun::nombres::tan(num_arg(&args, 0, "tan", line)?))) }

@@ -137,7 +137,15 @@ Options :
   terme ; un booléen ou un texte qui se lit comme un nombre compte comme
   ce nombre. Les calculs délicats (primalité, factorielle, fonction Γ,
   logarithme des entiers sans limite, arrondis) sont ceux de
-  l'interpréteur, partagés par `fari-commun` (option `nombres`). Un
+  l'interpréteur, partagés par `fari-commun` (option `nombres`). Les
+  fonctions réelles non exactes (trigonométriques, hyperboliques et leurs
+  réciproques, `exp`, `ln`, `log10`, `log2`, `atan2`, et `**` entre
+  réels) sont celles de musl écrites en Rust (crate `libm`), dans
+  `fari-commun` : le même code dans les deux modes et sur tous les
+  systèmes, donc les mêmes résultats au bit près (avant, l'interpréteur
+  prenait la bibliothèque du système : glibc, MinGW ou Apple). Entre deux
+  réels, `log` en base 10 ou 2 est `log10` ou `log2` (exacts sur leurs
+  puissances : `log(1000.0)` vaut exactement 3), sinon `ln(x) / ln(b)`. Un
   résultat complexe (`racine(-4)`, `ln(-1)`, `asin(2)`) n'est pas encore
   pris en charge (voir plus bas).
 - **Hasard** : `aleatoire`, `aleatoire_entier`, `melanger`, `choisir`,
@@ -352,7 +360,7 @@ socle (runtime fari-runtime en exécutable statique) + code du programme
   l'interpréteur : environ 4 500 lignes, et pour seules dépendances
   `num-bigint`, `num-integer`, `num-traits` (entiers sans limite),
   `num-complex` (savoir, comme l'interpréteur, si un résultat serait
-  complexe), `libm` (le sinus et le cosinus de musl, en Rust),
+  complexe), `libm` (les fonctions réelles de musl, en Rust, par `fari-commun`),
   `indexmap` (la table ordonnée des dictionnaires, celle de
   l'interpréteur) et `fari-commun`, les calculs qu'elle partage avec
   l'interpréteur (le tri, les bornes des tranches, les méthodes, les

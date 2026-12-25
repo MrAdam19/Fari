@@ -198,6 +198,20 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   Avant, l'interpréteur prenait la bibliothèque mathématique du système
   (glibc, MinGW, Apple), dont le dernier chiffre peut différer de celle des
   programmes compilés.
+- **Toutes les fonctions réelles non exactes** suivent : `asin`, `acos`,
+  `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`,
+  `exp`, `ln`, `log`, `log10`, `log2`, `puissance` et `**` entre réels
+  (aussi `2 ** -3`), la racine cubique, la fonction Γ des coefficients
+  binomiaux réels et les lois `alea_normale`, `aleatoire_gaussien`,
+  `alea_exponentielle`. Sur un balayage de 486 valeurs, 33 différaient
+  (souvent d'un bit) entre glibc, que prenait l'interpréteur sous Linux,
+  et `libm` ; elles sont maintenant identiques dans les deux modes, ce que
+  vérifie un test au bit près, aussi sur ARM64, Windows et macOS.
+- **`log(x)`, `log10(x)`, `log2(x)` entre réels** : `log10` et `log2` de
+  `libm`, exacts sur leurs puissances, au lieu de `ln(x) / ln(b)` :
+  `log(1000.0)` vaut exactement 3 (avant 2.9999999999999996, affiché 3.0
+  mais `log(1000.0) = 3` était faux). Entre entiers, `log(1000)` reste
+  exact comme avant.
 
 ### Listes, dictionnaires, fonctions prédéfinies et méthodes de texte compilés
 

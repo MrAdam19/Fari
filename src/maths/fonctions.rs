@@ -115,8 +115,8 @@ pub fn racine_n(v: &Value, n: u32) -> FariResult<Value> {
         }
         Value::Float(x) => {
             let x = *x;
-            if x >= 0.0 { Ok(Value::Float(if n == 2 { x.sqrt() } else if n == 3 { x.cbrt() } else { x.powf(1.0 / n as f64) })) }
-            else if n % 2 == 1 { Ok(Value::Float(-(-x).powf(1.0 / n as f64))) }
+            if x >= 0.0 { Ok(Value::Float(if n == 2 { x.sqrt() } else if n == 3 { fari_commun::nombres::cbrt(x) } else { fari_commun::nombres::puissance(x, 1.0 / n as f64) })) }
+            else if n % 2 == 1 { Ok(Value::Float(-fari_commun::nombres::puissance(-x, 1.0 / n as f64))) }
             else { Ok(Value::Complexe(nombre::nettoyer(Complex64::new(x, 0.0).powf(1.0 / n as f64)))) }
         }
         Value::Complexe(z) => Ok(Value::Complexe(nombre::nettoyer(z.powf(1.0 / n as f64)))),
@@ -150,10 +150,24 @@ pub fn logarithme(v: &Value, base: Option<&Value>) -> FariResult<Value> {
                     let z = Complex64::new(v.to_number().unwrap_or(f64::NAN), 0.0).ln();
                     return Ok(Value::Complexe(nombre::nettoyer(z / b)));
                 }
+                // Deux réels ordinaires : log10 et log2 exacts sur les
+                // puissances (même calcul que les programmes compilés).
+                if let (Some(xr), Some(br)) = (reel_ordinaire(v), reel_ordinaire(&base)) {
+                    return Ok(Value::Float(fari_commun::nombres::logarithme(xr, br)));
+                }
                 Ok(Value::Float(x / b))
             }
         }
     })
+}
+
+/// Un entier ordinaire, un réel ou un booléen, en réel (ni entier sans
+/// limite ni fraction : leur logarithme passe par `grand_ln`).
+fn reel_ordinaire(v: &Value) -> Option<f64> {
+    match v {
+        Value::Int(_) | Value::Float(_) | Value::Bool(_) => v.to_number(),
+        _ => None,
+    }
 }
 
 /// ln d'un nombre réel, aussi pour les très grands entiers (au-delà de f64).
@@ -167,7 +181,7 @@ fn grand_ln(v: &Value) -> Option<f64> {
         }
         autre => {
             let x = autre.to_number()?;
-            Some(if x < 0.0 { f64::NAN } else { x.ln() })
+            Some(if x < 0.0 { f64::NAN } else { fari_commun::nombres::ln(x) })
         }
     }
 }
