@@ -188,9 +188,17 @@ jobs:
                 # Pile épuisée : le message de Rust, et l'exception
                 # STATUS_STACK_OVERFLOW (0xC00000FD).
                 $ok = ($sortie -ceq $attendue) -and $erreurs.Contains("has overflowed its stack") -and ($code -eq -1073741571)
+                if ($p.BaseName.StartsWith("n4_")) {
+                  # Niveau 4 : exactement la ligne du socle, au numéro du fil près.
+                  $ok = $ok -and ($erreurs -cmatch '^\nthread ''main'' \(\d+\) has overflowed its stack\n\z')
+                }
+                Write-Host "$($p.BaseName) (pile) : code $code, erreurs : $($erreurs.Replace("`n", '\n'))"
               } else {
                 $ok = ($sortie -ceq $attendue) -and ($erreurs -ceq (& $lire "$base.erreurs")) -and ("$code" -eq (& $lire "$base.code").Trim())
               }
+            }
+            if ($ok -and $p.BaseName.StartsWith("n4_")) {
+              Write-Host "ok $($p.BaseName) ($genre) : code $code"
             }
             if (-not $ok) {
               $echecs++
@@ -203,6 +211,100 @@ jobs:
           Write-Host "$($programmes.Count) programmes, $echecs différences"
           if ($echecs -gt 0) { exit 1 }
           # Sinon pwsh rendrait le code du dernier programme lancé.
+          exit 0
+
+      # Programmes de genre « console » (niveau 4 et socle) dans une vraie
+      # console : une console neuve, le programme y écrit, puis on lit son
+      # écran. Des octets UTF-8 écrits tels quels s'y afficheraient faux (page
+      # de code 437 ou autre) ; WriteConsoleW donne le bon texte. La page de
+      # code doit rester la même.
+      - name: Lancer les programmes « console » dans une vraie console
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public class ResultatConsole { public string Ecran; public uint Code; public uint PageAvant; public uint PageApres; public string Erreur; }
+          public static class EcranConsole {
+              [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+              struct STARTUPINFO {
+                  public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+                  public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+                  public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+              }
+              [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+              [StructLayout(LayoutKind.Sequential)] struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr lpSecurityDescriptor; public int bInheritHandle; }
+              [StructLayout(LayoutKind.Sequential)] struct COORD { public short X, Y; }
+              [StructLayout(LayoutKind.Sequential)] struct SMALL_RECT { public short Left, Top, Right, Bottom; }
+              [StructLayout(LayoutKind.Sequential)] struct CONSOLE_SCREEN_BUFFER_INFO { public COORD dwSize, dwCursorPosition; public short wAttributes; public SMALL_RECT srWindow; public COORD dwMaximumWindowSize; }
+              [DllImport("kernel32.dll")] static extern bool FreeConsole();
+              [DllImport("kernel32.dll", SetLastError = true)] static extern bool AllocConsole();
+              [DllImport("kernel32.dll")] static extern uint GetConsoleOutputCP();
+              [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              static extern IntPtr CreateFileW(string nom, uint acces, uint partage, ref SECURITY_ATTRIBUTES sa, uint disposition, uint drapeaux, IntPtr modele);
+              [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              static extern bool CreateProcessW(string appli, StringBuilder ligne, IntPtr pa, IntPtr ta, bool heriter, uint drapeaux, IntPtr env, string dossier, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+              [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+              [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+              [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+              [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetConsoleScreenBufferInfo(IntPtr h, out CONSOLE_SCREEN_BUFFER_INFO info);
+              [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              static extern bool ReadConsoleOutputCharacterW(IntPtr h, [Out] char[] tampon, uint n, COORD depart, out uint lus);
+              public static ResultatConsole Lancer(string exe) {
+                  var r = new ResultatConsole();
+                  FreeConsole();
+                  if (!AllocConsole()) { r.Erreur = "AllocConsole : " + Marshal.GetLastWin32Error(); return r; }
+                  var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)), bInheritHandle = 1 };
+                  IntPtr sortie = CreateFileW("CONOUT$", 0xC0000000, 3, ref sa, 3, 0, IntPtr.Zero);
+                  IntPtr entree = CreateFileW("CONIN$", 0xC0000000, 3, ref sa, 3, 0, IntPtr.Zero);
+                  r.PageAvant = GetConsoleOutputCP();
+                  var si = new STARTUPINFO { cb = Marshal.SizeOf(typeof(STARTUPINFO)), dwFlags = 0x100, hStdInput = entree, hStdOutput = sortie, hStdError = sortie };
+                  PROCESS_INFORMATION pi;
+                  if (!CreateProcessW(exe, new StringBuilder("\"" + exe + "\""), IntPtr.Zero, IntPtr.Zero, true, 0, IntPtr.Zero, null, ref si, out pi)) {
+                      r.Erreur = "CreateProcess : " + Marshal.GetLastWin32Error(); return r;
+                  }
+                  WaitForSingleObject(pi.hProcess, 60000);
+                  GetExitCodeProcess(pi.hProcess, out r.Code);
+                  CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+                  r.PageApres = GetConsoleOutputCP();
+                  CONSOLE_SCREEN_BUFFER_INFO info;
+                  if (!GetConsoleScreenBufferInfo(sortie, out info)) { r.Erreur = "GetConsoleScreenBufferInfo : " + Marshal.GetLastWin32Error(); return r; }
+                  var texte = new StringBuilder();
+                  var tampon = new char[info.dwSize.X];
+                  for (short y = 0; y <= info.dwCursorPosition.Y; y++) {
+                      uint lus;
+                      ReadConsoleOutputCharacterW(sortie, tampon, (uint)tampon.Length, new COORD { X = 0, Y = y }, out lus);
+                      texte.Append(new string(tampon, 0, (int)lus).TrimEnd(' ')).Append('\n');
+                  }
+                  CloseHandle(sortie); CloseHandle(entree);
+                  FreeConsole();
+                  r.Ecran = texte.ToString();
+                  return r;
+              }
+          }
+          '@
+          $echecs = 0
+          $vus = 0
+          foreach ($p in Get-ChildItem programmes -Filter *.exe) {
+            $base = Join-Path $p.DirectoryName $p.BaseName
+            if (([IO.File]::ReadAllText("$base.genre")).Trim() -ne "console") { continue }
+            $vus++
+            $attendue = [IO.File]::ReadAllText("$base.sortie")
+            $r = [EcranConsole]::Lancer($p.FullName)
+            if ($r.Erreur) { Write-Host "::error::$($p.BaseName) : $($r.Erreur)"; $echecs++; continue }
+            $ecran = $r.Ecran.TrimEnd("`n") + "`n"
+            $ok = ($ecran -ceq $attendue) -and ($r.Code -eq 0) -and ($r.PageAvant -eq $r.PageApres)
+            Write-Host "$($p.BaseName) (console) : code $($r.Code), page de code $($r.PageAvant) puis $($r.PageApres), écran : $($ecran.Replace("`n", '\n'))"
+            if (-not $ok) {
+              $echecs++
+              Write-Host "::error::$($p.BaseName) (console) : écran différent"
+              Write-Host "--- attendu ---"; Write-Host $attendue
+            }
+          }
+          if ($vus -lt 2) { throw "trop peu de programmes « console » : $vus" }
+          Write-Host "$vus programmes dans une console, $echecs différences"
+          if ($echecs -gt 0) { exit 1 }
           exit 0
 
   # macOS : les socles (ARM64 et x86-64) se construisent sur un Mac ; les
