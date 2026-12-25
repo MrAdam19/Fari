@@ -23,12 +23,12 @@ Options :
 | `-o fichier` | nom de l'exécutable (par défaut : le nom du programme sans `.fari`) |
 | `--ir` | affiche l'IR au lieu de produire l'exécutable |
 | `--cible système` | système visé : `linux-x86_64`, `linux-aarch64` (ARM64 : Raspberry Pi 64 bits, serveurs ARM…), `windows-x86_64`, `macos-aarch64` (Mac à puce Apple) ou `macos-x86_64` (Mac à processeur Intel) ; par défaut, celui de la machine |
-| `--autonome` | exige un exécutable **sans runtime** (niveau 4 : Linux ; Windows x86-64 à l'essai) ; sinon, refus avec la première construction qui l'empêche |
+| `--autonome` | exige un exécutable **sans runtime** (niveau 4 : Linux et Windows x86-64 ; pas encore macOS) ; sinon, refus avec la première construction qui l'empêche |
 | `--socle [fichier]` | exige le socle (la runtime incluse), éventuellement ce fichier (voir plus bas) |
 
 Sans `--autonome` ni `--socle`, le mode est choisi tout seul : sans runtime
-quand tout le programme le permet (Linux), le socle sinon (et toujours
-sous Windows et pour macOS, pour l'instant). Le compilateur
+quand tout le programme le permet (Linux et Windows x86-64), le socle
+sinon (et toujours pour macOS, pour l'instant). Le compilateur
 écrit le mode retenu en une ligne sur la sortie d'erreur, avec la raison
 quand ce n'est pas le niveau 4 :
 
@@ -411,7 +411,8 @@ changement de pile, retour de signal), chacune documentée avec sa source en
 assembleur dans `src/compilateur/lieur_autonome.rs` et vérifiée au
 désassemblage par les tests. L'exécutable n'a aucun fichier précompilé :
 fib(27) donne un exécutable de 4 400 octets (x86-64) ou 4 048 octets
-(ARM64).
+(ARM64). Sous Windows x86-64 aussi, sans aucune instruction écrite à la
+main (voir [Windows x86-64](#windows-x86-64)).
 
 Ce que ce mode accepte aujourd'hui :
 
@@ -480,19 +481,21 @@ overflow, aborting`) et l'arrêt par SIGABRT (code 134 dans un shell), comme
 l'interpréteur ; la sortie fermée, le code 141 sans rien sur la sortie
 d'erreur.
 
-#### Windows (à l'essai)
+#### Windows x86-64
 
-`fari compiler --autonome --cible windows-x86_64` produit un `.exe` sans
-runtime ni socle, pour les mêmes programmes. Sans `--autonome`, le mode
-automatique garde le socle sous Windows et le dit : « le niveau 4 n'est pas
-encore complet sous Windows (essai : --autonome) ».
+`fari compiler --cible windows-x86_64` choisit le niveau 4 comme sous
+Linux, pour les mêmes programmes, avec le même repli sur le socle et la
+même ligne de mode ; `--autonome` l'exige.
 
 - Tout le code est généré par Cranelift, sans aucune instruction écrite à
   la main ; `src/compilateur/lieur_autonome_pe.rs` en fait un exécutable
-  PE32+ x86-64 de console. fib(27) : 4 608 octets.
-- Il n'importe que `KERNEL32.dll`, et seulement ces fonctions :
-  `ExitProcess`, `GetLastError`, `GetStdHandle`, `WriteFile`. L'éditeur de
-  liens refuse toute autre importation.
+  PE32+ x86-64 de console. fib(27) : 5 632 octets (avec le socle : environ
+  630 Ko).
+- Il n'importe que `KERNEL32.dll`, et seulement ces dix fonctions :
+  `AddVectoredExceptionHandler`, `ExitProcess`, `GetConsoleMode`,
+  `GetCurrentThreadId`, `GetLastError`, `GetStdHandle`,
+  `MultiByteToWideChar`, `SetThreadStackGuarantee`, `WriteConsoleW`,
+  `WriteFile`. L'éditeur de liens refuse toute autre importation.
 - Comme le socle : adresse de chargement au hasard (ASLR, `DYNAMIC_BASE`
   et `HIGH_ENTROPY_VA`), données non exécutables (`NX_COMPAT`). Le code ne
   contient aucune adresse absolue (l'éditeur de liens n'accepte que des
@@ -500,25 +503,46 @@ encore complet sous Windows (essai : --autonome) ».
   bloc sans correction, qui permet à Windows de déplacer l'image. Aucune
   section n'est à la fois exécutable et modifiable. Le programme tourne
   sur la pile du fil principal, réservée à 256 Mo par l'en-tête.
-- Testé : la structure de l'exécutable (importations, relocations,
-  sections, somme de contrôle) ; sous Wine, fib(27) et fib(-5) donnent la
-  sortie, les erreurs et le code de retour de l'interpréteur, et la même
-  image tourne chargée à quatre adresses (0x140000000, 0x180000000,
-  0x200000000, 0x7FF612340000). La CI lance fib sur un vrai Windows, et
-  une copie dont l'adresse préférée est déjà prise (0x7FFE0000), que
-  Windows doit donc déplacer. Wine, lui, ne lance pas une telle copie dans
-  l'installation minimale des tests (il passe alors par son `start.exe`).
-- Pas encore : seul fib est essayé sous Windows ; les autres tests du
-  niveau 4 (erreurs, réels, prédéfinies, pile épuisée, sortie fermée…) ne
-  tournent que sous Linux. La pile épuisée n'est pas encore traitée comme
-  par le socle (son message de Rust et le code `0xC00000FD`). Les erreurs
-  (rapport, code 1) et la sortie fermée (code 141) sont écrites mais pas
-  encore testées sous Windows. Le texte part en octets UTF-8 (`WriteFile`)
-  : redirigé vers un fichier ou un tuyau, c'est ce qu'écrit le socle ; dans
-  une console, le socle passe par `WriteConsoleW`, pas encore le niveau 4
-  (les accents dans une console ne sont pas testés).
-- Non testé : un vrai Windows en local (Wine seulement ; le vrai Windows
-  est celui de la CI) ; Defender et SmartScreen sur la machine d'un
+- Pile épuisée, comme la bibliothèque de Rust (donc le socle) : un
+  gestionnaire d'exceptions (`AddVectoredExceptionHandler`) écrit
+  « thread 'main' (n° du fil) has overflowed its stack » sur la sortie
+  d'erreur, puis laisse Windows arrêter le programme avec le code
+  `0xC00000FD` ; `SetThreadStackGuarantee` lui garde 20 Ko de pile.
+- Console : comme Rust, `GetConsoleMode` décide. Vers une console, le
+  texte UTF-8 devient de l'UTF-16 (`MultiByteToWideChar`) écrit par
+  `WriteConsoleW`, par morceaux de 1 Ko au plus coupés entre deux
+  caractères ; la page de code de la console n'est pas touchée. Vers un
+  fichier ou un tuyau, les octets UTF-8 partent tels quels (`WriteFile`).
+- Vérifié sur un vrai Windows par la CI (run 51825612586, image GitHub
+  `windows-latest`) : 52 programmes sans runtime, ceux des tests du
+  niveau 4, y donnent la sortie, les erreurs et le code de retour de
+  l'interpréteur, dont les erreurs (code 1), la sortie fermée (code 141)
+  et la pile épuisée (exactement la ligne de Rust, comme le socle, puis
+  le code `0xC00000FD`) ; fib tourne aussi dans une copie dont l'adresse
+  préférée est déjà prise (0x7FFE0000), que Windows doit donc déplacer.
+  Dans une vraie console, un texte accentué avec une ligne de 2 501
+  caractères (coupée par morceaux au milieu d'un « € ») s'affiche
+  exactement, sans runtime comme avec le socle, et la page de code de la
+  console (437 sur cette machine) reste la même.
+- Les tests de l'éditeur de liens vérifient la structure de l'exécutable
+  (importations, relocations, sections, somme de contrôle). En local, sous
+  Wine (la CI, elle, compile ces programmes et les lance sur le vrai
+  Windows) : les tests du niveau 4 de Linux, avec les mêmes programmes,
+  comparent l'interpréteur, le niveau 4 et le socle ; fib tourne chargé à
+  quatre adresses
+  (0x140000000, 0x180000000, 0x200000000, 0x7FF612340000). Les trois tests
+  propres à Linux (en-tête ELF, instructions écrites à la main, conteneur
+  vide) y sont marqués « ignored », pas réussis. Wine diffère du vrai
+  Windows sur trois points, que les tests acceptent : la pile épuisée y
+  finit avec le code 1 (Wine ne tient pas compte de
+  `SetThreadStackGuarantee` sur le fil principal, et son propre
+  répartiteur d'exceptions déborde après le message ; le socle, dont le
+  programme tourne sur un second fil, y finit avec 9) ; il ne lance pas
+  une copie à l'adresse préférée déjà prise dans l'installation minimale
+  des tests (il passe alors par son `start.exe`) ; il n'y a pas de
+  console, donc `WriteConsoleW` n'est essayé que sur le vrai Windows.
+- Non testé : un vrai Windows en local ; les caractères hors du plan de
+  base (𝄞) dans une console ; Defender et SmartScreen sur la machine d'un
   utilisateur (l'exécutable n'est pas signé).
 
 ## Le socle
@@ -651,9 +675,13 @@ sortie qu'avec le socle), la fonction
 qui finit sans rendre, `lever`, les boucles, les modules, la pile épuisée,
 la sortie fermée, l'en-tête ELF (moins de 8 Ko, pas d'interpréteur ni de
 table dynamique), le désassemblage des instructions écrites à la main
-(objdump ou llvm-objdump), l'exécution dans un conteneur vide, et les refus. Pour Windows,
-`autonome_windows_fib` essaie fib compilé avec `--autonome` (voir
-[Windows (à l'essai)](#windows-à-lessai)).
+(objdump ou llvm-objdump), l'exécution dans un conteneur vide, et les refus. Pour Windows, les
+mêmes tests tournent sous Wine, sauf les trois propres à Linux (en-tête
+ELF, instructions écrites à la main, conteneur vide), marqués « ignored »
+d'après `FARI_TEST_CIBLE` (`build.rs`) ; `autonome_windows_fib` y ajoute
+l'image déplacée, `autonome_windows_console` la console (voir
+[Windows x86-64](#windows-x86-64)). `autonome_arrondis_cas_limites`
+compare les arrondis sur leurs cas limites sur chaque système.
 
 Le serveur Wine permanent évite que les messages des processus que Wine
 lance en arrière-plan (son `explorer.exe`, sans écran) n'arrivent dans les
@@ -666,7 +694,8 @@ dont le socle, construit sur un Mac, est donné par `FARI_SOCLE`). La CI
 fait tourner le corpus sur Linux x86-64 et sur un vrai processeur ARM64 ;
 elle compile aussi le corpus pour Windows, puis lance les programmes
 exportés sur un vrai Windows et compare (y compris la pile épuisée et la
-sortie fermée). Pour macOS, elle construit le socle sur un Mac, compile
+sortie fermée), et lance dans une vraie console ceux qui écrivent des
+accents, en lisant l'écran. Pour macOS, elle construit le socle sur un Mac, compile
 le corpus sous Linux avec lui, puis lance les programmes sur un vrai Mac à
 puce Apple (ARM64 directement, x86-64 par Rosetta 2), vérifie chaque
 signature avec `codesign` et compare de même.
