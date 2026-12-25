@@ -288,6 +288,11 @@ jobs:
               }
           }
           '@
+          # Une fois la console ouverte, ce que pwsh écrit dans le journal passe
+          # par la page de code de cette console (437) : seulement de l'ASCII
+          # ensuite, les autres caractères en \u{…}, les fins de ligne en \n.
+          $ascii = { param($t) -join ($t.ToCharArray() | ForEach-Object {
+            if ($_ -eq "`n") { '\n' } elseif ([int]$_ -lt 128) { [string]$_ } else { '\u{{{0:x}}}' -f [int]$_ } }) }
           $echecs = 0
           $vus = 0
           foreach ($p in Get-ChildItem programmes -Filter *.exe) {
@@ -299,17 +304,17 @@ jobs:
             if ($r.Erreur) { Write-Host "::error::$($p.BaseName) : $($r.Erreur)"; $echecs++; continue }
             $ecran = $r.Ecran.TrimEnd("`n") + "`n"
             $ok = ($ecran -ceq $attendue) -and ($r.Code -eq 0) -and ($r.PageAvant -eq $r.PageApres)
-            $montre = $ecran.Replace("`n", '\n')
-            if ($montre.Length -gt 120) { $montre = $montre.Substring(0, 120) + "… ($($ecran.Length) caractères)" }
-            Write-Host "$($p.BaseName) (console) : code $($r.Code), page de code $($r.PageAvant) puis $($r.PageApres), écran : $montre"
+            $montre = & $ascii $ecran
+            if ($montre.Length -gt 200) { $montre = $montre.Substring(0, 200) + "... ($($ecran.Length) caracteres en tout)" }
+            Write-Host "$($p.BaseName) (console) : code $($r.Code), page de code $($r.PageAvant) puis $($r.PageApres), ecran lu : $montre"
             if (-not $ok) {
               $echecs++
-              Write-Host "::error::$($p.BaseName) (console) : écran différent"
-              Write-Host "--- attendu ---"; Write-Host $attendue
+              Write-Host "::error::$($p.BaseName) (console) : ecran different"
+              Write-Host "--- attendu ---"; Write-Host (& $ascii $attendue)
             }
           }
-          if ($vus -lt 2) { throw "trop peu de programmes « console » : $vus" }
-          Write-Host "$vus programmes dans une console, $echecs différences"
+          if ($vus -lt 2) { throw "trop peu de programmes console : $vus" }
+          Write-Host "$vus programmes dans une console, $echecs differences"
           if ($echecs -gt 0) { exit 1 }
           exit 0
 
