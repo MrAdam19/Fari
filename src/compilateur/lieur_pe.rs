@@ -21,30 +21,30 @@
 use super::lieur::{aligner, chercher_info_socle, verifier_info_socle};
 use fari_abi::{InfoSocle, INFO_SOCLE_ENTREE, SECTION_SOCLE};
 
-const MACHINE_AMD64: u16 = 0x8664;
-const PE32_PLUS: u16 = 0x20B;
+pub(super) const MACHINE_AMD64: u16 = 0x8664;
+pub(super) const PE32_PLUS: u16 = 0x20B;
 
-const TAILLE_EN_TETE_COFF: usize = 20;
-const TAILLE_SECTION: usize = 40;
+pub(super) const TAILLE_EN_TETE_COFF: usize = 20;
+pub(super) const TAILLE_SECTION: usize = 40;
 const TAILLE_SYMBOLE: usize = 18;
 const TAILLE_RELOCATION: usize = 10;
 
-const SCN_CNT_CODE: u32 = 0x20;
-const SCN_CNT_INITIALIZED_DATA: u32 = 0x40;
-const SCN_CNT_UNINITIALIZED_DATA: u32 = 0x80;
-const SCN_LNK_INFO: u32 = 0x200;
-const SCN_LNK_REMOVE: u32 = 0x800;
+pub(super) const SCN_CNT_CODE: u32 = 0x20;
+pub(super) const SCN_CNT_INITIALIZED_DATA: u32 = 0x40;
+pub(super) const SCN_CNT_UNINITIALIZED_DATA: u32 = 0x80;
+pub(super) const SCN_LNK_INFO: u32 = 0x200;
+pub(super) const SCN_LNK_REMOVE: u32 = 0x800;
 const SCN_ALIGN_MASQUE: u32 = 0x00F0_0000;
 const SCN_LNK_NRELOC_OVFL: u32 = 0x0100_0000;
-const SCN_MEM_DISCARDABLE: u32 = 0x0200_0000;
-const SCN_MEM_EXECUTE: u32 = 0x2000_0000;
-const SCN_MEM_READ: u32 = 0x4000_0000;
-const SCN_MEM_WRITE: u32 = 0x8000_0000;
+pub(super) const SCN_MEM_DISCARDABLE: u32 = 0x0200_0000;
+pub(super) const SCN_MEM_EXECUTE: u32 = 0x2000_0000;
+pub(super) const SCN_MEM_READ: u32 = 0x4000_0000;
+pub(super) const SCN_MEM_WRITE: u32 = 0x8000_0000;
 
-const REL_AMD64_ABSOLUTE: u16 = 0;
-const REL_AMD64_ADDR32NB: u16 = 3;
-const REL_AMD64_REL32: u16 = 4;
-const REL_AMD64_REL32_5: u16 = 9;
+pub(super) const REL_AMD64_ABSOLUTE: u16 = 0;
+pub(super) const REL_AMD64_ADDR32NB: u16 = 3;
+pub(super) const REL_AMD64_REL32: u16 = 4;
+pub(super) const REL_AMD64_REL32_5: u16 = 9;
 
 /// Répertoires de données (dans l'en-tête optionnel) dont le contenu
 /// désigne des positions dans le fichier.
@@ -54,13 +54,13 @@ const REPERTOIRE_DEBOGAGE: usize = 6;
 // ─── Lecture ──────────────────────────────────────────────────────────────
 
 /// Fichier lu avec vérification des bornes.
-struct Octets<'a> {
+pub(super) struct Octets<'a> {
     o: &'a [u8],
     quoi: &'static str,
 }
 
 impl<'a> Octets<'a> {
-    fn tranche(&self, debut: usize, taille: usize) -> Result<&'a [u8], String> {
+    pub(super) fn tranche(&self, debut: usize, taille: usize) -> Result<&'a [u8], String> {
         debut
             .checked_add(taille)
             .filter(|f| *f <= self.o.len())
@@ -77,29 +77,29 @@ impl<'a> Octets<'a> {
     }
 }
 
-fn ecrire_u16(o: &mut [u8], a: usize, v: u16) {
+pub(super) fn ecrire_u16(o: &mut [u8], a: usize, v: u16) {
     o[a..a + 2].copy_from_slice(&v.to_le_bytes());
 }
 
-fn ecrire_u32(o: &mut [u8], a: usize, v: u32) {
+pub(super) fn ecrire_u32(o: &mut [u8], a: usize, v: u32) {
     o[a..a + 4].copy_from_slice(&v.to_le_bytes());
 }
 
-fn lire_u32(o: &[u8], a: usize) -> u32 {
+pub(super) fn lire_u32(o: &[u8], a: usize) -> u32 {
     u32::from_le_bytes(o[a..a + 4].try_into().unwrap())
 }
 
 /// En-tête de section (image ou fichier objet).
 #[derive(Clone, Debug)]
-struct Section {
-    nom: [u8; 8],
-    taille_virtuelle: u32,
-    adresse: u32,
-    taille_brute: u32,
-    position: u32,
-    relocations: u32,
-    nb_relocations: u16,
-    drapeaux: u32,
+pub(super) struct Section {
+    pub(super) nom: [u8; 8],
+    pub(super) taille_virtuelle: u32,
+    pub(super) adresse: u32,
+    pub(super) taille_brute: u32,
+    pub(super) position: u32,
+    pub(super) relocations: u32,
+    pub(super) nb_relocations: u16,
+    pub(super) drapeaux: u32,
 }
 
 impl Section {
@@ -117,7 +117,7 @@ impl Section {
         })
     }
 
-    fn octets(&self) -> [u8; TAILLE_SECTION] {
+    pub(super) fn octets(&self) -> [u8; TAILLE_SECTION] {
         let mut e = [0u8; TAILLE_SECTION];
         e[..8].copy_from_slice(&self.nom);
         ecrire_u32(&mut e, 8, self.taille_virtuelle);
@@ -129,12 +129,12 @@ impl Section {
     }
 
     /// Fin de la section en mémoire (adresse relative à l'image).
-    fn fin(&self) -> u64 {
+    pub(super) fn fin(&self) -> u64 {
         self.adresse as u64 + self.taille_virtuelle.max(self.taille_brute) as u64
     }
 
     /// Alignement demandé par une section de fichier objet.
-    fn alignement(&self) -> u64 {
+    pub(super) fn alignement(&self) -> u64 {
         match (self.drapeaux & SCN_ALIGN_MASQUE) >> 20 {
             0 => 16, // valeur par défaut des fichiers objets
             n => 1 << (n - 1),
@@ -143,21 +143,21 @@ impl Section {
 }
 
 /// Symbole d'un fichier objet COFF.
-struct Symbole {
-    nom: String,
-    valeur: u32,
-    section: i16,
+pub(super) struct Symbole {
+    pub(super) nom: String,
+    pub(super) valeur: u32,
+    pub(super) section: i16,
 }
 
 /// Fichier objet COFF : en-têtes de section et symboles (indexés comme dans
 /// le fichier : les enregistrements auxiliaires occupent leur place).
-struct Objet<'a> {
-    f: Octets<'a>,
-    sections: Vec<Section>,
-    symboles: Vec<Option<Symbole>>,
+pub(super) struct Objet<'a> {
+    pub(super) f: Octets<'a>,
+    pub(super) sections: Vec<Section>,
+    pub(super) symboles: Vec<Option<Symbole>>,
 }
 
-fn lire_objet(objet: &[u8]) -> Result<Objet<'_>, String> {
+pub(super) fn lire_objet(objet: &[u8]) -> Result<Objet<'_>, String> {
     let f = Octets { o: objet, quoi: "code du programme" };
     let machine = f.u16(0)?;
     if machine != MACHINE_AMD64 {
@@ -197,7 +197,7 @@ fn lire_objet(objet: &[u8]) -> Result<Objet<'_>, String> {
 }
 
 /// Relocations d'une section de fichier objet : (position, symbole, type).
-fn relocations(o: &Objet, sec: &Section) -> Result<Vec<(u32, u32, u16)>, String> {
+pub(super) fn relocations(o: &Objet, sec: &Section) -> Result<Vec<(u32, u32, u16)>, String> {
     let mut nombre = sec.nb_relocations as usize;
     let mut debut = sec.relocations as usize;
     if sec.drapeaux & SCN_LNK_NRELOC_OVFL != 0 && nombre == 0xFFFF {
@@ -217,14 +217,14 @@ fn relocations(o: &Objet, sec: &Section) -> Result<Vec<(u32, u32, u16)>, String>
 // ─── Édition des liens ────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Droits {
+pub(super) enum Droits {
     Execution,
     Lecture,
     Ecriture,
 }
 
 impl Droits {
-    fn de(drapeaux: u32) -> Droits {
+    pub(super) fn de(drapeaux: u32) -> Droits {
         if drapeaux & SCN_MEM_EXECUTE != 0 {
             Droits::Execution
         } else if drapeaux & SCN_MEM_WRITE != 0 {
@@ -497,7 +497,7 @@ fn adresse_de(sections: &[Section], position: usize) -> Option<u64> {
 
 /// Somme de contrôle d'une image PE (celle de `CheckSumMappedFile`), le
 /// champ qui la contient (à `champ`) compté comme nul.
-fn somme_de_controle(o: &[u8], champ: usize) -> u32 {
+pub(super) fn somme_de_controle(o: &[u8], champ: usize) -> u32 {
     let mut somme: u64 = 0;
     for (i, mot) in o.chunks(2).enumerate() {
         if i * 2 == champ || i * 2 == champ + 2 {

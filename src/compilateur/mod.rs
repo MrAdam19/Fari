@@ -14,6 +14,7 @@ pub mod abaisser;
 pub mod analyse;
 pub mod lieur;
 pub mod lieur_autonome;
+pub mod lieur_autonome_pe;
 pub mod lieur_macho;
 pub mod lieur_pe;
 pub mod modules;
@@ -103,10 +104,14 @@ fn rapport_avec(titre: &str, fichiers: &[String], e: analyse::Erreur) -> String 
     format!("{titre} — [{f}] {ligne}{}", modules::sans_marques(&e.message))
 }
 
-/// Exécutable sans runtime (niveau 4, Linux).
+/// Exécutable sans runtime (niveau 4) : ELF (Linux) ou PE (Windows).
 pub fn vers_executable_autonome(ir: &fari_ir::Module, triple: &str) -> Result<Vec<u8>, String> {
     let objet = fari_gen_cranelift::generer_autonome(ir, triple)?;
-    lieur_autonome::lier_autonome(&objet)
+    if triple.contains("-windows") {
+        lieur_autonome_pe::lier_autonome_pe(&objet)
+    } else {
+        lieur_autonome::lier_autonome(&objet)
+    }
 }
 
 /// Début du message d'un refus du niveau 4.
@@ -258,9 +263,12 @@ pub fn lancer(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(e) => { eprintln!("✦ Sagrament rompu — impossible de lire '{source}': {e}"); return 1; }
     };
+    // Le niveau 4 : complet sous Linux ; à l'essai sous Windows x86-64
+    // (seulement avec --autonome) ; pas encore pour macOS.
     let linux = cible.starts_with("linux-");
-    if autonome && !linux {
-        eprintln!("fari compiler : --autonome (niveau 4, sans runtime) ne vise encore que Linux (cible « {cible} »)");
+    let windows = cible == "windows-x86_64";
+    if autonome && !linux && !windows {
+        eprintln!("fari compiler : --autonome (niveau 4, sans runtime) ne vise pas encore macOS (cible « {cible} »)");
         return 2;
     }
     let sortie = sortie.unwrap_or_else(|| {
@@ -286,10 +294,12 @@ pub fn lancer(args: &[String]) -> i32 {
     // Mode automatique : sans runtime si tout le programme le permet (Linux).
     let mut raison = if force_socle {
         "demandé par --socle".to_string()
+    } else if windows {
+        "le niveau 4 n'est pas encore complet sous Windows (essai : --autonome)".to_string()
     } else {
-        "le niveau 4 ne vise encore que Linux".to_string()
+        "le niveau 4 ne vise pas encore macOS".to_string()
     };
-    if linux && !force_socle {
+    if (linux || autonome) && !force_socle {
         match vers_ir_autonome(&texte, &source) {
             Err(e) => { eprintln!("{e}"); return 1; }
             Ok(Ok(compile)) => {

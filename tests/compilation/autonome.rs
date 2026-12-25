@@ -485,28 +485,41 @@ fn autonome_choix_du_mode() {
     assert!(c.status.success(), "{}", texte(&c.stderr));
     let e = texte(&c.stderr);
     assert_eq!(e.lines().count(), 1, "{e}");
+    // Windows : le niveau 4 seulement à l'essai (--autonome) ; macOS : pas
+    // encore.
+    const WINDOWS: &str = "fari compiler : mode socle (runtime incluse) — le niveau 4 n'est pas encore complet sous Windows (essai : --autonome)\n";
+    const MACOS: &str = "fari compiler : mode socle (runtime incluse) — le niveau 4 ne vise pas encore macOS\n";
     if linux() {
         assert!(e.starts_with("fari compiler : mode socle (runtime incluse) — sans runtime impossible : [prog.fari] Ligne 1 — « t » n'a pas de type"), "{e}");
+    } else if windows() {
+        assert_eq!(e, WINDOWS);
     } else {
-        assert_eq!(e, "fari compiler : mode socle (runtime incluse) — le niveau 4 ne vise encore que Linux\n");
+        assert_eq!(e, MACOS);
     }
     // --autonome : refus nommant la construction et ce qu'il faut écrire.
     let a = Command::new(FARI).args(["compiler", "prog.fari", "--autonome"]).args(option_cible()).current_dir(&d).output().unwrap();
-    if linux() {
+    if linux() || windows() {
         assert_eq!(a.status.code(), Some(1));
         assert!(texte(&a.stderr).contains("Écrivez « quet t: entier <- … »"), "{}", texte(&a.stderr));
     } else {
         assert_eq!(a.status.code(), Some(2), "{}", texte(&a.stderr));
-        assert!(texte(&a.stderr).contains("ne vise encore que Linux"), "{}", texte(&a.stderr));
+        assert!(texte(&a.stderr).contains("ne vise pas encore macOS"), "{}", texte(&a.stderr));
     }
     // --socle : la runtime, même pour un programme typé.
     std::fs::write(d.join("prog.fari"), "dist(1)\n").unwrap();
     let s = compiler_avec(&d, &["--socle"], "prog");
     assert!(s.status.success(), "{}", texte(&s.stderr));
+    assert_eq!(texte(&s.stderr), "fari compiler : mode socle (runtime incluse) — demandé par --socle\n");
+    // Un programme typé, en mode automatique : sans runtime sous Linux ; le
+    // socle ailleurs, avec la raison exacte.
+    let c = compiler(&d);
+    assert!(c.status.success(), "{}", texte(&c.stderr));
     if linux() {
-        assert_eq!(texte(&s.stderr), "fari compiler : mode socle (runtime incluse) — demandé par --socle\n");
-        let c = compiler(&d);
         assert!(mode_autonome(&c));
+    } else if windows() {
+        assert_eq!(texte(&c.stderr), WINDOWS);
+    } else {
+        assert_eq!(texte(&c.stderr), MACOS);
     }
 }
 
@@ -909,4 +922,49 @@ fn autonome_copies_du_principal() {
     );
     assert_eq!(r.code, Some(0), "{}", r.erreurs);
     assert_eq!(r.sortie, "f 2 5 0.5\ng 0.5 faux 9\ng 0.5 faux 9\nf 1 5 0.5\n10 5 2.0 2.0 vrai 9 9 0.25 vrai\n");
+}
+
+/// Copie de l'exécutable Windows `exe` avec une autre adresse de chargement
+/// préférée (`ImageBase`) : le code ne doit dépendre d'aucune.
+fn autre_base(exe: &[u8], base: u64) -> Vec<u8> {
+    let mut o = exe.to_vec();
+    let pe = u32::from_le_bytes(o[0x3C..0x40].try_into().unwrap()) as usize;
+    o[pe + 24 + 24..pe + 24 + 32].copy_from_slice(&base.to_le_bytes());
+    o
+}
+
+/// Windows (à l'essai, `--autonome`) : fib sans runtime, exécutable PE
+/// qui ne dépend que de kernel32 ; même sortie, mêmes erreurs, même code
+/// que l'interpréteur. Sous Wine, la même image tourne à plusieurs adresses
+/// ; pour le vrai Windows, elle est aussi exportée avec une adresse
+/// préférée déjà prise (0x7FFE0000, données partagées du noyau), ce qui
+/// oblige le chargeur à la déplacer (Wine, lui, repasse alors par
+/// `start.exe`, que son installation minimale des tests ne sait pas lancer).
+#[test]
+fn autonome_windows_fib() {
+    if !windows() {
+        return;
+    }
+    let source = "savir fib(n: entier) rend entier:\n    si n < 2:\n        rendre n\n    ci fine\n    rendre fib(n - 1) + fib(n - 2)\nci fine\ndist(fib(27))\ndist(fib(-5))\n";
+    let d = dossier("n4_windows_fib");
+    std::fs::write(d.join("prog.fari"), source).unwrap();
+    let c = compiler_avec(&d, &["--autonome"], "prog");
+    assert!(c.status.success() && mode_autonome(&c), "{}", texte(&c.stderr));
+    let exe_ = std::fs::read(d.join(exe("prog"))).unwrap();
+    assert!(exe_.len() < 8192, "{} octets", exe_.len());
+    let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+    assert_eq!(interprete.sortie, "196418\n-5\n");
+    exporter("n4_windows_fib", &d, "egal", &interprete);
+    let deplace = dossier("n4_windows_fib_deplace");
+    std::fs::write(deplace.join(exe("prog")), autre_base(&exe_, 0x7FFE_0000)).unwrap();
+    exporter("n4_windows_fib_deplace", &deplace, "egal", &interprete);
+    if !lancable() {
+        return;
+    }
+    assert_eq!(executer(natif(d.join(exe("prog"))).current_dir(&d)), interprete);
+    for base in [0x1_8000_0000u64, 0x2_0000_0000, 0x7FF6_1234_0000] {
+        let nom = format!("prog_{base:x}.exe");
+        std::fs::write(d.join(&nom), autre_base(&exe_, base)).unwrap();
+        assert_eq!(executer(natif(d.join(&nom)).current_dir(&d)), interprete, "adresse {base:#x}");
+    }
 }

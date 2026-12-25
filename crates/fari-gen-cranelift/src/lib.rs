@@ -39,7 +39,7 @@ mod fonctions_reelles;
 mod modulo_reel;
 mod structure;
 pub use affichage_reel::TAILLE_REEL;
-pub use autonome::{generer_autonome, APPEL_SYSTEME, DEMARRAGE, RESTAURATEUR, SUR_PILE};
+pub use autonome::{generer_autonome, APPEL_SYSTEME, DEMARRAGE, KERNEL32, PREFIXE_IMPORTATION, RESTAURATEUR, SUR_PILE};
 
 /// Le service rend-il une valeur (par une adresse, voir `fari_abi::Genre`) ?
 fn rend_valeur(s: Service) -> bool {
