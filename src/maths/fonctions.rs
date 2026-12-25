@@ -379,11 +379,12 @@ pub fn arrondir(v: &Value, chiffres: i64) -> FariResult<Value> {
         }
         Value::Complexe(z) => {
             let f = 10f64.powi(chiffres as i32);
-            Ok(Value::Complexe(Complex64::new((z.re * f).round() / f, (z.im * f).round() / f)))
+            let arrondi = |x: f64| fari_commun::nombres::arrondi(x * f) / f;
+            Ok(Value::Complexe(Complex64::new(arrondi(z.re), arrondi(z.im))))
         }
         autre => {
             let x = autre.to_number().ok_or_else(|| err(format!("arrondir : nombre attendu, reçu {}.", autre.type_name())))?;
-            if chiffres == 0 { return Ok(nombre::arrondi_entier(&Value::Float(x), nombre::Arrondi::Proche).unwrap_or(Value::Float(x.round()))); }
+            if chiffres == 0 { return Ok(nombre::arrondi_entier(&Value::Float(x), nombre::Arrondi::Proche).unwrap_or(Value::Float(fari_commun::nombres::arrondi(x)))); }
             Ok(Value::Float(fari_commun::nombres::arrondir(x, chiffres)))
         }
     })

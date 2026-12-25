@@ -125,8 +125,8 @@ impl Fonc {
                     0.0
                 }
             }
-            Fonc::Plancher => x.floor(),
-            Fonc::Plafond => x.ceil(),
+            Fonc::Plancher => nombres::plancher(x),
+            Fonc::Plafond => nombres::plafond(x),
         }
     }
 
@@ -213,7 +213,7 @@ unsafe fn calcul(fonction: Fonction, nom: &str, args: &[Valeur]) -> Calcul {
         }
         Fonction::Troncature => terme_a_terme(arg(args, 0, "x")?, &|v| match vue(v) {
             V::Entier(_) | V::Grand(_) => Ok(copie(v)),
-            V::Reel(f) => Ok(arrondi(f.trunc())),
+            V::Reel(f) => Ok(arrondi(nombres::troncature(f))),
             _ => Err("nombre réel attendu.".to_string()),
         }),
         Fonction::PartieFractionnaire => terme_a_terme(arg(args, 0, "x")?, &|v| {
@@ -520,7 +520,7 @@ unsafe fn arrondir(v: Valeur, chiffres: i64) -> Calcul {
         autre => {
             let x = autre.en_nombre().ok_or_else(|| format!("arrondir : nombre attendu, reçu {}.", autre.type_nom()))?;
             if chiffres == 0 {
-                return Ok(arrondi(x.round()));
+                return Ok(arrondi(nombres::arrondi(x)));
             }
             Ok(valeur::reel(nombres::arrondir(x, chiffres)))
         }

@@ -112,6 +112,32 @@ pub fn cbrt(x: f64) -> f64 {
     libm::cbrt(x)
 }
 
+// Arrondis vers un entier, ceux de musl aussi. `f64::round` de Rust appelle
+// la fonction `round` du système : celle de mingw-w64 (Windows), liée dans
+// l'exécutable, donne 1 pour 0.49999999999999994 (au lieu de 0). Plancher,
+// plafond et troncature y sont justes, mais passent ici aussi : un seul
+// calcul, les mêmes résultats partout.
+
+/// Entier le plus proche, la moitié loin de zéro (`arrondir(x)`).
+pub fn arrondi(x: f64) -> f64 {
+    libm::round(x)
+}
+
+/// Plus grand entier inférieur ou égal (`plancher`).
+pub fn plancher(x: f64) -> f64 {
+    libm::floor(x)
+}
+
+/// Plus petit entier supérieur ou égal (`plafond`).
+pub fn plafond(x: f64) -> f64 {
+    libm::ceil(x)
+}
+
+/// Partie entière vers zéro (`troncature`).
+pub fn troncature(x: f64) -> f64 {
+    libm::trunc(x)
+}
+
 // ─── Primalité ───────────────────────────────────────────────────────────
 
 pub const PETITS_PREMIERS: [u64; 25] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97];
@@ -378,7 +404,7 @@ pub fn log_exact(x: &BigInt, b: &BigInt) -> Option<i64> {
 /// est négatif) : `arrondir(x, n)` avec n ≠ 0.
 pub fn arrondir(x: f64, chiffres: i64) -> f64 {
     let f = 10f64.powi(chiffres as i32);
-    (x * f).round() / f
+    arrondi(x * f) / f
 }
 
 /// Entier d'un réel déjà arrondi et fini : sur 64 bits s'il y tient, sinon
@@ -424,5 +450,60 @@ mod tests {
         assert_eq!(arrondir(1234.5, -2), 1200.0);
         assert_eq!(entier_de_reel(3.0), Ok(3));
         assert_eq!(entier_de_reel(1e20), Err(BigInt::from(100_000_000_000_000_000_000u128)));
+    }
+
+    /// Au bit près (zéros signés compris), sur tous les systèmes : sous
+    /// Windows, `f64::round` de mingw-w64 donne 1 pour 0.49999999999999994.
+    #[test]
+    fn arrondis_cas_limites() {
+        let sous_demi = 0.499_999_999_999_999_94;
+        let grand = 4_503_599_627_370_495.5; // 2⁵² − ½ : le dernier demi exact
+        let min = 5e-324;
+        let inf = f64::INFINITY;
+        // x, plancher, plafond, troncature, arrondi
+        let cas: [(f64, f64, f64, f64, f64); 24] = [
+            (0.0, 0.0, 0.0, 0.0, 0.0),
+            (-0.0, -0.0, -0.0, -0.0, -0.0),
+            (sous_demi, 0.0, 1.0, 0.0, 0.0),
+            (-sous_demi, -1.0, -0.0, -0.0, -0.0),
+            (0.5, 0.0, 1.0, 0.0, 1.0),
+            (-0.5, -1.0, -0.0, -0.0, -1.0),
+            (0.500_000_000_000_000_1, 0.0, 1.0, 0.0, 1.0),
+            (1.5, 1.0, 2.0, 1.0, 2.0),
+            (2.5, 2.0, 3.0, 2.0, 3.0),
+            (-2.5, -3.0, -2.0, -2.0, -3.0),
+            (1.499_999_999_999_999_8, 1.0, 2.0, 1.0, 1.0),
+            (0.999_999_999_999_999_9, 0.0, 1.0, 0.0, 1.0),
+            (-0.999_999_999_999_999_9, -1.0, -0.0, -0.0, -1.0),
+            (grand, grand - 0.5, grand + 0.5, grand - 0.5, grand + 0.5),
+            (-grand, -grand - 0.5, -grand + 0.5, -grand + 0.5, -grand - 0.5),
+            (4_503_599_627_370_497.0, 4_503_599_627_370_497.0, 4_503_599_627_370_497.0, 4_503_599_627_370_497.0, 4_503_599_627_370_497.0),
+            (min, 0.0, 1.0, 0.0, 0.0),
+            (-min, -1.0, -0.0, -0.0, -0.0),
+            (f64::MIN_POSITIVE, 0.0, 1.0, 0.0, 0.0),
+            (1e300, 1e300, 1e300, 1e300, 1e300),
+            (-1e300, -1e300, -1e300, -1e300, -1e300),
+            (123_456.5, 123_456.0, 123_457.0, 123_456.0, 123_457.0),
+            (inf, inf, inf, inf, inf),
+            (-inf, -inf, -inf, -inf, -inf),
+        ];
+        for (x, p, f, t, a) in cas {
+            for (nom, obtenu, attendu) in [("plancher", plancher(x), p), ("plafond", plafond(x), f), ("troncature", troncature(x), t), ("arrondi", arrondi(x), a)] {
+                assert_eq!(obtenu.to_bits(), attendu.to_bits(), "{nom}({x:e}) = {obtenu:e}, attendu {attendu:e}");
+            }
+        }
+        for g in [plancher, plafond, troncature, arrondi] {
+            assert!(g(f64::NAN).is_nan());
+        }
+        // Avec des chiffres : x × 10ⁿ arrondi, puis divisé.
+        assert_eq!(arrondir(0.049_999_999_999_999_996, 1).to_bits(), 0.0f64.to_bits());
+        assert_eq!(arrondir(-0.049_999_999_999_999_996, 1).to_bits(), (-0.0f64).to_bits());
+        assert_eq!(arrondir(1.005, 2), 1.0); // 1.005 × 100 = 100.49999999999999
+        assert_eq!(arrondir(-2.675, 2), -2.68);
+        assert_eq!(arrondir(0.125, 2), 0.13);
+        assert_eq!(arrondir(-0.125, 2), -0.13);
+        assert_eq!(arrondir(sous_demi, 0), 0.0);
+        assert_eq!(arrondir(1e300, 2), 1e300);
+        assert!(arrondir(1.0, 400).is_nan()); // 10⁴⁰⁰ : ∞, et ∞ / ∞
     }
 }

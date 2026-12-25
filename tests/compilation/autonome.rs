@@ -166,7 +166,7 @@ fn sans_runtime(nom: &str, source: &str) -> Execution {
     std::fs::write(d.join("prog.fari"), source).unwrap();
     compiler_n4(&d);
     if windows() {
-        return n4_et_socle(&format!("n4_{nom}"), &d, None);
+        return n4_et_socle(&format!("n4_{nom}"), &d);
     }
     deux_fois(&format!("n4_{nom}"), source)
 }
@@ -174,9 +174,7 @@ fn sans_runtime(nom: &str, source: &str) -> Execution {
 /// Windows : l'exécutable sans runtime déjà compilé dans `d` et le même
 /// programme avec le socle (`--socle`) doivent faire comme l'interpréteur
 /// (sous Wine) ; le premier est exporté pour le vrai Windows de la CI.
-/// `ecart_du_socle` : un écart connu du socle avec l'interpréteur (texte de
-/// l'interpréteur, texte du socle), seul admis dans sa sortie.
-fn n4_et_socle(nom: &str, d: &Path, ecart_du_socle: Option<(&str, &str)>) -> Execution {
+fn n4_et_socle(nom: &str, d: &Path) -> Execution {
     let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(d));
     exporter(nom, d, "egal", &interprete);
     let s = compiler_avec(d, &["--socle"], "prog_socle");
@@ -184,13 +182,8 @@ fn n4_et_socle(nom: &str, d: &Path, ecart_du_socle: Option<(&str, &str)>) -> Exe
     if lancable() {
         let autonome = executer(natif(d.join(exe("prog"))).current_dir(d));
         assert_eq!(autonome, interprete, "[{nom}] le programme compilé sans runtime diffère de l'interpréteur");
-        let mut attendu = Execution { sortie: interprete.sortie.clone(), erreurs: interprete.erreurs.clone(), code: interprete.code };
-        if let Some((de, vers)) = ecart_du_socle {
-            assert_eq!(attendu.sortie.matches(de).count(), 1, "[{nom}] écart introuvable : {de:?}");
-            attendu.sortie = attendu.sortie.replace(de, vers);
-        }
         let socle = executer(natif(d.join(exe("prog_socle"))).current_dir(d));
-        assert_eq!(socle, attendu, "[{nom}] le programme compilé avec le socle diffère de l'interpréteur");
+        assert_eq!(socle, interprete, "[{nom}] le programme compilé avec le socle diffère de l'interpréteur");
     }
     interprete
 }
@@ -830,19 +823,7 @@ fn autonome_predefinies() {
          quet s: entier <- signe(-x)\nquet e: entier <- min(n, 3)\nquet fl: entier <- floor(x)\nquet ro: entier <- round(x)\n\
          quet ce: entier <- ceil(x)\nquet pe: entier <- partie_entiere(-x)\nquet ab: entier <- absolu(n)\n\
          dist(s + e, fl, ro, ce, pe, ab, minimum(x, 1.0), maximum(x, 1.0), float(n), int(x), en_nombre(-x), sqrt(x))\n";
-    let r = if windows() {
-        // Le socle sous Windows arrondit 0.49999999999999994 à 1 (l'interpréteur
-        // et le niveau 4 : 0). `f64::round` de Rust y appelle le `round` de
-        // mingw-w64 (libmsvcrt.a), lié dans l'exécutable : ni Wine ni une DLL
-        // de Windows n'y sont pour rien. Défaut du socle, connu, pas encore
-        // corrigé.
-        let d = dossier("n4_predefinies");
-        std::fs::write(d.join("prog.fari"), source).unwrap();
-        compiler_n4(&d);
-        n4_et_socle("n4_predefinies", &d, Some(("\n-1 0 0 -2 1000000000000000000\n", "\n-1 0 1 -2 1000000000000000000\n")))
-    } else {
-        sans_runtime("predefinies", source)
-    };
+    let r = sans_runtime("predefinies", source);
     assert_eq!(r.code, Some(0), "{}", r.erreurs);
     assert_eq!(
         r.sortie,
@@ -858,6 +839,43 @@ fn autonome_predefinies() {
          9223372036854774784 -9223372036854775808 4503599627370496\n\
          2 7 -3 1000000000000001\n\
          -8 2 3 3 -3 7 1.0 2.5 -7.0 2 -2 1.5811388301\n"
+    );
+}
+
+/// Arrondis aux cas limites (demi juste en dessous de ½, 2⁵² − ½, plus
+/// petit réel, zéros signés, chiffres après la virgule) : interpréteur,
+/// sans runtime et socle, sur chaque système. Sous Windows, le `round` de
+/// mingw-w64 donnait 1 pour 0.49999999999999994 ; tous passent par libm.
+#[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
+fn autonome_arrondis_cas_limites() {
+    if !niveau_4() {
+        return;
+    }
+    // Sans runtime, l'entier rendu par un arrondi d'un réel doit être typé :
+    // d'où les fonctions qui rendent un entier.
+    let r = sans_runtime(
+        "arrondis",
+        "savir ar(y: reel) rend entier:\n    rendre arrondir(y)\nci fine\n\
+         savir pl(y: reel) rend entier:\n    rendre plancher(y)\nci fine\n\
+         savir pf(y: reel) rend entier:\n    rendre plafond(y)\nci fine\n\
+         savir tr(y: reel) rend entier:\n    rendre troncature(y)\nci fine\n\
+         quet a <- 0.49999999999999994\nquet g <- 4503599627370495.5\nquet m <- 5e-324\nquet z <- -0.0\n\
+         dist(ar(a), ar(-a), ar(0.5), ar(-0.5), ar(2.5), ar(-2.5), ar(g), ar(-g), ar(m))\n\
+         dist(pl(a), pl(-a), pl(m), pl(-m), pl(z), pl(g), pl(-g), pl(-2.5))\n\
+         dist(pf(a), pf(-a), pf(m), pf(-m), pf(z), pf(g), pf(-g), pf(-2.5))\n\
+         dist(tr(a), tr(-a), tr(m), tr(-m), tr(z), tr(g), tr(-g), tr(-2.5))\n\
+         dist(arrondir(0.049999999999999996, 1), arrondir(-0.049999999999999996, 1), arrondir(1.005, 2), arrondir(2.675, 2), arrondir(-2.675, 2))\n\
+         dist(arrondir(0.125, 2), arrondir(-0.125, 2), arrondir(1234.5, -2), arrondir(-1250.0, -2), arrondir(a, 3), arrondir(z, 2), arrondir(-1.005, 2))\n",
+    );
+    assert_eq!(
+        r.sortie,
+        "0 0 1 -1 3 -3 4503599627370496 -4503599627370496 0\n\
+         0 -1 0 -1 0 4503599627370495 -4503599627370496 -3\n\
+         1 0 1 0 0 4503599627370496 -4503599627370495 -2\n\
+         0 0 0 0 0 4503599627370495 -4503599627370495 -2\n\
+         0.0 -0.0 1.0 2.68 -2.68\n\
+         0.13 -0.13 1200.0 -1300.0 0.5 -0.0 -1.0\n"
     );
 }
 

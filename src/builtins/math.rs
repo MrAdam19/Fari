@@ -42,18 +42,15 @@ pub fn absolu(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn arrondir(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = num_arg(&args, 0, "arrondir", line)?;
     let decimals = args.get(1).and_then(|v| v.to_int()).unwrap_or(0);
-    if decimals == 0 { Ok(Value::Int(n.round() as i64)) }
-    else {
-        let f = 10f64.powi(decimals as i32);
-        Ok(Value::Float((n * f).round() / f))
-    }
+    if decimals == 0 { Ok(Value::Int(fari_commun::nombres::arrondi(n) as i64)) }
+    else { Ok(Value::Float(fari_commun::nombres::arrondir(n, decimals))) }
 }
 
 pub fn plancher(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    Ok(Value::Int(num_arg(&args, 0, "plancher", line)?.floor() as i64))
+    Ok(Value::Int(fari_commun::nombres::plancher(num_arg(&args, 0, "plancher", line)?) as i64))
 }
 pub fn plafond(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    Ok(Value::Int(num_arg(&args, 0, "plafond", line)?.ceil() as i64))
+    Ok(Value::Int(fari_commun::nombres::plafond(num_arg(&args, 0, "plafond", line)?) as i64))
 }
 pub fn racine(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Float(num_arg(&args, 0, "racine", line)?.sqrt()))

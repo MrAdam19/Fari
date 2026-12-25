@@ -506,10 +506,10 @@ pub fn arrondi_entier(v: &Value, mode: Arrondi) -> Option<Value> {
         }.to_integer()),
         Value::Float(f) => {
             let r = match mode {
-                Arrondi::Plancher => f.floor(),
-                Arrondi::Plafond => f.ceil(),
-                Arrondi::Proche => f.round(),
-                Arrondi::Tronque => f.trunc(),
+                Arrondi::Plancher => fari_commun::nombres::plancher(*f),
+                Arrondi::Plafond => fari_commun::nombres::plafond(*f),
+                Arrondi::Proche => fari_commun::nombres::arrondi(*f),
+                Arrondi::Tronque => fari_commun::nombres::troncature(*f),
             };
             if !r.is_finite() { return Some(Value::Float(r)); }
             match fari_commun::nombres::entier_de_reel(r) { Ok(n) => Value::Int(n), Err(n) => entier(n) }

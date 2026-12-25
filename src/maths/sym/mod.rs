@@ -166,7 +166,7 @@ impl Fonc {
             Fonc::Ln => fari_commun::nombres::ln(x),
             Fonc::Abs => x.abs(),
             Fonc::Signe => if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 },
-            Fonc::Plancher => x.floor(), Fonc::Plafond => x.ceil(),
+            Fonc::Plancher => fari_commun::nombres::plancher(x), Fonc::Plafond => fari_commun::nombres::plafond(x),
         }
     }
 
