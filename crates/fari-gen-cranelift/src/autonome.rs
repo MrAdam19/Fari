@@ -1,0 +1,1175 @@
+//! Sans runtime (niveau 4) : le programme et tout ce qu'il lui faut pour
+//! tourner seul sous Linux, produits par Cranelift.
+//!
+//! Seuls quatre petits morceaux de code machine ne peuvent pas l'être (un
+//! appel système, un changement de pile, le point d'entrée) : ils sont
+//! écrits à la main et ajoutés par l'éditeur de liens de `fari compiler`,
+//! qui définit les symboles [`APPEL_SYSTEME`], [`SUR_PILE`] et
+//! [`RESTAURATEUR`], et appelle [`DEMARRAGE`] depuis `_start`.
+//!
+//! # Déroulement
+//!
+//! 1. `fari_demarrage` ignore SIGPIPE (une écriture sur un tuyau fermé
+//!    échoue alors avec EPIPE, comme dans un programme Rust), réserve une
+//!    pile de 256 Mo précédée d'une zone de garde de 64 Ko (et, dessous, la
+//!    pile de secours des signaux), installe le gestionnaire de SIGSEGV et
+//!    SIGBUS, puis passe sur la grande pile. Si la réservation échoue, le
+//!    programme tourne sur la pile du processus.
+//! 2. `fari_lancer` appelle le programme ; à son retour : code 0, 141 si la
+//!    sortie standard a été fermée, ou rapport d'erreur et code 1.
+//! 3. Une faute dans la zone de garde (récursion trop profonde) écrit le
+//!    message de Rust et arrête le programme par SIGABRT (code 134), comme
+//!    la runtime et l'interpréteur.
+//!
+//! # Contexte
+//!
+//! Le premier paramètre de chaque fonction est l'adresse du contexte (en
+//! `.data`, seule donnée modifiable) : erreur en cours (code, deux mots, ligne) et bornes de la zone
+//! de garde. L'erreur est au même endroit qu'avec la runtime
+//! (`fari_abi::CONTEXTE_ERREUR`) : le code qui la vérifie est le même.
+
+use std::collections::{BTreeSet, HashMap};
+
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::{self, types, AbiParam, InstBuilder, MemFlagsData, Signature, UserFuncName};
+use cranelift_codegen::Context;
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
+
+use fari_abi::{erreur as code_erreur, operation};
+use fari_ir as fir;
+
+use super::{Generateur, MEM};
+
+/// Code d'erreur (`CTX_CODE`), 0 : aucune.
+pub const CTX_CODE: i32 = fari_abi::CONTEXTE_ERREUR;
+/// Premier et second mots de l'erreur (opérandes, texte du message…).
+pub const CTX_A: i32 = 16;
+pub const CTX_B: i32 = 24;
+/// Ligne de l'erreur (voir `fari_abi::BITS_LIGNE`), 0 : aucune.
+pub const CTX_LIGNE: i32 = 32;
+/// Zone de garde de la pile : [bas, haut[.
+const CTX_GARDE_BAS: i32 = 40;
+const CTX_GARDE_HAUT: i32 = 48;
+const TAILLE_CONTEXTE: usize = 56;
+
+/// Erreur « sortie standard fermée » : arrêt sans rapport, code 141.
+pub const CODE_SORTIE: u64 = 9;
+pub const SORTIE_FERMEE: &str = "Sortie standard fermée (tuyau rompu).";
+
+/// Nombre de caractères le plus grand d'un entier de 64 bits écrit en
+/// décimal (`-9223372036854775808`).
+pub const CHIFFRES_MAX: u32 = 20;
+
+/// Grande pile du programme, comme la runtime (`fari-runtime`, `PILE`).
+const PILE: i64 = 256 << 20;
+/// Zone de garde sous la pile : sans accès, une récursion trop profonde y
+/// tombe (Cranelift sonde les grandes trames page par page).
+const GARDE: i64 = 64 << 10;
+/// Pile de secours du gestionnaire de signaux, sous la zone de garde.
+const PILE_SIGNAL: i64 = 64 << 10;
+
+/// Appel système : `fari_appel_systeme(numéro, a1, …, a6)`, écrit à la main.
+pub const APPEL_SYSTEME: &str = "fari_appel_systeme";
+/// `fari_sur_pile(fonction, haut)` : appelle `fonction` sur la pile qui
+/// finit en `haut`, sans retour ; écrit à la main.
+pub const SUR_PILE: &str = "fari_sur_pile";
+/// Retour d'un gestionnaire de signal (`rt_sigreturn`), écrit à la main.
+pub const RESTAURATEUR: &str = "fari_restaurateur";
+/// Appelée par `_start`, sans paramètre ; ne revient pas.
+pub const DEMARRAGE: &str = "fari_demarrage";
+/// Le programme (fonction principale de l'IR).
+pub const PRINCIPALE: &str = "fari_principale";
+
+const SIGBUS: i64 = 7;
+const SIGSEGV: i64 = 11;
+const SIGPIPE: i64 = 13;
+const SIGABRT: i64 = 6;
+const SIG_IGN: i64 = 1;
+const SIG_UNBLOCK: i64 = 1;
+const SA_SIGINFO: i64 = 4;
+const SA_ONSTACK: i64 = 0x0800_0000;
+const SA_RESTORER: i64 = 0x0400_0000;
+const PROT_LECTURE_ECRITURE: i64 = 3;
+const MAP_PRIVATE_ANONYMOUS_NORESERVE: i64 = 0x02 | 0x20 | 0x4000;
+const EINTR: i64 = 4;
+const EPIPE: i64 = 32;
+/// Décalage de `si_addr` dans `siginfo_t`.
+const SI_ADDR: i32 = 16;
+
+/// Numéros des appels système (Linux) d'une architecture.
+struct Appels {
+    write: i64,
+    exit_group: i64,
+    mmap: i64,
+    mprotect: i64,
+    rt_sigaction: i64,
+    rt_sigprocmask: i64,
+    sigaltstack: i64,
+    gettid: i64,
+    getpid: i64,
+    tgkill: i64,
+}
+
+fn appels(architecture: target_lexicon::Architecture) -> Result<Appels, String> {
+    use target_lexicon::Architecture as A;
+    match architecture {
+        A::X86_64 => Ok(Appels {
+            write: 1,
+            exit_group: 231,
+            mmap: 9,
+            mprotect: 10,
+            rt_sigaction: 13,
+            rt_sigprocmask: 14,
+            sigaltstack: 131,
+            gettid: 186,
+            getpid: 39,
+            tgkill: 234,
+        }),
+        A::Aarch64(_) => Ok(Appels {
+            write: 64,
+            exit_group: 94,
+            mmap: 222,
+            mprotect: 226,
+            rt_sigaction: 134,
+            rt_sigprocmask: 135,
+            sigaltstack: 132,
+            gettid: 178,
+            getpid: 172,
+            tgkill: 131,
+        }),
+        autre => Err(format!("sans runtime : processeur {autre} non pris en charge")),
+    }
+}
+
+/// Contexte et fonctions de soutien, vus par le code du programme.
+#[derive(Clone)]
+pub(crate) struct Soutien {
+    contexte: DataId,
+    /// `fari_copier(destination, source, n)`.
+    pub copier: FuncId,
+    /// `fari_entier(destination, v) -> n` : `v` en décimal.
+    pub entier: FuncId,
+    /// `fari_ecrire_ligne(ctx, adresse, n)` : sur la sortie standard.
+    pub ecrire_ligne: FuncId,
+    /// `fari_puissance(ctx, a, b) -> a ** b`, vérifiée.
+    pub puissance: FuncId,
+    ecrire: FuncId,
+    rapport: FuncId,
+    lancer: FuncId,
+    signal: FuncId,
+    demarrage: FuncId,
+    appel_systeme: FuncId,
+    sur_pile: FuncId,
+    restaurateur: FuncId,
+}
+
+/// Produit le fichier objet d'un programme sans runtime (niveau 4) pour
+/// Linux (`triple` : « x86_64-unknown-linux-musl » ou
+/// « aarch64-unknown-linux-musl »). Le module doit être autonome
+/// (`fari_ir::autonome`).
+pub fn generer_autonome(m: &fir::Module, triple: &str) -> Result<Vec<u8>, String> {
+    fir::verifier(m).map_err(|e| format!("IR invalide : {e}"))?;
+    fir::autonome(m).map_err(|e| format!("IR non autonome : {e}"))?;
+    let triple: target_lexicon::Triple = triple.parse().map_err(|e| format!("cible « {triple} » : {e}"))?;
+    if triple.operating_system != target_lexicon::OperatingSystem::Linux {
+        return Err(format!("sans runtime : seul Linux est pris en charge (cible « {triple} »)"));
+    }
+    let sys = appels(triple.architecture)?;
+    let mut g = Generateur::nouveau(m, triple, None)?;
+    let soutien = declarer_soutien(&mut g)?;
+    g.soutien = Some(soutien.clone());
+    g.declarer()?;
+    g.definir_tout()?;
+    let mut s = Soutiens { g: &mut g, s: soutien, sys, constantes: HashMap::new(), ctx: Context::new(), fctx: FunctionBuilderContext::new() };
+    s.definir()?;
+    g.module.finish().emit().map_err(|e| format!("écriture du fichier objet : {e}"))
+}
+
+fn declarer_soutien(g: &mut Generateur) -> Result<Soutien, String> {
+    let i64s = |n: usize, rend: bool| {
+        let mut sig = g.module.make_signature();
+        sig.params.extend((0..n).map(|_| AbiParam::new(types::I64)));
+        if rend {
+            sig.returns.push(AbiParam::new(types::I64));
+        }
+        sig
+    };
+    let mut signal = g.module.make_signature();
+    signal.params.push(AbiParam::new(types::I32));
+    signal.params.push(AbiParam::new(types::I64));
+    signal.params.push(AbiParam::new(types::I64));
+    let fonctions: [(&str, Linkage, Signature); 12] = [
+        ("fari_copier", Linkage::Local, i64s(3, false)),
+        ("fari_entier", Linkage::Local, i64s(2, true)),
+        ("fari_ecrire_ligne", Linkage::Local, i64s(3, false)),
+        ("fari_puissance", Linkage::Local, i64s(3, true)),
+        ("fari_ecrire", Linkage::Local, i64s(3, true)),
+        ("fari_rapport", Linkage::Local, i64s(1, false)),
+        ("fari_lancer", Linkage::Local, i64s(0, false)),
+        ("fari_signal", Linkage::Local, signal),
+        (DEMARRAGE, Linkage::Export, i64s(0, false)),
+        (APPEL_SYSTEME, Linkage::Import, i64s(7, true)),
+        (SUR_PILE, Linkage::Import, i64s(2, false)),
+        (RESTAURATEUR, Linkage::Import, i64s(0, false)),
+    ];
+    let mut ids = Vec::new();
+    for (nom, liaison, sig) in fonctions {
+        ids.push(g.module.declare_function(nom, liaison, &sig).map_err(|e| format!("{nom} : {e}"))?);
+    }
+    // Des zéros écrits (pas de `.bss`) : un segment modifiable ordinaire.
+    let nom = "fari_contexte";
+    let contexte = g.module.declare_data(nom, Linkage::Local, true, false).map_err(|e| format!("{nom} : {e}"))?;
+    let mut d = DataDescription::new();
+    d.define(vec![0; TAILLE_CONTEXTE].into_boxed_slice());
+    d.set_align(16);
+    g.module.define_data(contexte, &d).map_err(|e| format!("{nom} : {e}"))?;
+    Ok(Soutien {
+        contexte,
+        copier: ids[0],
+        entier: ids[1],
+        ecrire_ligne: ids[2],
+        puissance: ids[3],
+        ecrire: ids[4],
+        rapport: ids[5],
+        lancer: ids[6],
+        signal: ids[7],
+        demarrage: ids[8],
+        appel_systeme: ids[9],
+        sur_pile: ids[10],
+        restaurateur: ids[11],
+    })
+}
+
+/// Construction des fonctions de soutien.
+struct Soutiens<'g, 'm> {
+    g: &'g mut Generateur<'m>,
+    s: Soutien,
+    sys: Appels,
+    /// Octets constants (messages) déjà créés.
+    constantes: HashMap<Vec<u8>, DataId>,
+    ctx: Context,
+    fctx: FunctionBuilderContext,
+}
+
+/// Références d'une fonction en construction.
+struct Outils<'a, 'm> {
+    g: &'a mut Generateur<'m>,
+    s: &'a Soutien,
+    sys: &'a Appels,
+    fonctions: HashMap<FuncId, ir::FuncRef>,
+    donnees: HashMap<DataId, ir::GlobalValue>,
+}
+
+impl Outils<'_, '_> {
+    /// Fonction appelée ou dont on prend l'adresse ; toujours proche (les
+    /// morceaux écrits à la main aussi) : relative au compteur ordinal.
+    fn fonction(&mut self, b: &mut FunctionBuilder, f: FuncId) -> ir::FuncRef {
+        if let Some(r) = self.fonctions.get(&f) {
+            return *r;
+        }
+        let r = self.g.module.declare_func_in_func(f, b.func);
+        b.func.dfg.ext_funcs[r].colocated = true;
+        self.fonctions.insert(f, r);
+        r
+    }
+
+    fn appeler(&mut self, b: &mut FunctionBuilder, f: FuncId, args: &[ir::Value]) -> Vec<ir::Value> {
+        let r = self.fonction(b, f);
+        let appel = b.ins().call(r, args);
+        b.inst_results(appel).to_vec()
+    }
+
+    fn adresse_fonction(&mut self, b: &mut FunctionBuilder, f: FuncId) -> ir::Value {
+        let r = self.fonction(b, f);
+        b.ins().func_addr(types::I64, r)
+    }
+
+    fn adresse(&mut self, b: &mut FunctionBuilder, d: DataId) -> ir::Value {
+        let gv = match self.donnees.get(&d) {
+            Some(gv) => *gv,
+            None => {
+                let gv = self.g.module.declare_data_in_func(d, b.func);
+                self.donnees.insert(d, gv);
+                gv
+            }
+        };
+        b.ins().symbol_value(types::I64, gv)
+    }
+
+    fn contexte(&mut self, b: &mut FunctionBuilder) -> ir::Value {
+        let c = self.s.contexte;
+        self.adresse(b, c)
+    }
+
+    /// Appel système `n` (arguments manquants : 0).
+    fn sys(&mut self, b: &mut FunctionBuilder, n: i64, args: &[ir::Value]) -> ir::Value {
+        let mut tous = vec![b.ins().iconst(types::I64, n)];
+        tous.extend_from_slice(args);
+        while tous.len() < 7 {
+            tous.push(b.ins().iconst(types::I64, 0));
+        }
+        let f = self.s.appel_systeme;
+        self.appeler(b, f, &tous)[0]
+    }
+
+    /// Fin du programme avec le code `code` (ne revient pas).
+    fn sortir(&mut self, b: &mut FunctionBuilder, code: i64) {
+        let c = b.ins().iconst(types::I64, code);
+        let n = self.sys.exit_group;
+        self.sys(b, n, &[c]);
+        b.ins().trap(ir::TrapCode::unwrap_user(1));
+    }
+
+    /// Zone de `taille` octets sur la pile.
+    fn zone(&mut self, b: &mut FunctionBuilder, taille: u32) -> ir::Value {
+        let z = b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, taille, 4));
+        b.ins().stack_addr(types::I64, z, 0)
+    }
+}
+
+/// Ligne construite dans une zone de la pile.
+struct Ligne {
+    debut: ir::Value,
+    pos: Variable,
+}
+
+impl Ligne {
+    fn nouvelle(b: &mut FunctionBuilder, debut: ir::Value) -> Ligne {
+        let pos = b.declare_var(types::I64);
+        b.def_var(pos, debut);
+        Ligne { debut, pos }
+    }
+
+    /// Ajoute `n` octets lus à `adresse`.
+    fn octets(&self, b: &mut FunctionBuilder, o: &mut Outils, adresse: ir::Value, n: ir::Value) {
+        let pos = b.use_var(self.pos);
+        let f = o.s.copier;
+        o.appeler(b, f, &[pos, adresse, n]);
+        let suite = b.ins().iadd(pos, n);
+        b.def_var(self.pos, suite);
+    }
+
+    fn entier(&self, b: &mut FunctionBuilder, o: &mut Outils, v: ir::Value) {
+        let pos = b.use_var(self.pos);
+        let f = o.s.entier;
+        let n = o.appeler(b, f, &[pos, v])[0];
+        let suite = b.ins().iadd(pos, n);
+        b.def_var(self.pos, suite);
+    }
+
+    /// Longueur de la ligne.
+    fn longueur(&self, b: &mut FunctionBuilder) -> ir::Value {
+        let pos = b.use_var(self.pos);
+        b.ins().isub(pos, self.debut)
+    }
+}
+
+impl Soutiens<'_, '_> {
+    fn definir(&mut self) -> Result<(), String> {
+        let s = self.s.clone();
+        self.fonction(s.copier, |b, p, _| copier(b, p))?;
+        self.fonction(s.entier, entier)?;
+        self.fonction(s.ecrire, ecrire)?;
+        self.fonction(s.ecrire_ligne, ecrire_ligne)?;
+        self.fonction(s.puissance, |b, p, _| puissance(b, p))?;
+        let rapport = Rapport::pour(self.g.m)?;
+        let constantes = rapport.constantes(self)?;
+        self.fonction(s.rapport, |b, p, o| rapport.construire(b, p, o, &constantes))?;
+        let principale = self.g.fonctions[self.g.m.principale.0 as usize];
+        self.fonction(s.lancer, |b, _, o| lancer(b, o, principale))?;
+        let pile = self.constante(DEBORDEMENT_DEBUT.as_bytes())?;
+        let pile_fin = self.constante(DEBORDEMENT_FIN.as_bytes())?;
+        self.fonction(s.signal, |b, p, o| signal(b, p, o, pile, pile_fin))?;
+        self.fonction(s.demarrage, |b, _, o| demarrage(b, o))?;
+        Ok(())
+    }
+
+    /// Octets constants (lecture seule), partagés.
+    fn constante(&mut self, octets: &[u8]) -> Result<DataId, String> {
+        if let Some(id) = self.constantes.get(octets) {
+            return Ok(*id);
+        }
+        let nom = format!("fari_c{}", self.constantes.len());
+        let id = self.g.module.declare_data(&nom, Linkage::Local, false, false).map_err(|e| format!("{nom} : {e}"))?;
+        let mut d = DataDescription::new();
+        d.define(octets.to_vec().into_boxed_slice());
+        self.g.module.define_data(id, &d).map_err(|e| format!("{nom} : {e}"))?;
+        self.constantes.insert(octets.to_vec(), id);
+        Ok(id)
+    }
+
+    /// Définit la fonction `id` : `corps` reçoit ses paramètres.
+    fn fonction(&mut self, id: FuncId, corps: impl FnOnce(&mut FunctionBuilder, &[ir::Value], &mut Outils)) -> Result<(), String> {
+        self.ctx.clear();
+        let decl = self.g.module.declarations().get_function_decl(id);
+        let nom = decl.linkage_name(id).into_owned();
+        self.ctx.func.signature = decl.signature.clone();
+        self.ctx.func.name = UserFuncName::user(0, id.as_u32());
+        {
+            let mut b = FunctionBuilder::new(&mut self.ctx.func, &mut self.fctx);
+            let entree = b.create_block();
+            b.append_block_params_for_function_params(entree);
+            b.switch_to_block(entree);
+            let params = b.block_params(entree).to_vec();
+            let mut o = Outils { g: &mut *self.g, s: &self.s, sys: &self.sys, fonctions: HashMap::new(), donnees: HashMap::new() };
+            corps(&mut b, &params, &mut o);
+            b.seal_all_blocks();
+            b.finalize(self.g.module.isa().frontend_config());
+        }
+        self.g
+            .module
+            .define_function(id, &mut self.ctx)
+            .map_err(|e| format!("{nom} : {}", super::erreur_cranelift(&e, &self.ctx)))?;
+        Ok(())
+    }
+}
+
+/// `fari_copier(destination, source, n)` : octet par octet.
+fn copier(b: &mut FunctionBuilder, p: &[ir::Value]) {
+    let (dst, src, n) = (p[0], p[1], p[2]);
+    let test = b.create_block();
+    let corps = b.create_block();
+    let fin = b.create_block();
+    b.append_block_param(test, types::I64);
+    let zero = b.ins().iconst(types::I64, 0);
+    b.ins().jump(test, &[ir::BlockArg::Value(zero)]);
+    b.switch_to_block(test);
+    let i = b.block_params(test)[0];
+    let reste = b.ins().icmp(IntCC::SignedLessThan, i, n);
+    b.ins().brif(reste, corps, &[], fin, &[]);
+    b.switch_to_block(corps);
+    let de = b.ins().iadd(src, i);
+    let vers = b.ins().iadd(dst, i);
+    let octet = b.ins().uload8(types::I32, MemFlagsData::new().with_notrap(), de, 0);
+    b.ins().istore8(MemFlagsData::new().with_notrap(), octet, vers, 0);
+    let suivant = b.ins().iadd_imm_s(i, 1);
+    b.ins().jump(test, &[ir::BlockArg::Value(suivant)]);
+    b.switch_to_block(fin);
+    b.ins().return_(&[]);
+}
+
+/// `fari_entier(destination, v) -> n` : `v` en décimal (`-` compris),
+/// chiffres écrits à l'envers dans une zone, puis copiés.
+fn entier(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
+    let (dst, v) = (p[0], p[1]);
+    let tampon = o.zone(b, CHIFFRES_MAX);
+    let negatif = b.ins().icmp_imm_s(IntCC::SignedLessThan, v, 0);
+    // Valeur absolue, sans signe : -i64::MIN reste 2^63 en non signé.
+    let oppose = b.ins().ineg(v);
+    let u = b.ins().select(negatif, oppose, v);
+    let boucle = b.create_block();
+    b.append_block_param(boucle, types::I64);
+    b.append_block_param(boucle, types::I64);
+    let apres = b.create_block();
+    b.append_block_param(apres, types::I64);
+    let signe = b.create_block();
+    let copie = b.create_block();
+    b.append_block_param(copie, types::I64);
+    let fin = b.ins().iconst(types::I64, i64::from(CHIFFRES_MAX));
+    b.ins().jump(boucle, &[ir::BlockArg::Value(u), ir::BlockArg::Value(fin)]);
+
+    b.switch_to_block(boucle);
+    let (u, i) = (b.block_params(boucle)[0], b.block_params(boucle)[1]);
+    let i = b.ins().iadd_imm_s(i, -1);
+    let q = b.ins().udiv_imm_u(u, 10);
+    let dix_q = b.ins().imul_imm_s(q, 10);
+    let chiffre = b.ins().isub(u, dix_q);
+    let caractere = b.ins().iadd_imm_s(chiffre, i64::from(b'0'));
+    let ou = b.ins().iadd(tampon, i);
+    b.ins().istore8(MemFlagsData::new().with_notrap(), caractere, ou, 0);
+    let encore = b.ins().icmp_imm_s(IntCC::NotEqual, q, 0);
+    b.ins().brif(encore, boucle, &[ir::BlockArg::Value(q), ir::BlockArg::Value(i)], apres, &[ir::BlockArg::Value(i)]);
+
+    b.switch_to_block(apres);
+    let i = b.block_params(apres)[0];
+    b.ins().brif(negatif, signe, &[], copie, &[ir::BlockArg::Value(i)]);
+
+    b.switch_to_block(signe);
+    let j = b.ins().iadd_imm_s(i, -1);
+    let ou = b.ins().iadd(tampon, j);
+    let moins = b.ins().iconst(types::I32, i64::from(b'-'));
+    b.ins().istore8(MemFlagsData::new().with_notrap(), moins, ou, 0);
+    b.ins().jump(copie, &[ir::BlockArg::Value(j)]);
+
+    b.switch_to_block(copie);
+    let i = b.block_params(copie)[0];
+    let debut = b.ins().iadd(tampon, i);
+    let fin = b.ins().iconst(types::I64, i64::from(CHIFFRES_MAX));
+    let n = b.ins().isub(fin, i);
+    let f = o.s.copier;
+    o.appeler(b, f, &[dst, debut, n]);
+    b.ins().return_(&[n]);
+}
+
+/// `fari_ecrire(fd, adresse, n) -> 0 ou -errno` : tout écrire, en
+/// reprenant après une interruption (EINTR) ou une écriture partielle.
+fn ecrire(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
+    let fd = p[0];
+    let boucle = b.create_block();
+    b.append_block_param(boucle, types::I64);
+    b.append_block_param(boucle, types::I64);
+    let suite = b.create_block();
+    let avance = b.create_block();
+    let echec = b.create_block();
+    let fin = b.create_block();
+    b.ins().jump(boucle, &[ir::BlockArg::Value(p[1]), ir::BlockArg::Value(p[2])]);
+
+    b.switch_to_block(boucle);
+    let (adresse, n) = (b.block_params(boucle)[0], b.block_params(boucle)[1]);
+    let w = o.sys.write;
+    let r = o.sys(b, w, &[fd, adresse, n]);
+    let interrompu = b.ins().icmp_imm_s(IntCC::Equal, r, -EINTR);
+    b.ins().brif(interrompu, boucle, &[ir::BlockArg::Value(adresse), ir::BlockArg::Value(n)], suite, &[]);
+
+    b.switch_to_block(suite);
+    // Une erreur, ou rien d'écrit (ignoré, comme une erreur autre que EPIPE).
+    let rate = b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, r, 0);
+    b.ins().brif(rate, echec, &[], avance, &[]);
+
+    b.switch_to_block(avance);
+    let adresse = b.ins().iadd(adresse, r);
+    let n = b.ins().isub(n, r);
+    let reste = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, n, 0);
+    b.ins().brif(reste, boucle, &[ir::BlockArg::Value(adresse), ir::BlockArg::Value(n)], fin, &[]);
+
+    b.switch_to_block(echec);
+    b.ins().return_(&[r]);
+    b.switch_to_block(fin);
+    let zero = b.ins().iconst(types::I64, 0);
+    b.ins().return_(&[zero]);
+}
+
+/// `fari_ecrire_ligne(ctx, adresse, n)` : sur la sortie standard. Un tuyau
+/// fermé (EPIPE) lève l'erreur « sortie fermée » ; les autres erreurs sont
+/// ignorées, comme dans la runtime.
+fn ecrire_ligne(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
+    let (ctx, adresse, n) = (p[0], p[1], p[2]);
+    let un = b.ins().iconst(types::I64, 1);
+    let f = o.s.ecrire;
+    let r = o.appeler(b, f, &[un, adresse, n])[0];
+    let ferme = b.ins().icmp_imm_s(IntCC::Equal, r, -EPIPE);
+    let lever = b.create_block();
+    let fin = b.create_block();
+    b.ins().brif(ferme, lever, &[], fin, &[]);
+    b.switch_to_block(lever);
+    let code = b.ins().iconst(types::I64, CODE_SORTIE as i64);
+    b.ins().store(MEM, code, ctx, CTX_CODE);
+    b.ins().jump(fin, &[]);
+    b.switch_to_block(fin);
+    b.ins().return_(&[]);
+}
+
+/// `fari_puissance(ctx, a, b) -> a ** b` entre entiers typés, comme
+/// `fari_runtime::entiers::puissance` (et `i64::checked_pow`, transcrit).
+fn puissance(b: &mut FunctionBuilder, p: &[ir::Value]) {
+    let (ctx, a, e) = (p[0], p[1], p[2]);
+    let negatif = b.create_block();
+    let b0 = b.create_block();
+    let b1 = b.create_block();
+    let b2 = b.create_block();
+    let b3 = b.create_block();
+    let b4 = b.create_block();
+    let un_seul = b.create_block();
+    let boucle = b.create_block();
+    let impair = b.create_block();
+    let impair_fin = b.create_block();
+    let pair = b.create_block();
+    let fin = b.create_block();
+    let depasse = b.create_block();
+    for bloc in [boucle, impair, impair_fin, pair] {
+        for _ in 0..3 {
+            b.append_block_param(bloc, types::I64);
+        }
+    }
+    b.append_block_param(fin, types::I64);
+    let arg = |v: &[ir::Value]| v.iter().map(|x| ir::BlockArg::Value(*x)).collect::<Vec<_>>();
+
+    let lt0 = b.ins().icmp_imm_s(IntCC::SignedLessThan, e, 0);
+    b.ins().brif(lt0, negatif, &[], b0, &[]);
+
+    b.switch_to_block(negatif);
+    let code = b.ins().iconst(types::I64, code_erreur::EXPOSANT_NEGATIF as i64);
+    b.ins().store(MEM, code, ctx, CTX_CODE);
+    b.ins().store(MEM, e, ctx, CTX_A);
+    let zero = b.ins().iconst(types::I64, 0);
+    b.ins().return_(&[zero]);
+
+    // a = 0 : 1 si b = 0, sinon 0.
+    b.switch_to_block(b0);
+    let a0 = b.ins().icmp_imm_s(IntCC::Equal, a, 0);
+    let zero_b = b.create_block();
+    b.ins().brif(a0, zero_b, &[], b1, &[]);
+    b.switch_to_block(zero_b);
+    let e0 = b.ins().icmp_imm_s(IntCC::Equal, e, 0);
+    let r = b.ins().uextend(types::I64, e0);
+    b.ins().return_(&[r]);
+
+    // a = 1 : 1.
+    b.switch_to_block(b1);
+    let a1 = b.ins().icmp_imm_s(IntCC::Equal, a, 1);
+    b.ins().brif(a1, un_seul, &[], b2, &[]);
+    b.switch_to_block(un_seul);
+    let un = b.ins().iconst(types::I64, 1);
+    b.ins().return_(&[un]);
+
+    // a = -1 : ±1 selon la parité.
+    b.switch_to_block(b2);
+    let am1 = b.ins().icmp_imm_s(IntCC::Equal, a, -1);
+    let moins_un = b.create_block();
+    b.ins().brif(am1, moins_un, &[], b3, &[]);
+    b.switch_to_block(moins_un);
+    let parite = b.ins().band_imm_s(e, 1);
+    let impair_v = b.ins().icmp_imm_s(IntCC::NotEqual, parite, 0);
+    let m1 = b.ins().iconst(types::I64, -1);
+    let p1 = b.ins().iconst(types::I64, 1);
+    let r = b.ins().select(impair_v, m1, p1);
+    b.ins().return_(&[r]);
+
+    // Exposant hors de u32 : dépassement.
+    b.switch_to_block(b3);
+    let trop = b.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, e, i64::from(u32::MAX));
+    b.ins().brif(trop, depasse, &[], b4, &[]);
+
+    // checked_pow : exposant nul → 1 ; sinon carrés successifs.
+    b.switch_to_block(b4);
+    let e0 = b.ins().icmp_imm_s(IntCC::Equal, e, 0);
+    let un = b.ins().iconst(types::I64, 1);
+    b.ins().brif(e0, fin, &[ir::BlockArg::Value(un)], boucle, &arg(&[a, un, e]));
+
+    b.switch_to_block(boucle);
+    let (base, acc, exp) = (b.block_params(boucle)[0], b.block_params(boucle)[1], b.block_params(boucle)[2]);
+    let bit = b.ins().band_imm_s(exp, 1);
+    b.ins().brif(bit, impair, &arg(&[base, acc, exp]), pair, &arg(&[base, acc, exp]));
+
+    b.switch_to_block(impair);
+    let (base, acc, exp) = (b.block_params(impair)[0], b.block_params(impair)[1], b.block_params(impair)[2]);
+    let (acc, deborde) = b.ins().smul_overflow(acc, base);
+    b.ins().brif(deborde, depasse, &[], impair_fin, &arg(&[base, acc, exp]));
+
+    b.switch_to_block(impair_fin);
+    let (base, acc, exp) = (b.block_params(impair_fin)[0], b.block_params(impair_fin)[1], b.block_params(impair_fin)[2]);
+    let dernier = b.ins().icmp_imm_s(IntCC::Equal, exp, 1);
+    b.ins().brif(dernier, fin, &[ir::BlockArg::Value(acc)], pair, &arg(&[base, acc, exp]));
+
+    b.switch_to_block(pair);
+    let (base, acc, exp) = (b.block_params(pair)[0], b.block_params(pair)[1], b.block_params(pair)[2]);
+    let exp = b.ins().ushr_imm_u(exp, 1);
+    let (base, deborde) = b.ins().smul_overflow(base, base);
+    b.ins().brif(deborde, depasse, &[], boucle, &arg(&[base, acc, exp]));
+
+    b.switch_to_block(fin);
+    let r = b.block_params(fin)[0];
+    b.ins().return_(&[r]);
+
+    b.switch_to_block(depasse);
+    let code = b.ins().iconst(types::I64, (code_erreur::DEPASSEMENT | operation::PUISSANCE << 8) as i64);
+    b.ins().store(MEM, code, ctx, CTX_CODE);
+    b.ins().store(MEM, a, ctx, CTX_A);
+    b.ins().store(MEM, e, ctx, CTX_B);
+    let zero = b.ins().iconst(types::I64, 0);
+    b.ins().return_(&[zero]);
+}
+
+/// `fari_lancer()` : le programme, puis la fin (code 0, 141 ou 1).
+fn lancer(b: &mut FunctionBuilder, o: &mut Outils, principale: FuncId) {
+    let ctx = o.contexte(b);
+    o.appeler(b, principale, &[ctx]);
+    let code = b.ins().load(types::I64, MEM, ctx, CTX_CODE);
+    let (ok, autre, sortie, erreur) = (b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    let rien = b.ins().icmp_imm_s(IntCC::Equal, code, 0);
+    b.ins().brif(rien, ok, &[], autre, &[]);
+    b.switch_to_block(ok);
+    o.sortir(b, 0);
+    b.switch_to_block(autre);
+    let ferme = b.ins().icmp_imm_s(IntCC::Equal, code, CODE_SORTIE as i64);
+    b.ins().brif(ferme, sortie, &[], erreur, &[]);
+    b.switch_to_block(sortie);
+    o.sortir(b, 141);
+    b.switch_to_block(erreur);
+    let f = o.s.rapport;
+    o.appeler(b, f, &[ctx]);
+    o.sortir(b, 1);
+}
+
+/// Message de Rust quand la pile est épuisée, autour du numéro du fil.
+const DEBORDEMENT_DEBUT: &str = "\nthread 'main' (";
+const DEBORDEMENT_FIN: &str = ") has overflowed its stack\nfatal runtime error: stack overflow, aborting\n";
+
+/// `fari_signal(signal, info, contexte)` : SIGSEGV ou SIGBUS. Dans la zone
+/// de garde : message de Rust et arrêt par SIGABRT (code 134). Ailleurs :
+/// action par défaut rétablie, la faute se reproduit au retour (comme le
+/// gestionnaire de Rust).
+fn signal(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, debut: DataId, fin: DataId) {
+    let sig = b.ins().uextend(types::I64, p[0]);
+    let info = p[1];
+    let ctx = o.contexte(b);
+    let adresse = b.ins().load(types::I64, MEM, info, SI_ADDR);
+    let bas = b.ins().load(types::I64, MEM, ctx, CTX_GARDE_BAS);
+    let haut = b.ins().load(types::I64, MEM, ctx, CTX_GARDE_HAUT);
+    let apres_bas = b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, adresse, bas);
+    let avant_haut = b.ins().icmp(IntCC::UnsignedLessThan, adresse, haut);
+    let dedans = b.ins().band(apres_bas, avant_haut);
+    let (debordement, autre) = (b.create_block(), b.create_block());
+    // Action par défaut : tout à zéro (SIG_DFL).
+    let action = o.zone(b, 32);
+    let zero = b.ins().iconst(types::I64, 0);
+    for d in [0, 8, 16, 24] {
+        b.ins().store(MEM, zero, action, d);
+    }
+    let huit = b.ins().iconst(types::I64, 8);
+    b.ins().brif(dedans, debordement, &[], autre, &[]);
+
+    b.switch_to_block(autre);
+    let n = o.sys.rt_sigaction;
+    o.sys(b, n, &[sig, action, zero, huit]);
+    b.ins().return_(&[]);
+
+    b.switch_to_block(debordement);
+    let taille = (DEBORDEMENT_DEBUT.len() + DEBORDEMENT_FIN.len()) as u32 + CHIFFRES_MAX;
+    let zone = o.zone(b, taille);
+    let ligne = Ligne::nouvelle(b, zone);
+    let n = o.sys.gettid;
+    let fil = o.sys(b, n, &[]);
+    let a = o.adresse(b, debut);
+    let l = b.ins().iconst(types::I64, DEBORDEMENT_DEBUT.len() as i64);
+    ligne.octets(b, o, a, l);
+    ligne.entier(b, o, fil);
+    let a = o.adresse(b, fin);
+    let l = b.ins().iconst(types::I64, DEBORDEMENT_FIN.len() as i64);
+    ligne.octets(b, o, a, l);
+    let n = ligne.longueur(b);
+    let deux = b.ins().iconst(types::I64, 2);
+    let f = o.s.ecrire;
+    o.appeler(b, f, &[deux, zone, n]);
+    // abort() : SIGABRT par défaut, débloqué, envoyé à ce fil.
+    let abrt = b.ins().iconst(types::I64, SIGABRT);
+    let n = o.sys.rt_sigaction;
+    o.sys(b, n, &[abrt, action, zero, huit]);
+    let masque = o.zone(b, 8);
+    let bit = b.ins().iconst(types::I64, 1 << (SIGABRT - 1));
+    b.ins().store(MEM, bit, masque, 0);
+    let debloquer = b.ins().iconst(types::I64, SIG_UNBLOCK);
+    let n = o.sys.rt_sigprocmask;
+    o.sys(b, n, &[debloquer, masque, zero, huit]);
+    let n = o.sys.getpid;
+    let processus = o.sys(b, n, &[]);
+    let n = o.sys.tgkill;
+    o.sys(b, n, &[processus, fil, abrt]);
+    o.sortir(b, 134);
+}
+
+/// `fari_demarrage()`, appelée par `_start`.
+fn demarrage(b: &mut FunctionBuilder, o: &mut Outils) {
+    let ctx = o.contexte(b);
+    let zero = b.ins().iconst(types::I64, 0);
+    let huit = b.ins().iconst(types::I64, 8);
+    let restaurateur = o.s.restaurateur;
+    let restaurateur = o.adresse_fonction(b, restaurateur);
+    let action = o.zone(b, 32);
+    let poser = |b: &mut FunctionBuilder, gestionnaire: ir::Value, drapeaux: i64| {
+        let drapeaux = b.ins().iconst(types::I64, drapeaux);
+        b.ins().store(MEM, gestionnaire, action, 0);
+        b.ins().store(MEM, drapeaux, action, 8);
+        b.ins().store(MEM, restaurateur, action, 16);
+        b.ins().store(MEM, zero, action, 24);
+    };
+    // SIGPIPE ignoré : un tuyau fermé fait échouer l'écriture (EPIPE).
+    let ignorer = b.ins().iconst(types::I64, SIG_IGN);
+    poser(b, ignorer, SA_RESTORER);
+    let pipe = b.ins().iconst(types::I64, SIGPIPE);
+    let n = o.sys.rt_sigaction;
+    o.sys(b, n, &[pipe, action, zero, huit]);
+
+    // Pile de secours, zone de garde (sans accès), puis la grande pile.
+    let taille = b.ins().iconst(types::I64, PILE_SIGNAL + GARDE + PILE);
+    let prot = b.ins().iconst(types::I64, PROT_LECTURE_ECRITURE);
+    let drapeaux = b.ins().iconst(types::I64, MAP_PRIVATE_ANONYMOUS_NORESERVE);
+    let moins_un = b.ins().iconst(types::I64, -1);
+    let n = o.sys.mmap;
+    let base = o.sys(b, n, &[zero, taille, prot, drapeaux, moins_un, zero]);
+    let (garde, pile, signaux) = (b.create_block(), b.create_block(), b.create_block());
+    b.append_block_param(signaux, types::I64);
+    let sans_pile = b.ins().iconst(types::I64, 0);
+    // Échec : une adresse parmi les 4095 dernières (-errno).
+    let rate = b.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, base, -4096);
+    b.ins().brif(rate, signaux, &[ir::BlockArg::Value(sans_pile)], garde, &[]);
+
+    b.switch_to_block(garde);
+    let bas = b.ins().iadd_imm_s(base, PILE_SIGNAL);
+    let taille_garde = b.ins().iconst(types::I64, GARDE);
+    let n = o.sys.mprotect;
+    let r = o.sys(b, n, &[bas, taille_garde, zero]);
+    // Sans zone de garde, pas de grande pile : celle du processus.
+    b.ins().brif(r, signaux, &[ir::BlockArg::Value(sans_pile)], pile, &[]);
+
+    b.switch_to_block(pile);
+    let haut_garde = b.ins().iadd_imm_s(bas, GARDE);
+    b.ins().store(MEM, bas, ctx, CTX_GARDE_BAS);
+    b.ins().store(MEM, haut_garde, ctx, CTX_GARDE_HAUT);
+    let secours = o.zone(b, 24);
+    let taille_secours = b.ins().iconst(types::I64, PILE_SIGNAL);
+    b.ins().store(MEM, base, secours, 0);
+    b.ins().store(MEM, zero, secours, 8);
+    b.ins().store(MEM, taille_secours, secours, 16);
+    let n = o.sys.sigaltstack;
+    o.sys(b, n, &[secours, zero]);
+    let haut = b.ins().iadd_imm_s(haut_garde, PILE);
+    b.ins().jump(signaux, &[ir::BlockArg::Value(haut)]);
+
+    // Gestionnaire de SIGSEGV et SIGBUS.
+    b.switch_to_block(signaux);
+    let haut = b.block_params(signaux)[0];
+    let signal = o.s.signal;
+    let gestionnaire = o.adresse_fonction(b, signal);
+    poser(b, gestionnaire, SA_SIGINFO | SA_ONSTACK | SA_RESTORER);
+    for s in [SIGSEGV, SIGBUS] {
+        let s = b.ins().iconst(types::I64, s);
+        let n = o.sys.rt_sigaction;
+        o.sys(b, n, &[s, action, zero, huit]);
+    }
+    let lancer = o.s.lancer;
+    let (grande, directe) = (b.create_block(), b.create_block());
+    b.ins().brif(haut, grande, &[], directe, &[]);
+    b.switch_to_block(grande);
+    let f = o.adresse_fonction(b, lancer);
+    let sur_pile = o.s.sur_pile;
+    o.appeler(b, sur_pile, &[f, haut]);
+    b.ins().trap(ir::TrapCode::unwrap_user(1));
+    b.switch_to_block(directe);
+    o.appeler(b, lancer, &[]);
+    b.ins().trap(ir::TrapCode::unwrap_user(1));
+}
+
+/// Rapport d'erreur (`✦ Sagrament rompu — [fichier] Ligne N — message`),
+/// réduit aux erreurs que le programme peut lever.
+struct Rapport {
+    /// Fichiers (programme, modules) : leurs noms bout à bout, et pour
+    /// chacun (début, longueur).
+    noms: Vec<u8>,
+    fichiers: Vec<(u32, u32)>,
+    /// Codes d'erreur possibles (dépassements : avec l'opération).
+    codes: BTreeSet<u64>,
+    /// Longueur du plus long message texte (avec sa suggestion).
+    texte_max: usize,
+}
+
+const RAPPORT_DEBUT: &str = "✦ Sagrament rompu — [";
+const DEPASSEMENT: &str = "Dépassement : ";
+const DEPASSEMENT_FIN: &str = " ne tient pas dans un entier de 64 bits (entier typé).";
+const EXPOSANT: &str = "Puissance d'entiers typés : l'exposant ";
+const EXPOSANT_FIN: &str = " est négatif (écrire des réels pour un résultat fractionnaire).";
+const INDICE: &str = "\n  ↳ Vouliez-vous dire « ";
+const INDICE_FIN: &str = " » ?";
+
+/// Symbole d'une opération dans un message de dépassement.
+fn symbole(op: u64) -> &'static str {
+    match op {
+        operation::AJOUTER => "+",
+        operation::SOUSTRAIRE => "-",
+        operation::MULTIPLIER => "*",
+        operation::DIVISER_ENTIER => "//",
+        operation::MODULO => "%",
+        _ => "**",
+    }
+}
+
+/// Message fixe d'un code d'erreur.
+fn message_fixe(code: u64) -> Option<&'static str> {
+    match code {
+        code_erreur::DIVISION_PAR_ZERO => Some("Division par zéro."),
+        code_erreur::DIVISION_ENTIERE_PAR_ZERO => Some("Division entière par zéro."),
+        code_erreur::MODULO_PAR_ZERO => Some("Modulo par zéro."),
+        code_erreur::CESSAR_HORS_BOUCLE => Some("'cessar' en dehors d'une boucle."),
+        code_erreur::AVANT_HORS_BOUCLE => Some("'avant' en dehors d'une boucle."),
+        _ => None,
+    }
+}
+
+/// Constantes du rapport, créées avant de construire la fonction.
+struct Constantes {
+    debut: DataId,
+    noms: DataId,
+    fichiers: DataId,
+    morceaux: HashMap<&'static str, DataId>,
+}
+
+impl Rapport {
+    fn pour(m: &fir::Module) -> Result<Rapport, String> {
+        let mut noms = Vec::new();
+        let mut fichiers = Vec::new();
+        for f in m.textes[m.fichier.0 as usize].split('\0') {
+            fichiers.push((noms.len() as u32, f.len() as u32));
+            noms.extend_from_slice(f.as_bytes());
+        }
+        let mut codes = BTreeSet::new();
+        let mut texte_max = 0;
+        let depasse = |op: u64| code_erreur::DEPASSEMENT | op << 8;
+        for f in &m.fonctions {
+            for b in &f.blocs {
+                for i in &b.instrs {
+                    match i {
+                        fir::Instr::OpEntier { op, .. } => match op {
+                            fir::OpEntier::Ajouter => { codes.insert(depasse(operation::AJOUTER)); }
+                            fir::OpEntier::Soustraire => { codes.insert(depasse(operation::SOUSTRAIRE)); }
+                            fir::OpEntier::Multiplier => { codes.insert(depasse(operation::MULTIPLIER)); }
+                            fir::OpEntier::DiviserPlancher => {
+                                codes.insert(depasse(operation::DIVISER_ENTIER));
+                                codes.insert(code_erreur::DIVISION_ENTIERE_PAR_ZERO);
+                            }
+                            fir::OpEntier::Modulo => { codes.insert(code_erreur::MODULO_PAR_ZERO); }
+                            fir::OpEntier::Puissance => {
+                                codes.insert(depasse(operation::PUISSANCE));
+                                codes.insert(code_erreur::EXPOSANT_NEGATIF);
+                            }
+                        },
+                        fir::Instr::NegEntier { .. } => { codes.insert(depasse(code_erreur::NEGATION)); }
+                        fir::Instr::DivEntiers { .. } | fir::Instr::OpReel { op: fir::OpReel::Diviser, .. } => {
+                            codes.insert(code_erreur::DIVISION_PAR_ZERO);
+                        }
+                        fir::Instr::Lever { erreur, .. } => match erreur {
+                            fir::Erreur::CessarHorsBoucle => { codes.insert(code_erreur::CESSAR_HORS_BOUCLE); }
+                            fir::Erreur::AvantHorsBoucle => { codes.insert(code_erreur::AVANT_HORS_BOUCLE); }
+                            fir::Erreur::Message { message, indice } => {
+                                let t = |x: &fir::Texte| m.textes[x.0 as usize].len();
+                                codes.insert(code_erreur::MESSAGE);
+                                let indice = indice.as_ref().map_or(0, |x| INDICE.len() + t(x) + INDICE_FIN.len());
+                                texte_max = texte_max.max(t(message) + indice);
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Ok(Rapport { noms, fichiers, codes, texte_max })
+    }
+
+    /// Taille la plus grande du rapport (saut de ligne final compris).
+    fn taille(&self) -> u32 {
+        let nom = self.fichiers.iter().map(|f| f.1 as usize).max().unwrap_or(0);
+        let chiffres = CHIFFRES_MAX as usize;
+        let message = self
+            .codes
+            .iter()
+            .map(|c| match *c {
+                code_erreur::MESSAGE => self.texte_max,
+                code_erreur::EXPOSANT_NEGATIF => EXPOSANT.len() + chiffres + EXPOSANT_FIN.len(),
+                c if c & 0xFF == code_erreur::DEPASSEMENT => DEPASSEMENT.len() + 2 * chiffres + 6 + DEPASSEMENT_FIN.len(),
+                c => message_fixe(c).map_or(0, str::len),
+            })
+            .max()
+            .unwrap_or(0);
+        (RAPPORT_DEBUT.len() + nom + "] Ligne ".len() + chiffres + " — ".len() + message + 1) as u32
+    }
+
+    fn constantes(&self, s: &mut Soutiens) -> Result<Constantes, String> {
+        let debut = s.constante(RAPPORT_DEBUT.as_bytes())?;
+        let noms = s.constante(&self.noms)?;
+        let mut table = Vec::with_capacity(8 * self.fichiers.len());
+        for (debut, longueur) in &self.fichiers {
+            table.extend_from_slice(&debut.to_le_bytes());
+            table.extend_from_slice(&longueur.to_le_bytes());
+        }
+        let fichiers = s.constante(&table)?;
+        let mut morceaux = HashMap::new();
+        let mut ajouter = |t: &'static str| -> Result<(), String> {
+            morceaux.insert(t, s.constante(t.as_bytes())?);
+            Ok(())
+        };
+        for t in ["] ", "Ligne ", " — ", "\n"] {
+            ajouter(t)?;
+        }
+        for c in &self.codes {
+            match *c {
+                code_erreur::MESSAGE => {
+                    ajouter(INDICE)?;
+                    ajouter(INDICE_FIN)?;
+                }
+                code_erreur::EXPOSANT_NEGATIF => {
+                    ajouter(EXPOSANT)?;
+                    ajouter(EXPOSANT_FIN)?;
+                }
+                c if c & 0xFF == code_erreur::DEPASSEMENT => {
+                    ajouter(DEPASSEMENT)?;
+                    ajouter(DEPASSEMENT_FIN)?;
+                    if c >> 8 == code_erreur::NEGATION {
+                        ajouter("-(")?;
+                        ajouter(")")?;
+                    } else {
+                        ajouter(" ")?;
+                        ajouter(symbole(c >> 8))?;
+                    }
+                }
+                c => {
+                    if let Some(t) = message_fixe(c) {
+                        ajouter(t)?;
+                    }
+                }
+            }
+        }
+        Ok(Constantes { debut, noms, fichiers, morceaux })
+    }
+
+    /// `fari_rapport(ctx)` : le rapport, sur la sortie d'erreur.
+    fn construire(&self, b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, c: &Constantes) {
+        let ctx = p[0];
+        let zone = o.zone(b, self.taille());
+        let ligne = Ligne::nouvelle(b, zone);
+        let constante = |b: &mut FunctionBuilder, o: &mut Outils, t: &'static str| {
+            let a = o.adresse(b, c.morceaux[t]);
+            let n = b.ins().iconst(types::I64, t.len() as i64);
+            ligne.octets(b, o, a, n);
+        };
+        // « ✦ Sagrament rompu — [fichier] »
+        let a = o.adresse(b, c.debut);
+        let n = b.ins().iconst(types::I64, RAPPORT_DEBUT.len() as i64);
+        ligne.octets(b, o, a, n);
+        let numero = b.ins().load(types::I64, MEM, ctx, CTX_LIGNE);
+        let k = b.ins().ushr_imm_u(numero, i64::from(fari_abi::BITS_LIGNE));
+        let connu = b.ins().icmp_imm_s(IntCC::UnsignedLessThan, k, self.fichiers.len() as i64);
+        let zero = b.ins().iconst(types::I64, 0);
+        let k = b.ins().select(connu, k, zero);
+        let table = o.adresse(b, c.fichiers);
+        let decalage = b.ins().ishl_imm_u(k, 3);
+        let entree = b.ins().iadd(table, decalage);
+        let debut = b.ins().uload32(MemFlagsData::new().with_notrap(), entree, 0);
+        let longueur = b.ins().uload32(MemFlagsData::new().with_notrap(), entree, 4);
+        let noms = o.adresse(b, c.noms);
+        let nom = b.ins().iadd(noms, debut);
+        ligne.octets(b, o, nom, longueur);
+        constante(b, o, "] ");
+        // « Ligne N — », si la ligne est connue.
+        let l = b.ins().band_imm_s(numero, (1i64 << fari_abi::BITS_LIGNE) - 1);
+        let (avec, message) = (b.create_block(), b.create_block());
+        b.ins().brif(l, avec, &[], message, &[]);
+        b.switch_to_block(avec);
+        constante(b, o, "Ligne ");
+        ligne.entier(b, o, l);
+        constante(b, o, " — ");
+        b.ins().jump(message, &[]);
+        b.switch_to_block(message);
+        let code = b.ins().load(types::I64, MEM, ctx, CTX_CODE);
+        let x = b.ins().load(types::I64, MEM, ctx, CTX_A);
+        let y = b.ins().load(types::I64, MEM, ctx, CTX_B);
+        let fin = b.create_block();
+        for code_possible in &self.codes {
+            let (ici, suivant) = (b.create_block(), b.create_block());
+            let egal = b.ins().icmp_imm_s(IntCC::Equal, code, *code_possible as i64);
+            b.ins().brif(egal, ici, &[], suivant, &[]);
+            b.switch_to_block(ici);
+            match *code_possible {
+                code_erreur::MESSAGE => {
+                    // Textes constants : en-tête (8 octets), longueur, octets.
+                    let n = b.ins().load(types::I64, MEM, x, 8);
+                    let octets = b.ins().iadd_imm_s(x, 16);
+                    ligne.octets(b, o, octets, n);
+                    let (indice, sans) = (b.create_block(), b.create_block());
+                    b.ins().brif(y, indice, &[], sans, &[]);
+                    b.switch_to_block(indice);
+                    constante(b, o, INDICE);
+                    let n = b.ins().load(types::I64, MEM, y, 8);
+                    let octets = b.ins().iadd_imm_s(y, 16);
+                    ligne.octets(b, o, octets, n);
+                    constante(b, o, INDICE_FIN);
+                    b.ins().jump(sans, &[]);
+                    b.switch_to_block(sans);
+                }
+                code_erreur::EXPOSANT_NEGATIF => {
+                    constante(b, o, EXPOSANT);
+                    ligne.entier(b, o, x);
+                    constante(b, o, EXPOSANT_FIN);
+                }
+                c if c & 0xFF == code_erreur::DEPASSEMENT && c >> 8 == code_erreur::NEGATION => {
+                    constante(b, o, DEPASSEMENT);
+                    constante(b, o, "-(");
+                    ligne.entier(b, o, x);
+                    constante(b, o, ")");
+                    constante(b, o, DEPASSEMENT_FIN);
+                }
+                c if c & 0xFF == code_erreur::DEPASSEMENT => {
+                    constante(b, o, DEPASSEMENT);
+                    ligne.entier(b, o, x);
+                    constante(b, o, " ");
+                    constante(b, o, symbole(c >> 8));
+                    constante(b, o, " ");
+                    ligne.entier(b, o, y);
+                    constante(b, o, DEPASSEMENT_FIN);
+                }
+                c => {
+                    if let Some(t) = message_fixe(c) {
+                        constante(b, o, t);
+                    }
+                }
+            }
+            b.ins().jump(fin, &[]);
+            b.switch_to_block(suivant);
+        }
+        b.ins().jump(fin, &[]);
+        b.switch_to_block(fin);
+        constante(b, o, "\n");
+        let n = ligne.longueur(b);
+        let deux = b.ins().iconst(types::I64, 2);
+        let f = o.s.ecrire;
+        o.appeler(b, f, &[deux, zone, n]);
+        b.ins().return_(&[]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fir::{Constante, Fin, Instr, Morceau, SiEchec, Type};
+
+    /// `dist(n ** 3, vrai)` puis `lever "oups"`.
+    fn module_autonome() -> fir::Module {
+        let mut m = fir::Module { textes: vec!["essai.fari".into(), "x = ".into(), "oups".into()], ..Default::default() };
+        let mut f = fir::Fonction::nouvelle("principale", &[], None);
+        let n = f.local(Type::Entier);
+        let trois = f.local(Type::Entier);
+        let cube = f.local(Type::Entier);
+        let vrai = f.local(Type::Bool);
+        f.blocs[0].instrs = vec![
+            Instr::Constante { dst: n, val: Constante::Entier(-7) },
+            Instr::Constante { dst: trois, val: Constante::Entier(3) },
+            Instr::OpEntier { dst: cube, op: fir::OpEntier::Puissance, a: n, b: trois, echec: SiEchec::remonter(1) },
+            Instr::Constante { dst: vrai, val: Constante::Bool(true) },
+            Instr::Ecrire {
+                morceaux: vec![Morceau::Texte(fir::Texte(1)), Morceau::Valeur(cube), Morceau::Valeur(vrai)],
+                echec: SiEchec::remonter(1),
+            },
+            Instr::Lever { erreur: fir::Erreur::Message { message: fir::Texte(2), indice: None }, echec: SiEchec::remonter(2) },
+        ];
+        f.blocs[0].fin = Fin::Inaccessible;
+        m.principale = m.ajouter(f);
+        m
+    }
+
+    #[test]
+    fn objets_autonomes() {
+        let m = module_autonome();
+        for triple in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"] {
+            let objet = generer_autonome(&m, triple).unwrap();
+            assert_eq!(&objet[..4], b"\x7fELF", "{triple}");
+            let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
+            for symbole in [DEMARRAGE, APPEL_SYSTEME, SUR_PILE, RESTAURATEUR, PRINCIPALE, "fari_contexte"] {
+                assert!(contient(symbole), "{triple} : {symbole}");
+            }
+            // Messages réduits aux erreurs possibles : ni division ni modulo.
+            assert!(contient("Puissance d'entiers typés") && !contient("Modulo par zéro."), "{triple}");
+        }
+    }
+
+    #[test]
+    fn autonome_seulement_sous_linux() {
+        let m = module_autonome();
+        assert!(generer_autonome(&m, "x86_64-pc-windows-gnu").unwrap_err().contains("Linux"));
+    }
+
+    #[test]
+    fn module_non_autonome_refuse() {
+        let mut m = module_autonome();
+        m.fonctions[0].locaux.push(Type::Dyn);
+        assert!(generer_autonome(&m, "x86_64-unknown-linux-musl").unwrap_err().contains("non autonome"));
+    }
+}

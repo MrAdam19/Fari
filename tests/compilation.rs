@@ -26,6 +26,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
+#[path = "compilation/autonome.rs"]
+mod autonome;
+
 const FARI: &str = env!("CARGO_BIN_EXE_fari");
 
 /// Système visé : `FARI_TEST_CIBLE`, sinon celui de cette machine.
@@ -154,6 +157,8 @@ fn executer(commande: &mut Command) -> Execution {
 }
 
 /// Exécute `source` interprété et compilé ; vérifie que tout est identique.
+/// Compilé sans runtime (niveau 4, choisi automatiquement), il l'est aussi
+/// avec le socle (`--socle`) : les deux exécutables doivent faire pareil.
 fn deux_fois(nom: &str, source: &str) -> Execution {
     let d = dossier(nom);
     std::fs::write(d.join("prog.fari"), source).unwrap();
@@ -161,12 +166,41 @@ fn deux_fois(nom: &str, source: &str) -> Execution {
     let c = compiler(&d);
     assert!(c.status.success(), "[{nom}] compilation refusée :\n{}", texte(&c.stderr));
     exporter(nom, &d, "egal", &interprete);
+    let mut executables = vec![exe("prog")];
+    if mode_autonome(&c) {
+        let s = compiler_avec(&d, &["--socle"], "prog_socle");
+        assert!(s.status.success(), "[{nom}] compilation avec le socle refusée :\n{}", texte(&s.stderr));
+        assert!(texte(&s.stderr).contains("mode socle"), "[{nom}] {}", texte(&s.stderr));
+        executables.push(exe("prog_socle"));
+    }
     if !lancable() {
         return interprete;
     }
-    let natif = executer(natif(d.join(exe("prog"))).current_dir(&d));
-    assert_eq!(natif, interprete, "[{nom}] le programme compilé diffère de l'interpréteur");
-    natif
+    for x in executables {
+        let natif = executer(natif(d.join(&x)).current_dir(&d));
+        assert_eq!(natif, interprete, "[{nom}] le programme compilé ({x}) diffère de l'interpréteur");
+    }
+    interprete
+}
+
+/// Compile `prog.fari` dans `d` avec `options`, vers `sortie`.
+fn compiler_avec(d: &Path, options: &[&str], sortie: &str) -> Output {
+    Command::new(FARI)
+        .args(["compiler", "prog.fari", "-o", &exe(sortie)])
+        .args(options)
+        .args(option_cible())
+        .env("FARI_SOCLE", socle())
+        .current_dir(d)
+        .output()
+        .unwrap()
+}
+
+/// Le compilateur a-t-il choisi le niveau 4 (sans runtime) ?
+fn mode_autonome(c: &Output) -> bool {
+    let e = texte(&c.stderr);
+    assert!(e.contains("fari compiler : mode "), "ligne du mode absente : {e}");
+    assert!(!e.contains("incohérence interne"), "défaut du niveau 4 : {e}");
+    e.contains("fari compiler : mode autonome (niveau 4, sans runtime)")
 }
 
 /// Avec `FARI_TEST_EXPORT` : copie l'exécutable et ce qu'il doit produire,
@@ -2839,7 +2873,9 @@ fn socle_telecharge() {
     if std::fs::hard_link(FARI, &fari).is_err() {
         std::fs::copy(FARI, &fari).unwrap();
     }
-    std::fs::write(d.join("prog.fari"), "dist \"socle venu de la release\"\n").unwrap();
+    // Un programme qui demande la runtime (texte dans une variable) : sinon,
+    // compilé sans runtime (niveau 4), il n'aurait pas besoin du socle.
+    std::fs::write(d.join("prog.fari"), "quet t <- \"socle venu de la release\"\ndist t\n").unwrap();
     let socle_octets = std::fs::read(socle()).unwrap();
     let empreinte: String = sha2::Sha256::digest(&socle_octets).iter().map(|o| format!("{o:02x}")).collect();
     let v = env!("CARGO_PKG_VERSION");

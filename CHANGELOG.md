@@ -58,6 +58,30 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   tourne interprété **et** compilé, et la sortie, les erreurs et le code de
   retour doivent être identiques.
 
+### Sans runtime (niveau 4, jalon 1)
+
+- Sous Linux (x86-64 et ARM64), un programme **entièrement typé** se
+  compile sans runtime ni socle : `fari compiler fib.fari -o fib` donne un
+  PIE statique de 4 392 octets (4 040 pour ARM64), sans interpréteur ni
+  table dynamique, même quand aucun socle n'est disponible. Le code vient
+  de Cranelift, plus quelques instructions écrites à la main (point
+  d'entrée, appel système, changement de pile, retour de signal),
+  documentées avec leur source en assembleur et vérifiées au désassemblage.
+  Sont acceptés : fonctions et variables `entier`/`bool` (réels et booléens
+  déduits), arithmétique vérifiée, comparaisons, `et`/`ou`/`non`, `si`,
+  boucles, `cessar`, `avant`, récursion, `dist`, `lever`, modules. Mêmes
+  sorties, messages et codes que l'interpréteur, pile épuisée (message de
+  Rust, SIGABRT) et sortie fermée (141) comprises.
+- Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
+  une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
+  première construction fautive (pour un entier non annoté : ce qu'il faut
+  écrire) ; `--socle` exige la runtime.
+- Un seul algorithme d'affichage des réels, sans `fmt`
+  (`fari-commun/src/reel.rs`), pour l'interpréteur et la runtime : vérifié
+  au bit près contre l'ancien, gardé comme oracle dans les tests (cas
+  limites, 400 000 valeurs au hasard à chaque lancement ; un milliard une
+  fois, par le test ignoré `grand_balayage`).
+
 ### Programmes autonomes pour un autre système
 
 - **`fari --empaqueter jeu.fari --cible linux-aarch64`** produit le

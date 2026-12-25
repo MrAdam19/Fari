@@ -369,6 +369,19 @@ pub enum Instr {
     /// Dans une porte d'entrée : écrit le résultat `src` (`Dyn`) à
     /// l'adresse `adresse` (`Entier`), avec une référence pour l'appelant.
     EcrireResultat { adresse: Local, src: Local },
+    /// `dist` de valeurs typées (`Entier`, `Reel`, `Bool`) et de textes
+    /// écrits dans le programme : les morceaux bout à bout puis un saut de
+    /// ligne, sur la sortie standard, sans runtime (niveau 4). Échoue si la
+    /// sortie est fermée.
+    Ecrire { morceaux: Vec<Morceau>, echec: SiEchec },
+}
+
+/// Morceau d'une ligne écrite par [`Instr::Ecrire`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Morceau {
+    Texte(Texte),
+    /// Un local `Entier`, `Reel` ou `Bool`, affiché comme par `dist`.
+    Valeur(Local),
 }
 
 /// Genre de parcours de [`Instr::Elements`].
@@ -411,7 +424,7 @@ impl Instr {
             Appel { dst, .. } => *dst,
             Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
             | DictPoser { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } | EcrireResultat { .. }
-            | NoterLigne { .. } => None,
+            | NoterLigne { .. } | Ecrire { .. } => None,
         }
     }
 
@@ -425,7 +438,7 @@ impl Instr {
             | LeverValeur { echec, .. } | BorneDe { echec, .. } | Indexer { echec, .. } | IndexerEcrire { echec, .. }
             | Tranche { echec, .. } | TrancheEcrire { echec, .. } | Elements { echec, .. } | Methode { echec, .. }
             | Contient { echec, .. } | Predefinie { echec, .. } | Remettre { echec, .. } | Echouer { echec }
-            | AppelValeur { echec, .. } => Some(*echec),
+            | AppelValeur { echec, .. } | Ecrire { echec, .. } => Some(*echec),
             _ => None,
         }
     }
@@ -670,6 +683,17 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                     Instr::LireArgument { dst, adresse, .. } => { est(*adresse, Entier, "argument")?; est(*dst, Dyn, "argument") }
                     Instr::NoterLigne { ligne } => est(*ligne, Entier, "ligne"),
                     Instr::EcrireResultat { adresse, src } => { est(*adresse, Entier, "résultat")?; est(*src, Dyn, "résultat") }
+                    Instr::Ecrire { morceaux, .. } => {
+                        for m in morceaux {
+                            match m {
+                                Morceau::Texte(t) => texte(*t)?,
+                                Morceau::Valeur(l) => {
+                                    if local(*l)? == Dyn { return Err(format!("écrire : local {} Dyn", l.0)); }
+                                }
+                            }
+                        }
+                        Ok(())
+                    }
                 }
             })();
             r.map_err(ctx)?;
@@ -687,6 +711,29 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                 _ => return Err(ctx("rendre : ne correspond pas au type du résultat".into())),
             },
             Fin::Inaccessible => {}
+        }
+    }
+    Ok(())
+}
+
+/// Le module se passe-t-il de la runtime (niveau 4) ? Aucune instruction
+/// dynamique, aucune variable globale, aucun local `Dyn`. Rend la première
+/// raison du contraire (une faute du front-end en mode autonome).
+pub fn autonome(m: &Module) -> Result<(), String> {
+    if m.globales > 0 {
+        return Err(format!("{} variable(s) globale(s)", m.globales));
+    }
+    for f in &m.fonctions {
+        if let Some(n) = f.locaux.iter().position(|t| *t == Type::Dyn) {
+            return Err(format!("{} : local v{n} Dyn", f.nom));
+        }
+        if f.retour == Some(Type::Dyn) {
+            return Err(format!("{} : résultat Dyn", f.nom));
+        }
+        for (n, b) in f.blocs.iter().enumerate() {
+            if let Some(i) = b.instrs.iter().find(|i| i.dynamique()) {
+                return Err(format!("{} : bloc {n} : instruction dynamique {}", f.nom, AffInstr(i)));
+            }
         }
     }
     Ok(())
@@ -727,7 +774,8 @@ impl fmt::Display for Module {
     }
 }
 
-struct AffInstr<'a>(&'a Instr);
+/// Affichage d'une instruction, comme dans `fari compiler --ir`.
+pub struct AffInstr<'a>(pub &'a Instr);
 
 impl fmt::Display for AffInstr<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -823,6 +871,13 @@ impl fmt::Display for AffInstr<'_> {
             Instr::NoterLigne { ligne } => write!(f, "noter la ligne {}", v(ligne)),
             Instr::LireArgument { dst, adresse, indice } => write!(f, "{} = argument#{indice} de {}", v(dst), v(adresse)),
             Instr::EcrireResultat { adresse, src } => write!(f, "*{} = {}", v(adresse), v(src)),
+            Instr::Ecrire { morceaux, echec } => {
+                let m: Vec<String> = morceaux.iter().map(|m| match m {
+                    Morceau::Texte(t) => format!("t{}", t.0),
+                    Morceau::Valeur(l) => v(l),
+                }).collect();
+                write!(f, "écrire {}{}", m.join(" "), e(echec))
+            }
         }
     }
 }
@@ -868,6 +923,24 @@ mod tests {
         let mut m = module_simple();
         m.fonctions[0].blocs[0].fin = Fin::Saut(Bloc(7));
         assert!(verifier(&m).unwrap_err().contains("bloc 7"));
+    }
+
+    #[test]
+    fn module_autonome() {
+        let mut m = module_simple();
+        assert!(autonome(&m).unwrap_err().contains("v3 Dyn"));
+        let f = &mut m.fonctions[0];
+        let mot = m.textes.len() as u32;
+        f.locaux[3] = Type::Bool;
+        f.blocs[0].instrs.truncate(3);
+        f.blocs[0].instrs.push(Instr::Ecrire {
+            morceaux: vec![Morceau::Texte(Texte(mot)), Morceau::Valeur(Local(2))],
+            echec: SiEchec::remonter(1),
+        });
+        m.textes.push("résultat :".into());
+        verifier(&m).unwrap();
+        autonome(&m).unwrap();
+        assert!(m.to_string().contains("écrire t1 v2 [ligne 1]"), "{m}");
     }
 
     #[test]

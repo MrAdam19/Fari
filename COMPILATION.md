@@ -23,7 +23,18 @@ Options :
 | `-o fichier` | nom de l'exécutable (par défaut : le nom du programme sans `.fari`) |
 | `--ir` | affiche l'IR au lieu de produire l'exécutable |
 | `--cible système` | système visé : `linux-x86_64`, `linux-aarch64` (ARM64 : Raspberry Pi 64 bits, serveurs ARM…), `windows-x86_64`, `macos-aarch64` (Mac à puce Apple) ou `macos-x86_64` (Mac à processeur Intel) ; par défaut, celui de la machine |
-| `--socle fichier` | socle à utiliser (voir plus bas) |
+| `--autonome` | exige un exécutable **sans runtime** (niveau 4, Linux seulement) ; sinon, refus avec la première construction qui l'empêche |
+| `--socle [fichier]` | exige le socle (la runtime incluse), éventuellement ce fichier (voir plus bas) |
+
+Sans `--autonome` ni `--socle`, le mode est choisi tout seul : sans runtime
+quand tout le programme le permet (Linux), le socle sinon. Le compilateur
+écrit le mode retenu en une ligne sur la sortie d'erreur, avec la raison
+quand ce n'est pas le niveau 4 :
+
+```
+fari compiler : mode autonome (niveau 4, sans runtime)
+fari compiler : mode socle (runtime incluse) — sans runtime impossible : [prog.fari] Ligne 1 — « t » n'a pas de type : …
+```
 
 ## Ce qui se compile
 
@@ -390,24 +401,54 @@ socle (runtime fari-runtime en exécutable statique) + code du programme
   (LLVM, ou un générateur maison) peut le remplacer sans toucher à l'IR ni
   au front-end.
 
-### Vers un programme sans runtime
+### Sans runtime (niveau 4)
 
-Le travail prépare un futur « niveau 4 », où un programme compilé n'aurait
-plus de runtime du tout :
+Pour Linux (x86-64 et ARM64), un programme **entièrement typé** se compile
+sans runtime ni socle : tout le code est généré par Cranelift, plus
+quelques instructions écrites à la main (point d'entrée, appel système,
+changement de pile, retour de signal), chacune documentée avec sa source en
+assembleur dans `src/compilateur/lieur_autonome.rs` et vérifiée au
+désassemblage par les tests. L'exécutable n'a aucun fichier précompilé :
+fib(27) donne un exécutable de 4 392 octets (x86-64) ou 4 040 octets
+(ARM64).
 
-- la runtime est isolée dans son crate, sans dépendance inutile ;
-- l'IR sait dire quelles instructions ont besoin de la runtime
-  (`Instr::dynamique`). Un programme entièrement typé (entiers, réels,
-  booléens) n'en contient presque pas : il ne reste que l'affichage et les
-  erreurs ;
-- le sous-ensemble typé est le même dans les deux modes : un programme qui
-  en relève se comporte pareil interprété et compilé.
+Ce que ce mode accepte aujourd'hui :
+
+- des fonctions dont les paramètres et le résultat sont `entier` ou
+  `bool`, et des procédures (sans `rend`) ; la récursion ;
+- des variables `entier` annotées ; `reel` et `bool` peuvent être déduits
+  de leur valeur (`quet r <- 2.5`). Un entier non annoté est refusé, avec
+  ce qu'il faut écrire (`quet n: entier <- …`) : sans annotation, un entier
+  est sans limite et demande la runtime ;
+- `+ - * / // % **` et la négation, avec les mêmes erreurs que
+  l'interpréteur (dépassement, division et modulo par zéro, exposant
+  négatif) ; les comparaisons, `et`, `ou`, `non` ;
+- `si`, `altresi`, les boucles `de … jusques a … pas …` et `in quant`,
+  `cessar`, `avant` ;
+- `dist` avec une ou plusieurs valeurs (textes écrits tels quels, entiers,
+  booléens) ; une écriture par ligne ;
+- `lever "texte"`, et une fonction typée qui finit sans rendre ;
+- plusieurs fichiers (`querre`), le rapport d'erreur nommant le bon.
+
+Le reste (afficher un réel, textes dans des variables, listes, fonctions
+prédéfinies, `assaier`…) est refusé avec la ligne et la raison, et le mode
+automatique prend alors le socle.
+
+L'exécutable est un PIE statique : pas d'interpréteur (`PT_INTERP`), pas de
+table dynamique, donc aucune relocation à faire au démarrage ; aucun
+segment à la fois exécutable et modifiable ; pile non exécutable. Il tourne
+avec une pile de 256 Mo (réservée, occupée seulement au besoin) et une page
+de garde. La pile épuisée donne la sortie déjà écrite, le message de Rust
+(`thread 'main' (…) has overflowed its stack`, `fatal runtime error: stack
+overflow, aborting`) et l'arrêt par SIGABRT (code 134 dans un shell), comme
+l'interpréteur ; la sortie fermée, le code 141 sans rien sur la sortie
+d'erreur.
 
 ## Le socle
 
 `fari compiler` cherche le socle dans cet ordre :
 
-1. l'option `--socle fichier` ;
+1. le fichier donné après `--socle` ;
 2. la variable d'environnement `FARI_SOCLE` ;
 3. le fichier `fari-socle-<cible>` à côté de l'exécutable `fari` ;
 4. dans l'arbre de compilation de Fari
@@ -522,6 +563,15 @@ wineserver -p && wine wineboot    # une fois : serveur Wine permanent
 FARI_TEST_CIBLE=windows-x86_64 FARI_TEST_LANCEUR=wine cargo test --test compilation
 FARI_TEST_CIBLE=macos-aarch64 FARI_SOCLE=fari-socle-macos-aarch64 cargo test --test compilation
 ```
+
+Les programmes que le mode automatique compile sans runtime le sont aussi
+avec `--socle` : les deux exécutables doivent faire comme l'interpréteur.
+`tests/compilation/autonome.rs` vérifie en plus le niveau 4 lui-même :
+fib(27) et les opérandes négatifs, chaque erreur des entiers, la fonction
+qui finit sans rendre, `lever`, les boucles, les modules, la pile épuisée,
+la sortie fermée, l'en-tête ELF (moins de 8 Ko, pas d'interpréteur ni de
+table dynamique), le désassemblage des instructions écrites à la main
+(objdump ou llvm-objdump), l'exécution dans un conteneur vide, et les refus.
 
 Le serveur Wine permanent évite que les messages des processus que Wine
 lance en arrière-plan (son `explorer.exe`, sans écran) n'arrivent dans les

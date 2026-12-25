@@ -4,17 +4,24 @@
 //! portées) → IR (`fari-ir`) → code machine (`fari-gen-cranelift`) → éditeur
 //! de liens ([`lieur`]) qui l'insère dans le socle (la runtime `fari-runtime`
 //! compilée en exécutable statique). Voir COMPILATION.md.
+//!
+//! Niveau 4 : un programme entièrement typé se passe de la runtime, sous
+//! Linux. Son IR n'a aucune instruction dynamique, le générateur ajoute ce
+//! qu'il faut pour démarrer, écrire et rapporter une erreur, et
+//! [`lieur_autonome`] en fait un exécutable de quelques kilo-octets.
 
 pub mod abaisser;
 pub mod analyse;
 pub mod lieur;
+pub mod lieur_autonome;
 pub mod lieur_macho;
 pub mod lieur_pe;
 pub mod modules;
 
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "Usage : fari compiler programme.fari [-o exécutable] [--ir] [--socle fichier] [--cible système]";
+const USAGE: &str =
+    "Usage : fari compiler programme.fari [-o exécutable] [--ir] [--autonome | --socle [fichier]] [--cible système]";
 
 /// Systèmes pour lesquels on sait produire un exécutable : (nom Fari, triple).
 const CIBLES: &[(&str, &str)] = &[
@@ -45,25 +52,65 @@ pub struct Compile {
 /// Compile un source Fari en IR. `fichier` est le nom que citeront les
 /// messages d'erreur du programme (comme l'interpréteur).
 pub fn vers_ir(source: &str, fichier: &str) -> Result<Compile, String> {
+    vers_ir_en(source, fichier, false)?
+}
+
+/// Compile un source Fari en IR sans runtime (niveau 4). `Ok(Err(refus))` :
+/// le programme demande la runtime ; `refus` nomme sa première
+/// construction qui en demande une, et ce qu'il faudrait écrire.
+pub fn vers_ir_autonome(source: &str, fichier: &str) -> Result<Result<Compile, String>, String> {
+    vers_ir_en(source, fichier, true)
+}
+
+fn vers_ir_en(source: &str, fichier: &str, autonome: bool) -> Result<Result<Compile, String>, String> {
     let programme = crate::parser::parse(source).map_err(|e| e.with_file_si_absent(fichier).to_string())?;
     let integre = modules::integrer(programme, fichier).map_err(|e| rapport(&e.fichiers, e.erreur))?;
     let fichiers = integre.fichiers;
     let programme = integre.programme;
     let rapport = |e: analyse::Erreur| rapport(&fichiers, e);
     let a = analyse::analyser(&programme).map_err(rapport)?;
-    let ir = abaisser::abaisser(&programme, &a, &fichiers.join("\0")).map_err(rapport)?;
-    fari_ir::verifier(&ir).map_err(|e| format!("✦ Compilation impossible — [{fichier}] incohérence interne de l'IR : {e}"))?;
-    Ok(Compile { ir })
+    let ir = if autonome {
+        match abaisser::abaisser_autonome(&programme, &a, &fichiers.join("\0")).map_err(rapport)? {
+            Ok(ir) => ir,
+            Err(refus) => return Ok(Err(rapport_avec(TITRE_REFUS, &fichiers, refus))),
+        }
+    } else {
+        abaisser::abaisser(&programme, &a, &fichiers.join("\0")).map_err(rapport)?
+    };
+    let incoherence = |e: String| format!("✦ Compilation impossible — [{fichier}] incohérence interne de l'IR : {e}");
+    if autonome {
+        // Un défaut du niveau 4 ne doit pas empêcher de compiler : refus, et
+        // le mode automatique prend le socle (les tests le signalent).
+        if let Err(e) = fari_ir::verifier(&ir).and_then(|()| fari_ir::autonome(&ir)) {
+            return Ok(Err(format!("{TITRE_REFUS} — [{fichier}] incohérence interne de l'IR : {e}")));
+        }
+        return Ok(Ok(Compile { ir }));
+    }
+    fari_ir::verifier(&ir).map_err(incoherence)?;
+    Ok(Ok(Compile { ir }))
 }
 
 /// Message d'une erreur de compilation, dans le fichier (programme ou
 /// module) de sa ligne.
 fn rapport(fichiers: &[String], e: analyse::Erreur) -> String {
+    rapport_avec("✦ Compilation impossible", fichiers, e)
+}
+
+fn rapport_avec(titre: &str, fichiers: &[String], e: analyse::Erreur) -> String {
     let f = fichiers.get(modules::fichier_de(e.ligne)).or(fichiers.first()).map(String::as_str).unwrap_or("");
     let l = modules::ligne_vraie(e.ligne);
     let ligne = if l > 0 { format!("Ligne {l} — ") } else { String::new() };
-    format!("✦ Compilation impossible — [{f}] {ligne}{}", modules::sans_marques(&e.message))
+    format!("{titre} — [{f}] {ligne}{}", modules::sans_marques(&e.message))
 }
+
+/// Exécutable sans runtime (niveau 4, Linux).
+pub fn vers_executable_autonome(ir: &fari_ir::Module, triple: &str) -> Result<Vec<u8>, String> {
+    let objet = fari_gen_cranelift::generer_autonome(ir, triple)?;
+    lieur_autonome::lier_autonome(&objet)
+}
+
+/// Début du message d'un refus du niveau 4.
+const TITRE_REFUS: &str = "✦ Compilation impossible sans runtime";
 
 /// Exécutable complet : le code du programme lié dans le socle.
 pub fn vers_executable(ir: &fari_ir::Module, triple: &str, socle: &[u8]) -> Result<Vec<u8>, String> {
@@ -155,6 +202,8 @@ pub fn lancer(args: &[String]) -> i32 {
     let mut socle = None;
     let mut cible = None;
     let mut ir = false;
+    let mut autonome = false;
+    let mut force_socle = false;
     let mut i = 0;
     while i < args.len() {
         let suivant = |i: usize| args.get(i + 1).cloned();
@@ -163,10 +212,15 @@ pub fn lancer(args: &[String]) -> i32 {
                 Some(v) => { sortie = Some(PathBuf::from(v)); i += 1; }
                 None => { eprintln!("fari compiler : -o attend un nom de fichier\n{USAGE}"); return 2; }
             },
-            "--socle" => match suivant(i) {
-                Some(v) => { socle = Some(PathBuf::from(v)); i += 1; }
-                None => { eprintln!("fari compiler : --socle attend un fichier\n{USAGE}"); return 2; }
-            },
+            // `--socle` force la runtime ; suivi d'un fichier, c'est le socle à prendre.
+            "--socle" => {
+                force_socle = true;
+                if let Some(v) = suivant(i).filter(|v| !v.starts_with('-') && !v.ends_with(".fari")) {
+                    socle = Some(PathBuf::from(v));
+                    i += 1;
+                }
+            }
+            "--autonome" => autonome = true,
             "--cible" => match suivant(i) {
                 Some(v) => { cible = Some(v); i += 1; }
                 None => { eprintln!("fari compiler : --cible attend un système\n{USAGE}"); return 2; }
@@ -183,6 +237,10 @@ pub fn lancer(args: &[String]) -> i32 {
         eprintln!("{USAGE}");
         return 2;
     };
+    if autonome && force_socle {
+        eprintln!("fari compiler : --autonome (sans runtime) et --socle (avec la runtime) s'excluent\n{USAGE}");
+        return 2;
+    }
     let cible = match cible.or_else(|| cible_hote().map(String::from)) {
         Some(c) => c,
         None => {
@@ -200,13 +258,10 @@ pub fn lancer(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(e) => { eprintln!("✦ Sagrament rompu — impossible de lire '{source}': {e}"); return 1; }
     };
-    let compile = match vers_ir(&texte, &source) {
-        Ok(c) => c,
-        Err(e) => { eprintln!("{e}"); return 1; }
-    };
-    if ir {
-        print!("{}", compile.ir);
-        return 0;
+    let linux = cible.starts_with("linux-");
+    if autonome && !linux {
+        eprintln!("fari compiler : --autonome (niveau 4, sans runtime) ne vise encore que Linux (cible « {cible} »)");
+        return 2;
     }
     let sortie = sortie.unwrap_or_else(|| {
         let p = Path::new(&source);
@@ -216,9 +271,59 @@ pub fn lancer(args: &[String]) -> i32 {
         }
         p.with_file_name(nom)
     });
-    if sortie == Path::new(&source) {
+    if !ir && sortie == Path::new(&source) {
         eprintln!("fari compiler : l'exécutable remplacerait le programme source ; choisissez un autre nom avec -o");
         return 2;
+    }
+    let ecrire = |octets: &[u8]| match ecrire_executable(&sortie, octets) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("fari compiler : impossible d'écrire « {} » : {e}", sortie.display());
+            1
+        }
+    };
+
+    // Mode automatique : sans runtime si tout le programme le permet (Linux).
+    let mut raison = if force_socle {
+        "demandé par --socle".to_string()
+    } else {
+        "le niveau 4 ne vise encore que Linux".to_string()
+    };
+    if linux && !force_socle {
+        match vers_ir_autonome(&texte, &source) {
+            Err(e) => { eprintln!("{e}"); return 1; }
+            Ok(Ok(compile)) => {
+                if ir {
+                    eprintln!("{MODE_AUTONOME}");
+                    print!("{}", compile.ir);
+                    return 0;
+                }
+                match vers_executable_autonome(&compile.ir, triple) {
+                    Ok(x) => {
+                        eprintln!("{MODE_AUTONOME}");
+                        return ecrire(&x);
+                    }
+                    Err(e) if autonome => { eprintln!("fari compiler : {e}"); return 1; }
+                    Err(e) => raison = format!("génération sans runtime impossible : {e}"),
+                }
+            }
+            Ok(Err(refus)) if autonome => { eprintln!("{refus}"); return 1; }
+            Ok(Err(refus)) => {
+                let r = refus.strip_prefix(TITRE_REFUS).map(|r| r.trim_start_matches(" — ")).unwrap_or(&refus);
+                // Une seule ligne, suggestion « ↳ … » comprise.
+                let r = r.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+                raison = format!("sans runtime impossible : {r}");
+            }
+        }
+    }
+    let compile = match vers_ir(&texte, &source) {
+        Ok(c) => c,
+        Err(e) => { eprintln!("{e}"); return 1; }
+    };
+    eprintln!("{MODE_SOCLE} — {raison}");
+    if ir {
+        print!("{}", compile.ir);
+        return 0;
     }
     let socle = match trouver_socle(&cible, socle.as_deref()).and_then(|p| {
         std::fs::read(&p).map_err(|e| format!("impossible de lire le socle « {} » : {e}", p.display()))
@@ -226,16 +331,15 @@ pub fn lancer(args: &[String]) -> i32 {
         Ok(s) => s,
         Err(e) => { eprintln!("fari compiler : {e}"); return 1; }
     };
-    let executable = match vers_executable(&compile.ir, triple, &socle) {
-        Ok(x) => x,
-        Err(e) => { eprintln!("fari compiler : {e}"); return 1; }
-    };
-    if let Err(e) = ecrire_executable(&sortie, &executable) {
-        eprintln!("fari compiler : impossible d'écrire « {} » : {e}", sortie.display());
-        return 1;
+    match vers_executable(&compile.ir, triple, &socle) {
+        Ok(x) => ecrire(&x),
+        Err(e) => { eprintln!("fari compiler : {e}"); 1 }
     }
-    0
 }
+
+/// Ligne annonçant le mode retenu (sur la sortie d'erreur).
+pub const MODE_AUTONOME: &str = "fari compiler : mode autonome (niveau 4, sans runtime)";
+pub const MODE_SOCLE: &str = "fari compiler : mode socle (runtime incluse)";
 
 /// Écrit l'exécutable (fichier temporaire puis renommage : un exécutable en
 /// cours d'utilisation n'est pas abîmé).

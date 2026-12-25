@@ -33,6 +33,9 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use fari_abi::{erreur as code_erreur, etiquette, verification, Genre, Service};
 use fari_ir as fir;
 
+mod autonome;
+pub use autonome::{generer_autonome, APPEL_SYSTEME, DEMARRAGE, RESTAURATEUR, SUR_PILE};
+
 /// Le service rend-il une valeur (par une adresse, voir `fari_abi::Genre`) ?
 fn rend_valeur(s: Service) -> bool {
     s.resultats() == [Genre::Valeur]
@@ -46,6 +49,14 @@ pub const SYMBOLE_ENTREE: &str = "fari_entree";
 pub fn generer(m: &fir::Module, triple: &str) -> Result<Vec<u8>, String> {
     fir::verifier(m).map_err(|e| format!("IR invalide : {e}"))?;
     let triple: target_lexicon::Triple = triple.parse().map_err(|e| format!("cible « {triple} » : {e}"))?;
+    let mut g = Generateur::nouveau(m, triple, None)?;
+    g.declarer()?;
+    g.definir_tout()?;
+    g.module.finish().emit().map_err(|e| format!("écriture du fichier objet : {e}"))
+}
+
+/// Jeu d'instructions de la cible, avec les réglages du code produit.
+fn jeu_instructions(triple: target_lexicon::Triple) -> Result<isa::OwnedTargetIsa, String> {
     let mut reglages = settings::builder();
     for (nom, valeur) in [
         ("opt_level", "speed"),
@@ -64,21 +75,10 @@ pub fn generer(m: &fir::Module, triple: &str) -> Result<Vec<u8>, String> {
     ] {
         reglages.set(nom, valeur).map_err(|e| format!("réglage Cranelift {nom} : {e}"))?;
     }
-    let isa = isa::lookup(triple.clone())
+    isa::lookup(triple.clone())
         .map_err(|e| format!("cible « {triple} » non prise en charge par Cranelift : {e}"))?
         .finish(settings::Flags::new(reglages))
-        .map_err(|e| format!("cible « {triple} » : {e}"))?;
-    let constructeur = ObjectBuilder::new(isa, "fari", cranelift_module::default_libcall_names())
-        .map_err(|e| format!("fichier objet : {e}"))?;
-    let mut g = Generateur { module: ObjectModule::new(constructeur), m, fonctions: Vec::new(), textes: Vec::new(), noms: HashMap::new() };
-    g.declarer()?;
-    let mut ctx = g.module.make_context();
-    let mut fctx = FunctionBuilderContext::new();
-    for i in 0..m.fonctions.len() {
-        g.definir(i, &mut ctx, &mut fctx)?;
-    }
-    let produit = g.module.finish();
-    produit.emit().map_err(|e| format!("écriture du fichier objet : {e}"))
+        .map_err(|e| format!("cible « {triple} » : {e}"))
 }
 
 struct Generateur<'m> {
@@ -88,6 +88,8 @@ struct Generateur<'m> {
     textes: Vec<DataId>,
     /// Constantes de noms (« nom1\0nom2 ») déjà créées.
     noms: HashMap<String, DataId>,
+    /// Sans runtime (niveau 4) : contexte et fonctions de soutien.
+    soutien: Option<autonome::Soutien>,
 }
 
 /// Représentation d'un local dans le code produit.
@@ -120,7 +122,24 @@ fn donnees_texte(s: &str) -> Vec<u8> {
     d
 }
 
-impl Generateur<'_> {
+impl<'m> Generateur<'m> {
+    fn nouveau(m: &'m fir::Module, triple: target_lexicon::Triple, soutien: Option<autonome::Soutien>) -> Result<Generateur<'m>, String> {
+        let isa = jeu_instructions(triple)?;
+        let constructeur = ObjectBuilder::new(isa, "fari", cranelift_module::default_libcall_names())
+            .map_err(|e| format!("fichier objet : {e}"))?;
+        Ok(Generateur { module: ObjectModule::new(constructeur), m, fonctions: Vec::new(), textes: Vec::new(), noms: HashMap::new(), soutien })
+    }
+
+    /// Définit toutes les fonctions du module.
+    fn definir_tout(&mut self) -> Result<(), String> {
+        let mut ctx = self.module.make_context();
+        let mut fctx = FunctionBuilderContext::new();
+        for i in 0..self.m.fonctions.len() {
+            self.definir(i, &mut ctx, &mut fctx)?;
+        }
+        Ok(())
+    }
+
     fn signature(&self, f: &fir::Fonction) -> Signature {
         let mut sig = self.module.make_signature();
         sig.params.push(AbiParam::new(types::I64));
@@ -137,7 +156,9 @@ impl Generateur<'_> {
         for (i, f) in self.m.fonctions.iter().enumerate() {
             let sig = self.signature(f);
             let principale = fir::FonctionId(i as u32) == self.m.principale;
-            let (nom, liaison) = if principale {
+            let (nom, liaison) = if principale && self.soutien.is_some() {
+                (autonome::PRINCIPALE.to_string(), Linkage::Local)
+            } else if principale {
                 (SYMBOLE_ENTREE.to_string(), Linkage::Export)
             } else {
                 (format!("fari_f{i}_{}", nom_symbole(&f.nom)), Linkage::Local)
@@ -200,11 +221,14 @@ impl Generateur<'_> {
                 fonctions: &self.fonctions,
                 textes: &self.textes,
                 noms: &noms,
+                soutien: self.soutien.as_ref(),
                 cache_f: HashMap::new(),
                 cache_d: HashMap::new(),
+                cache_s: HashMap::new(),
             };
             let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
             let mut corps = Corps::nouveau(&mut b, f, self.m, fir::FonctionId(i as u32) == self.m.principale);
+            corps.autonome = self.soutien.is_some();
             for (n, bloc) in f.blocs.iter().enumerate() {
                 corps.bloc(&mut b, n, bloc, &mut refs)?;
             }
@@ -238,8 +262,10 @@ struct Refs<'a> {
     fonctions: &'a [FuncId],
     textes: &'a [DataId],
     noms: &'a HashMap<fir::Lieu, (u64, DataId)>,
+    soutien: Option<&'a autonome::Soutien>,
     cache_f: HashMap<fir::FonctionId, ir::FuncRef>,
     cache_d: HashMap<DataId, ir::GlobalValue>,
+    cache_s: HashMap<FuncId, ir::FuncRef>,
 }
 
 impl Refs<'_> {
@@ -275,6 +301,25 @@ impl Refs<'_> {
         let (categorie, d) = self.noms[&l];
         (categorie, self.adresse(b, d))
     }
+
+    /// Sans runtime : le contexte et les fonctions de soutien.
+    fn soutien(&self) -> Result<&autonome::Soutien, String> {
+        self.soutien.ok_or_else(|| "instruction du niveau 4 dans un programme avec runtime".to_string())
+    }
+
+    /// Appelle une fonction de soutien (définie dans le même fichier).
+    fn appeler(&mut self, b: &mut FunctionBuilder, f: FuncId, args: &[ir::Value]) -> Vec<ir::Value> {
+        let r = match self.cache_s.get(&f) {
+            Some(r) => *r,
+            None => {
+                let r = self.module.declare_func_in_func(f, b.func);
+                self.cache_s.insert(f, r);
+                r
+            }
+        };
+        let appel = b.ins().call(r, args);
+        b.inst_results(appel).to_vec()
+    }
 }
 
 /// Construction du corps d'une fonction.
@@ -293,6 +338,9 @@ struct Corps<'f> {
     /// rendent (créés au premier besoin).
     zone_rendue: Option<ir::StackSlot>,
     principale: bool,
+    /// Sans runtime (niveau 4) : erreurs rangées dans le contexte par le
+    /// code lui-même, écriture et puissance par les fonctions de soutien.
+    autonome: bool,
 }
 
 const MEM: MemFlagsData = MemFlagsData::trusted();
@@ -321,7 +369,19 @@ impl<'f> Corps<'f> {
                 b.append_block_param(sortie, ty);
             }
         }
-        let mut corps = Corps { f, m, ctx, reps, blocs, sortie, echecs: HashMap::new(), signatures: HashMap::new(), zone_rendue: None, principale };
+        let mut corps = Corps {
+            f,
+            m,
+            ctx,
+            reps,
+            blocs,
+            sortie,
+            echecs: HashMap::new(),
+            signatures: HashMap::new(),
+            zone_rendue: None,
+            principale,
+            autonome: false,
+        };
         // Paramètres, puis valeurs initiales (nul, zéro).
         let mut p = 1;
         for (n, rep) in corps.reps.clone().iter().enumerate() {
@@ -495,11 +555,23 @@ impl<'f> Corps<'f> {
         let suite = b.create_block();
         b.ins().brif(cond, lever, &[], suite, &[]);
         b.switch_to_block(lever);
-        let code = b.ins().iconst(types::I64, code as i64);
-        self.service(b, Service::Lever, &[code, a, x]);
+        self.lever(b, code, a, x);
         let bloc = self.bloc_echec(b, echec);
         b.ins().jump(bloc, &[]);
         b.switch_to_block(suite);
+    }
+
+    /// Range l'erreur `code` (avec deux mots) : par la runtime, ou sans
+    /// runtime directement dans le contexte.
+    fn lever(&mut self, b: &mut FunctionBuilder, code: u64, a: ir::Value, x: ir::Value) {
+        let code = b.ins().iconst(types::I64, code as i64);
+        if self.autonome {
+            b.ins().store(MEM, code, self.ctx, autonome::CTX_CODE);
+            b.ins().store(MEM, a, self.ctx, autonome::CTX_A);
+            b.ins().store(MEM, x, self.ctx, autonome::CTX_B);
+        } else {
+            self.service(b, Service::Lever, &[code, a, x]);
+        }
     }
 
     fn bloc(
@@ -510,7 +582,7 @@ impl<'f> Corps<'f> {
         r: &mut Refs,
     ) -> Result<(), String> {
         b.switch_to_block(self.blocs[n]);
-        if n == 0 && self.principale {
+        if n == 0 && self.principale && !self.autonome {
             // Début du programme : fichier source, variables globales.
             let fichier = r.texte(b, self.m.fichier);
             let globales = b.ins().iconst(types::I64, self.m.globales as i64);
@@ -562,6 +634,11 @@ impl<'f> Corps<'f> {
         r: &mut Refs,
     ) -> Result<(), String> {
         use fir::Instr as I;
+        if self.autonome
+            && matches!(instr, I::MettreDeCote { .. } | I::Remettre { .. } | I::Oublier { .. } | I::Echouer { .. } | I::NoterLigne { .. })
+        {
+            return Err(format!("« {} » n'existe pas sans runtime (niveau 4)", fir::AffInstr(instr)));
+        }
         match instr {
             I::Constante { dst, val } => match val {
                 fir::Constante::Entier(n) => {
@@ -667,7 +744,7 @@ impl<'f> Corps<'f> {
             I::OpEntier { dst, op, a, b: rhs, echec } => {
                 let x = self.un(b, *a);
                 let y = self.un(b, *rhs);
-                let v = self.op_entier(b, *op, x, y, *echec);
+                let v = self.op_entier(b, *op, x, y, *echec, r);
                 self.ecrire(b, *dst, v);
             }
             I::NegEntier { dst, src, echec } => {
@@ -804,6 +881,13 @@ impl<'f> Corps<'f> {
                 let (code, a, x) = match erreur {
                     fir::Erreur::CessarHorsBoucle => (code_erreur::CESSAR_HORS_BOUCLE, z, z),
                     fir::Erreur::AvantHorsBoucle => (code_erreur::AVANT_HORS_BOUCLE, z, z),
+                    // Sans runtime, ce message arrête le programme en silence
+                    // (code 141), comme la runtime, qui le reconnaît à son texte.
+                    fir::Erreur::Message { message, .. }
+                        if self.autonome && self.m.textes[message.0 as usize] == autonome::SORTIE_FERMEE =>
+                    {
+                        (autonome::CODE_SORTIE, z, z)
+                    }
                     fir::Erreur::Message { message, indice } => {
                         let m = r.texte(b, *message);
                         let i = match indice {
@@ -813,8 +897,7 @@ impl<'f> Corps<'f> {
                         (code_erreur::MESSAGE, m, i)
                     }
                 };
-                let code = b.ins().iconst(types::I64, code as i64);
-                self.service(b, Service::Lever, &[code, a, x]);
+                self.lever(b, code, a, x);
                 let bloc = self.bloc_echec(b, *echec);
                 b.ins().jump(bloc, &[]);
                 // Le reste du bloc (inaccessible) se construit dans un bloc neuf.
@@ -1029,12 +1112,73 @@ impl<'f> Corps<'f> {
                 b.ins().store(MEM, e, a, 0);
                 b.ins().store(MEM, c, a, 8);
             }
+            I::Ecrire { morceaux, echec } => {
+                let s = r.soutien()?.clone();
+                self.ecrire_ligne(b, morceaux, *echec, &s, r)?;
+            }
         }
         Ok(())
     }
 
     /// Adresse d'arguments `Dyn` consécutifs sur la pile (deux mots
     /// chacun) ; 0 s'il n'y en a pas.
+    /// Sans runtime : `dist` de valeurs typées et de textes. La ligne est
+    /// construite sur la pile (sa taille la plus grande est connue), puis
+    /// écrite d'un seul appel système.
+    fn ecrire_ligne(&mut self, b: &mut FunctionBuilder, morceaux: &[fir::Morceau], echec: fir::SiEchec, s: &autonome::Soutien, r: &mut Refs) -> Result<(), String> {
+        let mut taille = 1u32;
+        for m in morceaux {
+            taille += match m {
+                fir::Morceau::Texte(t) => self.m.textes[t.0 as usize].len() as u32,
+                fir::Morceau::Valeur(l) => match self.f.type_de(*l) {
+                    fir::Type::Entier => autonome::CHIFFRES_MAX,
+                    fir::Type::Bool => 4,
+                    autre => return Err(format!("écrire une valeur de type {autre:?} : pas encore sans runtime")),
+                },
+            };
+        }
+        let zone = b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, taille, 0));
+        let debut = b.ins().stack_addr(types::I64, zone, 0);
+        let mut pos = debut;
+        for m in morceaux {
+            match m {
+                fir::Morceau::Texte(t) => {
+                    let n = self.m.textes[t.0 as usize].len() as i64;
+                    if n == 0 {
+                        continue;
+                    }
+                    // Les octets suivent l'en-tête (voir `donnees_texte`).
+                    let adresse = r.texte(b, *t);
+                    let octets = b.ins().iadd_imm_s(adresse, 16);
+                    let n = b.ins().iconst(types::I64, n);
+                    r.appeler(b, s.copier, &[pos, octets, n]);
+                    pos = b.ins().iadd(pos, n);
+                }
+                fir::Morceau::Valeur(l) if self.f.type_de(*l) == fir::Type::Bool => {
+                    // « vrai » ou « faux » : quatre octets (petit-boutiste).
+                    let v = self.un(b, *l);
+                    let vrai = b.ins().iconst(types::I32, i64::from(u32::from_le_bytes(*b"vrai")));
+                    let faux = b.ins().iconst(types::I32, i64::from(u32::from_le_bytes(*b"faux")));
+                    let mot = b.ins().select(v, vrai, faux);
+                    b.ins().store(MemFlagsData::new().with_notrap(), mot, pos, 0);
+                    pos = b.ins().iadd_imm_s(pos, 4);
+                }
+                fir::Morceau::Valeur(l) => {
+                    let v = self.un(b, *l);
+                    let n = r.appeler(b, s.entier, &[pos, v])[0];
+                    pos = b.ins().iadd(pos, n);
+                }
+            }
+        }
+        let saut = b.ins().iconst(types::I8, i64::from(b'\n'));
+        b.ins().store(MemFlagsData::new().with_notrap(), saut, pos, 0);
+        let fin = b.ins().iadd_imm_s(pos, 1);
+        let n = b.ins().isub(fin, debut);
+        r.appeler(b, s.ecrire_ligne, &[self.ctx, debut, n]);
+        self.verifier_erreur(b, echec);
+        Ok(())
+    }
+
     fn zone_arguments(&self, b: &mut FunctionBuilder, args: &[fir::Local]) -> ir::Value {
         if args.is_empty() {
             return b.ins().iconst(types::I64, 0);
@@ -1060,7 +1204,7 @@ impl<'f> Corps<'f> {
     }
 
     /// Opération entière vérifiée.
-    fn op_entier(&mut self, b: &mut FunctionBuilder, op: fir::OpEntier, x: ir::Value, y: ir::Value, echec: fir::SiEchec) -> ir::Value {
+    fn op_entier(&mut self, b: &mut FunctionBuilder, op: fir::OpEntier, x: ir::Value, y: ir::Value, echec: fir::SiEchec, r: &mut Refs) -> ir::Value {
         use fari_abi::operation as o;
         let depasse = |op: u64| code_erreur::DEPASSEMENT | op << 8;
         match op {
@@ -1104,6 +1248,12 @@ impl<'f> Corps<'f> {
                 let ajuster = b.ins().band(reste, opposes);
                 let plus = b.ins().iadd(r, y);
                 b.ins().select(ajuster, plus, r)
+            }
+            fir::OpEntier::Puissance if self.autonome => {
+                let f = r.soutien().expect("niveau 4").puissance;
+                let v = r.appeler(b, f, &[self.ctx, x, y]);
+                self.verifier_erreur(b, echec);
+                v[0]
             }
             fir::OpEntier::Puissance => {
                 let r = self.service(b, Service::PuissanceEntiere, &[x, y]);
@@ -1163,8 +1313,19 @@ impl<'f> Corps<'f> {
         echecs.sort_by_key(|((ligne, vers), _)| (*ligne, vers.map(|v| v.0)));
         for ((ligne, vers), bloc) in echecs {
             b.switch_to_block(bloc);
-            let l = b.ins().iconst(types::I64, ligne as i64);
-            self.service(b, Service::LigneErreur, &[l]);
+            if self.autonome {
+                // La ligne de l'erreur : la première notée (la plus profonde).
+                if ligne > 0 {
+                    let avant = b.ins().load(types::I64, MEM, self.ctx, autonome::CTX_LIGNE);
+                    let l = b.ins().iconst(types::I64, ligne as i64);
+                    let aucune = b.ins().icmp_imm_s(IntCC::Equal, avant, 0);
+                    let nouvelle = b.ins().select(aucune, l, avant);
+                    b.ins().store(MEM, nouvelle, self.ctx, autonome::CTX_LIGNE);
+                }
+            } else {
+                let l = b.ins().iconst(types::I64, ligne as i64);
+                self.service(b, Service::LigneErreur, &[l]);
+            }
             match vers {
                 Some(v) => {
                     b.ins().jump(self.blocs[v.0 as usize], &[]);

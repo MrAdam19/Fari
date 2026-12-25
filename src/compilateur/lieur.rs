@@ -26,36 +26,36 @@
 
 use fari_abi::{InfoSocle, INFO_SOCLE_ENTREE, MAGIQUE_SOCLE, SECTION_SOCLE, VERSION};
 
-const ET_REL: u16 = 1;
+pub(super) const ET_REL: u16 = 1;
 const ET_EXEC: u16 = 2;
-const ET_DYN: u16 = 3;
-const EM_X86_64: u16 = 62;
+pub(super) const ET_DYN: u16 = 3;
+pub(super) const EM_X86_64: u16 = 62;
 pub(super) const EM_AARCH64: u16 = 183;
 
-const PT_LOAD: u32 = 1;
+pub(super) const PT_LOAD: u32 = 1;
 const PT_PHDR: u32 = 6;
-const PF_X: u32 = 1;
-const PF_W: u32 = 2;
-const PF_R: u32 = 4;
+pub(super) const PF_X: u32 = 1;
+pub(super) const PF_W: u32 = 2;
+pub(super) const PF_R: u32 = 4;
 
-const SHT_PROGBITS: u32 = 1;
-const SHT_SYMTAB: u32 = 2;
-const SHT_STRTAB: u32 = 3;
-const SHT_RELA: u32 = 4;
-const SHT_NOBITS: u32 = 8;
-const SHT_REL: u32 = 9;
-const SHF_WRITE: u64 = 1;
-const SHF_ALLOC: u64 = 2;
-const SHF_EXECINSTR: u64 = 4;
-const SHF_TLS: u64 = 0x400;
+pub(super) const SHT_PROGBITS: u32 = 1;
+pub(super) const SHT_SYMTAB: u32 = 2;
+pub(super) const SHT_STRTAB: u32 = 3;
+pub(super) const SHT_RELA: u32 = 4;
+pub(super) const SHT_NOBITS: u32 = 8;
+pub(super) const SHT_REL: u32 = 9;
+pub(super) const SHF_WRITE: u64 = 1;
+pub(super) const SHF_ALLOC: u64 = 2;
+pub(super) const SHF_EXECINSTR: u64 = 4;
+pub(super) const SHF_TLS: u64 = 0x400;
 
-const SHN_UNDEF: u16 = 0;
-const SHN_LORESERVE: u16 = 0xff00;
-const SHN_ABS: u16 = 0xfff1;
+pub(super) const SHN_UNDEF: u16 = 0;
+pub(super) const SHN_LORESERVE: u16 = 0xff00;
+pub(super) const SHN_ABS: u16 = 0xfff1;
 
 const R_X86_64_NONE: u32 = 0;
 const R_X86_64_PC32: u32 = 2;
-const R_X86_64_PLT32: u32 = 4;
+pub(super) const R_X86_64_PLT32: u32 = 4;
 const R_X86_64_PC64: u32 = 24;
 
 const R_AARCH64_NONE: u32 = 0;
@@ -72,19 +72,19 @@ pub(super) const R_AARCH64_LDST32_ABS_LO12_NC: u32 = 285;
 pub(super) const R_AARCH64_LDST64_ABS_LO12_NC: u32 = 286;
 pub(super) const R_AARCH64_LDST128_ABS_LO12_NC: u32 = 299;
 
-const TAILLE_PHDR: usize = 56;
-const TAILLE_SHDR: usize = 64;
+pub(super) const TAILLE_PHDR: usize = 56;
+pub(super) const TAILLE_SHDR: usize = 64;
 
 // ─── Lecture ──────────────────────────────────────────────────────────────
 
 /// Fichier ELF 64 bits petit-boutiste, lu avec vérification des bornes.
-struct Elf<'a> {
+pub(super) struct Elf<'a> {
     o: &'a [u8],
     quoi: &'static str,
 }
 
 impl<'a> Elf<'a> {
-    fn nouveau(o: &'a [u8], quoi: &'static str) -> Result<Elf<'a>, String> {
+    pub(super) fn nouveau(o: &'a [u8], quoi: &'static str) -> Result<Elf<'a>, String> {
         if o.len() < 64 || &o[..4] != b"\x7fELF" {
             return Err(format!("{quoi} : ce n'est pas un fichier ELF"));
         }
@@ -94,7 +94,7 @@ impl<'a> Elf<'a> {
         Ok(Elf { o, quoi })
     }
 
-    fn octets(&self, debut: u64, taille: u64) -> Result<&'a [u8], String> {
+    pub(super) fn octets(&self, debut: u64, taille: u64) -> Result<&'a [u8], String> {
         let fin = debut.checked_add(taille).filter(|f| *f <= self.o.len() as u64);
         match fin {
             Some(fin) => Ok(&self.o[debut as usize..fin as usize]),
@@ -102,23 +102,23 @@ impl<'a> Elf<'a> {
         }
     }
 
-    fn u16(&self, a: u64) -> Result<u16, String> {
+    pub(super) fn u16(&self, a: u64) -> Result<u16, String> {
         Ok(u16::from_le_bytes(self.octets(a, 2)?.try_into().unwrap()))
     }
 
-    fn u32(&self, a: u64) -> Result<u32, String> {
+    pub(super) fn u32(&self, a: u64) -> Result<u32, String> {
         Ok(u32::from_le_bytes(self.octets(a, 4)?.try_into().unwrap()))
     }
 
-    fn u64(&self, a: u64) -> Result<u64, String> {
+    pub(super) fn u64(&self, a: u64) -> Result<u64, String> {
         Ok(u64::from_le_bytes(self.octets(a, 8)?.try_into().unwrap()))
     }
 
-    fn type_(&self) -> Result<u16, String> {
+    pub(super) fn type_(&self) -> Result<u16, String> {
         self.u16(16)
     }
 
-    fn machine(&self) -> Result<u16, String> {
+    pub(super) fn machine(&self) -> Result<u16, String> {
         self.u16(18)
     }
 
@@ -147,7 +147,7 @@ impl<'a> Elf<'a> {
             .collect()
     }
 
-    fn sections(&self) -> Result<Vec<Section>, String> {
+    pub(super) fn sections(&self) -> Result<Vec<Section>, String> {
         let (debut, taille, nombre) = (self.u64(40)?, self.u16(58)? as u64, self.u16(60)? as u64);
         if nombre == 0 {
             return Ok(Vec::new());
@@ -174,12 +174,12 @@ impl<'a> Elf<'a> {
             .collect()
     }
 
-    fn indice_noms_sections(&self) -> Result<usize, String> {
+    pub(super) fn indice_noms_sections(&self) -> Result<usize, String> {
         Ok(self.u16(62)? as usize)
     }
 
     /// Chaîne terminée par un zéro dans une table de chaînes.
-    fn chaine(&self, table: &Section, decalage: u32) -> Result<&'a str, String> {
+    pub(super) fn chaine(&self, table: &Section, decalage: u32) -> Result<&'a str, String> {
         let t = self.octets(table.decalage, table.taille)?;
         let reste = t.get(decalage as usize..).ok_or_else(|| format!("{} : nom hors de sa table", self.quoi))?;
         let fin = reste.iter().position(|c| *c == 0).unwrap_or(reste.len());
@@ -188,19 +188,19 @@ impl<'a> Elf<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Segment {
-    type_: u32,
-    drapeaux: u32,
-    decalage: u64,
-    adresse: u64,
-    physique: u64,
-    taille_fichier: u64,
-    taille_memoire: u64,
-    alignement: u64,
+pub(super) struct Segment {
+    pub(super) type_: u32,
+    pub(super) drapeaux: u32,
+    pub(super) decalage: u64,
+    pub(super) adresse: u64,
+    pub(super) physique: u64,
+    pub(super) taille_fichier: u64,
+    pub(super) taille_memoire: u64,
+    pub(super) alignement: u64,
 }
 
 impl Segment {
-    fn ecrire(&self, sortie: &mut Vec<u8>) {
+    pub(super) fn ecrire(&self, sortie: &mut Vec<u8>) {
         sortie.extend_from_slice(&self.type_.to_le_bytes());
         sortie.extend_from_slice(&self.drapeaux.to_le_bytes());
         for v in [self.decalage, self.adresse, self.physique, self.taille_fichier, self.taille_memoire, self.alignement] {
@@ -210,21 +210,21 @@ impl Segment {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Section {
-    nom: u32,
-    type_: u32,
-    drapeaux: u64,
-    adresse: u64,
-    decalage: u64,
-    taille: u64,
-    lien: u32,
-    info: u32,
-    alignement: u64,
-    taille_entree: u64,
+pub(super) struct Section {
+    pub(super) nom: u32,
+    pub(super) type_: u32,
+    pub(super) drapeaux: u64,
+    pub(super) adresse: u64,
+    pub(super) decalage: u64,
+    pub(super) taille: u64,
+    pub(super) lien: u32,
+    pub(super) info: u32,
+    pub(super) alignement: u64,
+    pub(super) taille_entree: u64,
 }
 
 impl Section {
-    fn ecrire(&self, sortie: &mut Vec<u8>) {
+    pub(super) fn ecrire(&self, sortie: &mut Vec<u8>) {
         sortie.extend_from_slice(&self.nom.to_le_bytes());
         sortie.extend_from_slice(&self.type_.to_le_bytes());
         for v in [self.drapeaux, self.adresse, self.decalage, self.taille] {
@@ -496,7 +496,7 @@ struct PlaceInfo {
 }
 /// Taille en octets du champ que modifie la relocation `type_`, ou `None`
 /// pour une relocation sans effet.
-fn largeur_relocation(machine: u16, type_: u32) -> Result<Option<u64>, String> {
+pub(super) fn largeur_relocation(machine: u16, type_: u32) -> Result<Option<u64>, String> {
     let largeur = match (machine, type_) {
         (EM_X86_64, R_X86_64_NONE) | (EM_AARCH64, R_AARCH64_NONE) => return Ok(None),
         (EM_X86_64, R_X86_64_PC32 | R_X86_64_PLT32) => 4,
@@ -642,13 +642,13 @@ pub(super) fn verifier_info_socle(octets: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-struct Symbole<'a> {
-    nom: &'a str,
-    section: u16,
-    valeur: u64,
+pub(super) struct Symbole<'a> {
+    pub(super) nom: &'a str,
+    pub(super) section: u16,
+    pub(super) valeur: u64,
 }
 
-fn lire_symboles<'a>(o: &Elf<'a>, sections: &[Section], i: usize) -> Result<Vec<Symbole<'a>>, String> {
+pub(super) fn lire_symboles<'a>(o: &Elf<'a>, sections: &[Section], i: usize) -> Result<Vec<Symbole<'a>>, String> {
     let table = &sections[i];
     let noms = sections.get(table.lien as usize).filter(|s| s.type_ == SHT_STRTAB).ok_or("code du programme : noms des symboles absents")?;
     (0..table.taille / 24)

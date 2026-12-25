@@ -120,9 +120,142 @@ struct Partage<'a, 'p> {
     /// Fermetures déjà abaissées : leur porte et les noms qu'elles copient
     /// (dans l'ordre de leurs copies).
     fermetures: HashMap<usize, (fir::FonctionId, Vec<String>)>,
+    /// Sans runtime (niveau 4) : chaque construction qui en demande une est
+    /// refusée ; la première (dans l'ordre des lignes) est gardée.
+    autonome: bool,
+    refus: Option<Erreur>,
+    /// Le refus gardé est-il générique (une instruction dynamique sans cas
+    /// particulier) ? Un refus précis de la même ligne le remplace.
+    refus_generique: bool,
+    /// Par fonction, sans runtime : elle ne rend rien (aucun `rend`, aucun
+    /// `rendre` d'une valeur) ; son résultat (nul) ne sert pas.
+    procedures: Vec<bool>,
+}
+
+impl Partage<'_, '_> {
+    /// Sans runtime : note un refus à la ligne `ligne` (0 : sans ligne,
+    /// gardé seulement faute d'autre).
+    fn refuser(&mut self, ligne: usize, message: impl Into<String>) {
+        self.noter_refus(ligne, message.into(), false);
+    }
+
+    fn noter_refus(&mut self, ligne: usize, message: String, generique: bool) {
+        if !self.autonome {
+            return;
+        }
+        let rang = |l: usize| if l == 0 { usize::MAX } else { l };
+        let remplace = match &self.refus {
+            None => true,
+            Some(r) => rang(ligne) < rang(r.ligne) || (ligne == r.ligne && self.refus_generique && !generique),
+        };
+        if remplace {
+            self.refus = Some(Erreur::nouvelle(ligne, message));
+            self.refus_generique = generique;
+        }
+    }
+}
+
+/// Fin des messages de refus du niveau 4.
+const SANS_RUNTIME: &str = "pas encore pris en charge sans runtime (niveau 4)";
+
+/// Refus d'une instruction dynamique sans cas particulier. `None` pour les
+/// conversions entre valeurs typées et dynamiques : l'instruction qui
+/// produit ou emploie la valeur dynamique est refusée, plus précisément.
+fn refus_generique(i: &Instr) -> Option<String> {
+    use Instr::*;
+    let quoi = match i {
+        Emballer { .. } | Deballer { .. } | Verite { .. } => return None,
+        Constante { val: fir::Constante::Nul, .. } => "la valeur nul",
+        Constante { .. } | EnTexte { .. } => "les textes (hors de ceux écrits dans « dist »)",
+        GrandLitteral { .. } => "les entiers sans limite",
+        Liste { .. } | Dict { .. } | DictPoser { .. } | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. }
+        | TrancheEcrire { .. } | Elements { .. } | Longueur { .. } | Element { .. } | Ajouter { .. } | Contient { .. } => {
+            "les listes, les dictionnaires et les parcours"
+        }
+        Predefinie { .. } => "les fonctions prédéfinies",
+        Methode { .. } => "les méthodes",
+        LireGlobale { .. } | EcrireGlobale { .. } | Capture { .. } => "les copies des variables du niveau principal",
+        Fermeture { .. } | AppelValeur { .. } | LireArgument { .. } | EcrireResultat { .. } => {
+            "les fonctions employées comme valeurs"
+        }
+        PrendreErreur { .. } => "« assaier »",
+        LeverValeur { .. } => "« lever » d'autre chose qu'un texte écrit",
+        BorneDe { .. } => "une borne de « de » qui n'est pas un entier",
+        _ => "une valeur sans type (variable, paramètre ou résultat sans annotation, ou mélange de types)",
+    };
+    Some(format!("{quoi} : {SANS_RUNTIME}."))
+}
+
+/// Une fonction rend-elle une valeur (`rendre expression`, hors des
+/// fonctions qu'elle définit) ?
+fn rend_une_valeur(corps: &[Stmt]) -> bool {
+    corps.iter().any(|s| match s {
+        Stmt::Return { value, .. } => value.is_some(),
+        Stmt::If { branches, else_body, .. } => {
+            branches.iter().any(|(_, b)| rend_une_valeur(b)) || else_body.as_deref().is_some_and(rend_une_valeur)
+        }
+        Stmt::While { body, .. } | Stmt::ForEach { body, .. } | Stmt::ForRange { body, .. } => rend_une_valeur(body),
+        Stmt::Try { body, handlers, finally_body, .. } => {
+            rend_une_valeur(body)
+                || handlers.iter().any(|h| rend_une_valeur(&h.body))
+                || finally_body.as_deref().is_some_and(rend_une_valeur)
+        }
+        _ => false,
+    })
+}
+
+/// Nom d'un type IR dans les messages.
+fn nom_type(t: Type) -> &'static str {
+    match t {
+        Type::Entier => "entier",
+        Type::Reel => "reel",
+        Type::Bool => "bool",
+        Type::Dyn => "sans type",
+    }
+}
+
+/// Sans runtime : refus des paramètres et du résultat de la fonction `f`
+/// qui ne sont pas des entiers, des réels ou des booléens.
+fn refuser_signature(s: &mut Partage, f: &super::analyse::Fonction) {
+    let nom = super::modules::sans_marques(f.nom);
+    for p in f.params {
+        let message = match (cible_de(p.type_ann.as_deref()), p.type_ann.as_deref()) {
+            (Cible::Statique(Statique::Entier | Statique::Reel | Statique::Bool), _) => continue,
+            (Cible::Statique(_), _) => format!("le paramètre « {} » de « {nom} » est un texte : les textes sont {SANS_RUNTIME}.", p.name),
+            (_, Some(a)) => format!("le paramètre « {} » de « {nom} » est annoté « {a} » : sans runtime, écrivez entier, reel ou bool.", p.name),
+            (_, None) => format!("le paramètre « {} » de « {nom} » n'a pas de type : écrivez « {}: entier » (ou reel, bool).", p.name, p.name),
+        };
+        s.refuser(f.ligne, message);
+    }
+    match f.ret_type {
+        Some("entier" | "reel" | "bool") => {}
+        Some("texte") => s.refuser(f.ligne, format!("« {nom} » rend un texte : les textes sont {SANS_RUNTIME}.")),
+        Some(a) => s.refuser(f.ligne, format!("« {nom} » rend « {a} » : sans runtime, écrivez « rend entier » (ou reel, bool).")),
+        None if rend_une_valeur(f.corps) => s.refuser(f.ligne, format!(
+            "« {nom} » rend une valeur sans en déclarer le type : écrivez « rend entier » (ou reel, bool).")),
+        None => {}
+    }
+    if f.valeur_prise {
+        s.refuser(f.ligne, format!("« {nom} » est employée comme valeur : les fonctions valeurs sont {SANS_RUNTIME}."));
+    }
 }
 
 pub fn abaisser<'p>(programme: &'p [Stmt], analyse: &Analyse<'p>, fichier: &str) -> Result<fir::Module, Erreur> {
+    abaisser_en(programme, analyse, fichier, false).map(|(m, _)| m)
+}
+
+/// Abaissement sans runtime (niveau 4). `Ok(Err(refus))` : le programme
+/// demande la runtime ; le refus nomme sa première construction qui en
+/// demande une, et ce qu'il faudrait écrire.
+pub fn abaisser_autonome<'p>(programme: &'p [Stmt], analyse: &Analyse<'p>, fichier: &str) -> Result<Result<fir::Module, Erreur>, Erreur> {
+    let (m, refus) = abaisser_en(programme, analyse, fichier, true)?;
+    Ok(match refus {
+        Some(r) => Err(r),
+        None => Ok(m),
+    })
+}
+
+fn abaisser_en<'p>(programme: &'p [Stmt], analyse: &Analyse<'p>, fichier: &str, autonome: bool) -> Result<(fir::Module, Option<Erreur>), Erreur> {
     let mut s = Partage {
         m: fir::Module::default(),
         analyse,
@@ -130,6 +263,10 @@ pub fn abaisser<'p>(programme: &'p [Stmt], analyse: &Analyse<'p>, fichier: &str)
         captures: vec![Vec::new(); analyse.fonctions.len()],
         objets: vec![None; analyse.fonctions.len()],
         fermetures: HashMap::new(),
+        autonome,
+        refus: None,
+        refus_generique: false,
+        procedures: vec![false; analyse.fonctions.len()],
     };
     s.m.fichier = s.m.texte(fichier);
     // Fonctions : d'abord leurs signatures (pour les appels), puis leurs corps.
@@ -140,8 +277,15 @@ pub fn abaisser<'p>(programme: &'p [Stmt], analyse: &Analyse<'p>, fichier: &str)
         if a_des_defauts(f) {
             params.push(Type::Entier);
         }
-        let retour = type_de_cible(cible_de(f.ret_type));
-        let id = s.m.ajouter(fir::Fonction::nouvelle(f.nom, &params, Some(retour)));
+        let mut retour = Some(type_de_cible(cible_de(f.ret_type)));
+        if autonome {
+            refuser_signature(&mut s, f);
+            if f.ret_type.is_none() && !rend_une_valeur(f.corps) {
+                retour = None;
+                s.procedures[s.ids.len()] = true;
+            }
+        }
+        let id = s.m.ajouter(fir::Fonction::nouvelle(f.nom, &params, retour));
         s.ids.push(id);
     }
     // Fonctions employées comme valeurs : une porte d'entrée et une
@@ -162,7 +306,7 @@ pub fn abaisser<'p>(programme: &'p [Stmt], analyse: &Analyse<'p>, fichier: &str)
     }
     let principale = Corps::principale(&mut s, programme)?;
     s.m.principale = s.m.ajouter(principale);
-    Ok(s.m)
+    Ok((s.m, s.refus))
 }
 
 struct Corps<'s, 'a, 'p> {
@@ -190,6 +334,8 @@ struct Corps<'s, 'a, 'p> {
     /// Au niveau principal : position de l'instruction en cours parmi
     /// celles du niveau principal.
     position: usize,
+    /// Sans runtime : variables de boucle `de` (entiers sans type), par local.
+    libres: HashMap<fir::Local, String>,
 }
 
 impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
@@ -217,6 +363,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             cible_erreur: None,
             finaux: Vec::new(),
             position: 0,
+            libres: HashMap::new(),
         };
         c.corps_de_fonction(corps_ast, info_ligne)
     }
@@ -246,6 +393,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             cible_erreur: None,
             finaux: Vec::new(),
             position: 0,
+            libres: HashMap::new(),
         };
         c.corps_de_fonction(corps_ast, ligne)
     }
@@ -266,9 +414,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         // sans ligne : celle de l'appel sera notée).
         c.aller(fin);
         c.ligne = 0;
-        let nul = c.constante(Constante::Nul, Type::Dyn);
-        let r = c.retour(nul)?;
-        c.terminer(Fin::Rendre(Some(r.local)));
+        c.rendre_nul()?;
         let mut f = c.f;
         let prologue = std::mem::take(&mut c.prologue);
         f.blocs[0].instrs.splice(0..0, prologue);
@@ -290,6 +436,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             cible_erreur: None,
             finaux: Vec::new(),
             position: 0,
+            libres: HashMap::new(),
         };
         for (position, st) in programme.iter().enumerate() {
             c.position = position;
@@ -299,6 +446,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 c.ligne = *line;
                 let f = c.s.analyse.index[name.as_str()];
                 for (nom, g) in c.s.captures[f].clone() {
+                    c.refuser(format!(
+                        "« {} » lit « {} », variable du niveau principal définie avant elle : sans runtime, passez-la en \
+                         paramètre typé (« {}: entier »).", super::modules::sans_marques(name), super::modules::sans_marques(&nom),
+                        super::modules::sans_marques(&nom)));
                     let var = c.lexical(&nom).ok_or_else(|| Erreur::nouvelle(*line, format!(
                         "incohérence interne : « {nom} », copiée par « {name} », est introuvable")))?;
                     let d = c.en_dyn(Val { local: var.local, temporaire: false, entier: None });
@@ -324,7 +475,43 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     // ─── Blocs et instructions IR ─────────────────────────────────────────
 
     fn emettre(&mut self, i: Instr) {
+        if self.s.autonome && i.dynamique() {
+            if let Some(m) = refus_generique(&i) {
+                self.s.noter_refus(self.ligne, m, true);
+            }
+        }
         self.f.blocs[self.bloc.0 as usize].instrs.push(i);
+    }
+
+    /// Sans runtime : refuse la construction de la ligne en cours.
+    fn refuser(&mut self, message: impl Into<String>) {
+        self.s.refuser(self.ligne, message);
+    }
+
+    /// `rendre` sans valeur, ou fin du corps : nul, vérifié si la fonction
+    /// est typée. Sans runtime, l'erreur d'une fonction typée est connue
+    /// dès la compilation (le message de la runtime, sans valeur à afficher).
+    fn rendre_nul(&mut self) -> Result<(), Erreur> {
+        if self.s.autonome {
+            if let Ou::Fonction(f) = self.ou {
+                if self.s.procedures[f] {
+                    self.terminer(Fin::Rendre(None));
+                    return Ok(());
+                }
+                if let Some(attendu @ ("entier" | "reel" | "bool")) = self.s.analyse.fonctions[f].ret_type {
+                    let fonction = super::modules::sans_marques(self.s.analyse.fonctions[f].nom);
+                    let message = fari_runtime::messages::mauvais_type(
+                        fari_runtime::messages::Lieu::Retour { fonction: &fonction }, attendu, "noient", "nul");
+                    let echec = self.echec();
+                    self.lever_message(&message, echec);
+                    return Ok(());
+                }
+            }
+        }
+        let nul = self.constante(Constante::Nul, Type::Dyn);
+        let r = self.retour(nul)?;
+        self.terminer(Fin::Rendre(Some(r.local)));
+        Ok(())
     }
 
     /// Termine le bloc courant ; la suite (inaccessible) va dans un bloc neuf.
@@ -378,6 +565,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// Erreur dont le message est connu à la compilation.
     fn lever_message(&mut self, message: &str, echec: SiEchec) {
         let t = self.texte(message);
+        if self.s.autonome {
+            self.emettre(Instr::Lever { erreur: fir::Erreur::Message { message: t, indice: None }, echec });
+            self.terminer(Fin::Inaccessible);
+            return;
+        }
         let v = self.constante(Constante::Texte(t), Type::Dyn);
         self.emettre(Instr::LeverValeur { src: v.local, echec });
         self.terminer(Fin::Inaccessible);
@@ -409,6 +601,15 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         if self.type_de(v.local) == Type::Bool {
             return v;
         }
+        // Sans runtime : un nombre est vrai s'il n'est pas nul (NaN compris).
+        let t = self.type_de(v.local);
+        if self.s.autonome && matches!(t, Type::Entier | Type::Reel) {
+            let zero = if t == Type::Entier { Constante::Entier(0) } else { Constante::Reel(0.0) };
+            let zero = self.constante(zero, t);
+            let b = self.f.local(Type::Bool);
+            self.emettre(Instr::Comparer { dst: b, op: fir::Cmp::Different, a: v.local, b: zero.local });
+            return Val::temp(b);
+        }
         let d = self.en_dyn(v);
         let b = self.f.local(Type::Bool);
         self.emettre(Instr::Verite { dst: b, src: d.local });
@@ -431,8 +632,15 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Cible::Statique(_) => fir::Attendu::Texte,
         };
         let t = type_de_cible(cible);
-        if t != Type::Dyn && self.type_de(v.local) == t {
+        let source = self.type_de(v.local);
+        if t != Type::Dyn && source == t {
             return v;
+        }
+        // Sans runtime : deux types connus et différents, l'erreur est sûre ;
+        // son message montre la valeur, que seule la runtime sait afficher.
+        if self.s.autonome && t != Type::Dyn && source != Type::Dyn {
+            self.refuser(format!("un « {} » là où « {} » est attendu : {SANS_RUNTIME}.", nom_type(source), nom_type(t)));
+            return self.valeur_morte(t);
         }
         let d = self.en_dyn(v);
         let dst = self.f.local(t);
@@ -487,6 +695,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 if !self.s.analyse.fonctions[f].liees_avant.contains(nom) {
                     return None;
                 }
+                let fonction = super::modules::sans_marques(self.s.analyse.fonctions[f].nom);
+                let n = super::modules::sans_marques(nom);
+                self.refuser(format!(
+                    "« {fonction} » lit « {n} », variable du niveau principal : sans runtime, passez-la en paramètre typé \
+                     (« {n}: entier »)."));
                 let g = self.s.m.globales;
                 self.s.m.globales += 1;
                 self.s.captures[f].push((nom.to_string(), g));
@@ -708,6 +921,21 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     fn stmt(&mut self, s: &'p Stmt) -> Result<(), Erreur> {
         self.ligne = s.line();
         match s {
+            Stmt::Print { expr, .. } if self.s.autonome => self.ecrire(std::slice::from_ref(expr))?,
+            Stmt::Expr { expr: Expr::Call { name, args, line }, .. } if self.s.autonome => {
+                let ligne_appel = if *line > 0 { *line } else { self.ligne };
+                self.appel(name, args, ligne_appel, false)?;
+            }
+            Stmt::Raise { expr: Expr::Str(message), .. } if self.s.autonome => {
+                let echec = self.echec();
+                self.lever_message(message, echec);
+            }
+            Stmt::Try { .. } if self.s.autonome => {
+                self.refuser(format!("« assaier » : {SANS_RUNTIME}."));
+                if let Stmt::Try { body, handlers, finally_body, line } = s {
+                    self.assaier(body, handlers.first(), finally_body.as_deref(), *line)?
+                }
+            }
             Stmt::Print { expr, .. } => {
                 let v = self.expr(expr)?;
                 let d = self.en_dyn(v);
@@ -730,6 +958,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     None => self.constante(Constante::Nul, Type::Dyn),
                 };
                 let cible = cible_de(type_ann.as_deref());
+                if self.s.autonome {
+                    if let Some(local) = self.variable_deduite(name, v, cible, value.is_none()) {
+                        self.lier(name, Var { local, typee: None });
+                        return Ok(());
+                    }
+                }
                 let lieu = Lieu::Variable { nom: self.texte(name) };
                 let echec = self.echec();
                 let v = self.convertir(v, cible, lieu, echec);
@@ -817,6 +1051,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     // `rendre` au niveau principal : fin du programme.
                     self.sortir_des_assaier(0)?;
                     self.terminer(Fin::Rendre(None));
+                } else if self.s.autonome && v.is_none() {
+                    self.sortir_des_assaier(0)?;
+                    self.rendre_nul()?;
                 } else {
                     let v = match v {
                         Some(v) => v,
@@ -886,7 +1123,18 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                         self.convertir(v, Cible::Statique(t), lieu, echec)
                     }
                     None if self.type_de(var.local) == Type::Dyn => self.en_dyn(v),
-                    None => v,
+                    None => {
+                        // Sans runtime : variable au type déduit, ou de boucle.
+                        let (avant, apres) = (self.type_de(var.local), self.type_de(v.local));
+                        if avant != apres {
+                            let n = super::modules::sans_marques(nom);
+                            self.refuser(format!(
+                                "« {n} » change de type ({} puis {}) : sans runtime, une variable garde son type ; \
+                                 employez-en une autre.", nom_type(avant), nom_type(apres)));
+                            return Ok(());
+                        }
+                        v
+                    }
                 };
                 self.emettre(Instr::Copier { dst: var.local, src: v.local });
             }
@@ -903,12 +1151,55 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                         "« {fonction} » affecte « {nom} » sans l'avoir déclarée : dans l'interpréteur, cela peut modifier \
                          la variable d'une fonction appelante. Déclarez-la dans la fonction (« quet {nom} <- … »).")));
                 }
+                if self.s.autonome {
+                    if let Some(local) = self.variable_deduite(nom, v, Cible::Libre, false) {
+                        self.lier(nom, Var { local, typee: None });
+                        return Ok(());
+                    }
+                }
                 let d = self.en_dyn(v);
                 let local = self.local_variable(d);
                 self.lier(nom, Var { local, typee: None });
             }
         }
         Ok(())
+    }
+
+    /// Sans runtime, nouvelle variable `nom` sans annotation : un réel ou un
+    /// booléen garde son type (vérifié à chaque affectation) ; un entier sans
+    /// annotation (sans limite), une autre annotation ou une valeur sans type
+    /// sont refusés. Rend le local de la variable, ou `None` (refus).
+    fn variable_deduite(&mut self, nom: &str, v: Val, cible: Cible, sans_valeur: bool) -> Option<fir::Local> {
+        let n = super::modules::sans_marques(nom);
+        match cible {
+            Cible::Statique(Statique::Entier | Statique::Reel | Statique::Bool) => return None,
+            Cible::Statique(_) => {
+                self.refuser(format!("« {n} » est un texte : les textes sont {SANS_RUNTIME}."));
+                return None;
+            }
+            Cible::Annotation(a) => {
+                self.refuser(format!("« {n} » est annotée « {a} » : sans runtime, écrivez entier, reel ou bool."));
+                return None;
+            }
+            Cible::Libre => {}
+        }
+        match self.type_de(v.local) {
+            Type::Reel | Type::Bool => Some(self.local_variable(v)),
+            Type::Entier => {
+                self.refuser(format!(
+                    "« {n} » n'a pas de type : sans annotation, un entier est sans limite. Écrivez « quet {n}: entier <- … » \
+                     (entier de 64 bits)."));
+                None
+            }
+            Type::Dyn => {
+                if sans_valeur {
+                    self.refuser(format!(
+                        "« {n} » est déclarée sans valeur (nul) : sans runtime, donnez-lui un type et une valeur \
+                         (« quet {n}: entier <- 0 »)."));
+                }
+                None
+            }
+        }
     }
 
     /// `obj[index] <- v` (`v` déjà évaluée) : l'index, puis l'objet.
@@ -1015,9 +1306,18 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         // Corps : la variable est un entier ordinaire (sans type), neuve à chaque tour.
         self.aller(corps_b);
         self.portees.push(HashMap::new());
-        let v = self.f.local(Type::Dyn);
-        self.emettre(Instr::Emballer { dst: v, src: i });
-        self.lier(var, Var { local: v, typee: None });
+        if self.s.autonome {
+            // Sans runtime : un entier de 64 bits, mais sans type (aucun
+            // calcul ne peut le prendre : il serait sans limite).
+            let v = self.f.local(Type::Entier);
+            self.emettre(Instr::Copier { dst: v, src: i });
+            self.libres.insert(v, super::modules::sans_marques(var));
+            self.lier(var, Var { local: v, typee: None });
+        } else {
+            let v = self.f.local(Type::Dyn);
+            self.emettre(Instr::Emballer { dst: v, src: i });
+            self.lier(var, Var { local: v, typee: None });
+        }
         self.boucles.push(Boucle { continuer: suivant, sortie, finaux: self.finaux.len() });
         let r = self.bloc_ast(corps);
         self.boucles.pop();
@@ -1278,6 +1578,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                         Val::temp(dst)
                     }
                     _ => {
+                        if self.s.autonome && self.type_de(v.local) == Type::Entier {
+                            self.refuser_calcul_libre(&[v.local]);
+                        }
                         let d = self.en_dyn(v);
                         let dst = self.f.local(Type::Dyn);
                         let echec = self.echec();
@@ -1289,7 +1592,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Expr::Ternary { cond, then_val, else_val } => self.ternaire(cond, then_val, else_val)?,
             Expr::Call { name, args, line } => {
                 let ligne_appel = if *line > 0 { *line } else { self.ligne };
-                self.appel(name, args, ligne_appel)?
+                self.appel(name, args, ligne_appel, true)?
             }
             Expr::ListComp { expr, var, iter, cond } => self.comprehension(Produit::Liste(expr), var, iter, cond.as_deref())?,
             Expr::DictComp { key, val, var, iter, cond } => {
@@ -1351,6 +1654,20 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             _ => return Err(Erreur::nouvelle(self.ligne, "incohérence interne : expression non vérifiée par l'analyse")),
         })
+    }
+
+    /// Sans runtime : refus d'un calcul sur des entiers sans type (variable
+    /// de boucle, entiers écrits en chiffres), qui seraient sans limite.
+    fn refuser_calcul_libre(&mut self, operandes: &[fir::Local]) {
+        let message = match operandes.iter().find_map(|l| self.libres.get(l)) {
+            Some(n) => format!(
+                "calcul sur « {n} », variable de boucle : c'est un entier sans type (sans limite). Copiez-la dans une \
+                 variable typée (« quet k: entier <- {n} ») et calculez avec elle."),
+            None => "calcul entre entiers écrits en chiffres : sans type, ils sont sans limite. Écrivez le résultat, ou \
+                     mettez l'un d'eux dans une variable typée (« quet n: entier <- … »)."
+                .to_string(),
+        };
+        self.refuser(message);
     }
 
     fn incoherence(&self) -> Erreur {
@@ -1515,6 +1832,15 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             let echec = self.echec();
             self.emettre(Instr::DivEntiers { dst, a: a.local, b: b.local, echec });
             return Ok(Val::temp(dst));
+        }
+        if self.s.autonome {
+            if ta == Type::Entier && tb == Type::Entier {
+                self.refuser_calcul_libre(&[a.local, b.local]);
+            } else if numerique(ta) && numerique(tb) {
+                self.refuser(format!("« // », « % » et « ** » avec un réel : {SANS_RUNTIME}."));
+            } else if ta == Type::Bool || tb == Type::Bool {
+                self.refuser("calcul avec un booléen : sans runtime, il faut des nombres (écrivez « 1 si b autrement 0 »).");
+            }
         }
         let dyn_op = match op {
             BinOp::Add => fir::OpDyn::Ajouter,
@@ -1684,9 +2010,48 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// `dist(a, b…)` (et ses synonymes) : les textes des valeurs séparés par
     /// une espace, puis un saut de ligne ; rend nul.
-    fn affichage(&mut self, args: &'p [Expr]) -> Result<Val, Erreur> {
+    fn affichage(&mut self, args: &'p [Expr], utilise: bool) -> Result<Val, Erreur> {
+        if self.s.autonome {
+            self.ecrire(args)?;
+            if utilise {
+                self.refuser(format!("la valeur de « dist » (nul) : {SANS_RUNTIME}."));
+            }
+            return Ok(self.valeur_morte(Type::Bool));
+        }
         let valeurs = self.arguments(args)?;
         Ok(self.affichage_de(valeurs))
+    }
+
+    /// Sans runtime : `dist` de valeurs typées et de textes écrits, séparés
+    /// par une espace (les valeurs calculées d'abord, dans l'ordre).
+    fn ecrire(&mut self, args: &'p [Expr]) -> Result<(), Erreur> {
+        let mut morceaux = Vec::new();
+        let mut texte = String::new();
+        for (k, a) in args.iter().enumerate() {
+            if k > 0 {
+                texte.push(' ');
+            }
+            if let Expr::Str(s) = a {
+                texte.push_str(s);
+                continue;
+            }
+            let v = self.expr(a)?;
+            match self.type_de(v.local) {
+                Type::Entier | Type::Bool => {}
+                Type::Reel => self.refuser(format!("afficher un réel : {SANS_RUNTIME}, prochaine étape.")),
+                Type::Dyn => self.refuser(format!("afficher une valeur sans type : {SANS_RUNTIME}.")),
+            }
+            if !texte.is_empty() {
+                morceaux.push(fir::Morceau::Texte(self.texte(&std::mem::take(&mut texte))));
+            }
+            morceaux.push(fir::Morceau::Valeur(v.local));
+        }
+        if !texte.is_empty() {
+            morceaux.push(fir::Morceau::Texte(self.texte(&texte)));
+        }
+        let echec = self.echec();
+        self.emettre(Instr::Ecrire { morceaux, echec });
+        Ok(())
     }
 
     fn affichage_de(&mut self, valeurs: Vec<fir::Local>) -> Val {
@@ -1758,7 +2123,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// `nom(args…)`, comme `call_function` dans l'interpréteur : une
     /// fonction du programme ; une variable dont la valeur est une fonction ;
     /// sinon, une prédéfinie.
-    fn appel(&mut self, nom: &str, args: &'p [Expr], ligne_appel: usize) -> Result<Val, Erreur> {
+    fn appel(&mut self, nom: &str, args: &'p [Expr], ligne_appel: usize, utilise: bool) -> Result<Val, Erreur> {
         let Some(&f) = self.s.analyse.index.get(nom) else {
             let affichage = super::analyse::est_affichage(nom);
             let numero = fari_abi::predefinie::numero(nom);
@@ -1783,7 +2148,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                      appelée (portée dynamique). Renommez la variable.")));
             }
             if affichage {
-                return self.affichage(args);
+                return self.affichage(args, utilise);
+            }
+            if self.s.autonome {
+                let n = super::modules::sans_marques(nom);
+                self.refuser(format!("la fonction prédéfinie « {n} » : {SANS_RUNTIME}."));
             }
             return self.predefinie(nom, args, ligne_appel);
         };
@@ -1793,7 +2162,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
         let info = &self.s.analyse.fonctions[f];
         let params: Vec<(String, Option<String>)> = info.params.iter().map(|p| (p.name.clone(), p.type_ann.clone())).collect();
-        let retour = type_de_cible(cible_de(info.ret_type));
+        let procedure = self.s.procedures[f];
+        // Valeur sans emploi d'une procédure (sans runtime) : un booléen mort.
+        let retour = if procedure { Type::Bool } else { type_de_cible(cible_de(info.ret_type)) };
+        if procedure && utilise {
+            let n = super::modules::sans_marques(nom);
+            self.refuser(format!("la valeur de « {n} », qui ne rend rien (nul) : {SANS_RUNTIME}."));
+        }
         let (n, m) = (params.len(), valeurs.len());
         let echec_appel = self.echec_a(ligne_appel);
         if m > n {
@@ -1821,8 +2196,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         if defauts.contains(&true) {
             arguments.push(self.constante(Constante::Entier(m as i64), Type::Entier).local);
         }
-        let dst = self.f.local(retour);
         let echec = self.echec();
+        if procedure {
+            self.emettre(Instr::Appel { dst: None, fonction: self.s.ids[f], args: arguments, echec });
+            return Ok(self.valeur_morte(retour));
+        }
+        let dst = self.f.local(retour);
         self.emettre(Instr::Appel { dst: Some(dst), fonction: self.s.ids[f], args: arguments, echec });
         Ok(Val::temp(dst))
     }
@@ -1869,6 +2248,7 @@ fn porte<'p>(s: &mut Partage<'_, 'p>, nom: &str, params: &'p [Param], cible: fir
         cible_erreur: None,
         finaux: Vec::new(),
         position: 0,
+        libres: HashMap::new(),
     };
     // Les erreurs de la porte prennent la ligne de l'appel.
     let erreur = c.f.bloc();
