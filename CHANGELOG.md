@@ -62,7 +62,7 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 
 - Sous Linux (x86-64 et ARM64), un programme **entièrement typé** se
   compile sans runtime ni socle : `fari compiler fib.fari -o fib` donne un
-  PIE statique de 4 400 octets (4 048 pour ARM64), sans interpréteur ni
+  PIE statique de 4 496 octets (4 144 pour ARM64), sans interpréteur ni
   table dynamique, même quand aucun socle n'est disponible. Le code vient
   de Cranelift, plus quelques instructions écrites à la main (point
   d'entrée, appel système, changement de pile, retour de signal),
@@ -85,9 +85,22 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   l'interpréteur s'il n'y tient pas. La racine d'un négatif arrête le
   programme avec le même message et le même code qu'avec le socle
   (différence voulue : l'interpréteur écrit un nombre complexe).
-- Les fonctions lisent les variables `entier`, `reel` et `bool` du niveau
-  principal comme l'interpréteur : une copie prise à leur définition, que
-  chaque appel retrouve intacte.
+- Les fonctions lisent les variables `entier`, `reel`, `bool` et `texte`
+  du niveau principal comme l'interpréteur : une copie prise à leur
+  définition, que chaque appel retrouve intacte.
+- **Textes sans runtime** : variables, paramètres et résultats `texte`,
+  `+` entre deux textes, `*` (répétition par un entier), comparaisons de
+  deux textes, `longueur`, `dist`. Le comptage des références est celui
+  de la runtime ; l'allocateur est généré par Cranelift (petits blocs
+  gardés par classe, grands blocs rendus au système aussitôt). Mémoire
+  épuisée et taille impossible : les messages de Rust, puis l'arrêt du
+  socle ; `"ab" * n` avec n = 10¹⁵ donne exactement la sortie de
+  l'interpréteur. Comparés à l'interpréteur et au socle (cas limites,
+  erreurs, programmes au hasard, charge dans 64 Mo d'espace d'adresses) ;
+  un mode instrumenté réservé aux tests (`FARI_INSTRUMENTE`) vérifie
+  qu'aucun texte n'est perdu ni libéré deux fois. Un texte mêlé à un
+  nombre, l'index et les méthodes des textes restent refusés. Sous
+  Windows : vérifiés sous Wine, pas encore sur le vrai Windows de la CI.
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut

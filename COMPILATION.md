@@ -410,14 +410,14 @@ quelques instructions écrites à la main (point d'entrée, appel système,
 changement de pile, retour de signal), chacune documentée avec sa source en
 assembleur dans `src/compilateur/lieur_autonome.rs` et vérifiée au
 désassemblage par les tests. L'exécutable n'a aucun fichier précompilé :
-fib(27) donne un exécutable de 4 400 octets (x86-64) ou 4 048 octets
+fib(27) donne un exécutable de 4 496 octets (x86-64) ou 4 144 octets
 (ARM64). Sous Windows x86-64 aussi, sans aucune instruction écrite à la
 main (voir [Windows x86-64](#windows-x86-64)).
 
 Ce que ce mode accepte aujourd'hui :
 
-- des fonctions dont les paramètres et le résultat sont `entier` ou
-  `bool`, et des procédures (sans `rend`) ; la récursion ;
+- des fonctions dont les paramètres et le résultat sont `entier`, `reel`,
+  `bool` ou `texte`, et des procédures (sans `rend`) ; la récursion ;
 - des variables `entier` annotées ; `reel` et `bool` peuvent être déduits
   de leur valeur (`quet r <- 2.5`). Un entier non annoté est refusé, avec
   ce qu'il faut écrire (`quet n: entier <- …`) : sans annotation, un entier
@@ -431,8 +431,8 @@ Ce que ce mode accepte aujourd'hui :
   l'interpréteur (`fmod` de musl transcrit, puis le signe du diviseur) ;
 - `si`, `altresi`, les boucles `de … jusques a … pas …` et `in quant`,
   `cessar`, `avant` ;
-- `dist` avec une ou plusieurs valeurs (textes écrits tels quels, entiers,
-  réels, booléens) ; une écriture par ligne. Les réels s'écrivent avec
+- `dist` avec une ou plusieurs valeurs (textes, entiers, réels,
+  booléens) ; une écriture par ligne. Les réels s'écrivent avec
   l'algorithme de l'interpréteur (`fari-commun/src/reel.rs`), transcrit
   ligne à ligne en code Cranelift : les tests comparent les deux sur des
   cas limites et 8 000 réels au hasard à chaque lancement (400 000 une
@@ -463,13 +463,22 @@ Ce que ce mode accepte aujourd'hui :
   600 tours au hasard à chaque lancement (200 réels et 200 entiers par
   programme de 100 tours ; davantage par le test ignoré
   `autonome_predefinies_en_grand`) ;
+- les textes : textes écrits, variables (annotées `texte` ou déduites de
+  leur valeur), paramètres et résultats `texte`, copies du niveau
+  principal ; `+` entre deux textes, `*` d'un texte par un entier (dans
+  les deux ordres ; vide pour 0 ou moins), les comparaisons de deux textes
+  (dans l'ordre des octets UTF-8, comme l'interpréteur), `longueur` (en
+  caractères ; son résultat est un entier sans type, comme celui des
+  autres prédéfinies) ; voir [Textes sans runtime](#textes-sans-runtime) ;
 - `lever "texte"`, et une fonction typée qui finit sans rendre ;
 - plusieurs fichiers (`querre`), le rapport d'erreur nommant le bon.
 
-Le reste (`//` et `**` avec un réel, textes dans des variables, listes,
-les autres fonctions prédéfinies comme `sin`, `min` d'entiers et de réels
-mêlés, `assaier`…) est refusé avec la ligne et la raison, et le mode
-automatique prend alors le socle.
+Le reste (`//` et `**` avec un réel, un texte mêlé à un nombre comme
+`t + 1` ou `"n = {n}"`, la valeur de vérité d'un texte, l'index, les
+tranches et les méthodes des textes, `entier(t)`, listes, les autres
+fonctions prédéfinies comme `sin`, `min` d'entiers et de réels mêlés,
+`assaier`…) est refusé avec la ligne et la raison, et le mode automatique
+prend alors le socle.
 
 L'exécutable est un PIE statique : pas d'interpréteur (`PT_INTERP`), pas de
 table dynamique, donc aucune relocation à faire au démarrage ; aucun
@@ -480,6 +489,75 @@ de garde. La pile épuisée donne la sortie déjà écrite, le message de Rust
 overflow, aborting`) et l'arrêt par SIGABRT (code 134 dans un shell), comme
 l'interpréteur ; la sortie fermée, le code 141 sans rien sur la sortie
 d'erreur.
+
+#### Textes sans runtime
+
+Un texte est un bloc `{compte, longueur}` suivi de ses octets UTF-8, comme
+dans la runtime ; un texte écrit dans le programme est une constante,
+jamais comptée ni libérée. Une variable, un paramètre ou un résultat garde
+une référence ; écrire une variable relâche son ancien texte, et la sortie
+d'une fonction relâche ceux de ses variables (y compris quand une erreur
+la traverse).
+
+- L'allocateur est généré par Cranelift, comme le reste. Un bloc de
+  64 Kio au plus (en-tête compris) prend la plus petite classe qui le
+  contient (32 octets à 64 Kio) ; libéré, il est gardé pour un prochain
+  bloc de la même classe, jamais rendu au système. Une classe vide est
+  servie par une réserve de 1 Mio. Un plus grand bloc a ses propres pages,
+  rendues dès qu'il est libéré. Les pages viennent de `mmap` et `munmap`
+  sous Linux, de `VirtualAlloc` et `VirtualFree` sous Windows : ces deux
+  importations ne sont là que si le programme a des textes.
+- Mémoire épuisée : le message de Rust (`memory allocation of N bytes
+  failed`, puis la note sur `RUST_BACKTRACE`) sur la sortie d'erreur,
+  puis l'arrêt du socle (SIGABRT sous Linux, code 134 dans un shell). N
+  est la longueur du texte demandé : `"ab" * n` avec n = 10¹⁵ donne
+  exactement la sortie de l'interpréteur et du socle. Un épuisement
+  progressif peut s'arrêter à une autre opération qu'avec le socle (les
+  deux allocateurs diffèrent), avec le même message.
+- Une répétition d'une taille impossible (au-delà d'un mot, ou de
+  `isize::MAX` octets) donne la panique de Rust (`capacity overflow`), à
+  l'emplacement de la bibliothèque de Rust que l'interpréteur donnerait
+  (relevé par `fari compiler` dans sa propre bibliothèque), puis le même
+  arrêt que le socle.
+- Sous Windows, ces arrêts finissent avec le code `0xC0000409` (celui de
+  l'arrêt d'un programme Rust) ; sous Wine, le niveau 4 et le socle y
+  finissent tous deux avec 9. Sur le vrai Windows, la CI compare le
+  niveau 4 au socle et affiche le code du socle : pas encore vérifié.
+- Les tests comparent à l'interpréteur et au socle un programme qui
+  emploie chaque opération et ses cas limites (vide, répétitions nulles ou
+  négatives, accents et emoji, textes de 180 000 octets, récursion, valeurs
+  par défaut, copies du niveau principal), les erreurs au milieu des
+  calculs de textes, et des programmes au hasard ; chacun est aussi
+  vérifié instrumenté (voir plus bas). Un programme de charge crée et lâche
+  200 000 petits textes et 300 textes de 1 Mo, et fait grandir un texte
+  jusqu'à 40 000 octets : sous Linux x86-64, il tourne dans 64 Mo d'espace
+  d'adresses. Sur le vrai Windows, la CI le lance dans un « job » qui
+  plafonne sa mémoire engagée à 64 Mo et affiche son pic : pas encore
+  vérifié.
+
+##### Mode instrumenté (tests seulement)
+
+La variable d'environnement `FARI_INSTRUMENTE`, réservée aux tests, fait
+produire à `fari compiler` un programme sans runtime qui vérifie ses
+textes :
+
+- `1` : un bloc libéré est empoisonné, effacé et jamais réutilisé ; le
+  retenir ou le relâcher ensuite est une double libération (« fari
+  (instrumenté) : double libération d'un texte. », code 99). À la fin du
+  programme, après les copies du niveau principal, un bloc encore vivant
+  est une fuite (« fari (instrumenté) : fuite de mémoire : N texte(s)
+  jamais libéré(s), M octet(s). », code 98).
+- `fuite` et `double` : les mêmes vérifications, avec une faute voulue
+  (aucun texte n'est jamais libéré ; retenir ne compte rien), pour
+  vérifier qu'elles sont vues.
+- Vide, elle compte comme absente ; toute autre valeur est refusée
+  (code 2).
+
+La ligne du mode le signale : « fari compiler : mode autonome (niveau 4,
+sans runtime), instrumenté (FARI_INSTRUMENTE=1, pour les tests) ». Avec le
+socle, la variable est sans effet, et la ligne du mode le dit aussi. Un
+programme instrumenté garde tous ses blocs libérés : il n'est pas fait
+pour un long calcul.
 
 #### Windows x86-64
 
@@ -495,7 +573,8 @@ même ligne de mode ; `--autonome` l'exige.
   `AddVectoredExceptionHandler`, `ExitProcess`, `GetConsoleMode`,
   `GetCurrentThreadId`, `GetLastError`, `GetStdHandle`,
   `MultiByteToWideChar`, `SetThreadStackGuarantee`, `WriteConsoleW`,
-  `WriteFile`. L'éditeur de liens refuse toute autre importation.
+  `WriteFile` ; avec des textes, aussi `VirtualAlloc` et `VirtualFree`.
+  L'éditeur de liens refuse toute autre importation.
 - Comme le socle : adresse de chargement au hasard (ASLR, `DYNAMIC_BASE`
   et `HIGH_ENTROPY_VA`), données non exécutables (`NX_COMPAT`). Le code ne
   contient aucune adresse absolue (l'éditeur de liens n'accepte que des
@@ -671,7 +750,9 @@ avec `--socle` : les deux exécutables doivent faire comme l'interpréteur.
 fib(27) et les opérandes négatifs, chaque erreur des entiers, les réels,
 les fonctions prédéfinies et leurs erreurs, les copies des variables du
 niveau principal, la racine d'un négatif (même message et même code de
-sortie qu'avec le socle), la fonction
+sortie qu'avec le socle), les textes (`tests/compilation/autonome/textes.rs` :
+opérations, erreurs, programmes au hasard, mode instrumenté, mémoire
+épuisée, tailles impossibles, charge), la fonction
 qui finit sans rendre, `lever`, les boucles, les modules, la pile épuisée,
 la sortie fermée, l'en-tête ELF (moins de 8 Ko, pas d'interpréteur ni de
 table dynamique), le désassemblage des instructions écrites à la main
