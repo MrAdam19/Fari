@@ -860,3 +860,10 @@ l'on compare deux structures circulaires distinctes.
   mingw-w64 y arrondirait 0.49999999999999994 à 1. Les releases ne
   publient pour Windows que le socle, pas l'interpréteur, et ce module
   n'est pas compilé (voir plus haut).
+- Sous Windows, le programme de charge des textes (voir
+  [Textes sans runtime](#textes-sans-runtime)) est plus lent sans runtime
+  qu'avec le socle : 535 ms contre 267 ms sur le vrai Windows de la CI
+  (run 51857110803), alors que sous Linux x86-64 il l'est moins (1,48 s
+  contre 4,25 s). La cause n'est pas mesurée ; une hypothèse est que chacun
+  de ses 300 textes de 1 Mo, au-delà de 64 Kio, demande ses pages à
+  Windows puis les lui rend (`VirtualAlloc`, `VirtualFree`).
