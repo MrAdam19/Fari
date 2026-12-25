@@ -155,6 +155,29 @@ fn appels(architecture: target_lexicon::Architecture) -> Result<Appels, String> 
     }
 }
 
+/// Fonctions de kernel32 que le soutien appelle sous Windows : les seules
+/// importations d'un programme sans runtime (l'éditeur de liens refuse les
+/// autres, et n'importe que celles que le code désigne).
+pub const KERNEL32: &[&str] = &["ExitProcess", "GetLastError", "GetStdHandle", "WriteFile"];
+
+/// Préfixe du symbole de la case d'une fonction importée (table des
+/// importations), comme dans les fichiers objets de Windows.
+pub const PREFIXE_IMPORTATION: &str = "__imp_";
+
+/// Erreurs de WriteFile qui disent la sortie fermée par le lecteur, comme
+/// dans la runtime : ERROR_BROKEN_PIPE (109) et ERROR_NO_DATA (232), que
+/// Rust range parmi les tuyaux rompus, et ERROR_PIPE_NOT_CONNECTED (233).
+const TUYAU_ROMPU_WINDOWS: [i64; 3] = [109, 232, 233];
+/// GetStdHandle(STD_OUTPUT_HANDLE) : -11 ; STD_ERROR_HANDLE : -12.
+const STD_INPUT_HANDLE: i64 = -10;
+
+/// Système visé : Linux (appels système, par un morceau écrit à la main)
+/// ou Windows (fonctions de kernel32, par la table des importations).
+enum Systeme {
+    Linux(Appels),
+    Windows,
+}
+
 /// Contexte et fonctions de soutien, vus par le code du programme.
 #[derive(Clone)]
 pub(crate) struct Soutien {
@@ -170,17 +193,26 @@ pub(crate) struct Soutien {
     ecrire: FuncId,
     rapport: FuncId,
     lancer: FuncId,
-    signal: FuncId,
     demarrage: FuncId,
-    appel_systeme: FuncId,
-    sur_pile: FuncId,
-    restaurateur: FuncId,
+    /// Linux : gestionnaire de signaux et morceaux écrits à la main.
+    linux: Option<SoutienLinux>,
+    /// Windows : cases des fonctions de kernel32 ([`KERNEL32`]).
+    kernel32: HashMap<&'static str, DataId>,
     /// Affichage des réels (`affichage_reel`), seulement si le programme
     /// en affiche : `fari_reel(destination, bits) -> n`.
     pub reel: Option<Reels>,
     /// `fari_modulo_reel(x, y) -> reste` (`modulo_reel`, bits des réels),
     /// seulement si le programme en calcule.
     pub modulo_reel: Option<FuncId>,
+}
+
+/// Ce qui n'existe que sous Linux.
+#[derive(Clone)]
+struct SoutienLinux {
+    signal: FuncId,
+    appel_systeme: FuncId,
+    sur_pile: FuncId,
+    restaurateur: FuncId,
 }
 
 /// Le programme calcule-t-il un reste entre réels ?
@@ -211,18 +243,21 @@ fn affiche_des_reels(m: &fir::Module) -> bool {
 
 /// Produit le fichier objet d'un programme sans runtime (niveau 4) pour
 /// Linux (`triple` : « x86_64-unknown-linux-musl » ou
-/// « aarch64-unknown-linux-musl »). Le module doit être autonome
+/// « aarch64-unknown-linux-musl » : ELF) ou Windows
+/// (« x86_64-pc-windows-gnu » : COFF). Le module doit être autonome
 /// (`fari_ir::autonome`).
 pub fn generer_autonome(m: &fir::Module, triple: &str) -> Result<Vec<u8>, String> {
     fir::verifier(m).map_err(|e| format!("IR invalide : {e}"))?;
     fir::autonome(m).map_err(|e| format!("IR non autonome : {e}"))?;
     let triple: target_lexicon::Triple = triple.parse().map_err(|e| format!("cible « {triple} » : {e}"))?;
-    if triple.operating_system != target_lexicon::OperatingSystem::Linux {
-        return Err(format!("sans runtime : seul Linux est pris en charge (cible « {triple} »)"));
-    }
-    let sys = appels(triple.architecture)?;
+    use target_lexicon::{Architecture, OperatingSystem};
+    let sys = match (triple.operating_system, triple.architecture) {
+        (OperatingSystem::Linux, a) => Systeme::Linux(appels(a)?),
+        (OperatingSystem::Windows, Architecture::X86_64) => Systeme::Windows,
+        _ => return Err(format!("sans runtime : Linux (x86-64, ARM64) et Windows (x86-64) seulement (cible « {triple} »)")),
+    };
     let mut g = Generateur::nouveau(m, triple, None)?;
-    let soutien = declarer_soutien(&mut g)?;
+    let soutien = declarer_soutien(&mut g, matches!(sys, Systeme::Linux(_)))?;
     g.soutien = Some(soutien.clone());
     g.declarer()?;
     g.definir_tout()?;
@@ -231,7 +266,7 @@ pub fn generer_autonome(m: &fir::Module, triple: &str) -> Result<Vec<u8>, String
     g.module.finish().emit().map_err(|e| format!("écriture du fichier objet : {e}"))
 }
 
-fn declarer_soutien(g: &mut Generateur) -> Result<Soutien, String> {
+fn declarer_soutien(g: &mut Generateur, linux: bool) -> Result<Soutien, String> {
     let i64s = |n: usize, rend: bool| {
         let mut sig = g.module.make_signature();
         sig.params.extend((0..n).map(|_| AbiParam::new(types::I64)));
@@ -240,11 +275,9 @@ fn declarer_soutien(g: &mut Generateur) -> Result<Soutien, String> {
         }
         sig
     };
-    let mut signal = g.module.make_signature();
-    signal.params.push(AbiParam::new(types::I32));
-    signal.params.push(AbiParam::new(types::I64));
-    signal.params.push(AbiParam::new(types::I64));
-    let fonctions: [(&str, Linkage, Signature); 12] = [
+    let (deux_rend, trois) = (i64s(2, true), i64s(3, false));
+    let (sept_rend, deux, zero) = (i64s(7, true), i64s(2, false), i64s(0, false));
+    let fonctions: [(&str, Linkage, Signature); 8] = [
         ("fari_copier", Linkage::Local, i64s(3, false)),
         ("fari_entier", Linkage::Local, i64s(2, true)),
         ("fari_ecrire_ligne", Linkage::Local, i64s(3, false)),
@@ -252,16 +285,35 @@ fn declarer_soutien(g: &mut Generateur) -> Result<Soutien, String> {
         ("fari_ecrire", Linkage::Local, i64s(3, true)),
         ("fari_rapport", Linkage::Local, i64s(1, false)),
         ("fari_lancer", Linkage::Local, i64s(0, false)),
-        ("fari_signal", Linkage::Local, signal),
         (DEMARRAGE, Linkage::Export, i64s(0, false)),
-        (APPEL_SYSTEME, Linkage::Import, i64s(7, true)),
-        (SUR_PILE, Linkage::Import, i64s(2, false)),
-        (RESTAURATEUR, Linkage::Import, i64s(0, false)),
     ];
-    let (deux_rend, trois) = (i64s(2, true), i64s(3, false));
     let mut ids = Vec::new();
     for (nom, liaison, sig) in fonctions {
         ids.push(g.module.declare_function(nom, liaison, &sig).map_err(|e| format!("{nom} : {e}"))?);
+    }
+    let linux = if linux {
+        let mut signal = g.module.make_signature();
+        signal.params.push(AbiParam::new(types::I32));
+        signal.params.push(AbiParam::new(types::I64));
+        signal.params.push(AbiParam::new(types::I64));
+        let mut declarer = |nom: &str, liaison, sig: &Signature| g.module.declare_function(nom, liaison, sig).map_err(|e| format!("{nom} : {e}"));
+        Some(SoutienLinux {
+            signal: declarer("fari_signal", Linkage::Local, &signal)?,
+            appel_systeme: declarer(APPEL_SYSTEME, Linkage::Import, &sept_rend)?,
+            sur_pile: declarer(SUR_PILE, Linkage::Import, &deux)?,
+            restaurateur: declarer(RESTAURATEUR, Linkage::Import, &zero)?,
+        })
+    } else {
+        None
+    };
+    // Windows : la case de chaque fonction importée, remplie au chargement.
+    let mut kernel32 = HashMap::new();
+    if linux.is_none() {
+        for nom in KERNEL32 {
+            let symbole = format!("{PREFIXE_IMPORTATION}{nom}");
+            let id = g.module.declare_data(&symbole, Linkage::Import, false, false).map_err(|e| format!("{symbole} : {e}"))?;
+            kernel32.insert(*nom, id);
+        }
     }
     let modulo_reel = if calcule_des_restes(g.m) {
         Some(g.module.declare_function("fari_modulo_reel", Linkage::Local, &deux_rend).map_err(|e| format!("fari_modulo_reel : {e}"))?)
@@ -295,11 +347,9 @@ fn declarer_soutien(g: &mut Generateur) -> Result<Soutien, String> {
         ecrire: ids[4],
         rapport: ids[5],
         lancer: ids[6],
-        signal: ids[7],
-        demarrage: ids[8],
-        appel_systeme: ids[9],
-        sur_pile: ids[10],
-        restaurateur: ids[11],
+        demarrage: ids[7],
+        linux,
+        kernel32,
         reel,
         modulo_reel,
     })
@@ -309,7 +359,7 @@ fn declarer_soutien(g: &mut Generateur) -> Result<Soutien, String> {
 struct Soutiens<'g, 'm> {
     g: &'g mut Generateur<'m>,
     s: Soutien,
-    sys: Appels,
+    sys: Systeme,
     /// Octets constants (messages) déjà créés.
     constantes: HashMap<Vec<u8>, DataId>,
     ctx: Context,
@@ -320,12 +370,22 @@ struct Soutiens<'g, 'm> {
 struct Outils<'a, 'm> {
     g: &'a mut Generateur<'m>,
     s: &'a Soutien,
-    sys: &'a Appels,
+    /// Numéros des appels système (Linux) ; `None` sous Windows.
+    appels: Option<&'a Appels>,
     fonctions: HashMap<FuncId, ir::FuncRef>,
     donnees: HashMap<DataId, ir::GlobalValue>,
 }
 
-impl Outils<'_, '_> {
+impl<'a> Outils<'a, '_> {
+    /// Numéros des appels système : seulement sous Linux.
+    fn a(&self) -> &'a Appels {
+        self.appels.expect("appel système hors de Linux")
+    }
+
+    fn linux(&self) -> &'a SoutienLinux {
+        self.s.linux.as_ref().expect("soutien de Linux")
+    }
+
     /// Fonction appelée ou dont on prend l'adresse ; toujours proche (les
     /// morceaux écrits à la main aussi) : relative au compteur ordinal.
     fn fonction(&mut self, b: &mut FunctionBuilder, f: FuncId) -> ir::FuncRef {
@@ -373,15 +433,50 @@ impl Outils<'_, '_> {
         while tous.len() < 7 {
             tous.push(b.ins().iconst(types::I64, 0));
         }
-        let f = self.s.appel_systeme;
+        let f = self.linux().appel_systeme;
         self.appeler(b, f, &tous)[0]
+    }
+
+    /// Windows : appelle la fonction `nom` de kernel32 par sa case dans la
+    /// table des importations (`__imp_nom`, remplie au chargement), adressée
+    /// relativement au compteur ordinal comme le reste : aucune adresse
+    /// absolue dans le code.
+    fn kernel32(&mut self, b: &mut FunctionBuilder, nom: &str, params: &[ir::Type], retour: Option<ir::Type>, args: &[ir::Value]) -> Option<ir::Value> {
+        let id = *self.s.kernel32.get(nom).unwrap_or_else(|| panic!("{nom} n'est pas dans KERNEL32"));
+        let gv = match self.donnees.get(&id) {
+            Some(gv) => *gv,
+            None => {
+                let gv = self.g.module.declare_data_in_func(id, b.func);
+                // Proche (dans l'image), bien que définie par l'éditeur de liens.
+                if let ir::GlobalValueData::Symbol { colocated, .. } = &mut b.func.global_values[gv] {
+                    *colocated = true;
+                }
+                self.donnees.insert(id, gv);
+                gv
+            }
+        };
+        let case = b.ins().symbol_value(types::I64, gv);
+        let f = b.ins().load(types::I64, MEM, case, 0);
+        let mut sig = self.g.module.make_signature();
+        sig.params.extend(params.iter().map(|t| AbiParam::new(*t)));
+        sig.returns.extend(retour.map(AbiParam::new));
+        let sig = b.import_signature(sig);
+        let appel = b.ins().call_indirect(sig, f, args);
+        b.inst_results(appel).first().copied()
     }
 
     /// Fin du programme avec le code `code` (ne revient pas).
     fn sortir(&mut self, b: &mut FunctionBuilder, code: i64) {
-        let c = b.ins().iconst(types::I64, code);
-        let n = self.sys.exit_group;
-        self.sys(b, n, &[c]);
+        match self.appels {
+            Some(a) => {
+                let c = b.ins().iconst(types::I64, code);
+                self.sys(b, a.exit_group, &[c]);
+            }
+            None => {
+                let c = b.ins().iconst(types::I32, code);
+                self.kernel32(b, "ExitProcess", &[types::I32], None, &[c]);
+            }
+        }
         b.ins().trap(ir::TrapCode::unwrap_user(1));
     }
 
@@ -477,10 +572,15 @@ impl Soutiens<'_, '_> {
         self.fonction(s.rapport, |b, p, o| rapport.construire(b, p, o, &constantes))?;
         let principale = self.g.fonctions[self.g.m.principale.0 as usize];
         self.fonction(s.lancer, |b, _, o| lancer(b, o, principale))?;
-        let pile = self.constante(DEBORDEMENT_DEBUT.as_bytes())?;
-        let pile_fin = self.constante(DEBORDEMENT_FIN.as_bytes())?;
-        self.fonction(s.signal, |b, p, o| signal(b, p, o, pile, pile_fin))?;
-        self.fonction(s.demarrage, |b, _, o| demarrage(b, o))?;
+        match &s.linux {
+            Some(l) => {
+                let pile = self.constante(DEBORDEMENT_DEBUT.as_bytes())?;
+                let pile_fin = self.constante(DEBORDEMENT_FIN.as_bytes())?;
+                self.fonction(l.signal, |b, p, o| signal(b, p, o, pile, pile_fin))?;
+                self.fonction(s.demarrage, |b, _, o| demarrage(b, o))?;
+            }
+            None => self.fonction(s.demarrage, |b, _, o| demarrage_windows(b, o))?,
+        }
         Ok(())
     }
 
@@ -511,7 +611,11 @@ impl Soutiens<'_, '_> {
             b.append_block_params_for_function_params(entree);
             b.switch_to_block(entree);
             let params = b.block_params(entree).to_vec();
-            let mut o = Outils { g: &mut *self.g, s: &self.s, sys: &self.sys, fonctions: HashMap::new(), donnees: HashMap::new() };
+            let appels = match &self.sys {
+                Systeme::Linux(a) => Some(a),
+                Systeme::Windows => None,
+            };
+            let mut o = Outils { g: &mut *self.g, s: &self.s, appels, fonctions: HashMap::new(), donnees: HashMap::new() };
             corps(&mut b, &params, &mut o);
             b.seal_all_blocks();
             b.finalize(self.g.module.isa().frontend_config());
@@ -604,6 +708,9 @@ fn entier(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
 /// `fari_ecrire(fd, adresse, n) -> 0 ou -errno` : tout écrire, en
 /// reprenant après une interruption (EINTR) ou une écriture partielle.
 fn ecrire(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
+    if o.appels.is_none() {
+        return ecrire_windows(b, p, o);
+    }
     let fd = p[0];
     let boucle = b.create_block();
     b.append_block_param(boucle, types::I64);
@@ -616,7 +723,7 @@ fn ecrire(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
 
     b.switch_to_block(boucle);
     let (adresse, n) = (b.block_params(boucle)[0], b.block_params(boucle)[1]);
-    let w = o.sys.write;
+    let w = o.a().write;
     let r = o.sys(b, w, &[fd, adresse, n]);
     let interrompu = b.ins().icmp_imm_s(IntCC::Equal, r, -EINTR);
     b.ins().brif(interrompu, boucle, &[ir::BlockArg::Value(adresse), ir::BlockArg::Value(n)], suite, &[]);
@@ -639,15 +746,76 @@ fn ecrire(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
     b.ins().return_(&[zero]);
 }
 
+/// Windows : `fari_ecrire(fd, adresse, n) -> 0 ou -code` sur la sortie
+/// standard (fd 1) ou d'erreur (fd 2) : WriteFile jusqu'à tout écrire ; un
+/// échec rend l'opposé du code de GetLastError.
+fn ecrire_windows(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
+    let (fd, adresse, n) = (p[0], p[1], p[2]);
+    let (i32_, i64_) = (types::I32, types::I64);
+    let moins_fd = b.ins().ineg(fd);
+    let quelle = b.ins().iadd_imm_s(moins_fd, STD_INPUT_HANDLE);
+    let quelle = b.ins().ireduce(i32_, quelle);
+    let poignee = o.kernel32(b, "GetStdHandle", &[i32_], Some(i64_), &[quelle]).expect("HANDLE");
+    let ecrits = o.zone(b, 4);
+    let boucle = b.create_block();
+    b.append_block_param(boucle, i64_);
+    b.append_block_param(boucle, i64_);
+    let (reussi, echec, avance, fin) = (b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    b.ins().jump(boucle, &[ir::BlockArg::Value(adresse), ir::BlockArg::Value(n)]);
+
+    b.switch_to_block(boucle);
+    let (adresse, n) = (b.block_params(boucle)[0], b.block_params(boucle)[1]);
+    // Au plus 1 Gio par appel (le nombre d'octets est un DWORD).
+    let plafond = b.ins().iconst(i64_, 1 << 30);
+    let morceau = b.ins().umin(n, plafond);
+    let morceau = b.ins().ireduce(i32_, morceau);
+    let nul = b.ins().iconst(i64_, 0);
+    let ok = o.kernel32(b, "WriteFile", &[i64_, i64_, i32_, i64_, i64_], Some(i32_), &[poignee, adresse, morceau, ecrits, nul]).expect("BOOL");
+    b.ins().brif(ok, reussi, &[], echec, &[]);
+
+    b.switch_to_block(echec);
+    let code = o.kernel32(b, "GetLastError", &[], Some(i32_), &[]).expect("DWORD");
+    let code = b.ins().uextend(i64_, code);
+    let r = b.ins().ineg(code);
+    b.ins().return_(&[r]);
+
+    // Rien d'écrit sans erreur : arrêt (ignoré, comme une erreur autre que
+    // le tuyau rompu).
+    b.switch_to_block(reussi);
+    let w = b.ins().uload32(MEM, ecrits, 0);
+    let rien = b.ins().icmp_imm_s(IntCC::Equal, w, 0);
+    b.ins().brif(rien, fin, &[], avance, &[]);
+
+    b.switch_to_block(avance);
+    let adresse = b.ins().iadd(adresse, w);
+    let n = b.ins().isub(n, w);
+    let reste = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, n, 0);
+    b.ins().brif(reste, boucle, &[ir::BlockArg::Value(adresse), ir::BlockArg::Value(n)], fin, &[]);
+
+    b.switch_to_block(fin);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().return_(&[zero]);
+}
+
 /// `fari_ecrire_ligne(ctx, adresse, n)` : sur la sortie standard. Un tuyau
-/// fermé (EPIPE) lève l'erreur « sortie fermée » ; les autres erreurs sont
-/// ignorées, comme dans la runtime.
+/// fermé (EPIPE ; sous Windows, les codes de [`TUYAU_ROMPU_WINDOWS`]) lève
+/// l'erreur « sortie fermée » ; les autres erreurs sont ignorées, comme
+/// dans la runtime.
 fn ecrire_ligne(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils) {
     let (ctx, adresse, n) = (p[0], p[1], p[2]);
     let un = b.ins().iconst(types::I64, 1);
     let f = o.s.ecrire;
     let r = o.appeler(b, f, &[un, adresse, n])[0];
-    let ferme = b.ins().icmp_imm_s(IntCC::Equal, r, -EPIPE);
+    let ferme = if o.appels.is_some() {
+        b.ins().icmp_imm_s(IntCC::Equal, r, -EPIPE)
+    } else {
+        let mut ferme = b.ins().iconst(types::I8, 0);
+        for code in TUYAU_ROMPU_WINDOWS {
+            let egal = b.ins().icmp_imm_s(IntCC::Equal, r, -code);
+            ferme = b.ins().bor(ferme, egal);
+        }
+        ferme
+    };
     let lever = b.create_block();
     let fin = b.create_block();
     b.ins().brif(ferme, lever, &[], fin, &[]);
@@ -820,7 +988,7 @@ fn signal(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, debut: DataI
     b.ins().brif(dedans, debordement, &[], autre, &[]);
 
     b.switch_to_block(autre);
-    let n = o.sys.rt_sigaction;
+    let n = o.a().rt_sigaction;
     o.sys(b, n, &[sig, action, zero, huit]);
     b.ins().return_(&[]);
 
@@ -828,7 +996,7 @@ fn signal(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, debut: DataI
     let taille = (DEBORDEMENT_DEBUT.len() + DEBORDEMENT_FIN.len()) as u32 + CHIFFRES_MAX;
     let zone = o.zone(b, taille);
     let ligne = Ligne::nouvelle(b, zone);
-    let n = o.sys.gettid;
+    let n = o.a().gettid;
     let fil = o.sys(b, n, &[]);
     let a = o.adresse(b, debut);
     let l = b.ins().iconst(types::I64, DEBORDEMENT_DEBUT.len() as i64);
@@ -843,17 +1011,17 @@ fn signal(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, debut: DataI
     o.appeler(b, f, &[deux, zone, n]);
     // abort() : SIGABRT par défaut, débloqué, envoyé à ce fil.
     let abrt = b.ins().iconst(types::I64, SIGABRT);
-    let n = o.sys.rt_sigaction;
+    let n = o.a().rt_sigaction;
     o.sys(b, n, &[abrt, action, zero, huit]);
     let masque = o.zone(b, 8);
     let bit = b.ins().iconst(types::I64, 1 << (SIGABRT - 1));
     b.ins().store(MEM, bit, masque, 0);
     let debloquer = b.ins().iconst(types::I64, SIG_UNBLOCK);
-    let n = o.sys.rt_sigprocmask;
+    let n = o.a().rt_sigprocmask;
     o.sys(b, n, &[debloquer, masque, zero, huit]);
-    let n = o.sys.getpid;
+    let n = o.a().getpid;
     let processus = o.sys(b, n, &[]);
-    let n = o.sys.tgkill;
+    let n = o.a().tgkill;
     o.sys(b, n, &[processus, fil, abrt]);
     o.sortir(b, 134);
 }
@@ -863,7 +1031,7 @@ fn demarrage(b: &mut FunctionBuilder, o: &mut Outils) {
     let ctx = o.contexte(b);
     let zero = b.ins().iconst(types::I64, 0);
     let huit = b.ins().iconst(types::I64, 8);
-    let restaurateur = o.s.restaurateur;
+    let restaurateur = o.linux().restaurateur;
     let restaurateur = o.adresse_fonction(b, restaurateur);
     let action = o.zone(b, 32);
     let poser = |b: &mut FunctionBuilder, gestionnaire: ir::Value, drapeaux: i64| {
@@ -877,7 +1045,7 @@ fn demarrage(b: &mut FunctionBuilder, o: &mut Outils) {
     let ignorer = b.ins().iconst(types::I64, SIG_IGN);
     poser(b, ignorer, SA_RESTORER);
     let pipe = b.ins().iconst(types::I64, SIGPIPE);
-    let n = o.sys.rt_sigaction;
+    let n = o.a().rt_sigaction;
     o.sys(b, n, &[pipe, action, zero, huit]);
 
     // Pile de secours, zone de garde (sans accès), puis la grande pile.
@@ -885,7 +1053,7 @@ fn demarrage(b: &mut FunctionBuilder, o: &mut Outils) {
     let prot = b.ins().iconst(types::I64, PROT_LECTURE_ECRITURE);
     let drapeaux = b.ins().iconst(types::I64, MAP_PRIVATE_ANONYMOUS_NORESERVE);
     let moins_un = b.ins().iconst(types::I64, -1);
-    let n = o.sys.mmap;
+    let n = o.a().mmap;
     let base = o.sys(b, n, &[zero, taille, prot, drapeaux, moins_un, zero]);
     let (garde, pile, signaux) = (b.create_block(), b.create_block(), b.create_block());
     b.append_block_param(signaux, types::I64);
@@ -897,7 +1065,7 @@ fn demarrage(b: &mut FunctionBuilder, o: &mut Outils) {
     b.switch_to_block(garde);
     let bas = b.ins().iadd_imm_s(base, PILE_SIGNAL);
     let taille_garde = b.ins().iconst(types::I64, GARDE);
-    let n = o.sys.mprotect;
+    let n = o.a().mprotect;
     let r = o.sys(b, n, &[bas, taille_garde, zero]);
     // Sans zone de garde, pas de grande pile : celle du processus.
     b.ins().brif(r, signaux, &[ir::BlockArg::Value(sans_pile)], pile, &[]);
@@ -911,7 +1079,7 @@ fn demarrage(b: &mut FunctionBuilder, o: &mut Outils) {
     b.ins().store(MEM, base, secours, 0);
     b.ins().store(MEM, zero, secours, 8);
     b.ins().store(MEM, taille_secours, secours, 16);
-    let n = o.sys.sigaltstack;
+    let n = o.a().sigaltstack;
     o.sys(b, n, &[secours, zero]);
     let haut = b.ins().iadd_imm_s(haut_garde, PILE);
     b.ins().jump(signaux, &[ir::BlockArg::Value(haut)]);
@@ -919,12 +1087,12 @@ fn demarrage(b: &mut FunctionBuilder, o: &mut Outils) {
     // Gestionnaire de SIGSEGV et SIGBUS.
     b.switch_to_block(signaux);
     let haut = b.block_params(signaux)[0];
-    let signal = o.s.signal;
+    let signal = o.linux().signal;
     let gestionnaire = o.adresse_fonction(b, signal);
     poser(b, gestionnaire, SA_SIGINFO | SA_ONSTACK | SA_RESTORER);
     for s in [SIGSEGV, SIGBUS] {
         let s = b.ins().iconst(types::I64, s);
-        let n = o.sys.rt_sigaction;
+        let n = o.a().rt_sigaction;
         o.sys(b, n, &[s, action, zero, huit]);
     }
     let lancer = o.s.lancer;
@@ -932,10 +1100,19 @@ fn demarrage(b: &mut FunctionBuilder, o: &mut Outils) {
     b.ins().brif(haut, grande, &[], directe, &[]);
     b.switch_to_block(grande);
     let f = o.adresse_fonction(b, lancer);
-    let sur_pile = o.s.sur_pile;
+    let sur_pile = o.linux().sur_pile;
     o.appeler(b, sur_pile, &[f, haut]);
     b.ins().trap(ir::TrapCode::unwrap_user(1));
     b.switch_to_block(directe);
+    o.appeler(b, lancer, &[]);
+    b.ins().trap(ir::TrapCode::unwrap_user(1));
+}
+
+/// Windows : `fari_demarrage()`, point d'entrée de l'image. Le programme
+/// tourne sur la pile du fil principal, réservée à 256 Mo par l'en-tête de
+/// l'exécutable (comme le fil du socle).
+fn demarrage_windows(b: &mut FunctionBuilder, o: &mut Outils) {
+    let lancer = o.s.lancer;
     o.appeler(b, lancer, &[]);
     b.ins().trap(ir::TrapCode::unwrap_user(1));
 }
@@ -1285,9 +1462,30 @@ mod tests {
     }
 
     #[test]
-    fn autonome_seulement_sous_linux() {
+    fn autonome_pour_windows() {
+        // Un fichier objet COFF x86-64 : les fonctions de kernel32 par leurs
+        // cases (`__imp_…`), aucun morceau écrit à la main de Linux.
         let m = module_autonome();
-        assert!(generer_autonome(&m, "x86_64-pc-windows-gnu").unwrap_err().contains("Linux"));
+        let objet = generer_autonome(&m, "x86_64-pc-windows-gnu").unwrap();
+        assert_eq!(&objet[..2], &[0x64, 0x86]);
+        let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
+        for nom in KERNEL32 {
+            assert!(contient(&format!("{PREFIXE_IMPORTATION}{nom}")), "{nom}");
+        }
+        for symbole in [DEMARRAGE, PRINCIPALE, "fari_contexte"] {
+            assert!(contient(symbole), "{symbole}");
+        }
+        for symbole in [APPEL_SYSTEME, SUR_PILE, RESTAURATEUR, "fari_signal"] {
+            assert!(!contient(symbole), "{symbole}");
+        }
+    }
+
+    #[test]
+    fn autonome_ni_macos_ni_windows_arm64() {
+        let m = module_autonome();
+        for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-pc-windows-msvc"] {
+            assert!(generer_autonome(&m, triple).unwrap_err().contains("Linux (x86-64, ARM64) et Windows (x86-64) seulement"), "{triple}");
+        }
     }
 
     #[test]
