@@ -197,7 +197,8 @@ jobs:
                 $ok = ($sortie -ceq $attendue) -and ($erreurs -ceq (& $lire "$base.erreurs")) -and ("$code" -eq (& $lire "$base.code").Trim())
               }
             }
-            if ($ok -and $p.BaseName.StartsWith("n4_")) {
+            # Niveau 4, et socle des programmes du niveau 4 (arrondis) : nommés.
+            if ($ok -and ($p.BaseName.StartsWith("n4_") -or $p.BaseName.StartsWith("socle_"))) {
               Write-Host "ok $($p.BaseName) ($genre) : code $code"
             }
             if (-not $ok) {

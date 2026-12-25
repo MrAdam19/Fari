@@ -161,18 +161,34 @@ fn compiler_n4(d: &Path) -> Output {
 /// compilé avec le socle : `deux_fois` sous Linux, [`n4_et_socle`] sous
 /// Windows.
 fn sans_runtime(nom: &str, source: &str) -> Execution {
+    sans_runtime_en(nom, source, false)
+}
+
+/// Comme [`sans_runtime`] ; sous Windows, le programme compilé avec le
+/// socle est exporté lui aussi (« socle_nom »), pour le vrai Windows de la
+/// CI.
+fn sans_runtime_et_socle(nom: &str, source: &str) -> Execution {
+    sans_runtime_en(nom, source, true)
+}
+
+fn sans_runtime_en(nom: &str, source: &str, exporter_socle: bool) -> Execution {
     let d = dossier(&format!("n4_{nom}"));
     std::fs::write(d.join("prog.fari"), source).unwrap();
     compiler_n4(&d);
     if windows() {
-        return n4_et_socle(&format!("n4_{nom}"), &d);
+        let r = n4_et_socle(&format!("n4_{nom}"), &d);
+        if exporter_socle {
+            exporter_exe(&format!("socle_{nom}"), &d, "prog_socle", "egal", &r);
+        }
+        return r;
     }
     deux_fois(&format!("n4_{nom}"), source)
 }
 
 /// Windows : l'exécutable sans runtime déjà compilé dans `d` et le même
-/// programme avec le socle (`--socle`) doivent faire comme l'interpréteur
-/// (sous Wine) ; le premier est exporté pour le vrai Windows de la CI.
+/// programme avec le socle (`--socle`, dans `prog_socle`) doivent faire
+/// comme l'interpréteur (sous Wine) ; le premier est exporté pour le vrai
+/// Windows de la CI.
 fn n4_et_socle(nom: &str, d: &Path) -> Execution {
     let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(d));
     exporter(nom, d, "egal", &interprete);
@@ -816,7 +832,7 @@ fn autonome_predefinies() {
          quet s: entier <- signe(-x)\nquet e: entier <- min(n, 3)\nquet fl: entier <- floor(x)\nquet ro: entier <- round(x)\n\
          quet ce: entier <- ceil(x)\nquet pe: entier <- partie_entiere(-x)\nquet ab: entier <- absolu(n)\n\
          dist(s + e, fl, ro, ce, pe, ab, minimum(x, 1.0), maximum(x, 1.0), float(n), int(x), en_nombre(-x), sqrt(x))\n";
-    let r = sans_runtime("predefinies", source);
+    let r = sans_runtime_et_socle("predefinies", source);
     assert_eq!(r.code, Some(0), "{}", r.erreurs);
     assert_eq!(
         r.sortie,
@@ -847,7 +863,7 @@ fn autonome_arrondis_cas_limites() {
     }
     // Sans runtime, l'entier rendu par un arrondi d'un réel doit être typé :
     // d'où les fonctions qui rendent un entier.
-    let r = sans_runtime(
+    let r = sans_runtime_et_socle(
         "arrondis",
         "savir ar(y: reel) rend entier:\n    rendre arrondir(y)\nci fine\n\
          savir pl(y: reel) rend entier:\n    rendre plancher(y)\nci fine\n\

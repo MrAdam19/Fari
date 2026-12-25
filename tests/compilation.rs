@@ -209,10 +209,15 @@ fn mode_autonome(c: &Output) -> bool {
 /// la sortie, puis le message de Rust et un arrêt anormal) ou « tuyau »
 /// (sortie fermée après la première ligne : code 141, aucune erreur).
 fn exporter(nom: &str, d: &Path, genre: &str, attendu: &Execution) {
+    exporter_exe(nom, d, "prog", genre, attendu);
+}
+
+/// Comme [`exporter`], pour l'exécutable `executable` de `d`.
+fn exporter_exe(nom: &str, d: &Path, executable: &str, genre: &str, attendu: &Execution) {
     let Some(dossier) = std::env::var_os("FARI_TEST_EXPORT").filter(|e| !e.is_empty()) else { return };
     let dossier = PathBuf::from(dossier);
     std::fs::create_dir_all(&dossier).unwrap();
-    std::fs::copy(d.join(exe("prog")), dossier.join(exe(nom))).unwrap();
+    std::fs::copy(d.join(exe(executable)), dossier.join(exe(nom))).unwrap();
     std::fs::write(dossier.join(format!("{nom}.genre")), genre).unwrap();
     std::fs::write(dossier.join(format!("{nom}.sortie")), &attendu.sortie).unwrap();
     std::fs::write(dossier.join(format!("{nom}.erreurs")), &attendu.erreurs).unwrap();
