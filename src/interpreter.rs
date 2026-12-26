@@ -340,6 +340,19 @@ impl Default for Interpreter {
     fn default() -> Self { Self::new() }
 }
 
+/// Fonction appelée par un appel, cherchée pour le type de ses paramètres
+/// (listes nées typées) : voir `Interpreter::args_types`.
+enum Appele<'a> {
+    /// `f(…)`
+    Nom(&'a str),
+    /// `expr(…)` : la valeur appelée.
+    Valeur(&'a Value),
+    /// `novel C(…)`
+    Classe(&'a str),
+    /// `o.m(…)` : l'objet et le nom de la méthode.
+    Methode(&'a Value, &'a str),
+}
+
 impl Interpreter {
     pub fn new() -> Self {
         Interpreter {
@@ -595,7 +608,7 @@ impl Interpreter {
             Stmt::Return { value, .. } => {
                 // `rend liste[T]` : la liste créée par `rendre` naît typée.
                 let attendu = match self.retours.last() {
-                    Some(Some((f, t))) => TypeElement::de_annotation(t).map(|t| (t, f.clone())),
+                    Some(Some((f, t))) if crate::listes_typees::vues() => TypeElement::de_annotation(t).map(|t| (t, f.clone())),
                     _ => None,
                 };
                 let val = match (value, &attendu) {
@@ -1002,48 +1015,36 @@ impl Interpreter {
             }
 
             Expr::Call { name, args, line } => {
-                // La fonction est cherchée ici seulement pour le type de ses
-                // paramètres (listes nées typées) ; l'appel la cherche de
-                // nouveau après les arguments, comme toujours.
-                let cible = match self.listes_a_typer(args) {
-                    true => match self.env.get(name) {
-                        Some(Value::Func(f)) => Some((f, false)),
-                        Some(Value::Instance(inst)) => self.find_method(&inst.class_name, "__appel__").map(|f| (Arc::new(f), true)),
-                        _ => None,
-                    },
-                    false => None,
+                let arg_vals = match self.listes_a_typer(args) {
+                    true => self.args_types(Appele::Nom(name), args)?,
+                    false => args.iter().map(|a| self.eval_expr(a)).collect::<FariResult<Vec<Value>>>()?,
                 };
-                let arg_vals = self.eval_args(args, cible.as_ref().map(|(f, m)| (&**f, *m)))?;
                 self.call_function(name, arg_vals, *line)
             }
 
             Expr::CallExpr { callee, args, line } => {
                 let callee_val = self.eval_expr(callee)?;
-                let cible = match (self.listes_a_typer(args), &callee_val) {
-                    (true, Value::Func(f)) => Some((f.clone(), false)),
-                    (true, Value::Instance(inst)) => self.find_method(&inst.class_name, "__appel__").map(|f| (Arc::new(f), true)),
-                    _ => None,
+                let arg_vals = match self.listes_a_typer(args) {
+                    true => self.args_types(Appele::Valeur(&callee_val), args)?,
+                    false => args.iter().map(|a| self.eval_expr(a)).collect::<FariResult<Vec<Value>>>()?,
                 };
-                let arg_vals = self.eval_args(args, cible.as_ref().map(|(f, m)| (&**f, *m)))?;
                 self.call_value(callee_val, arg_vals, *line)
             }
 
             Expr::New { class, args, line } => {
-                let cible = match self.listes_a_typer(args) {
-                    true => ["__init__", "creer"].iter().find_map(|n| self.find_method(class, n)).map(Arc::new),
-                    false => None,
+                let arg_vals = match self.listes_a_typer(args) {
+                    true => self.args_types(Appele::Classe(class), args)?,
+                    false => args.iter().map(|a| self.eval_expr(a)).collect::<FariResult<Vec<Value>>>()?,
                 };
-                let arg_vals = self.eval_args(args, cible.as_deref().map(|f| (f, true)))?;
                 self.instantiate(class, arg_vals, *line)
             }
 
             Expr::MethodCall { obj, method, args, line } => {
                 let obj_val = self.eval_expr(obj)?;
-                let cible = match (self.listes_a_typer(args), &obj_val) {
-                    (true, Value::Instance(inst)) => self.find_method(&inst.class_name, method).map(Arc::new),
-                    _ => None,
+                let arg_vals = match self.listes_a_typer(args) {
+                    true => self.args_types(Appele::Methode(&obj_val, method), args)?,
+                    false => args.iter().map(|a| self.eval_expr(a)).collect::<FariResult<Vec<Value>>>()?,
                 };
-                let arg_vals = self.eval_args(args, cible.as_deref().map(|f| (f, true)))?;
                 self.call_method(obj_val, method, arg_vals, *line)
             }
 
@@ -1444,16 +1445,39 @@ impl Interpreter {
 
     /// Faut-il chercher les types des paramètres de la fonction appelée ?
     /// Seulement si le programme écrit `liste[T]` et qu'un argument crée une
-    /// liste.
+    /// liste. Sans `liste[T]`, une seule lecture : le reste est hors ligne,
+    /// pour que le chemin des appels reste celui d'avant.
+    #[inline(always)]
     fn listes_a_typer(&self, args: &[Expr]) -> bool {
-        crate::listes_typees::vues()
-            && args.iter().any(|a| crate::listes_typees::cree_une_liste(a, &|n| self.predefinie(n)))
+        crate::listes_typees::vues() && self.un_argument_cree_une_liste(args)
     }
 
-    /// Arguments d'un appel, de gauche à droite. `cible` : la fonction
-    /// appelée si elle est déjà connue (`methode` : sans `soi`) ; un argument
-    /// d'un paramètre `liste[T]` qui crée une liste la crée typée.
-    fn eval_args(&mut self, args: &[Expr], cible: Option<(&FariFunc, bool)>) -> FariResult<Vec<Value>> {
+    #[inline(never)]
+    fn un_argument_cree_une_liste(&self, args: &[Expr]) -> bool {
+        args.iter().any(|a| crate::listes_typees::cree_une_liste(a, &|n| self.predefinie(n)))
+    }
+
+    /// Arguments d'un appel dont un argument crée une liste, dans un
+    /// programme qui écrit `liste[T]` : la fonction appelée est cherchée
+    /// avant les arguments, seulement pour le type de ses paramètres (un
+    /// argument d'un paramètre `liste[T]` qui crée une liste la crée typée) ;
+    /// l'appel la cherche de nouveau après les arguments, comme toujours.
+    #[cold]
+    #[inline(never)]
+    fn args_types(&mut self, appele: Appele, args: &[Expr]) -> FariResult<Vec<Value>> {
+        let cible: Option<(Arc<FariFunc>, bool)> = match appele {
+            Appele::Nom(name) => match self.env.get(name) {
+                Some(Value::Func(f)) => Some((f, false)),
+                Some(Value::Instance(inst)) => self.find_method(&inst.class_name, "__appel__").map(|f| (Arc::new(f), true)),
+                _ => None,
+            },
+            Appele::Valeur(Value::Func(f)) => Some((f.clone(), false)),
+            Appele::Valeur(Value::Instance(inst)) => self.find_method(&inst.class_name, "__appel__").map(|f| (Arc::new(f), true)),
+            Appele::Valeur(_) => None,
+            Appele::Classe(class) => ["__init__", "creer"].iter().find_map(|n| self.find_method(class, n)).map(|f| (Arc::new(f), true)),
+            Appele::Methode(Value::Instance(inst), method) => self.find_method(&inst.class_name, method).map(|f| (Arc::new(f), true)),
+            Appele::Methode(..) => None,
+        };
         let Some((f, methode)) = cible else {
             return args.iter().map(|a| self.eval_expr(a)).collect();
         };
