@@ -147,7 +147,7 @@ pub fn ap_abonnes(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let conn = storage::open(&db_path).map_err(|e| FariError::at(e, line))?;
     let items = storage::list_followers(&conn, &nom, &domaine).map_err(|e| FariError::at(e, line))?;
     let list: Vec<Value> = items.into_iter().map(|(uri, _inbox)| Value::Str(uri)).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(list)))))
+    Ok(Value::List(FariList::nouvelle(list)))
 }
 
 pub fn ap_suivis(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -162,7 +162,7 @@ pub fn ap_suivis(args: Vec<Value>, line: usize) -> FariResult<Value> {
         m.insert("statut".to_string(), Value::Str(statut));
         Value::Dict(FariDict(Arc::new(Mutex::new(m))))
     }).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(list)))))
+    Ok(Value::List(FariList::nouvelle(list)))
 }
 
 pub fn ap_boite_reception(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -181,7 +181,7 @@ pub fn ap_boite_reception(args: Vec<Value>, line: usize) -> FariResult<Value> {
         m.insert("recu_le".to_string(), Value::Str(it.received_at));
         Value::Dict(FariDict(Arc::new(Mutex::new(m))))
     }).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(list)))))
+    Ok(Value::List(FariList::nouvelle(list)))
 }
 
 pub fn ap_boite_envoi(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -199,7 +199,7 @@ pub fn ap_boite_envoi(args: Vec<Value>, line: usize) -> FariResult<Value> {
         m.insert("publie_le".to_string(), Value::Str(it.published_at));
         Value::Dict(FariDict(Arc::new(Mutex::new(m))))
     }).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(list)))))
+    Ok(Value::List(FariList::nouvelle(list)))
 }
 
 pub fn ap_resoudre(args: Vec<Value>, line: usize) -> FariResult<Value> {

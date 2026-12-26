@@ -144,7 +144,7 @@ pub fn est_annee_bissextile(args: Vec<Value>, line: usize) -> FariResult<Value> 
 
 pub fn crible_eratosthene(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = int_arg(&args, 0, "crible_eratosthene", line)? as usize;
-    if n < 2 { return Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))); }
+    if n < 2 { return Ok(Value::List(FariList::nouvelle(vec![]))); }
     let mut sieve = vec![true; n + 1];
     sieve[0] = false; sieve[1] = false;
     let mut i = 2;
@@ -153,7 +153,7 @@ pub fn crible_eratosthene(args: Vec<Value>, line: usize) -> FariResult<Value> {
         i += 1;
     }
     let primes: Vec<Value> = (2..=n).filter(|&x| sieve[x]).map(|x| Value::Int(x as i64)).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(primes)))))
+    Ok(Value::List(FariList::nouvelle(primes)))
 }
 
 pub fn premiers_jusqua(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -169,7 +169,7 @@ pub fn mersenne_premiers(args: Vec<Value>, line: usize) -> FariResult<Value> {
             if is_prime(m) { result.push(Value::Int(m)); }
         }
     }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 
 fn is_prime(n: i64) -> bool {
@@ -185,7 +185,7 @@ pub fn nombres_entre(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let a = int_arg(&args, 0, "nombres_entre", line)?;
     let b = int_arg(&args, 1, "nombres_entre", line)?;
     let nums: Vec<Value> = (a..=b).map(Value::Int).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(nums)))))
+    Ok(Value::List(FariList::nouvelle(nums)))
 }
 
 pub fn fibonacci_liste(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -195,7 +195,7 @@ pub fn fibonacci_liste(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // `n` négatif castée brute en `usize` explosait en un slice géant
     // (ex. `fibonacci_liste(-3)`) — bornée à 0 et à la taille réelle de `fibs`.
     let n = (n.max(0) as usize).min(fibs.len());
-    Ok(Value::List(FariList(Arc::new(Mutex::new(fibs[..n].to_vec())))))
+    Ok(Value::List(FariList::nouvelle(fibs[..n].to_vec())))
 }
 
 pub fn fibonacci_mod(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -508,9 +508,9 @@ pub fn poly_deriver(args: Vec<Value>, line: usize) -> FariResult<Value> {
         Some(Value::List(l)) => l.0.verrou().iter().map(|v| v.to_number().unwrap_or(0.0)).collect::<Vec<_>>(),
         _ => return Err(FariError::at("poly_deriver(): polynôme (liste) requis.", line)),
     };
-    if coeffs.is_empty() { return Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))); }
+    if coeffs.is_empty() { return Ok(Value::List(FariList::nouvelle(vec![]))); }
     let deriv: Vec<Value> = coeffs[1..].iter().enumerate().map(|(i, &c)| Value::Float(c * (i + 1) as f64)).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(deriv)))))
+    Ok(Value::List(FariList::nouvelle(deriv)))
 }
 pub fn poly_ajouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let a = match args.first() {
@@ -523,7 +523,7 @@ pub fn poly_ajouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
     };
     let len = a.len().max(b.len());
     let result: Vec<Value> = (0..len).map(|i| Value::Float(a.get(i).copied().unwrap_or(0.0) + b.get(i).copied().unwrap_or(0.0))).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 pub fn poly_multiplier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let a = match args.first() {
@@ -538,7 +538,7 @@ pub fn poly_multiplier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     for (i, &ai) in a.iter().enumerate() {
         for (j, &bj) in b.iter().enumerate() { result[i + j] += ai * bj; }
     }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result.into_iter().map(Value::Float).collect())))))
+    Ok(Value::List(FariList::nouvelle(result.into_iter().map(Value::Float).collect())))
 }
 pub fn poly_racines(args: Vec<Value>, line: usize) -> FariResult<Value> {
     // Only for degree 1 and 2
@@ -549,15 +549,15 @@ pub fn poly_racines(args: Vec<Value>, line: usize) -> FariResult<Value> {
     match coeffs.len() {
         2 => { // a + bx = 0 -> x = -a/b
             let x = -coeffs[0] / coeffs[1];
-            Ok(Value::List(FariList(Arc::new(Mutex::new(vec![Value::Float(x)])))))
+            Ok(Value::List(FariList::nouvelle(vec![Value::Float(x)])))
         }
         3 => { // a + bx + cx^2 = 0
             let (a, b, c) = (coeffs[0], coeffs[1], coeffs[2]);
             let delta = b * b - 4.0 * a * c;
-            if delta < 0.0 { return Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))); }
+            if delta < 0.0 { return Ok(Value::List(FariList::nouvelle(vec![]))); }
             let x1 = (-b + delta.sqrt()) / (2.0 * c);
             let x2 = (-b - delta.sqrt()) / (2.0 * c);
-            Ok(Value::List(FariList(Arc::new(Mutex::new(vec![Value::Float(x1), Value::Float(x2)])))))
+            Ok(Value::List(FariList::nouvelle(vec![Value::Float(x1), Value::Float(x2)])))
         }
         _ => Err(FariError::at("poly_racines(): degrés 1 et 2 seulement.", line)),
     }
@@ -669,7 +669,7 @@ pub fn stat_modes(args: Vec<Value>, line: usize) -> FariResult<Value> {
     for &n in &nums { let k = format!("{}", n); let e = counts.entry(k).or_insert((n, 0)); e.1 += 1; }
     let max_count = counts.values().map(|v| v.1).max().unwrap_or(0);
     let modes: Vec<Value> = counts.values().filter(|v| v.1 == max_count).map(|v| Value::Float(v.0)).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(modes)))))
+    Ok(Value::List(FariList::nouvelle(modes)))
 }
 
 pub fn somme(args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -754,7 +754,7 @@ pub fn softmax(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let exps: Vec<f64> = nums.iter().map(|x| (x - max).exp()).collect();
     let sum: f64 = exps.iter().sum();
     let result: Vec<Value> = exps.iter().map(|x| Value::Float(x / sum)).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 
 pub fn normaliser(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -762,7 +762,7 @@ pub fn normaliser(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let norm: f64 = nums.iter().map(|x| x * x).sum::<f64>().sqrt();
     if norm == 0.0 { return Ok(args.into_iter().next().unwrap_or(Value::Null)); }
     let result: Vec<Value> = nums.iter().map(|x| Value::Float(x / norm)).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 
 pub fn similitude_cosinus(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -824,15 +824,15 @@ pub fn conv_liste(args: Vec<Value>, line: usize) -> FariResult<Value> {
         Value::List(l) => Ok(Value::List(l)),
         Value::Str(s) => {
             let chars: Vec<Value> = s.chars().map(|c| Value::Str(c.to_string())).collect();
-            Ok(Value::List(FariList(Arc::new(Mutex::new(chars)))))
+            Ok(Value::List(FariList::nouvelle(chars)))
         }
         Value::Dict(d) => {
             let keys: Vec<Value> = d.0.verrou().keys().cloned().map(Value::Str).collect();
-            Ok(Value::List(FariList(Arc::new(Mutex::new(keys)))))
+            Ok(Value::List(FariList::nouvelle(keys)))
         }
         Value::Set(s) => {
             let vals: Vec<Value> = s.0.verrou().values().cloned().collect();
-            Ok(Value::List(FariList(Arc::new(Mutex::new(vals)))))
+            Ok(Value::List(FariList::nouvelle(vals)))
         }
         _ => Err(FariError::at("liste(): itérable requis.", line)),
     }

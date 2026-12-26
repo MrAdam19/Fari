@@ -246,7 +246,7 @@ pub fn elements(v: &Value) -> Option<Vec<Value>> {
     }
 }
 
-pub fn liste(v: Vec<Value>) -> Value { Value::List(FariList(Arc::new(Mutex::new(v)))) }
+pub fn liste(v: Vec<Value>) -> Value { Value::List(FariList::nouvelle(v)) }
 
 // ─── Valeur appelable : expression ───────────────────────────────────────
 

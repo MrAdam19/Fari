@@ -558,7 +558,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             // Le script puis ses arguments, quel que soit le lancement
             // (`fari script`, `fari --shell script`, programme empaqueté).
             let a: Vec<Value> = interp.shell.arguments.iter().cloned().map(Value::Str).collect();
-            Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(a)))))
+            Ok(Value::List(crate::value::FariList::nouvelle(a)))
         }
         "variable_systeme" | "env_var" | "env_obtenir_tout" if name == "env_obtenir_tout" => system::env_tout(line),
         "variable_systeme" | "env_var" => system::env_var(args, line),
@@ -688,12 +688,12 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "lignes" => {
             let s = args.into_iter().next().unwrap_or(Value::Null).to_display();
             let ls: Vec<Value> = s.lines().map(|l| Value::Str(l.to_string())).collect();
-            Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(ls)))))
+            Ok(Value::List(crate::value::FariList::nouvelle(ls)))
         }
         "mots" => {
             let s = args.into_iter().next().unwrap_or(Value::Null).to_display();
             let ws: Vec<Value> = s.split_whitespace().map(|w| Value::Str(w.to_string())).collect();
-            Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(ws)))))
+            Ok(Value::List(crate::value::FariList::nouvelle(ws)))
         }
         "copie_profonde" | "clone_profond" => {
             Ok(args.into_iter().next().unwrap_or(Value::Null).deep_clone())
@@ -838,7 +838,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
             let cmd = texte_commande(&args, name, line)?;
             let sortie = crate::shell::capturer(interp, &cmd, line)?;
             let lignes = sortie.lines().map(|l| Value::Str(l.to_string())).collect();
-            Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(lignes)))))
+            Ok(Value::List(crate::value::FariList::nouvelle(lignes)))
         }
         "sh_statut" | "shell_statut" => Ok(Value::Int(interp.shell.statut as i64)),
 
@@ -940,5 +940,5 @@ fn attendre_tout(args: Vec<Value>, line: usize) -> FariResult<Value> {
     };
     let mut res = Vec::with_capacity(fils.len());
     for fil in fils { res.push(attendre_fil(fil, line)?); }
-    Ok(Value::List(crate::value::FariList(std::sync::Arc::new(std::sync::Mutex::new(res)))))
+    Ok(Value::List(crate::value::FariList::nouvelle(res)))
 }

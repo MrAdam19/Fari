@@ -6,7 +6,9 @@
 //!   finirait pas donnent une erreur claire.
 //! - `trier` sur des éléments incomparables lève l'erreur de « < » ; l'ordre
 //!   des comparaisons ne dépend plus de l'algorithme de tri de Rust.
-//! - `liste[entier]` est refusé clairement (pas encore pris en charge).
+//! - Les types paramétrés autres que `liste[entier]`, `liste[reel]`,
+//!   `liste[bool]` et `liste[texte]` (voir tests/listes_typees.rs) sont
+//!   refusés clairement (pas encore pris en charge).
 //!
 //! Chaque programme est arrêté au bout de quelques secondes : un programme
 //! figé fait échouer le test au lieu de bloquer la suite.
@@ -138,10 +140,10 @@ fn trier_reste_stable() {
 #[test]
 fn types_parametres_refuses() {
     for (source, t, base) in [
-        ("quet l: liste[entier] <- [1]\n", "liste[entier]", "liste"),
+        ("quet l: liste[nombre] <- [1]\n", "liste[nombre]", "liste"),
         ("savir f(d: dict[texte, entier]):\n    rendre d\nci fine\n", "dict[texte, entier]", "dict"),
-        ("savir f() rend liste[entier]:\n    rendre []\nci fine\n", "liste[entier]", "liste"),
-        ("quet f <- savir(x: liste[reel]) rend liste: x\n", "liste[reel]", "liste"),
+        ("savir f() rend liste[liste[entier]]:\n    rendre []\nci fine\n", "liste[liste[entier]]", "liste"),
+        ("quet f <- savir(x: liste[fraction]) rend liste: x\n", "liste[fraction]", "liste"),
     ] {
         erreur(source, "", 1, &format!(
             "Le type « {t} » n'est pas encore pris en charge : annotez « {base} », sans le type des éléments."));

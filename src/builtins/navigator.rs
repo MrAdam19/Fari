@@ -748,7 +748,7 @@ pub fn requetes(args: Vec<Value>, line: usize) -> FariResult<Value> {
             .filter(|u| filtre.as_ref().map(|f| u.contains(f.as_str())).unwrap_or(true))
             .map(Value::Str)
             .collect();
-        Ok(Value::List(FariList(Arc::new(Mutex::new(vals)))))
+        Ok(Value::List(FariList::nouvelle(vals)))
     })
 }
 
@@ -1034,7 +1034,7 @@ pub fn reponses(args: Vec<Value>, line: usize) -> FariResult<Value> {
         .filter(|(u, ..)| motif.as_ref().map(|m| u.contains(m.as_str())).unwrap_or(true))
         .map(resp_dict)
         .collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(vals)))))
+    Ok(Value::List(FariList::nouvelle(vals)))
 }
 
 /// Sérialise des en-têtes (paires) au format HAR (`[{name, value}]`).
@@ -1181,7 +1181,7 @@ pub fn cookies(_args: Vec<Value>, line: usize) -> FariResult<Value> {
             m.insert("domeni".to_string(), Value::Str(c.domain));
             Value::Dict(FariDict(Arc::new(Mutex::new(m))))
         }).collect();
-        Ok(Value::List(FariList(Arc::new(Mutex::new(vals)))))
+        Ok(Value::List(FariList::nouvelle(vals)))
     })
 }
 
@@ -2550,7 +2550,7 @@ pub fn cadres(_args: Vec<Value>, line: usize) -> FariResult<Value> {
                 let jv = serde_json::from_str(&s).unwrap_or(serde_json::Value::Null);
                 Ok(json_to_value(jv))
             }
-            _ => Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))),
+            _ => Ok(Value::List(FariList::nouvelle(vec![]))),
         }
     })
 }
@@ -2578,7 +2578,7 @@ pub fn dom_structure(args: Vec<Value>, line: usize) -> FariResult<Value> {
             Some(serde_json::Value::String(s)) => {
                 Ok(json_to_value(serde_json::from_str(&s).unwrap_or(serde_json::Value::Null)))
             }
-            _ => Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))),
+            _ => Ok(Value::List(FariList::nouvelle(vec![]))),
         }
     })
 }
@@ -2608,8 +2608,8 @@ pub fn dom_diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
     }
     let mut m = IndexMap::new();
     let identique = ajouts.is_empty() && retraits.is_empty();
-    m.insert("ajouts".to_string(), Value::List(FariList(Arc::new(Mutex::new(ajouts)))));
-    m.insert("retraits".to_string(), Value::List(FariList(Arc::new(Mutex::new(retraits)))));
+    m.insert("ajouts".to_string(), Value::List(FariList::nouvelle(ajouts)));
+    m.insert("retraits".to_string(), Value::List(FariList::nouvelle(retraits)));
     m.insert("identique".to_string(), Value::Bool(identique));
     Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
 }
@@ -2680,7 +2680,7 @@ pub fn dom_instantane(args: Vec<Value>, line: usize) -> FariResult<Value> {
         match r.value {
             Some(serde_json::Value::String(s)) =>
                 Ok(json_to_value(serde_json::from_str(&s).unwrap_or(serde_json::Value::Null))),
-            _ => Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))),
+            _ => Ok(Value::List(FariList::nouvelle(vec![]))),
         }
     })
 }

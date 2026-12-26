@@ -126,7 +126,7 @@ fn dict(paires: Vec<(&str, Value)>) -> Value {
 }
 
 fn liste(v: Vec<Value>) -> Value {
-    Value::List(FariList(Arc::new(std::sync::Mutex::new(v))))
+    Value::List(FariList::nouvelle(v))
 }
 
 /// « ecrire_pwm : la broche 2 n'a pas de PWM… ».

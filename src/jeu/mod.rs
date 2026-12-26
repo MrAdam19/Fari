@@ -58,7 +58,7 @@ use entrees::Entrees;
 // ─── Valeurs ─────────────────────────────────────────────────────────────
 
 pub fn liste(v: Vec<Value>) -> Value {
-    Value::List(FariList(Arc::new(Mutex::new(v))))
+    Value::List(FariList::nouvelle(v))
 }
 
 pub fn dict(paires: Vec<(&str, Value)>) -> Value {

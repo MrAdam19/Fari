@@ -782,7 +782,7 @@ fn motif_et_texte(args: &[Value], nom: &str, line: usize) -> FariResult<(regex::
 }
 
 fn liste(v: Vec<Value>) -> Value {
-    Value::List(FariList(Arc::new(Mutex::new(v))))
+    Value::List(FariList::nouvelle(v))
 }
 
 fn texte_ou_nul(m: Option<regex::Match>) -> Value {

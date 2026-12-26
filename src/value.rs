@@ -2,7 +2,10 @@ use std::sync::Mutex;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use indexmap::IndexMap;
+pub use fari_commun::types_liste::TypeElement;
+use fari_runtime::messages::{self as msg, OuElement};
 
 use crate::ast::{BinOp, Expr, Stmt};
 use crate::error::FariError;
@@ -100,20 +103,87 @@ fn comparer_conteneurs<R>(a: usize, b: usize, comparer: impl FnOnce() -> Result<
     comparer()
 }
 
-fn adresse<T>(a: &Arc<Mutex<T>>) -> usize {
-    Arc::as_ptr(a) as usize
+fn adresse<T>(a: &Arc<T>) -> usize {
+    Arc::as_ptr(a) as *const u8 as usize
+}
+
+/// Contenu d'une liste : ses éléments et, pour une liste typée
+/// (`liste[entier]`…), le type de ses éléments.
+#[derive(Debug)]
+pub struct Liste {
+    elements: Mutex<Vec<Value>>,
+    /// 0 : liste sans type ; sinon le code du type ([`TypeElement::code`]).
+    /// Posé à la naissance de la liste (ou juste après, tant que rien
+    /// d'autre ne la tient), il ne change plus.
+    type_elements: AtomicU8,
+}
+
+impl Verrou<Vec<Value>> for Liste {
+    fn verrou(&self) -> std::sync::MutexGuard<'_, Vec<Value>> {
+        self.elements.verrou()
+    }
 }
 
 #[derive(Clone, Debug)]
-pub struct FariList(pub Arc<Mutex<Vec<Value>>>);
+pub struct FariList(pub Arc<Liste>);
 
 impl FariList {
+    /// Nouvelle liste sans type.
+    pub fn nouvelle(elements: Vec<Value>) -> FariList {
+        FariList(Arc::new(Liste { elements: Mutex::new(elements), type_elements: AtomicU8::new(0) }))
+    }
+
+    /// Nouvelle liste de type `t`, sans vérification (éléments déjà sûrs).
+    pub fn typee(elements: Vec<Value>, t: Option<TypeElement>) -> FariList {
+        let code = t.map_or(0, TypeElement::code);
+        FariList(Arc::new(Liste { elements: Mutex::new(elements), type_elements: AtomicU8::new(code) }))
+    }
+
+    /// Type des éléments (`None` : liste sans type).
+    pub fn type_elements(&self) -> Option<TypeElement> {
+        TypeElement::de_code(self.0.type_elements.load(Ordering::Relaxed))
+    }
+
+    /// Type des éléments d'une liste neuve (rien d'autre ne la tient) :
+    /// vérifie chaque élément, puis le pose. `ou` : où l'élément numéro n
+    /// (à partir de 1) est refusé.
+    pub fn naitre<'a>(&self, t: TypeElement, ou: impl Fn(usize) -> OuElement<'a>) -> Result<(), FariError> {
+        for (i, v) in self.0.verrou().iter().enumerate() {
+            verifier_element(t, v, ou(i + 1))?;
+        }
+        self.0.type_elements.store(t.code(), Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Annotation de la liste : `liste` ou `liste[T]`.
+    pub fn annotation(&self) -> &'static str {
+        self.type_elements().map_or("liste", TypeElement::annotation)
+    }
+
     /// Copie des éléments, prise sous le verrou puis relâchée : on peut
     /// ensuite les afficher, les comparer ou rappeler du code Fari sans
     /// tenir le verrou (une liste peut se contenir elle-même, et son verrou
     /// n'est pas réentrant).
     pub fn elements(&self) -> Vec<Value> {
         self.0.verrou().clone()
+    }
+}
+
+/// Les éléments conviennent-ils à une liste de type `t` ? Mêmes règles que les
+/// annotations `entier`, `reel`, `bool` et `texte`, sans conversion (un
+/// entier n'entre pas dans une `liste[reel]`) ; un entier sans limite
+/// n'entre pas dans une `liste[entier]` (64 bits).
+pub fn verifier_elements(t: TypeElement, elements: &[Value], ou: OuElement) -> Result<(), FariError> {
+    elements.iter().try_for_each(|v| verifier_element(t, v, ou))
+}
+
+/// Un élément convient-il à une liste de type `t` ? Voir [`verifier_elements`].
+pub fn verifier_element(t: TypeElement, v: &Value, ou: OuElement) -> Result<(), FariError> {
+    match (t, v) {
+        (TypeElement::Entier, Value::Int(_)) | (TypeElement::Reel, Value::Float(_))
+        | (TypeElement::Bool, Value::Bool(_)) | (TypeElement::Texte, Value::Str(_)) => Ok(()),
+        (TypeElement::Entier, Value::Grand(_)) => Err(FariError::new(msg::element_trop_grand(ou, &v.to_display()))),
+        _ => Err(FariError::new(msg::element_mauvais_type(ou, t.nom(), v.type_name(), &v.to_display()))),
     }
 }
 
@@ -395,9 +465,20 @@ impl Value {
             (Value::Str(a), b) => Ok(Value::Str(format!("{}{}", a, b.to_display()))),
             (a, Value::Str(b)) => Ok(Value::Str(format!("{}{}", a.to_display(), b))),
             (Value::List(a), Value::List(b)) => {
+                // Une liste typée l'emporte : les éléments de l'autre, sans
+                // type, sont vérifiés ; deux types différents : refus.
                 let mut result = a.0.verrou().clone();
-                result.extend(b.0.verrou().clone());
-                Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+                let ajout = b.0.verrou().clone();
+                let t = match (a.type_elements(), b.type_elements()) {
+                    (Some(ta), Some(tb)) if ta != tb => {
+                        return Err(FariError::new(msg::listes_incompatibles("+", ta.annotation(), tb.annotation())));
+                    }
+                    (Some(t), None) => { verifier_elements(t, &ajout, OuElement::Operation("+"))?; Some(t) }
+                    (None, Some(t)) => { verifier_elements(t, &result, OuElement::Operation("+"))?; Some(t) }
+                    (t, _) => t,
+                };
+                result.extend(ajout);
+                Ok(Value::List(FariList::typee(result, t)))
             }
             _ => crate::maths::operer(&BinOp::Add, self, other).unwrap_or_else(|| Err(FariError::new(format!("Opération '+' invalide entre {} et {}", self.type_name(), other.type_name())))),
         }
@@ -437,7 +518,7 @@ impl Value {
                 let orig = l.0.verrou().clone();
                 let mut result = Vec::new();
                 for _ in 0..*n { result.extend(orig.clone()); }
-                Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+                Ok(Value::List(FariList::typee(result, l.type_elements())))
             }
             _ => crate::maths::operer(&BinOp::Mul, self, other).unwrap_or_else(|| Err(FariError::new(format!("Opération '*' invalide entre {} et {}", self.type_name(), other.type_name())))),
         }
@@ -695,8 +776,12 @@ impl Value {
                 let raw = idx.to_int().ok_or_else(|| FariError::new("Index doit être un entier"))?;
                 let real_i = if raw < 0 { list.len() as i64 + raw } else { raw - 1 };
                 let len = list.len();
-                *list.get_mut(real_i as usize)
-                    .ok_or_else(|| FariError::new(format!("Index {} hors bornes (longueur {}).", idx.to_display(), len)))? = val;
+                let place = list.get_mut(real_i as usize)
+                    .ok_or_else(|| FariError::new(format!("Index {} hors bornes (longueur {}).", idx.to_display(), len)))?;
+                if let Some(t) = l.type_elements() {
+                    verifier_element(t, &val, OuElement::Index(&idx.to_display()))?;
+                }
+                *place = val;
                 Ok(())
             }
             Value::Dict(d) => {
@@ -726,7 +811,7 @@ impl Value {
             Value::List(l) => {
                 let id = adresse(&l.0);
                 if let Some(copie) = deja(id, ancetres) { return copie; }
-                let copie = FariList(Arc::new(Mutex::new(Vec::new())));
+                let copie = FariList::typee(Vec::new(), l.type_elements());
                 ancetres.push((id, Value::List(copie.clone())));
                 let items: Vec<Value> = l.elements().iter().map(|v| v.copie_profonde(ancetres)).collect();
                 ancetres.pop();

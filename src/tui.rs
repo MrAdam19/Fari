@@ -256,7 +256,7 @@ fn dict(paires: Vec<(&str, Value)>) -> Value {
 }
 
 fn liste(v: Vec<Value>) -> Value {
-    Value::List(FariList(std::sync::Arc::new(Mutex::new(v))))
+    Value::List(FariList::nouvelle(v))
 }
 
 fn options(v: Option<&Value>) -> IndexMap<String, Value> {
@@ -277,7 +277,7 @@ fn couleur(v: &Value, nom: &str, line: usize) -> FariResult<Option<Color>> {
         Value::Null => return Ok(None),
         Value::Int(n) if (0..=255).contains(n) => Color::AnsiValue(*n as u8),
         Value::List(l) => {
-            let l = l.0.lock().map(|l| l.clone()).unwrap_or_default();
+            let l = l.elements();
             let comp: Vec<u8> = l.iter().filter_map(|x| x.to_int()).map(|x| x.clamp(0, 255) as u8).collect();
             match comp.as_slice() {
                 [r, g, b] => Color::Rgb { r: *r, g: *g, b: *b },
@@ -745,7 +745,7 @@ pub fn appeler(nom: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
         }
         "tui_menu" => {
             let opts: Vec<String> = match a(0) {
-                Some(Value::List(l)) => l.0.lock().map(|l| l.iter().map(|v| v.to_display()).collect()).unwrap_or_default(),
+                Some(Value::List(l)) => l.elements().iter().map(|v| v.to_display()).collect(),
                 _ => return Err(FariError::at("tui_menu : une liste d'options est attendue.", line)),
             };
             let titre = texte(a(1));

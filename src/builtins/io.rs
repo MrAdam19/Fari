@@ -99,7 +99,7 @@ pub fn builtin_lister_dossier(args: Vec<Value>, line: usize) -> FariResult<Value
         .filter_map(|e| e.ok())
         .map(|e| Value::Str(e.file_name().to_string_lossy().to_string()))
         .collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(entries)))))
+    Ok(Value::List(FariList::nouvelle(entries)))
 }
 pub fn builtin_lister_recursif(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = chemin_lu(&args, 0, "chemin_lister_recursif", line)?;
@@ -114,7 +114,7 @@ pub fn builtin_lister_recursif(args: Vec<Value>, line: usize) -> FariResult<Valu
         }
     }
     walk(Path::new(&path), &mut results);
-    Ok(Value::List(FariList(Arc::new(Mutex::new(results)))))
+    Ok(Value::List(FariList::nouvelle(results)))
 }
 pub fn builtin_creer_dossier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "creer_dossier", line)?;
@@ -237,10 +237,10 @@ pub fn builtin_lire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
             rows.push(Value::Dict(FariDict(Arc::new(Mutex::new(m)))));
         } else {
             let row: Vec<Value> = rec.iter().map(|v| Value::Str(v.to_string())).collect();
-            rows.push(Value::List(FariList(Arc::new(Mutex::new(row)))));
+            rows.push(Value::List(FariList::nouvelle(row)));
         }
     }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(rows)))))
+    Ok(Value::List(FariList::nouvelle(rows)))
 }
 
 pub fn builtin_ecrire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -320,7 +320,7 @@ pub fn json_to_value(jv: serde_json::Value) -> Value {
         }
         serde_json::Value::String(s) => Value::Str(s),
         serde_json::Value::Array(arr) => {
-            Value::List(FariList(Arc::new(Mutex::new(arr.into_iter().map(json_to_value).collect()))))
+            Value::List(FariList::nouvelle(arr.into_iter().map(json_to_value).collect()))
         }
         serde_json::Value::Object(obj) => {
             let mut map = IndexMap::new();
@@ -420,7 +420,7 @@ fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
                             Some(Value::List(l)) => { l.0.verrou().push(node); }
                             Some(existing) => {
                                 let prev = existing.clone();
-                                *existing = Value::List(FariList(Arc::new(Mutex::new(vec![prev, node]))));
+                                *existing = Value::List(FariList::nouvelle(vec![prev, node]));
                             }
                             None => { parent_attrs.insert(name, node); }
                         }
@@ -523,7 +523,7 @@ pub fn builtin_lister_zip(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let names: Vec<Value> = (0..archive.len())
         .filter_map(|i| archive.by_index_raw(i).ok().map(|f| Value::Str(f.name().to_string())))
         .collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(names)))))
+    Ok(Value::List(FariList::nouvelle(names)))
 }
 
 // ─── HTTP ─────────────────────────────────────────────────────────────────────
@@ -689,7 +689,7 @@ pub fn builtin_requete_sql(interp: &mut Interpreter, args: Vec<Value>, line: usi
         })).collect();
         Value::Dict(FariDict(Arc::new(Mutex::new(m))))
     }).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(rows)))))
+    Ok(Value::List(FariList::nouvelle(rows)))
 }
 
 pub fn builtin_requete_une_sql(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -747,6 +747,6 @@ pub fn builtin_config_obtenir(args: Vec<Value>, line: usize) -> FariResult<Value
 pub fn builtin_config_cles(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Dict(d)) = args.first() {
         let keys: Vec<Value> = d.0.verrou().keys().cloned().map(Value::Str).collect();
-        Ok(Value::List(FariList(Arc::new(Mutex::new(keys)))))
+        Ok(Value::List(FariList::nouvelle(keys)))
     } else { Err(FariError::at("config_cles(): config (dict) requise.", line)) }
 }

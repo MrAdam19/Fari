@@ -357,7 +357,7 @@ pub fn dns_resoudre(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let addrs: Vec<Value> = format!("{}:80", host).to_socket_addrs()
         .map(|iter| iter.map(|a| Value::Str(a.ip().to_string())).collect())
         .unwrap_or_default();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(addrs)))))
+    Ok(Value::List(FariList::nouvelle(addrs)))
 }
 
 pub fn memoire_info(_name: &str, _line: usize) -> FariResult<Value> {
@@ -521,7 +521,7 @@ pub fn inspecter_archet(interp: &mut Interpreter, args: Vec<Value>, line: usize)
         let methods: Vec<Value> = def.methods.iter().map(|m| Value::Str(m.name.clone())).collect();
         let mut map = IndexMap::new();
         map.insert("nom".to_string(), Value::Str(name));
-        map.insert("methodes".to_string(), Value::List(FariList(Arc::new(Mutex::new(methods)))));
+        map.insert("methodes".to_string(), Value::List(FariList::nouvelle(methods)));
         if let Some(p) = &def.parent { map.insert("parent".to_string(), Value::Str(p.clone())); }
         Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
     } else { Err(FariError::at(format!("inspecter_archet(): '{}' inconnu.", name), line)) }
@@ -533,21 +533,21 @@ pub fn inspecter_savir(interp: &mut Interpreter, args: Vec<Value>, line: usize) 
         let params: Vec<Value> = f.params.iter().map(|p| Value::Str(p.clone())).collect();
         let mut m = IndexMap::new();
         m.insert("nom".to_string(), Value::Str(name));
-        m.insert("params".to_string(), Value::List(FariList(Arc::new(Mutex::new(params)))));
+        m.insert("params".to_string(), Value::List(FariList::nouvelle(params)));
         Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
     } else { Err(FariError::at(format!("inspecter_savir(): '{}' inconnu.", name), line)) }
 }
 
 pub fn lister_archets(interp: &mut Interpreter, _line: usize) -> FariResult<Value> {
     let names: Vec<Value> = interp.env.classes.keys().cloned().map(Value::Str).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(names)))))
+    Ok(Value::List(FariList::nouvelle(names)))
 }
 
 pub fn lister_savirs(interp: &mut Interpreter, _line: usize) -> FariResult<Value> {
     let names: Vec<Value> = interp.env.all_vars().into_iter()
         .filter(|(_, v)| matches!(v, Value::Func(_)))
         .map(|(k, _)| Value::Str(k)).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(names)))))
+    Ok(Value::List(FariList::nouvelle(names)))
 }
 
 pub fn variables_disponibles(interp: &mut Interpreter, _line: usize) -> FariResult<Value> {
@@ -575,5 +575,5 @@ pub fn global_supprimer(interp: &mut Interpreter, args: Vec<Value>, _line: usize
 }
 pub fn global_lister(interp: &mut Interpreter, _line: usize) -> FariResult<Value> {
     let keys: Vec<Value> = interp.env.list_globals().into_iter().map(Value::Str).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(keys)))))
+    Ok(Value::List(FariList::nouvelle(keys)))
 }

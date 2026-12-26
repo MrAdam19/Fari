@@ -341,7 +341,7 @@ impl<'t> Parser<'t> {
         let mut names = vec![self.name(SYNTAX)?];
         if self.eat(&Tok::Colon) {
             let type_ann = self.type_text().map_err(|_| self.err(SYNTAX_TYPE))?;
-            self.refuser_type_parametre(&type_ann)?;
+            let type_ann = self.type_parametre(type_ann)?;
             if type_ann.is_empty() || !self.eat(&Tok::Arrow) || self.at_line_end() {
                 return Err(self.err(SYNTAX_TYPE));
             }
@@ -521,7 +521,7 @@ impl<'t> Parser<'t> {
                 self.pos += 1;
                 if profondeur == 0 { break; }
             }
-            self.refuser_type_parametre(&self.src[debut..fin])?;
+            return Ok(Some(self.type_parametre(self.src[debut..fin].to_string())?));
         }
         Ok(Some(t))
     }
@@ -535,10 +535,13 @@ impl<'t> Parser<'t> {
                 return Err(self.err(format!("Paramètre invalide : '{}'.", self.at(0).text(self.src))));
             };
             self.pos += 1;
-            let type_ann = if self.eat(&Tok::Colon) { Some(self.type_text()?) } else { None };
-            if let Some(t) = &type_ann {
-                self.refuser_type_parametre(t)?;
-            }
+            let type_ann = match self.eat(&Tok::Colon) {
+                true => {
+                    let t = self.type_text()?;
+                    Some(self.type_parametre(t)?)
+                }
+                false => None,
+            };
             let default = if self.eat(&Tok::Eq) || self.eat(&Tok::Arrow) { Some(self.item()?.0) } else { None };
             params.push(Param { name: name.clone(), type_ann, default });
             if !self.eat(&Tok::Comma) && *self.peek() != Tok::RParen { return Err(self.unexpected()); }
@@ -565,11 +568,18 @@ impl<'t> Parser<'t> {
         Ok(self.src[start..end].to_string())
     }
 
-    /// Un type paramétré (`liste[entier]`, `dict[texte, entier]`) n'est pas
-    /// encore pris en charge : refus clair, au lieu d'une annotation qu'aucune
-    /// valeur ne pourrait satisfaire.
-    fn refuser_type_parametre(&self, t: &str) -> FariResult<()> {
-        let Some(i) = t.find('[') else { return Ok(()) };
+    /// Annotation à crochets : `liste[entier]`, `liste[reel]`, `liste[bool]`
+    /// et `liste[texte]` sont rangées sans espaces ; les autres types
+    /// paramétrés (`liste[nombre]`, `liste[liste[entier]]`, `dict[texte,
+    /// entier]`) ne sont pas encore pris en charge : refus clair, au lieu
+    /// d'une annotation qu'aucune valeur ne pourrait satisfaire.
+    fn type_parametre(&self, t: String) -> FariResult<String> {
+        let Some(i) = t.find('[') else { return Ok(t) };
+        let range: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+        if fari_commun::types_liste::TypeElement::de_annotation(&range).is_some() {
+            crate::listes_typees::noter();
+            return Ok(range);
+        }
         Err(self.err(format!(
             "Le type « {t} » n'est pas encore pris en charge : annotez « {} », sans le type des éléments.",
             t[..i].trim_end())))

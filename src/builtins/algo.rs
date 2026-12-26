@@ -32,7 +32,7 @@ pub fn intervalle(args: Vec<Value>, line: usize) -> FariResult<Value> {
         result.push(Value::Int(i));
         i += step;
     }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 
 pub fn trier(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -40,7 +40,7 @@ pub fn trier(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Value::List(l) = v {
         // Éléments incomparables : l'erreur de « < » (voir `trier_valeurs`).
         let items = super::methods::trier_valeurs(l.elements()).map_err(|e| e.with_line(line))?;
-        Ok(Value::List(FariList(Arc::new(Mutex::new(items)))))
+        Ok(Value::List(FariList::nouvelle(items)))
     } else { Err(FariError::at("trier(): liste requise.", line)) }
 }
 
@@ -58,7 +58,7 @@ pub fn trier_par(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Far
     let reverse = args.get(2).map(|v| v.is_truthy()).unwrap_or(false);
     let mut result: Vec<Value> = keyed.into_iter().map(|(_, v)| v).collect();
     if reverse { result.reverse(); }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 
 pub fn trier_nombres(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -66,15 +66,15 @@ pub fn trier_nombres(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Value::List(l) = v {
         let mut items: Vec<f64> = l.0.verrou().iter().filter_map(|v| v.to_number()).collect();
         items.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        Ok(Value::List(FariList(Arc::new(Mutex::new(items.into_iter().map(|n| {
+        Ok(Value::List(FariList::nouvelle(items.into_iter().map(|n| {
             if n.fract() == 0.0 { Value::Int(n as i64) } else { Value::Float(n) }
-        }).collect())))))
+        }).collect())))
     } else { Err(FariError::at("trier_nombres(): liste requise.", line)) }
 }
 
 pub fn inverser(args: Vec<Value>, line: usize) -> FariResult<Value> {
     match args.into_iter().next().ok_or_else(|| FariError::at("inverser(): argument requis.", line))? {
-        Value::List(l) => { let mut items = l.0.verrou().clone(); items.reverse(); Ok(Value::List(FariList(Arc::new(Mutex::new(items))))) }
+        Value::List(l) => { let mut items = l.0.verrou().clone(); items.reverse(); Ok(Value::List(FariList::nouvelle(items))) }
         Value::Str(s) => Ok(Value::Str(s.chars().rev().collect())),
         _ => Err(FariError::at("inverser(): liste ou texte requis.", line)),
     }
@@ -88,7 +88,7 @@ pub fn aplatir(args: Vec<Value>, line: usize) -> FariResult<Value> {
             match v { Value::List(l) => { for item in l.0.verrou().iter() { flatten(item, result); } } other => result.push(other.clone()) }
         }
         for item in l.0.verrou().iter() { flatten(item, &mut result); }
-        Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+        Ok(Value::List(FariList::nouvelle(result)))
     } else { Err(FariError::at("aplatir(): liste requise.", line)) }
 }
 
@@ -97,7 +97,7 @@ pub fn unique(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Value::List(l) = v {
         let mut seen = IndexMap::new();
         for item in l.elements().iter() { seen.entry(item.to_display()).or_insert_with(|| item.clone()); }
-        Ok(Value::List(FariList(Arc::new(Mutex::new(seen.into_values().collect())))))
+        Ok(Value::List(FariList::nouvelle(seen.into_values().collect())))
     } else { Err(FariError::at("unique(): liste requise.", line)) }
 }
 
@@ -106,9 +106,9 @@ pub fn enumerer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     match args.into_iter().next().ok_or_else(|| FariError::at("enumerer(): argument requis.", line))? {
         Value::List(l) => {
             let result: Vec<Value> = l.0.verrou().iter().enumerate()
-                .map(|(i, v)| Value::List(FariList(Arc::new(Mutex::new(vec![Value::Int(i as i64 + start), v.clone()])))))
+                .map(|(i, v)| Value::List(FariList::nouvelle(vec![Value::Int(i as i64 + start), v.clone()])))
                 .collect();
-            Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+            Ok(Value::List(FariList::nouvelle(result)))
         }
         _ => Err(FariError::at("enumerer(): liste requise.", line)),
     }
@@ -117,8 +117,8 @@ pub fn enumerer(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn zip_listes(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let a = match args.first() { Some(Value::List(l)) => l.0.verrou().clone(), _ => return Err(FariError::at("zip(): listes requises.", line)) };
     let b = match args.get(1) { Some(Value::List(l)) => l.0.verrou().clone(), _ => return Err(FariError::at("zip(): listes requises.", line)) };
-    let result: Vec<Value> = a.into_iter().zip(b).map(|(x, y)| Value::List(FariList(Arc::new(Mutex::new(vec![x, y]))))).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    let result: Vec<Value> = a.into_iter().zip(b).map(|(x, y)| Value::List(FariList::nouvelle(vec![x, y]))).collect();
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 
 pub fn filtrer(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -126,7 +126,7 @@ pub fn filtrer(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariR
     let func = match args.get(1) { Some(Value::Func(f)) => f.clone(), _ => return Err(FariError::at("filtrer(): fonction requise.", line)) };
     let mut result = Vec::new();
     for item in list { if interp.call_user_func(&func, vec![item.clone()], line)?.is_truthy() { result.push(item); } }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 
 pub fn cartographier(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -134,7 +134,7 @@ pub fn cartographier(interp: &mut Interpreter, args: Vec<Value>, line: usize) ->
     let func = match args.get(1) { Some(Value::Func(f)) => f.clone(), _ => return Err(FariError::at("cartographier(): fonction requise.", line)) };
     let mut result = Vec::new();
     for item in list { result.push(interp.call_user_func(&func, vec![item], line)?); }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 
 pub fn reduire(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -155,10 +155,10 @@ pub fn partition(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Far
         if interp.call_user_func(&func, vec![item.clone()], line)?.is_truthy() { yes.push(item); } else { no.push(item); }
     }
     let result = vec![
-        Value::List(FariList(Arc::new(Mutex::new(yes)))),
-        Value::List(FariList(Arc::new(Mutex::new(no)))),
+        Value::List(FariList::nouvelle(yes)),
+        Value::List(FariList::nouvelle(no)),
     ];
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 
 // ─── Ensembles ────────────────────────────────────────────────────────────────
@@ -192,7 +192,7 @@ pub fn ensemble_contient(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 pub fn ensemble_liste(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Set(s)) = args.first() {
-        Ok(Value::List(FariList(Arc::new(Mutex::new(s.0.verrou().values().cloned().collect())))))
+        Ok(Value::List(FariList::nouvelle(s.0.verrou().values().cloned().collect())))
     } else { Err(FariError::at("ensemble_liste(): ensemble requis.", line)) }
 }
 
@@ -239,7 +239,7 @@ pub fn inserer_trie(args: Vec<Value>, line: usize) -> FariResult<Value> {
         let mut items = l.0.verrou().clone();
         let pos = items.partition_point(|x| matches!(x.compare_lt(&v), Ok(true)));
         items.insert(pos, v);
-        Ok(Value::List(FariList(Arc::new(Mutex::new(items)))))
+        Ok(Value::List(FariList::nouvelle(items)))
     } else { Err(FariError::at("inserer_trie(): liste requise.", line)) }
 }
 
@@ -249,7 +249,7 @@ pub fn prendre(args: Vec<Value>, line: usize) -> FariResult<Value> {
         Some(Value::List(l)) => {
             let g = l.0.verrou();
             let m = n.min(g.len());
-            Ok(Value::List(FariList(Arc::new(Mutex::new(g[..m].to_vec())))))
+            Ok(Value::List(FariList::nouvelle(g[..m].to_vec())))
         }
         Some(Value::Str(s)) => Ok(Value::Str(s.chars().take(n).collect())),
         _ => Err(FariError::at("prendre(): liste ou texte requis.", line)),
@@ -260,12 +260,12 @@ pub fn prendre_tant_que(interp: &mut Interpreter, args: Vec<Value>, line: usize)
     let func = match args.get(1) { Some(Value::Func(f)) => f.clone(), _ => return Err(FariError::at("prendre_tant_que(): fonction requise.", line)) };
     let mut result = Vec::new();
     for item in list { if interp.call_user_func(&func, vec![item.clone()], line)?.is_truthy() { result.push(item); } else { break; } }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+    Ok(Value::List(FariList::nouvelle(result)))
 }
 pub fn sauter(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = args.get(1).and_then(|v| v.to_int()).unwrap_or(1) as usize;
     match args.into_iter().next() {
-        Some(Value::List(l)) => { let b = l.0.verrou(); Ok(Value::List(FariList(Arc::new(Mutex::new(b[n.min(b.len())..].to_vec()))))) }
+        Some(Value::List(l)) => { let b = l.0.verrou(); Ok(Value::List(FariList::nouvelle(b[n.min(b.len())..].to_vec()))) }
         _ => Err(FariError::at("sauter(): liste requise.", line)),
     }
 }
@@ -281,16 +281,16 @@ pub fn transposer_liste(args: Vec<Value>, line: usize) -> FariResult<Value> {
             for (j, v) in l.0.verrou().iter().enumerate() { result[j].push(v.clone()); }
         }
     }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(result.into_iter().map(|r| Value::List(FariList(Arc::new(Mutex::new(r))))).collect())))))
+    Ok(Value::List(FariList::nouvelle(result.into_iter().map(|r| Value::List(FariList::nouvelle(r))).collect())))
 }
 pub fn fenetre_glissante(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = int_arg(&args, 1, "fenetre_glissante", line)? as usize;
     if let Some(Value::List(l)) = args.first() {
         let b = l.0.verrou();
         let windows: Vec<Value> = b.windows(n)
-            .map(|w| Value::List(FariList(Arc::new(Mutex::new(w.to_vec())))))
+            .map(|w| Value::List(FariList::nouvelle(w.to_vec())))
             .collect();
-        Ok(Value::List(FariList(Arc::new(Mutex::new(windows)))))
+        Ok(Value::List(FariList::nouvelle(windows)))
     } else { Err(FariError::at("fenetre_glissante(): liste requise.", line)) }
 }
 pub fn recherche_binaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -309,16 +309,16 @@ pub fn tranche(args: Vec<Value>, line: usize) -> FariResult<Value> {
         let b = l.0.verrou();
         let end = b_opt.map(|n| n as usize).unwrap_or(b.len());
         let start = (a.saturating_sub(1)).min(b.len());
-        Ok(Value::List(FariList(Arc::new(Mutex::new(b[start..end.min(b.len())].to_vec())))))
+        Ok(Value::List(FariList::nouvelle(b[start..end.min(b.len())].to_vec())))
     } else { Err(FariError::at("tranche(): liste requise.", line)) }
 }
 pub fn cycle(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let n = int_arg(&args, 1, "cycle", line)? as usize;
     if let Some(Value::List(l)) = args.first() {
         let b = l.0.verrou();
-        if b.is_empty() { return Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))); }
+        if b.is_empty() { return Ok(Value::List(FariList::nouvelle(vec![]))); }
         let result: Vec<Value> = (0..n).map(|i| b[i % b.len()].clone()).collect();
-        Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+        Ok(Value::List(FariList::nouvelle(result)))
     } else { Err(FariError::at("cycle_iterateur(): liste requise.", line)) }
 }
 pub fn repeter_liste(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -326,7 +326,7 @@ pub fn repeter_liste(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::List(l)) = args.first() {
         let b = l.0.verrou();
         let result: Vec<Value> = b.iter().cloned().cycle().take(b.len() * n).collect();
-        Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+        Ok(Value::List(FariList::nouvelle(result)))
     } else { Err(FariError::at("repeter_liste(): liste requise.", line)) }
 }
 pub fn bisect_gauche(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -349,7 +349,7 @@ pub fn melanger(args: Vec<Value>, line: usize) -> FariResult<Value> {
         Value::List(l) => {
             let mut items = l.0.verrou().clone();
             hasard::avec(|h| h.melanger(&mut items));
-            Ok(Value::List(FariList(Arc::new(Mutex::new(items)))))
+            Ok(Value::List(FariList::nouvelle(items)))
         }
         _ => Err(FariError::at("melanger(): liste requise.", line)),
     }
@@ -379,7 +379,7 @@ pub fn echantillon(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let list = match args.first() { Some(Value::List(l)) => l.0.verrou().clone(), _ => return Err(FariError::at("aleatoire_echantillon(): liste requise.", line)) };
     let n = args.get(1).and_then(|v| v.to_int()).unwrap_or(1).max(0) as usize;
     let sample = hasard::avec(|h| h.echantillon(&list, n));
-    Ok(Value::List(FariList(Arc::new(Mutex::new(sample)))))
+    Ok(Value::List(FariList::nouvelle(sample)))
 }
 pub fn rand_uniforme(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let a = args.first().and_then(|v| v.to_number()).unwrap_or(0.0);
@@ -409,7 +409,7 @@ pub fn tri_bulles(args: Vec<Value>, line: usize) -> FariResult<Value> {
                 if matches!(items[j+1].compare_lt(&items[j]), Ok(true)) { items.swap(j, j+1); }
             }
         }
-        Ok(Value::List(FariList(Arc::new(Mutex::new(items)))))
+        Ok(Value::List(FariList::nouvelle(items)))
     } else { Err(FariError::at("tri_bulles(): liste requise.", line)) }
 }
 
@@ -433,7 +433,7 @@ pub fn tri_fusion(args: Vec<Value>, line: usize) -> FariResult<Value> {
             result.extend_from_slice(&right[j..]);
             result
         }
-        Ok(Value::List(FariList(Arc::new(Mutex::new(merge_sort(items))))))
+        Ok(Value::List(FariList::nouvelle(merge_sort(items))))
     } else { Err(FariError::at("tri_fusion(): liste requise.", line)) }
 }
 
@@ -449,7 +449,7 @@ pub fn tri_rapide(args: Vec<Value>, line: usize) -> FariResult<Value> {
             let right: Vec<_> = arr.iter().filter(|x| matches!(pivot.compare_lt(x), Ok(true))).cloned().collect();
             [qsort(left), mid, qsort(right)].concat()
         }
-        Ok(Value::List(FariList(Arc::new(Mutex::new(qsort(items))))))
+        Ok(Value::List(FariList::nouvelle(qsort(items))))
     } else { Err(FariError::at("tri_rapide(): liste requise.", line)) }
 }
 
@@ -457,7 +457,7 @@ pub fn tri_par_comptage(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let v = args.into_iter().next().ok_or_else(|| FariError::at("tri_par_comptage(): liste requise.", line))?;
     if let Value::List(l) = v {
         let items: Vec<i64> = l.0.verrou().iter().filter_map(|v| v.to_int()).collect();
-        if items.is_empty() { return Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))); }
+        if items.is_empty() { return Ok(Value::List(FariList::nouvelle(vec![]))); }
         let min = *items.iter().min().unwrap();
         let max = *items.iter().max().unwrap();
         let range = (max - min + 1) as usize;
@@ -467,7 +467,7 @@ pub fn tri_par_comptage(args: Vec<Value>, line: usize) -> FariResult<Value> {
         for (i, &c) in count.iter().enumerate() {
             for _ in 0..c { result.push(Value::Int(min + i as i64)); }
         }
-        Ok(Value::List(FariList(Arc::new(Mutex::new(result)))))
+        Ok(Value::List(FariList::nouvelle(result)))
     } else { Err(FariError::at("tri_par_comptage(): liste d'entiers requise.", line)) }
 }
 
@@ -475,7 +475,7 @@ pub fn tri_par_comptage(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 fn make_graph(oriented: bool) -> Value {
     let mut m = IndexMap::new();
-    m.insert("noeuds".to_string(), Value::List(FariList(Arc::new(Mutex::new(vec![])))));
+    m.insert("noeuds".to_string(), Value::List(FariList::nouvelle(vec![])));
     m.insert("aretes".to_string(), Value::Dict(FariDict(Arc::new(Mutex::new(IndexMap::new())))));
     m.insert("oriente".to_string(), Value::Bool(oriented));
     Value::Dict(FariDict(Arc::new(Mutex::new(m))))
@@ -494,7 +494,7 @@ pub fn graphe_ajouter_noeud(args: Vec<Value>, line: usize) -> FariResult<Value> 
             noeuds.0.verrou().push(node.clone());
         }
         if let Some(Value::Dict(aretes)) = gd.get("aretes") {
-            aretes.0.verrou().entry(node.to_display()).or_insert_with(|| Value::List(FariList(Arc::new(Mutex::new(vec![])))));
+            aretes.0.verrou().entry(node.to_display()).or_insert_with(|| Value::List(FariList::nouvelle(vec![])));
         }
         Ok(Value::Null)
     } else { Err(FariError::at("graphe_ajouter_noeud(): graphe requis.", line)) }
@@ -510,7 +510,7 @@ pub fn graphe_ajouter_arete(args: Vec<Value>, line: usize) -> FariResult<Value> 
         if let Some(Value::Dict(aretes)) = gd.get("aretes") {
             let mut ad = aretes.0.verrou();
             let add_edge = |ad: &mut IndexMap<String, Value>, from: &str, to: &str, w: Value| {
-                let entry = ad.entry(from.to_string()).or_insert_with(|| Value::List(FariList(Arc::new(Mutex::new(vec![])))));
+                let entry = ad.entry(from.to_string()).or_insert_with(|| Value::List(FariList::nouvelle(vec![])));
                 if let Value::List(neighbors) = entry {
                     let mut pair = IndexMap::new();
                     pair.insert("a".to_string(), Value::Str(to.to_string()));
@@ -536,9 +536,9 @@ pub fn graphe_voisins(args: Vec<Value>, line: usize) -> FariResult<Value> {
         let node = args.get(1).map(|v| v.to_display()).ok_or_else(|| FariError::at("graphe_voisins(): nœud requis.", line))?;
         let gd = g.0.verrou();
         if let Some(Value::Dict(aretes)) = gd.get("aretes") {
-            return Ok(aretes.0.verrou().get(&node).cloned().unwrap_or(Value::List(FariList(Arc::new(Mutex::new(vec![]))))));
+            return Ok(aretes.0.verrou().get(&node).cloned().unwrap_or(Value::List(FariList::nouvelle(vec![]))));
         }
-        Ok(Value::List(FariList(Arc::new(Mutex::new(vec![])))))
+        Ok(Value::List(FariList::nouvelle(vec![])))
     } else { Err(FariError::at("graphe_voisins(): graphe requis.", line)) }
 }
 
@@ -581,7 +581,7 @@ pub fn graphe_bfs(args: Vec<Value>, _line: usize) -> FariResult<Value> {
             if !seen.contains(neighbor) { seen.insert(neighbor.clone()); queue.push_back(neighbor.clone()); }
         }
     }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(visited)))))
+    Ok(Value::List(FariList::nouvelle(visited)))
 }
 
 pub fn graphe_dfs(args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -596,7 +596,7 @@ pub fn graphe_dfs(args: Vec<Value>, _line: usize) -> FariResult<Value> {
         for (n, _) in adj.get(node).unwrap_or(&vec![]) { dfs(n, adj, seen, visited); }
     }
     dfs(&start, &adj, &mut seen, &mut visited);
-    Ok(Value::List(FariList(Arc::new(Mutex::new(visited)))))
+    Ok(Value::List(FariList::nouvelle(visited)))
 }
 
 pub fn graphe_dijkstra(args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -627,7 +627,7 @@ pub fn graphe_dijkstra(args: Vec<Value>, _line: usize) -> FariResult<Value> {
         path.push(Value::Str(start)); path.reverse();
         let mut m = IndexMap::new();
         m.insert("distance".to_string(), Value::Float(d));
-        m.insert("chemin".to_string(), Value::List(FariList(Arc::new(Mutex::new(path)))));
+        m.insert("chemin".to_string(), Value::List(FariList::nouvelle(path)));
         Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
     } else {
         let m: IndexMap<String, Value> = dist.into_iter().map(|(k, v)| (k, Value::Float(v))).collect();
@@ -654,9 +654,9 @@ pub fn graphe_composantes(args: Vec<Value>, _line: usize) -> FariResult<Value> {
             comp.push(Value::Str(n.clone()));
             for (neighbor, _) in adj.get(&n).unwrap_or(&vec![]) { stack.push(neighbor.clone()); }
         }
-        comps.push(Value::List(FariList(Arc::new(Mutex::new(comp)))));
+        comps.push(Value::List(FariList::nouvelle(comp)));
     }
-    Ok(Value::List(FariList(Arc::new(Mutex::new(comps)))))
+    Ok(Value::List(FariList::nouvelle(comps)))
 }
 
 pub fn graphe_est_biparti(args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -706,8 +706,8 @@ pub fn matrice_creer(args: Vec<Value>, line: usize) -> FariResult<Value> {
         Some(v @ Value::List(_)) => Ok(v),
         Some(Value::Int(rows)) => {
             let cols = 0;
-            let m: Vec<Value> = (0..rows).map(|_| Value::List(FariList(Arc::new(Mutex::new(vec![Value::Float(0.0); cols]))))).collect();
-            Ok(Value::List(FariList(Arc::new(Mutex::new(m)))))
+            let m: Vec<Value> = (0..rows).map(|_| Value::List(FariList::nouvelle(vec![Value::Float(0.0); cols]))).collect();
+            Ok(Value::List(FariList::nouvelle(m)))
         }
         _ => Err(FariError::at("matrice(): liste de listes requise.", line)),
     }
@@ -735,9 +735,9 @@ fn get_matrix(v: &Value) -> Vec<Vec<f64>> {
 }
 
 fn matrix_to_value(m: Vec<Vec<f64>>) -> Value {
-    Value::List(FariList(Arc::new(Mutex::new(m.into_iter().map(|row| {
-        Value::List(FariList(Arc::new(Mutex::new(row.into_iter().map(Value::Float).collect()))))
-    }).collect()))))
+    Value::List(FariList::nouvelle(m.into_iter().map(|row| {
+        Value::List(FariList::nouvelle(row.into_iter().map(Value::Float).collect()))
+    }).collect()))
 }
 
 pub fn matrice_ajouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -763,7 +763,7 @@ pub fn matrice_multiplier(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn matrice_transposer(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let a = get_matrix(args.first().unwrap_or(&Value::Null));
-    if a.is_empty() { return Ok(Value::List(FariList(Arc::new(Mutex::new(vec![]))))); }
+    if a.is_empty() { return Ok(Value::List(FariList::nouvelle(vec![]))); }
     let (m, n) = (a.len(), a[0].len());
     let result: Vec<Vec<f64>> = (0..n).map(|j| (0..m).map(|i| a[i][j]).collect()).collect();
     Ok(matrix_to_value(result))
@@ -778,7 +778,7 @@ pub fn matrice_identite(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn matrice_ligne(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let a = get_matrix(args.first().unwrap_or(&Value::Null));
     let i = (args.get(1).and_then(|v| v.to_int()).unwrap_or(1) - 1) as usize;
-    Ok(a.get(i).map(|row| Value::List(FariList(Arc::new(Mutex::new(row.iter().map(|&x| Value::Float(x)).collect())))))
+    Ok(a.get(i).map(|row| Value::List(FariList::nouvelle(row.iter().map(|&x| Value::Float(x)).collect())))
         .unwrap_or(Value::Null))
 }
 
@@ -786,7 +786,7 @@ pub fn matrice_colonne(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let a = get_matrix(args.first().unwrap_or(&Value::Null));
     let j = (args.get(1).and_then(|v| v.to_int()).unwrap_or(1) - 1) as usize;
     let col: Vec<Value> = a.iter().filter_map(|row| row.get(j).map(|&x| Value::Float(x))).collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(col)))))
+    Ok(Value::List(FariList::nouvelle(col)))
 }
 
 pub fn determinant(args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -889,7 +889,7 @@ pub fn grouper_par(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> F
         groups.entry(key).or_default().push(item.clone());
     }
     let result: IndexMap<String, Value> = groups.into_iter()
-        .map(|(k, v)| (k, Value::List(FariList(Arc::new(Mutex::new(v))))))
+        .map(|(k, v)| (k, Value::List(FariList::nouvelle(v))))
         .collect();
     Ok(Value::Dict(FariDict(Arc::new(Mutex::new(result)))))
 }
@@ -932,9 +932,9 @@ pub fn decouper(args: Vec<Value>, line: usize) -> FariResult<Value> {
     };
     let n = args.get(1).and_then(|v| v.to_int()).unwrap_or(1).max(1) as usize;
     let chunks: Vec<Value> = lst.0.verrou().chunks(n)
-        .map(|c| Value::List(FariList(Arc::new(Mutex::new(c.to_vec())))))
+        .map(|c| Value::List(FariList::nouvelle(c.to_vec())))
         .collect();
-    Ok(Value::List(FariList(Arc::new(Mutex::new(chunks)))))
+    Ok(Value::List(FariList::nouvelle(chunks)))
 }
 
 pub fn pivoter_dict(args: Vec<Value>, line: usize) -> FariResult<Value> {

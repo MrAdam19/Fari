@@ -8,7 +8,6 @@
 //! valeur principale complexe au lieu de `NaN`. L'opérateur `√` est exact
 //! (`√8` vaut `2√2`, `√9` vaut 3).
 
-use std::sync::{Arc, Mutex};
 
 use num_bigint::BigInt;
 use num_complex::Complex64;
@@ -22,7 +21,7 @@ use crate::value::{FariList, Value, Verrou as _};
 
 fn err(msg: impl Into<String>) -> FariError { FariError::new(msg) }
 
-fn liste(v: Vec<Value>) -> Value { Value::List(FariList(Arc::new(Mutex::new(v)))) }
+fn liste(v: Vec<Value>) -> Value { Value::List(FariList::nouvelle(v)) }
 
 /// Applique `f` à chaque élément d'une liste (récursivement), sinon à la valeur.
 pub fn terme_a_terme(v: &Value, f: &dyn Fn(&Value) -> FariResult<Value>) -> FariResult<Value> {

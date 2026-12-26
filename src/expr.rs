@@ -809,6 +809,20 @@ impl<'t> Parser<'t> {
         // `savir(x) rend entier:` : type du résultat.
         if self.toks[colon].is_word("rend") && matches!(self.toks.get(colon + 1).map(|t| &t.kind), Some(Tok::Ident(_))) {
             colon += 2;
+            // `savir(x) rend liste[entier]:` : jusqu'au crochet fermant.
+            if self.toks.get(colon).map(|t| &t.kind) == Some(&Tok::LBracket) {
+                let mut profondeur = 0usize;
+                while let Some(t) = self.toks.get(colon) {
+                    match t.kind {
+                        Tok::LBracket => profondeur += 1,
+                        Tok::RBracket => profondeur = profondeur.saturating_sub(1),
+                        Tok::Newline | Tok::Eof => return None,
+                        _ => {}
+                    }
+                    colon += 1;
+                    if profondeur == 0 { break; }
+                }
+            }
         }
         (self.toks.get(colon).map(|t| &t.kind) == Some(&Tok::Colon)).then_some(colon)
     }

@@ -153,7 +153,7 @@ fn inserer(interp: &mut Interpreter, champs: &mut Vec<Champ>, coupe: &mut bool, 
     match v {
         Valeur::Rien => {}
         Valeur::Fari(Value::List(l)) if multiples => {
-            let elements: Vec<Value> = l.0.lock().map(|l| l.clone()).unwrap_or_default();
+            let elements: Vec<Value> = l.elements();
             for (k, e) in elements.iter().enumerate() {
                 if k > 0 { *coupe = true; }
                 let t = interp.display_value(e);
@@ -204,7 +204,7 @@ fn texte_valeur(interp: &mut Interpreter, v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::List(l) => {
-            let elements: Vec<Value> = l.0.lock().map(|l| l.clone()).unwrap_or_default();
+            let elements: Vec<Value> = l.elements();
             elements.iter().map(|e| interp.display_value(e)).collect::<Vec<_>>().join(" ")
         }
         v => interp.display_value(v),

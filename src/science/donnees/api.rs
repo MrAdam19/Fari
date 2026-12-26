@@ -108,7 +108,7 @@ fn positif(x: f64) -> bool {
 }
 
 fn liste(v: Vec<Value>) -> Value {
-    Value::List(FariList(Arc::new(Mutex::new(v))))
+    Value::List(FariList::nouvelle(v))
 }
 
 fn dict(paires: Vec<(String, Value)>) -> Value {

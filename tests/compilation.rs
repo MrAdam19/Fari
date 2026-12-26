@@ -2635,8 +2635,8 @@ fn hors_du_sous_ensemble() {
 fn type_parametre_refuse() {
     // Refusé dès la lecture du programme, dans les deux modes, avec le même message.
     let d = dossier("type_parametre");
-    std::fs::write(d.join("prog.fari"), "dist 1\nquet l: liste[entier] <- [1]\n").unwrap();
-    let message = "Ligne 2 — Le type « liste[entier] » n'est pas encore pris en charge : annotez « liste », sans le type des éléments.";
+    std::fs::write(d.join("prog.fari"), "dist 1\nquet l: liste[nombre] <- [1]\n").unwrap();
+    let message = "Ligne 2 — Le type « liste[nombre] » n'est pas encore pris en charge : annotez « liste », sans le type des éléments.";
     let c = compiler(&d);
     let e = texte(&c.stderr);
     assert_eq!(c.status.code(), Some(1), "{e}");

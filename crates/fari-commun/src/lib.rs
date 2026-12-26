@@ -20,3 +20,4 @@ pub mod suggestion;
 pub mod texte;
 pub mod tranche;
 pub mod tri;
+pub mod types_liste;

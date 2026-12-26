@@ -713,13 +713,13 @@ mod tests {
 
     #[test]
     fn parse_field_specs_types_et_defauts() {
-        let champs = Value::List(FariList(Arc::new(Mutex::new(vec![
+        let champs = Value::List(FariList::nouvelle(vec![
             dict_field(&[("nom", Value::Str("age".into())), ("type", Value::Str("entier".into())), ("defaut", Value::Str("18".into()))]),
             dict_field(&[("nom", Value::Str("actif".into())), ("type", Value::Str("case".into())), ("defaut", Value::Str("vrai".into()))]),
             dict_field(&[("nom", Value::Str("role".into())), ("type", Value::Str("liste".into())),
-                ("options", Value::List(FariList(Arc::new(Mutex::new(vec![Value::Str("admin".into()), Value::Str("invite".into())])))))]),
+                ("options", Value::List(FariList::nouvelle(vec![Value::Str("admin".into()), Value::Str("invite".into())])))]),
             dict_field(&[("nom", Value::Str("bio".into()))]), // type par défaut : texte
-        ]))));
+        ]));
         let specs = parse_field_specs(&champs, 0).expect("parsing valide");
         assert_eq!(specs.len(), 4);
         assert_eq!(specs[0].nom, "age");
@@ -736,25 +736,25 @@ mod tests {
 
     #[test]
     fn parse_field_specs_type_inconnu_erreur() {
-        let champs = Value::List(FariList(Arc::new(Mutex::new(vec![
+        let champs = Value::List(FariList::nouvelle(vec![
             dict_field(&[("nom", Value::Str("x".into())), ("type", Value::Str("bidule".into()))]),
-        ]))));
+        ]));
         assert!(parse_field_specs(&champs, 0).is_err());
     }
 
     #[test]
     fn parse_field_specs_liste_sans_options_erreur() {
-        let champs = Value::List(FariList(Arc::new(Mutex::new(vec![
+        let champs = Value::List(FariList::nouvelle(vec![
             dict_field(&[("nom", Value::Str("x".into())), ("type", Value::Str("liste".into()))]),
-        ]))));
+        ]));
         assert!(parse_field_specs(&champs, 0).is_err());
     }
 
     #[test]
     fn parse_field_specs_champ_sans_nom_erreur() {
-        let champs = Value::List(FariList(Arc::new(Mutex::new(vec![
+        let champs = Value::List(FariList::nouvelle(vec![
             dict_field(&[("label", Value::Str("Sans nom".into()))]),
-        ]))));
+        ]));
         assert!(parse_field_specs(&champs, 0).is_err());
     }
 
@@ -811,7 +811,7 @@ mod tests {
     }
 
     fn widgets_list(items: Vec<Value>) -> Value {
-        Value::List(FariList(Arc::new(Mutex::new(items))))
+        Value::List(FariList::nouvelle(items))
     }
 
     #[test]
@@ -823,7 +823,7 @@ mod tests {
             dict_field(&[("type", Value::Str("champ_texte".into())), ("cle", Value::Str("nom".into()))]),
             dict_field(&[("type", Value::Str("curseur".into())), ("cle", Value::Str("vol".into())), ("min", Value::Int(0)), ("max", Value::Int(100))]),
             dict_field(&[("type", Value::Str("liste".into())), ("cle", Value::Str("role".into())),
-                ("options", Value::List(FariList(Arc::new(Mutex::new(vec![Value::Str("admin".into()), Value::Str("invite".into())])))))]),
+                ("options", Value::List(FariList::nouvelle(vec![Value::Str("admin".into()), Value::Str("invite".into())])))]),
             dict_field(&[("type", Value::Str("separateur".into()))]),
         ]);
         let specs = parse_widget_specs(&widgets, 0).expect("parsing valide");

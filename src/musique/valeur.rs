@@ -486,7 +486,7 @@ pub fn inferieur(a: &Value, b: &Value) -> Option<FariResult<bool>> {
 // ─── Attributs, index, parcours ──────────────────────────────────────────
 
 pub fn liste(v: Vec<Value>) -> Value {
-    Value::List(FariList(Arc::new(Mutex::new(v))))
+    Value::List(FariList::nouvelle(v))
 }
 
 pub fn dict(paires: Vec<(&str, Value)>) -> Value {

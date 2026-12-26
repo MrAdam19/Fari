@@ -155,7 +155,7 @@ fn gr(v: f64, unite: &str) -> Grandeur {
 }
 
 fn liste(v: Vec<Value>) -> Value {
-    Value::List(FariList(Arc::new(std::sync::Mutex::new(v))))
+    Value::List(FariList::nouvelle(v))
 }
 
 fn dict(paires: Vec<(String, Value)>) -> Value {

@@ -465,14 +465,14 @@ mod tests {
 
     #[test]
     fn parse_outils_valide() {
-        let outils = Value::List(FariList(Arc::new(Mutex::new(vec![
+        let outils = Value::List(FariList::nouvelle(vec![
             dict_field(&[
                 ("nom", Value::Str("addition".into())),
                 ("description", Value::Str("Additionne deux nombres".into())),
                 ("schema", dict_field(&[("type", Value::Str("object".into()))])),
                 ("fonction", dummy_func()),
             ]),
-        ]))));
+        ]));
         let specs = parse_outils(&outils, 0).expect("parsing valide");
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].nom, "addition");
@@ -481,33 +481,33 @@ mod tests {
 
     #[test]
     fn parse_outils_sans_nom_erreur() {
-        let outils = Value::List(FariList(Arc::new(Mutex::new(vec![
+        let outils = Value::List(FariList::nouvelle(vec![
             dict_field(&[("description", Value::Str("x".into()))]),
-        ]))));
+        ]));
         assert!(parse_outils(&outils, 0).is_err());
     }
 
     #[test]
     fn parse_outils_sans_fonction_erreur() {
-        let outils = Value::List(FariList(Arc::new(Mutex::new(vec![
+        let outils = Value::List(FariList::nouvelle(vec![
             dict_field(&[
                 ("nom", Value::Str("x".into())),
                 ("description", Value::Str("x".into())),
                 ("schema", dict_field(&[("type", Value::Str("object".into()))])),
             ]),
-        ]))));
+        ]));
         assert!(parse_outils(&outils, 0).is_err());
     }
 
     #[test]
     fn parse_outils_sans_schema_erreur() {
-        let outils = Value::List(FariList(Arc::new(Mutex::new(vec![
+        let outils = Value::List(FariList::nouvelle(vec![
             dict_field(&[
                 ("nom", Value::Str("x".into())),
                 ("description", Value::Str("x".into())),
                 ("fonction", dummy_func()),
             ]),
-        ]))));
+        ]));
         assert!(parse_outils(&outils, 0).is_err());
     }
 

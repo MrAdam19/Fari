@@ -1054,7 +1054,7 @@ pub fn depuis_liste(v: &Value) -> FariResult<Mat> {
 }
 
 pub fn vers_liste(m: &Mat) -> Value {
-    let liste = |v: Vec<Value>| Value::List(FariList(Arc::new(Mutex::new(v))));
+    let liste = |v: Vec<Value>| Value::List(FariList::nouvelle(v));
     if m.vecteur { return liste(m.d.clone()); }
     liste(m.lignes().into_iter().map(liste).collect())
 }

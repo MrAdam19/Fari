@@ -156,7 +156,7 @@ fn r(x: Result<Grandeur, String>) -> FariResult<Value> {
 }
 
 fn liste(v: Vec<Value>) -> Value {
-    Value::List(FariList(std::sync::Arc::new(std::sync::Mutex::new(v))))
+    Value::List(FariList::nouvelle(v))
 }
 
 fn dict(paires: Vec<(String, Value)>) -> Value {

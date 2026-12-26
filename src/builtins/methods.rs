@@ -3,19 +3,26 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use indexmap::IndexMap;
 use crate::error::{FariError, FariResult};
-use crate::value::{Value, FariList, FariDict, FariSet};
+use crate::value::{verifier_element, verifier_elements, Value, FariList, FariDict, FariSet};
+use fari_runtime::messages::OuElement;
 
 pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
     if let Value::List(l) = obj {
         match method {
             "ajouter" | "append" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
+                if let Some(t) = l.type_elements() {
+                    verifier_element(t, &v, OuElement::Methode("ajouter"))?;
+                }
                 l.0.verrou().push(v);
                 Ok(Value::Null)
             }
             "inserer" | "insert" => {
                 let i = args.first().and_then(|v| v.to_int()).unwrap_or(1) - 1;
                 let v = args.into_iter().nth(1).unwrap_or(Value::Null);
+                if let Some(t) = l.type_elements() {
+                    verifier_element(t, &v, OuElement::Methode("inserer"))?;
+                }
                 let idx = (i.max(0)) as usize;
                 let mut list = l.0.verrou();
                 if idx >= list.len() { list.push(v); } else { list.insert(idx, v); }
@@ -67,7 +74,7 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             }
             "vider" | "clear" => { l.0.verrou().clear(); Ok(Value::Null) }
             "copier" | "copy" => {
-                Ok(Value::List(FariList(Arc::new(Mutex::new(l.0.verrou().clone())))))
+                Ok(Value::List(FariList::typee(l.0.verrou().clone(), l.type_elements())))
             }
             "index" | "trouver" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
@@ -88,6 +95,11 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 if let Some(Value::List(other)) = args.into_iter().next() {
                     // Verrouille `other` puis relâche avant `l` (sûr même si l.etendre(l)).
                     let add = other.0.verrou().clone();
+                    // Tout est vérifié avant d'ajouter : un refus laisse la
+                    // liste intacte.
+                    if let Some(t) = l.type_elements() {
+                        verifier_elements(t, &add, OuElement::Methode("etendre"))?;
+                    }
                     l.0.verrou().extend(add);
                 }
                 Ok(Value::Null)
@@ -102,7 +114,7 @@ pub fn list_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 // `.max(start)` : sinon `list[start..end]` panique si `end < start`
                 // (ex. `l.sous_liste(8, 3)`), au lieu de renvoyer une liste vide.
                 let end = b.min(list.len()).max(start);
-                Ok(Value::List(FariList(Arc::new(Mutex::new(list[start..end].to_vec())))))
+                Ok(Value::List(FariList::typee(list[start..end].to_vec(), l.type_elements())))
             }
             "joindre" | "join" => {
                 let sep = args.first().map(|v| v.to_display()).unwrap_or_default();
@@ -140,17 +152,17 @@ pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
         match method {
             "cles" | "keys" => {
                 let keys: Vec<Value> = d.0.verrou().keys().cloned().map(Value::Str).collect();
-                Ok(Value::List(FariList(Arc::new(Mutex::new(keys)))))
+                Ok(Value::List(FariList::nouvelle(keys)))
             }
             "valeurs" | "values" => {
                 let vals: Vec<Value> = d.0.verrou().values().cloned().collect();
-                Ok(Value::List(FariList(Arc::new(Mutex::new(vals)))))
+                Ok(Value::List(FariList::nouvelle(vals)))
             }
             "items" | "paires" => {
                 let pairs: Vec<Value> = d.0.verrou().iter().map(|(k, v)| {
-                    Value::List(FariList(Arc::new(Mutex::new(vec![Value::Str(k.clone()), v.clone()]))))
+                    Value::List(FariList::nouvelle(vec![Value::Str(k.clone()), v.clone()]))
                 }).collect();
-                Ok(Value::List(FariList(Arc::new(Mutex::new(pairs)))))
+                Ok(Value::List(FariList::nouvelle(pairs)))
             }
             "contient" | "contains" | "a_cle" => {
                 let k = args.first().map(|v| v.to_display()).unwrap_or_default();
@@ -284,7 +296,7 @@ pub fn set_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
             }
             "liste" | "to_list" => {
                 let vals: Vec<Value> = s.0.verrou().values().cloned().collect();
-                Ok(Value::List(FariList(Arc::new(Mutex::new(vals)))))
+                Ok(Value::List(FariList::nouvelle(vals)))
             }
             "vider" => { s.0.verrou().clear(); Ok(Value::Null) }
             _ => Err(FariError::new(format!("Méthode '{}' inconnue sur ensemble.", method))),
@@ -343,7 +355,7 @@ mod tests {
     use super::*;
 
     fn liste(vals: Vec<Value>) -> Value {
-        Value::List(FariList(Arc::new(Mutex::new(vals))))
+        Value::List(FariList::nouvelle(vals))
     }
 
     #[test]
