@@ -1,8 +1,26 @@
 # Fari
 
-Fari est un langage de script interprété dont la syntaxe s'inspire du
-vieux français — les Serments de Strasbourg (842 apr. J.-C.), le plus
-ancien texte proto-français conservé. Implémenté en Rust.
+Fari est un langage de script dont la syntaxe s'inspire du vieux
+français — les Serments de Strasbourg (842 apr. J.-C.), le plus ancien
+texte proto-français conservé. Implémenté en Rust.
+
+Un programme Fari se lance de deux façons :
+
+- **interprété** (`fari prog.fari`) : le mode normal, avec tout le
+  langage ;
+- **compilé en exécutable natif** (`fari compiler prog.fari -o prog`) :
+  un exécutable qui tourne sans Fari installé, pour un **sous-ensemble**
+  du langage (le reste est refusé, avec la construction en cause). Avec le
+  socle (la runtime incluse dans l'exécutable), pour Linux x86-64 et
+  ARM64, Windows x86-64 et macOS (essayé sur un vrai Mac à puce Apple
+  seulement). Sans runtime (niveau 4), seulement pour les programmes
+  **entièrement typés** (`quet n: entier <- …`), sous Linux (x86-64,
+  ARM64) et Windows x86-64 ; pas encore macOS.
+
+Les tests et la CI comparent les programmes compilés à l'interpréteur
+(sortie, erreurs, code de retour), sur Linux x86-64 et ARM64, un vrai
+Windows et un vrai Mac. Ce qui se compile, ce qui est refusé et ce qui est
+vérifié : [`COMPILATION.md`](COMPILATION.md).
 
 ```
 quet nom <- "monde"
@@ -44,7 +62,7 @@ ci fine
   un script, ses modules et ses fichiers deviennent un programme qui se
   lance sans Fari installé
 - **Compilation native** (`fari compiler prog.fari -o prog`) — un
-  exécutable statique, sans interpréteur, pour un sous-ensemble du langage
+  exécutable sans interpréteur (voir plus haut), pour un sous-ensemble du langage
   (arithmétique, variables, conditions, boucles, fonctions, listes,
   dictionnaires et compréhensions, premières fonctions prédéfinies,
   méthodes de texte, types `entier` 64 bits), pour Linux x86-64 ou ARM64, Windows x86-64 et macOS
