@@ -202,11 +202,21 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   de l'algorithme de tri de Rust. Le tri est un tri par fusion stable,
   dont l'ordre des comparaisons est fixé (`crates/fari-commun`, partagé
   avec les programmes compilés).
-- **`liste[entier]`** (et tout type paramétré, `dict[texte, entier]`) est
-  refusé dès la lecture du programme : « Le type « liste[entier] » n'est
-  pas encore pris en charge : annotez « liste », sans le type des
-  éléments. » Avant, l'annotation était acceptée mais aucune valeur ne
-  pouvait la satisfaire.
+- **Listes typées** : `liste[entier]`, `liste[reel]`, `liste[bool]`,
+  `liste[texte]`, dans l'interpréteur et les programmes compilés (avec
+  runtime ; pas encore au niveau 4). Une nouvelle liste naît typée à un
+  endroit annoté (littéral, `[]`, compréhension, `+`, `*`, tranche,
+  `copier()`, `sous_liste()`, prédéfinies qui créent une liste neuve) ;
+  une liste qui existe déjà ne change jamais de type (une liste sans type
+  est refusée : `a.copier()` la convertit). Le type vit sur la liste :
+  chaque ajout est vérifié, par n'importe quel nom, et un ajout refusé
+  laisse la liste intacte. Liste typée + liste sans type : une liste
+  typée, dans les deux ordres. Voir [`Fari.md`](Fari.md).
+- Les autres **types paramétrés** (`liste[nombre]`, listes imbriquées,
+  `dict[texte, entier]`) sont refusés dès la lecture du programme : « Le
+  type « liste[nombre] » n'est pas encore pris en charge : annotez
+  « liste », sans le type des éléments. » Avant, l'annotation était
+  acceptée mais aucune valeur ne pouvait la satisfaire.
 - Une **compréhension** sur une valeur qui ne se parcourt pas
   (`[x por cadhuna x in 5]`) donne son erreur avec la ligne (« Ligne 2 —
   'entier' n'est pas itérable. ») ; avant, l'erreur n'avait pas de ligne.

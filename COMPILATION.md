@@ -94,6 +94,14 @@ fari compiler : mode socle (runtime incluse) — sans runtime impossible : [prog
   `.pop()`, `.trier()`, `.joindre()`, `.sous_liste()`…), `+` et `*`,
   égalité et ordre, annotation `liste`. Une liste est partagée comme dans
   l'interpréteur : la modifier par une variable se voit par les autres.
+- **Listes typées** : `liste[entier]`, `liste[reel]`, `liste[bool]`,
+  `liste[texte]` (variables, paramètres, valeurs par défaut, `rend`), avec
+  les règles et les messages de l'interpréteur (voir [`Fari.md`](Fari.md)) :
+  une liste neuve naît typée à l'endroit annoté, le type vit sur la liste
+  et chaque ajout est vérifié. Une fonction employée comme valeur
+  (fermeture, variable, `h[1](…)`) emporte les types de ses paramètres :
+  une liste créée par un argument y naît typée aussi. Pas encore sans
+  runtime (niveau 4).
 - **Indexation des textes** : `t[i]`, `t[a..b pas p]` (par caractères, pas
   par octets), et `t[i] <- "x"`, `t[a..b] <- "xy"`, qui refont le texte et
   le réaffectent à la variable ou à l'élément de liste.

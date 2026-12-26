@@ -218,7 +218,9 @@ régression pour chaque fonctionnalité/correction (dans
   comparent pas (« Comparaison impossible : structure circulaire ») ;
   `trier` sur des éléments incomparables : l'erreur de `<` (tri par fusion
   stable de `crates/fari-commun`) ; annotation `liste` / `dict` sans type
-  d'éléments (`liste[entier]` : pas encore pris en charge)
+  d'éléments, ou listes typées (ci-dessous) ; les autres types paramétrés
+  (`liste[nombre]`, listes imbriquées, `dict[texte, entier]`) : pas encore
+  pris en charge
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`) : un bloc que la fin du fichier atteint avant son
   `ci fine` est une erreur de syntaxe
@@ -228,6 +230,30 @@ régression pour chaque fonctionnalité/correction (dans
   affectation ; aussi `reel`, `bool`, `texte`), `savir f(n: entier) rend
   entier:` (résultat vérifié) ; un calcul entre `entier` typés tient sur
   64 bits, sinon erreur « Dépassement »
+- Listes typées : `liste[entier]`, `liste[reel]`, `liste[bool]`,
+  `liste[texte]` (variable, paramètre, valeur par défaut, `rend`). **Une
+  nouvelle liste naît typée ; une liste qui existe déjà ne change jamais de
+  type.** À un endroit annoté, ce qui crée une liste la crée typée :
+  littéral, `[]`, compréhension, `+`, `*`, tranche, `copier()`,
+  `sous_liste()`, et les prédéfinies qui rendent une liste neuve
+  (`intervalle`, `trier`, `mots`, `diviser`, `cles()`…) ; chaque élément est
+  vérifié, sans conversion (`2` n'entre pas dans une `liste[reel]`, un
+  entier au-delà de 64 bits pas dans une `liste[entier]`) : « Variable 'm' :
+  élément 2 — type 'entier' attendu, reçu 'texte' (valeur : a). ». Une liste
+  sans type qui existe déjà est refusée (« type 'liste[entier]' attendu,
+  reçu 'liste' ») : `a.copier()` en fait une copie typée. Le type vit sur la
+  liste : tout ajout est vérifié, par n'importe quel nom (`ajouter`,
+  `inserer`, `etendre`, `l[i] <-`, affectation de tranche) ; un ajout
+  refusé laisse la liste intacte (rien n'est vérifié au retrait). Hors
+  annotation, `+`, `*`, tranche, `copier()`, `sous_liste()` d'une
+  `liste[T]` donnent une `liste[T]` ; liste typée + liste sans type (dans
+  les deux ordres) : une `liste[T]`, les éléments de l'autre vérifiés —
+  ainsi, après `quet total <- []` puis `total <- total + l` (`l` une
+  `liste[entier]`), `total` est une `liste[entier]` et `total.ajouter("x")`
+  est refusé ; `liste[entier] + liste[texte]` : « Opération '+' invalide
+  entre liste[entier] et liste[texte] ». Une variable `liste[T]` garde son
+  type (`l <- 5` refusé) ; une variable `liste` accepte toute liste.
+  Affichage, `=`, `!=`, `in` et `type(l)` (« liste ») ne voient pas le type
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
 - Commandes : `$ ls -la | grep x` (instruction ; suite sur plusieurs lignes
