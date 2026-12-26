@@ -286,11 +286,7 @@ pub fn ajouter(a: V, b: V) -> Resultat {
         (V::Texte(x), V::Texte(y)) => Ok(texte(format!("{x}{y}"))),
         (V::Texte(x), _) => Ok(texte(format!("{x}{}", b.afficher()))),
         (_, V::Texte(y)) => Ok(texte(format!("{}{y}", a.afficher()))),
-        (V::Liste(x), V::Liste(y)) => unsafe {
-            let mut v = objets::copies(x.elements());
-            v.extend(objets::copies(y.elements()));
-            Ok(objets::liste(v))
-        },
+        (V::Liste(x), V::Liste(y)) => unsafe { listes::concatener(x, y) },
         _ => nombres(Op::Ajouter, a, b).unwrap_or_else(|| Err(invalide(Op::Ajouter, a, b))),
     }
 }
@@ -322,7 +318,7 @@ pub fn multiplier(a: V, b: V) -> Resultat {
                     v.push(*e);
                 }
             }
-            Ok(objets::liste(v))
+            Ok(objets::liste_typee(v, l.type_elements()))
         },
         _ => nombres(Op::Multiplier, a, b).unwrap_or_else(|| Err(invalide(Op::Multiplier, a, b))),
     }

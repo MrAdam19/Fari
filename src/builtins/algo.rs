@@ -9,6 +9,7 @@ use crate::hasard;
 use crate::error::{FariError, FariResult};
 use crate::interpreter::Interpreter;
 use crate::value::{Value, FariList, FariDict, FariSet};
+use fari_runtime::messages::OuElement;
 
 fn int_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<i64> {
     args.get(i).and_then(|v| v.to_int())
@@ -491,6 +492,10 @@ pub fn graphe_ajouter_noeud(args: Vec<Value>, line: usize) -> FariResult<Value> 
         let node = args.get(1).cloned().ok_or_else(|| FariError::at("graphe_ajouter_noeud(): nœud requis.", line))?;
         let gd = g.0.verrou();
         if let Some(Value::List(noeuds)) = gd.get("noeuds") {
+            // Une liste typée mise là par le programme garde son type.
+            if let Some(t) = noeuds.type_elements() {
+                crate::value::verifier_element(t, &node, OuElement::Methode("graphe_ajouter_noeud")).map_err(|e| e.with_line(line))?;
+            }
             noeuds.0.verrou().push(node.clone());
         }
         if let Some(Value::Dict(aretes)) = gd.get("aretes") {
@@ -509,17 +514,23 @@ pub fn graphe_ajouter_arete(args: Vec<Value>, line: usize) -> FariResult<Value> 
         let oriented = gd.get("oriente").map(|v| v.is_truthy()).unwrap_or(false);
         if let Some(Value::Dict(aretes)) = gd.get("aretes") {
             let mut ad = aretes.0.verrou();
-            let add_edge = |ad: &mut IndexMap<String, Value>, from: &str, to: &str, w: Value| {
+            let add_edge = |ad: &mut IndexMap<String, Value>, from: &str, to: &str, w: Value| -> FariResult<()> {
                 let entry = ad.entry(from.to_string()).or_insert_with(|| Value::List(FariList::nouvelle(vec![])));
                 if let Value::List(neighbors) = entry {
                     let mut pair = IndexMap::new();
                     pair.insert("a".to_string(), Value::Str(to.to_string()));
                     pair.insert("poids".to_string(), w);
-                    neighbors.0.verrou().push(Value::Dict(FariDict(Arc::new(Mutex::new(pair)))));
+                    let arete = Value::Dict(FariDict(Arc::new(Mutex::new(pair))));
+                    // Une liste typée mise là par le programme garde son type.
+                    if let Some(t) = neighbors.type_elements() {
+                        crate::value::verifier_element(t, &arete, OuElement::Methode("graphe_ajouter_arete")).map_err(|e| e.with_line(line))?;
+                    }
+                    neighbors.0.verrou().push(arete);
                 }
+                Ok(())
             };
-            add_edge(&mut ad, &u, &v, poids.clone());
-            if !oriented { add_edge(&mut ad, &v, &u, poids); }
+            add_edge(&mut ad, &u, &v, poids.clone())?;
+            if !oriented { add_edge(&mut ad, &v, &u, poids)?; }
         }
         Ok(Value::Null)
     } else { Err(FariError::at("graphe_ajouter_arete(): graphe requis.", line)) }

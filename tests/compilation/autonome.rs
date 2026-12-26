@@ -144,6 +144,10 @@ fn autonome_refus() {
         ("mauvais_type", "quet v: bool <- 1\n", "Ligne 1 — un « entier » là où « bool » est attendu"),
         ("reel_recoit_entier", "quet n: entier <- 1\nquet r: reel <- n\n", "Ligne 2 — un « entier » là où « reel » est attendu"),
         ("argument", "savir f(b: bool):\n    dist(b)\nci fine\nf(1)\n", "Ligne 4 — un « entier » là où « bool » est attendu"),
+        // Listes typées : pas encore sans runtime (le mode automatique prend
+        // le socle).
+        ("liste_typee", "quet l: liste[entier] <- [1]\ndist(l)\n", "Ligne 1 — « l » est annotée « liste[entier] » : sans runtime, écrivez entier, reel, bool ou texte."),
+        ("parametre_liste_typee", "savir f(l: liste[reel]) rend reel:\n    rendre 1.5\nci fine\ndist(f([1.5]))\n", "Ligne 1 — le paramètre « l » de « f » est annoté « liste[reel] » : sans runtime, écrivez entier, reel, bool ou texte."),
         // La première construction fautive, dans l'ordre des lignes.
         ("premiere", "quet a: entier <- 1\nquet b <- 2\nsavir f(n):\n    rendre n\nci fine\n", "Ligne 2 — « b »"),
     ];

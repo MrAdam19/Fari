@@ -13,6 +13,7 @@ use fir::{Constante, Fin, Instr, Lieu, SiEchec, Type};
 use super::analyse::{non_pris, Analyse, Erreur, Ou};
 use crate::ast::{AssignTarget, BinOp, CatchHandler, Expr, Param, Stmt, UnOp};
 use crate::typage::{est_statique, statique_de, Statique};
+use fari_commun::types_liste::TypeElement;
 
 /// Ce qu'une valeur doit être à un endroit annoté.
 #[derive(Clone, Copy)]
@@ -66,6 +67,25 @@ struct Var {
     local: fir::Local,
     /// Type statique déclaré : chaque affectation est vérifiée.
     typee: Option<Statique>,
+    /// Liste typée déclarée (`liste[entier]`…) : chaque affectation est
+    /// vérifiée, une liste neuve y naît typée.
+    liste: Option<TypeElement>,
+}
+
+/// Type des éléments d'une annotation `liste[T]`.
+fn liste_de(annotation: Option<&str>) -> Option<TypeElement> {
+    annotation.and_then(TypeElement::de_annotation)
+}
+
+/// Ce qui crée une liste neuve, à l'endroit où l'interpréteur la ferait
+/// naître typée (`eval_attendu`).
+#[derive(Clone, Copy)]
+enum Creatrice {
+    Non,
+    Oui,
+    /// `nom(…)` d'une prédéfinie créatrice, que cache une variable visible :
+    /// créatrice seulement si la variable ne contient pas une fonction.
+    SaufVariable(fir::Local),
 }
 
 /// Ce que produit une compréhension.
@@ -186,6 +206,7 @@ fn refus_generique(i: &Instr) -> Option<String> {
     use Instr::*;
     let quoi = match i {
         Emballer { .. } | Deballer { .. } | Verite { .. } => return None,
+        NaitreListe { .. } => "les listes typées",
         Constante { val: fir::Constante::Nul, .. } => "la valeur nul",
         Constante { .. } | EnTexte { .. } => "les textes (hors de ceux écrits dans « dist »)",
         GrandLitteral { .. } => "les entiers sans limite",
@@ -446,7 +467,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let mut params = HashMap::new();
         for (n, p) in info.params.iter().enumerate() {
             let typee = p.type_ann.as_deref().filter(|t| est_statique(t)).map(|t| statique_de(Some(t)));
-            params.insert(p.name.clone(), Var { local: fir::Local(n as u32), typee });
+            params.insert(p.name.clone(), Var { local: fir::Local(n as u32), typee, liste: liste_de(p.type_ann.as_deref()) });
         }
         let corps_ast = info.corps;
         let info_ligne = info.ligne;
@@ -478,7 +499,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let mut params = HashMap::new();
         for (n, p) in info.params.iter().enumerate() {
             let typee = p.type_ann.as_deref().filter(|t| est_statique(t)).map(|t| statique_de(Some(t)));
-            params.insert(p.name.clone(), Var { local: fir::Local(n as u32 + 1), typee });
+            params.insert(p.name.clone(), Var { local: fir::Local(n as u32 + 1), typee, liste: liste_de(p.type_ann.as_deref()) });
         }
         let (corps_ast, ligne) = (info.corps, info.ligne);
         let c = Corps {
@@ -578,10 +599,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 // Employée comme valeur : son objet fonction (un seul : `f == f`).
                 if let Some((porte, g)) = c.s.objets[f] {
                     let info = &c.s.analyse.fonctions[f];
-                    let (nom, nb_params) = (info.nom, info.params.len() as u32);
+                    let (nom, params) = (info.nom, info.params);
                     let nom = c.texte(nom);
+                    let listes = c.texte_listes(params);
                     let dst = c.f.local(Type::Dyn);
-                    c.emettre(Instr::Fermeture { dst, porte, nom, nb_params, captures: Vec::new() });
+                    c.emettre(Instr::Fermeture { dst, porte, nom, nb_params: params.len() as u32, captures: Vec::new(), listes });
                     c.emettre(Instr::EcrireGlobale { globale: g, src: dst });
                 }
             } else {
@@ -934,7 +956,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         };
         let local = self.f.local(Type::Dyn);
         self.prologue.push(Instr::Capture { dst: local, fonction: fir::Local(0), indice });
-        let var = Var { local, typee: None };
+        let var = Var { local, typee: None, liste: None };
         self.portees[0].insert(nom.to_string(), var);
         Some(var)
     }
@@ -967,7 +989,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             let fonction = super::modules::sans_marques(self.s.analyse.fonctions[f].nom);
             self.libres.insert(local, Libre::Copie { nom: super::modules::sans_marques(nom), fonction });
         }
-        let var = Var { local, typee: None };
+        let var = Var { local, typee: None, liste: None };
         self.portees[0].insert(nom.to_string(), var);
         var
     }
@@ -1010,7 +1032,14 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             // une fermeture, d'une variable visible à sa création).
             let caches: Vec<(String, Var)> =
                 params[i..].iter().filter_map(|q| self.portees[0].remove(&q.name).map(|v| (q.name.clone(), v))).collect();
-            let r = self.expr(defaut);
+            let r = match liste_de(p.type_ann.as_deref()) {
+                Some(t) => {
+                    let a = self.s.analyse;
+                    let lieu = Lieu::Defaut { fonction: self.texte(a.nom_de(self.ou)), parametre: self.texte(nom) };
+                    self.expr_liste(defaut, fir::ContexteListe::Connu { element: t.code(), lieu })
+                }
+                None => self.expr(defaut),
+            };
             for (n, v) in caches {
                 self.portees[0].insert(n, v);
             }
@@ -1070,7 +1099,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.cible_erreur = apres_erreur;
                 self.portees.push(HashMap::new());
                 if let Some(nom) = &t.err_var {
-                    self.lier(nom, Var { local: message, typee: None });
+                    self.lier(nom, Var { local: message, typee: None, liste: None });
                 }
                 let r = self.bloc_ast(&t.body);
                 self.portees.pop();
@@ -1210,14 +1239,21 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             Stmt::VarDecl { name, type_ann, value, .. } => {
                 let cible = cible_de(type_ann.as_deref());
+                let liste = liste_de(type_ann.as_deref());
                 let v = match value {
                     Some(e) if matches!(cible, Cible::Statique(Statique::Entier)) => self.expr_vers_entier(e)?,
-                    Some(e) => self.expr(e)?,
+                    Some(e) => match liste {
+                        Some(t) => {
+                            let lieu = Lieu::Variable { nom: self.texte(name) };
+                            self.expr_liste(e, fir::ContexteListe::Connu { element: t.code(), lieu })?
+                        }
+                        None => self.expr(e)?,
+                    },
                     None => self.constante(Constante::Nul, Type::Dyn),
                 };
                 if self.s.autonome {
                     if let Some(local) = self.variable_deduite(name, v, cible, value.is_none()) {
-                        self.lier(name, Var { local, typee: None });
+                        self.lier(name, Var { local, typee: None, liste: None });
                         return Ok(());
                     }
                 }
@@ -1229,11 +1265,15 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     Cible::Statique(t) => Some(t),
                     _ => None,
                 };
-                self.lier(name, Var { local, typee });
+                self.lier(name, Var { local, typee, liste });
             }
             Stmt::Assign { target: AssignTarget::Variable(name), value, .. } => {
-                let v = if self.lexical(name).is_some_and(|v| matches!(v.typee, Some(Statique::Entier))) {
+                let var = self.lexical(name);
+                let v = if var.is_some_and(|v| matches!(v.typee, Some(Statique::Entier))) {
                     self.expr_vers_entier(value)?
+                } else if let Some(t) = var.and_then(|v| v.liste) {
+                    let lieu = Lieu::Variable { nom: self.texte(name) };
+                    self.expr_liste(value, fir::ContexteListe::Connu { element: t.code(), lieu })?
                 } else {
                     self.expr(value)?
                 };
@@ -1316,7 +1356,14 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 };
                 let v = match value {
                     Some(e) if matches!(cible_de(ret), Cible::Statique(Statique::Entier)) => Some(self.expr_vers_entier(e)?),
-                    Some(e) => Some(self.expr(e)?),
+                    Some(e) => match liste_de(ret) {
+                        Some(t) if self.ou != Ou::Principal => {
+                            let nom = self.s.analyse.nom_de(self.ou).to_string();
+                            let lieu = Lieu::Retour { fonction: self.texte(&nom) };
+                            Some(self.expr_liste(e, fir::ContexteListe::Connu { element: t.code(), lieu })?)
+                        }
+                        _ => Some(self.expr(e)?),
+                    },
                     None => None,
                 };
                 if self.ou == Ou::Principal {
@@ -1371,11 +1418,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             // traitées par `principale`) : une fermeture, liée à son nom dans
             // la portée en cours, comme `set_local` dans l'interpréteur.
             Stmt::FuncDef { name, .. } => {
-                if self.portees.last().and_then(|p| p.get(name.as_str())).is_some_and(|v| v.typee.is_some()) {
+                if self.portees.last().and_then(|p| p.get(name.as_str())).is_some_and(|v| v.typee.is_some() || v.liste.is_some()) {
                     return Err(non_pris(self.ligne, &format!("la fonction « {name} » qui remplace une variable typée")));
                 }
                 let v = self.creer_fermeture(s as *const Stmt as usize)?;
-                self.lier(name, Var { local: v.local, typee: None });
+                self.lier(name, Var { local: v.local, typee: None, liste: None });
             }
             autre => {
                 return Err(Erreur::nouvelle(autre.line(), "incohérence interne : instruction non vérifiée par l'analyse"));
@@ -1393,6 +1440,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                         let lieu = Lieu::Variable { nom: self.texte(nom) };
                         let echec = self.echec();
                         self.convertir(v, Cible::Statique(t), lieu, echec)
+                    }
+                    None if var.liste.is_some() => {
+                        let annotation = var.liste.map_or("liste", TypeElement::annotation);
+                        let lieu = Lieu::Variable { nom: self.texte(nom) };
+                        let echec = self.echec();
+                        self.convertir(v, Cible::Annotation(annotation), lieu, echec)
                     }
                     None if self.type_de(var.local) == Type::Dyn => self.en_dyn(v),
                     None => {
@@ -1425,13 +1478,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 }
                 if self.s.autonome {
                     if let Some(local) = self.variable_deduite(nom, v, Cible::Libre, false) {
-                        self.lier(nom, Var { local, typee: None });
+                        self.lier(nom, Var { local, typee: None, liste: None });
                         return Ok(());
                     }
                 }
                 let d = self.en_dyn(v);
                 let local = self.local_variable(d);
-                self.lier(nom, Var { local, typee: None });
+                self.lier(nom, Var { local, typee: None, liste: None });
             }
         }
         Ok(())
@@ -1580,11 +1633,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             let v = self.f.local(Type::Entier);
             self.emettre(Instr::Copier { dst: v, src: i });
             self.libres.insert(v, Libre::Boucle(super::modules::sans_marques(var)));
-            self.lier(var, Var { local: v, typee: None });
+            self.lier(var, Var { local: v, typee: None, liste: None });
         } else {
             let v = self.f.local(Type::Dyn);
             self.emettre(Instr::Emballer { dst: v, src: i });
-            self.lier(var, Var { local: v, typee: None });
+            self.lier(var, Var { local: v, typee: None, liste: None });
         }
         self.boucles.push(Boucle { continuer: suivant, sortie, finaux: self.finaux.len() });
         let r = self.bloc_ast(corps);
@@ -1619,7 +1672,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         self.portees.push(HashMap::new());
         let mut a_vider = vec![p.element];
         if let [var] = vars {
-            self.lier(var, Var { local: p.element, typee: None });
+            self.lier(var, Var { local: p.element, typee: None, liste: None });
         } else {
             // Plusieurs variables : les éléments de chaque élément (nul pour
             // celles qui n'en ont pas).
@@ -1631,7 +1684,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let indice = self.constante(Constante::Entier(i as i64), Type::Entier);
                 let v = self.f.local(Type::Dyn);
                 self.emettre(Instr::Element { dst: v, liste: parties, indice: indice.local });
-                self.lier(var, Var { local: v, typee: None });
+                self.lier(var, Var { local: v, typee: None, liste: None });
                 a_vider.push(v);
             }
         }
@@ -1655,7 +1708,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
         let p = self.parcours_ouvrir(iterable, fir::Iteration::Simple)?;
         self.portees.push(HashMap::new());
-        self.lier(var, Var { local: p.element, typee: None });
+        self.lier(var, Var { local: p.element, typee: None, liste: None });
         let r = self.comprehension_tour(produit, cond, resultat, p.suivant);
         self.portees.pop();
         r?;
@@ -1806,7 +1859,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let ligne_appel = if *line > 0 { *line } else { self.ligne };
                 let f = self.expr(callee)?;
                 let f = self.en_dyn(f);
-                let valeurs = self.arguments(args)?;
+                let typer = self.listes_a_typer(args).then_some(f.local);
+                let valeurs = self.arguments_de(args, typer)?;
                 self.appel_valeur(f.local, valeurs, ligne_appel)
             }
             Expr::EntierBin { op, left, right } => {
@@ -1877,7 +1931,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     }
                 }
             }
-            Expr::Ternary { cond, then_val, else_val } => self.ternaire(cond, then_val, else_val)?,
+            Expr::Ternary { cond, then_val, else_val } => self.ternaire(cond, then_val, else_val, None)?,
             Expr::Call { name, args, line } => {
                 let ligne_appel = if *line > 0 { *line } else { self.ligne };
                 self.appel(name, args, ligne_appel, true)?
@@ -2090,7 +2144,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let c = self.f.local(Type::Texte);
         self.emettre(Instr::CaractereA { dst: c, suite: pos, texte: source, position: pos });
         self.portees.push(HashMap::new());
-        self.lier(var, Var { local: c, typee: None });
+        self.lier(var, Var { local: c, typee: None, liste: None });
         self.boucles.push(Boucle { continuer: suivant, sortie, finaux: self.finaux.len() });
         let r = self.bloc_ast(corps);
         self.boucles.pop();
@@ -2449,16 +2503,24 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// `c ? a : b` (`a si c autrement b`).
-    fn ternaire(&mut self, cond: &'p Expr, a: &'p Expr, b: &'p Expr) -> Result<Val, Erreur> {
+    /// `a si cond autrement b` ; `contexte` : à un endroit annoté
+    /// `liste[T]`, celui de chaque branche.
+    fn ternaire(&mut self, cond: &'p Expr, a: &'p Expr, b: &'p Expr, contexte: Option<fir::ContexteListe>) -> Result<Val, Erreur> {
         let c = self.expr(cond)?;
         let c = self.verite(c);
         let (ba, bb, fin) = (self.f.bloc(), self.f.bloc(), self.f.bloc());
         self.terminer(Fin::Si { cond: c.local, alors: ba, sinon: bb });
         self.aller(ba);
-        let va = self.expr(a)?;
+        let va = match contexte {
+            Some(ctx) => self.expr_liste(a, ctx)?,
+            None => self.expr(a)?,
+        };
         let fin_a = self.bloc;
         self.aller(bb);
-        let vb = self.expr(b)?;
+        let vb = match contexte {
+            Some(ctx) => self.expr_liste(b, ctx)?,
+            None => self.expr(b)?,
+        };
         let fin_b = self.bloc;
         // Même type des deux côtés : gardé ; sinon valeur dynamique.
         let (ta, tb) = (self.type_de(va.local), self.type_de(vb.local));
@@ -2472,6 +2534,121 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
         self.aller(fin);
         Ok(Val::temp(dst))
+    }
+
+    // ─── Listes typées ────────────────────────────────────────────────────
+
+    /// Valeur d'une expression à un endroit annoté `liste[T]` : une liste
+    /// qu'elle crée (littéral, compréhension, tranche, `+`, `*`, méthode ou
+    /// prédéfinie créatrice) y naît typée, comme `eval_attendu` dans
+    /// l'interpréteur. Sans runtime, les listes sont refusées ailleurs.
+    fn expr_liste(&mut self, e: &'p Expr, contexte: fir::ContexteListe) -> Result<Val, Erreur> {
+        if self.s.autonome {
+            return self.expr(e);
+        }
+        match e {
+            Expr::Ternary { cond, then_val, else_val } => self.ternaire(cond, then_val, else_val, Some(contexte)),
+            Expr::BinOp { left, op: op @ (BinOp::Add | BinOp::Mul), right } => {
+                let a = self.expr_liste(left, contexte)?;
+                let b = self.expr_liste(right, contexte)?;
+                let v = self.binop(op, a, b)?;
+                Ok(self.naitre(v, contexte))
+            }
+            _ => match self.creatrice(e) {
+                Creatrice::Non => self.expr(e),
+                Creatrice::Oui => {
+                    let v = self.expr(e)?;
+                    Ok(self.naitre(v, contexte))
+                }
+                Creatrice::SaufVariable(variable) => {
+                    // Lue avant l'appel, comme l'interpréteur choisit avant.
+                    let est_savir = fari_abi::predefinie::numero("est_savir").expect("« est_savir » est prédéfinie") as u32;
+                    let ligne = self.ligne;
+                    let d = self.en_dyn(Val { local: variable, temporaire: false, entier: None });
+                    let t = self.predefinie_numero(est_savir, vec![d.local], ligne);
+                    let savir = self.verite(t);
+                    let v = self.expr(e)?;
+                    let v = self.en_dyn(v);
+                    let (naitre, fin) = (self.f.bloc(), self.f.bloc());
+                    self.terminer(Fin::Si { cond: savir.local, alors: fin, sinon: naitre });
+                    self.aller(naitre);
+                    self.naitre(v, contexte);
+                    self.terminer(Fin::Saut(fin));
+                    self.aller(fin);
+                    Ok(v)
+                }
+            },
+        }
+    }
+
+    /// Une expression crée-t-elle une liste neuve ? `nom(…)` d'une
+    /// prédéfinie créatrice seulement si aucune fonction du programme ne
+    /// porte ce nom (et, pour une variable de ce nom, selon sa valeur).
+    fn creatrice(&mut self, e: &'p Expr) -> Creatrice {
+        match e {
+            Expr::List(_) | Expr::ListComp { .. } | Expr::Slice { .. } => Creatrice::Oui,
+            Expr::MethodCall { method, .. } if crate::listes_typees::methode_creatrice(method) => Creatrice::Oui,
+            Expr::Call { name, .. } if crate::listes_typees::fonction_creatrice(name) => {
+                if self.s.analyse.index.contains_key(name.as_str()) {
+                    return Creatrice::Non;
+                }
+                match self.chercher(name) {
+                    Some(var) => Creatrice::SaufVariable(var.local),
+                    None => Creatrice::Oui,
+                }
+            }
+            _ => Creatrice::Non,
+        }
+    }
+
+    /// Fait naître typée, à l'endroit `contexte`, la liste neuve `v`.
+    fn naitre(&mut self, v: Val, contexte: fir::ContexteListe) -> Val {
+        let d = self.en_dyn(v);
+        let echec = self.echec();
+        self.emettre(Instr::NaitreListe { src: d.local, contexte, echec });
+        d
+    }
+
+    /// Faut-il, pour un appel de valeur, lire la fonction avant ses
+    /// arguments (les types de ses paramètres) ? Seulement si le programme
+    /// écrit `liste[T]` et qu'un argument crée une liste.
+    fn listes_a_typer(&self, args: &'p [Expr]) -> bool {
+        let index = &self.s.analyse.index;
+        !self.s.autonome
+            && crate::listes_typees::vues()
+            && args.iter().any(|a| crate::listes_typees::cree_une_liste(a, &|n| !index.contains_key(n)))
+    }
+
+    /// Texte des paramètres `liste[T]` d'une fonction employée comme valeur
+    /// (voir `Service::Fermeture`) ; `None` s'il n'y en a pas.
+    fn texte_listes(&mut self, params: &[Param]) -> Option<fir::Texte> {
+        let types: Vec<Option<TypeElement>> = params.iter().map(|p| liste_de(p.type_ann.as_deref())).collect();
+        if types.iter().all(Option::is_none) {
+            return None;
+        }
+        let texte: Vec<String> =
+            params.iter().zip(types).map(|(p, t)| format!("{}{}", t.map_or(0, TypeElement::code), p.name)).collect();
+        Some(self.texte(&texte.join("\0")))
+    }
+
+    /// Arguments d'un appel de valeur ; `fonction` : la valeur appelée, lue
+    /// avant eux, si une liste créée par un argument doit naître typée
+    /// selon le paramètre (voir [`Corps::listes_a_typer`]).
+    fn arguments_de(&mut self, args: &'p [Expr], fonction: Option<fir::Local>) -> Result<Vec<fir::Local>, Erreur> {
+        let Some(fonction) = fonction else {
+            return self.arguments(args);
+        };
+        let index = &self.s.analyse.index;
+        let creent: Vec<bool> = args.iter().map(|a| crate::listes_typees::cree_une_liste(a, &|n| !index.contains_key(n))).collect();
+        let mut valeurs = Vec::with_capacity(args.len());
+        for (i, a) in args.iter().enumerate() {
+            let v = match creent[i] {
+                true => self.expr_liste(a, fir::ContexteListe::Argument { fonction, indice: i as u32 })?,
+                false => self.expr(a)?,
+            };
+            valeurs.push(self.en_dyn(v).local);
+        }
+        Ok(valeurs)
     }
 
     /// Arguments d'un appel, dans l'ordre, en valeurs dynamiques.
@@ -2844,8 +3021,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
         };
         let nom = self.texte(nom);
+        let listes = self.texte_listes(params);
         let dst = self.f.local(Type::Dyn);
-        self.emettre(Instr::Fermeture { dst, porte, nom, nb_params: params.len() as u32, captures: valeurs });
+        self.emettre(Instr::Fermeture { dst, porte, nom, nb_params: params.len() as u32, captures: valeurs, listes });
         Ok(Val::temp(dst))
     }
 
@@ -2967,7 +3145,18 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             let affichage = super::analyse::est_affichage(nom);
             let numero = fari_abi::predefinie::numero(nom);
             if let Some(var) = self.chercher(nom) {
-                let valeurs = self.arguments(args)?;
+                // Pour les listes typées, la fonction est lue avant les
+                // arguments ; l'appel la relit après, comme l'interpréteur.
+                let typer = match self.listes_a_typer(args) {
+                    true => {
+                        let d = self.f.local(Type::Dyn);
+                        let v = self.en_dyn(Val { local: var.local, temporaire: false, entier: None });
+                        self.emettre(Instr::Copier { dst: d, src: v.local });
+                        Some(d)
+                    }
+                    false => None,
+                };
+                let valeurs = self.arguments_de(args, typer)?;
                 let fonction = self.en_dyn(Val { local: var.local, temporaire: false, entier: None }).local;
                 if !affichage && numero.is_none() && !super::analyse::predefinie_connue(nom) {
                     return Ok(self.appel_valeur(fonction, valeurs, ligne_appel));
@@ -3003,9 +3192,21 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             .iter()
             .map(|p| matches!(cible_de(p.type_ann.as_deref()), Cible::Statique(Statique::Entier)))
             .collect();
+        let listes: Vec<Option<(TypeElement, &'p str)>> = self.s.analyse.fonctions[f]
+            .params
+            .iter()
+            .map(|p| liste_de(p.type_ann.as_deref()).map(|t| (t, p.name.as_str())))
+            .collect();
         let mut valeurs = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
-            valeurs.push(if entiers.get(i) == Some(&true) { self.expr_vers_entier(a)? } else { self.expr(a)? });
+            valeurs.push(match (entiers.get(i), listes.get(i).copied().flatten()) {
+                (Some(true), _) => self.expr_vers_entier(a)?,
+                (_, Some((t, parametre))) => {
+                    let lieu = Lieu::Parametre { fonction: self.texte(nom), parametre: self.texte(parametre) };
+                    self.expr_liste(a, fir::ContexteListe::Connu { element: t.code(), lieu })?
+                }
+                _ => self.expr(a)?,
+            });
         }
         let info = &self.s.analyse.fonctions[f];
         let params: Vec<(String, Option<String>)> = info.params.iter().map(|p| (p.name.clone(), p.type_ann.clone())).collect();

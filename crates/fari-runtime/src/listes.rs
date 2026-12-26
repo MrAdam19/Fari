@@ -12,8 +12,10 @@ use std::collections::HashSet;
 
 use fari_abi::Valeur;
 use fari_commun::tranche;
+use fari_commun::types_liste::TypeElement;
 
 use crate::dicts;
+use crate::messages::{self, OuElement};
 use crate::objets::{self, ObjListe};
 use crate::operations;
 use crate::valeur::{self, vue, NUL, V};
@@ -23,6 +25,77 @@ pub type Resultat = Result<Valeur, String>;
 /// Message d'une comparaison qui ne finirait pas (deux structures
 /// circulaires distinctes), comme dans l'interpréteur.
 pub const STRUCTURE_CIRCULAIRE: &str = "Comparaison impossible : structure circulaire";
+
+// ─── Listes typées ────────────────────────────────────────────────────────
+
+/// `v` peut-elle entrer dans une `liste[T]` ? Comme `verifier_element` dans
+/// l'interpréteur : pas de conversion (un entier n'est pas un réel), un
+/// entier sans limite n'est pas un entier de 64 bits.
+///
+/// # Safety
+/// Une valeur valide.
+pub unsafe fn verifier_element(t: TypeElement, v: Valeur, ou: OuElement) -> Result<(), String> {
+    let v = vue(v);
+    match (t, v) {
+        (TypeElement::Entier, V::Entier(_)) | (TypeElement::Reel, V::Reel(_)) | (TypeElement::Bool, V::Bool(_))
+        | (TypeElement::Texte, V::Texte(_)) => Ok(()),
+        (TypeElement::Entier, V::Grand(_)) => Err(messages::element_trop_grand(ou, &v.afficher())),
+        _ => Err(messages::element_mauvais_type(ou, t.nom(), v.type_nom(), &v.afficher())),
+    }
+}
+
+/// Toutes les valeurs, avant tout ajout : un refus laisse la liste intacte.
+///
+/// # Safety
+/// Des valeurs valides.
+pub unsafe fn verifier_elements(t: TypeElement, valeurs: &[Valeur], ou: OuElement) -> Result<(), String> {
+    for v in valeurs {
+        verifier_element(t, *v, ou)?;
+    }
+    Ok(())
+}
+
+/// Liste neuve à un endroit annoté `liste[T]` : ses éléments vérifiés
+/// (`ou(n)` : l'endroit de l'élément numéro `n`, à partir de 1), elle prend
+/// le type. Une liste qui existe déjà (tenue ailleurs, ou déjà typée) ne
+/// change pas.
+///
+/// # Safety
+/// Une liste valide.
+pub unsafe fn naitre<'a>(l: &ObjListe, t: TypeElement, ou: impl Fn(usize) -> OuElement<'a>) -> Result<(), String> {
+    if !l.neuve_sans_type() {
+        return Ok(());
+    }
+    for (i, v) in l.elements().iter().enumerate() {
+        verifier_element(t, *v, ou(i + 1))?;
+    }
+    l.typer(t);
+    Ok(())
+}
+
+/// `a + b` entre listes : une liste typée et une liste sans type donnent une
+/// liste typée (les éléments de l'autre vérifiés) ; deux types différents,
+/// une erreur.
+///
+/// # Safety
+/// Des listes valides.
+pub unsafe fn concatener(a: &ObjListe, b: &ObjListe) -> Result<Valeur, String> {
+    let t = match (a.type_elements(), b.type_elements()) {
+        (Some(ta), Some(tb)) if ta != tb => return Err(messages::listes_incompatibles("+", ta.annotation(), tb.annotation())),
+        (Some(t), None) => {
+            verifier_elements(t, b.elements(), OuElement::Operation("+"))?;
+            Some(t)
+        }
+        (None, Some(t)) => {
+            verifier_elements(t, a.elements(), OuElement::Operation("+"))?;
+            Some(t)
+        }
+        (t, _) => t,
+    };
+    let mut v = objets::copies(a.elements());
+    v.extend(objets::copies(b.elements()));
+    Ok(objets::liste_typee(v, t))
+}
 
 // ─── Égalité et ordre ─────────────────────────────────────────────────────
 
@@ -168,6 +241,9 @@ pub unsafe fn indexer_ecrire(objet: Valeur, index: Valeur, valeur: Valeur) -> Re
             let Some(place) = elements.get_mut(position_index(n, longueur) as usize) else {
                 return Err(format!("Index {} hors bornes (longueur {longueur}).", i.afficher()));
             };
+            if let Some(t) = l.type_elements() {
+                verifier_element(t, valeur, OuElement::Index(&i.afficher()))?;
+            }
             objets::retenir(valeur);
             let ancienne = std::mem::replace(place, valeur);
             objets::relacher(ancienne);
@@ -222,7 +298,7 @@ pub unsafe fn tranche(objet: Valeur, debut: Valeur, fin: Valeur, pas: Valeur) ->
         V::Liste(l) => {
             let elements = l.elements();
             let choisis: Vec<Valeur> = tranche::indices(elements.len(), debut, fin, pas).into_iter().map(|i| elements[i]).collect();
-            Ok(objets::liste(objets::copies(&choisis)))
+            Ok(objets::liste_typee(objets::copies(&choisis), l.type_elements()))
         }
         V::Texte(s) => {
             let caracteres: Vec<char> = s.chars().collect();
@@ -268,6 +344,10 @@ pub unsafe fn tranche_ecrire(objet: Valeur, debut: Valeur, fin: Valeur, pas: Val
     let remplacement = r.elements();
     match o {
         V::Liste(l) => {
+            // Liste typée : tout est vérifié avant de modifier.
+            if let Some(t) = l.type_elements() {
+                verifier_elements(t, remplacement, OuElement::Tranche)?;
+            }
             let (si, ei) = tranche::bornes_affectation(l.elements().len(), debut, fin);
             let anciens: Vec<Valeur> = if pas == 1 {
                 let elements = l.elements_mut();
@@ -382,6 +462,9 @@ unsafe fn methode_liste(l: &ObjListe, nom: &str, args: &[Valeur]) -> Resultat {
     match nom {
         "ajouter" | "append" => {
             let v = premier();
+            if let Some(t) = l.type_elements() {
+                verifier_element(t, v, OuElement::Methode("ajouter"))?;
+            }
             objets::retenir(v);
             l.elements_mut().push(v);
             Ok(NUL)
@@ -389,6 +472,9 @@ unsafe fn methode_liste(l: &ObjListe, nom: &str, args: &[Valeur]) -> Resultat {
         "inserer" | "insert" => {
             let i = entier_arg(0).unwrap_or(1).wrapping_sub(1);
             let v = args.get(1).copied().unwrap_or(NUL);
+            if let Some(t) = l.type_elements() {
+                verifier_element(t, v, OuElement::Methode("inserer"))?;
+            }
             let i = i.max(0) as usize;
             objets::retenir(v);
             let elements = l.elements_mut();
@@ -446,7 +532,7 @@ unsafe fn methode_liste(l: &ObjListe, nom: &str, args: &[Valeur]) -> Resultat {
             }
             Ok(NUL)
         }
-        "copier" | "copy" => Ok(objets::liste(objets::copies(l.elements()))),
+        "copier" | "copy" => Ok(objets::liste_typee(objets::copies(l.elements()), l.type_elements())),
         "index" | "trouver" => Ok(valeur::entier(match position(l, premier())? {
             Some(i) => i as i64 + 1,
             None => -1,
@@ -463,6 +549,9 @@ unsafe fn methode_liste(l: &ObjListe, nom: &str, args: &[Valeur]) -> Resultat {
         }
         "etendre" | "extend" => {
             if let Some(V::Liste(autre)) = args.first().map(|a| vue(*a)) {
+                if let Some(t) = l.type_elements() {
+                    verifier_elements(t, autre.elements(), OuElement::Methode("etendre"))?;
+                }
                 let ajout = objets::copies(autre.elements());
                 l.elements_mut().extend(ajout);
             }
@@ -488,7 +577,7 @@ unsafe fn methode_liste(l: &ObjListe, nom: &str, args: &[Valeur]) -> Resultat {
             let b = entier_arg(1).unwrap_or(elements.len() as i64) as usize;
             let debut = a.saturating_sub(1).min(elements.len());
             let fin = b.min(elements.len()).max(debut);
-            Ok(objets::liste(objets::copies(&elements[debut..fin])))
+            Ok(objets::liste_typee(objets::copies(&elements[debut..fin]), l.type_elements()))
         }
         "joindre" | "join" => {
             let separateur = args.first().map(|v| vue(*v).afficher()).unwrap_or_default();

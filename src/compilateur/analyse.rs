@@ -223,21 +223,7 @@ fn rappelle_une_fonction(nom: &str, nb_args: usize) -> bool {
 }
 
 /// Paramètres d'une fonction : valeurs par défaut en dernier, noms distincts.
-/// Provisoire : les listes typées (`liste[entier]`…) ne se compilent pas
-/// encore (le socle les prendra en charge dans l'étape suivante).
-fn refuser_liste_typee(annotation: Option<&str>, ligne: usize) -> Result<(), Erreur> {
-    match annotation {
-        Some(a) if fari_commun::types_liste::TypeElement::de_annotation(a).is_some() => {
-            Err(non_pris(ligne, &format!("l'annotation « {a} »")))
-        }
-        _ => Ok(()),
-    }
-}
-
 fn verifier_params(params: &[Param], ligne: usize) -> Result<(), Erreur> {
-    for p in params {
-        refuser_liste_typee(p.type_ann.as_deref(), ligne)?;
-    }
     let mut vus = HashSet::new();
     let mut avec_defaut: Option<&str> = None;
     for p in params {
@@ -270,7 +256,6 @@ pub fn analyser(programme: &[Stmt]) -> Result<Analyse<'_>, Erreur> {
                     super::modules::ligne_vraie(autre.ligne))));
             }
             verifier_params(params, *line)?;
-            refuser_liste_typee(ret_type.as_deref(), *line)?;
             index.insert(name.as_str(), fonctions.len());
             fonctions.push(Fonction {
                 nom: name,
@@ -441,7 +426,6 @@ impl<'p> Analyseur<'p> {
         ligne: usize,
     ) -> Result<(), Erreur> {
         verifier_params(params, ligne)?;
-        refuser_liste_typee(ret_type, ligne)?;
         self.valeurs_fonctions = true;
         let k = self.fermetures.len();
         self.fermetures.push(Fermeture { nom, nommee, variable: None, params, ret_type, corps, ligne, reentrante: false });
@@ -480,8 +464,7 @@ impl<'p> Analyseur<'p> {
         let ligne = s.line();
         match s {
             Stmt::Print { expr, .. } | Stmt::Raise { expr, .. } | Stmt::Expr { expr, .. } => self.expr(expr, ligne),
-            Stmt::VarDecl { name, type_ann, value, .. } => {
-                refuser_liste_typee(type_ann.as_deref(), ligne)?;
+            Stmt::VarDecl { name, value, .. } => {
                 if let Some(v) = value {
                     self.expr(v, ligne)?;
                     self.noter_variable(v, name);

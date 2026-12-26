@@ -24,8 +24,8 @@ const _: () = assert!(core::mem::size_of::<usize>() == 8);
 /// Version du contrat : un socle ne reçoit que du code produit pour la même.
 /// (2 : les valeurs rendues passent par une adresse, voir [`Genre`] ;
 /// 3 : les listes ; 4 : `assaier`, erreurs avec suggestion, fonctions
-/// comme valeurs.)
-pub const VERSION: u32 = 4;
+/// comme valeurs ; 5 : listes typées, `liste[entier]`…)
+pub const VERSION: u32 = 5;
 
 // ─── Valeurs ──────────────────────────────────────────────────────────────
 
@@ -284,8 +284,11 @@ services! {
     /// son nom (texte constant : « <lambda> » ou celui de la fonction), son
     /// nombre de paramètres, l'adresse de ses copies des variables
     /// ([`Valeur`] consécutives, empruntées : la fonction en prend une
-    /// référence), leur nombre.
-    Fermeture(Mot, Mot, Mot, Mot, Mot) -> (Valeur);
+    /// référence), leur nombre, et ses paramètres `liste[T]` (texte
+    /// constant : pour chacun, le code du type des éléments, un chiffre, 0
+    /// pour aucun, suivi de son nom, séparés par « \0 » ; 0 s'il n'y en a
+    /// pas).
+    Fermeture(Mot, Mot, Mot, Mot, Mot, Mot) -> (Valeur);
     /// Copie numéro `i` (à partir de 0) des variables d'une fonction, avec
     /// une référence de plus. Arguments : la fonction, `i`.
     Capture(Valeur, Mot) -> (Valeur);
@@ -295,6 +298,17 @@ services! {
     /// s'appelle pas, trop d'arguments, paramètre manquant ou de mauvais
     /// type ; 0 : aucune).
     AppelValeur(Contexte, Valeur, Mot, Mot, Mot) -> (Valeur);
+    /// Liste neuve à un endroit annoté `liste[T]` : elle naît typée (ses
+    /// éléments vérifiés) si rien d'autre ne la tient ; toute autre valeur
+    /// ne change pas. Arguments : code ([`verification`]) et noms de
+    /// l'endroit (comme [`Service::Verifier`]), code du type des éléments
+    /// (1 à 4 : entier, reel, bool, texte), valeur.
+    NaitreListe(Contexte, Mot, Mot, Mot, Valeur) -> ();
+    /// Argument d'une fonction appelée comme valeur, qui crée une liste :
+    /// si le paramètre est annoté `liste[T]`, la liste neuve naît typée.
+    /// Arguments : la fonction (toute autre valeur : rien), le numéro de
+    /// l'argument (à partir de 0), la valeur.
+    NaitreArgument(Contexte, Valeur, Mot, Valeur) -> ();
 }
 
 /// Fonctions prédéfinies des programmes compilés ([`Service::Predefinie`]).

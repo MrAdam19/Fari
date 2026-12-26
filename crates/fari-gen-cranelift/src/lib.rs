@@ -227,7 +227,10 @@ impl<'m> Generateur<'m> {
         let mut noms = HashMap::new();
         for b in &f.blocs {
             for instr in &b.instrs {
-                if let fir::Instr::Deballer { lieu, .. } | fir::Instr::Verifier { lieu, .. } = instr {
+                if let fir::Instr::Deballer { lieu, .. }
+                | fir::Instr::Verifier { lieu, .. }
+                | fir::Instr::NaitreListe { contexte: fir::ContexteListe::Connu { lieu, .. }, .. } = instr
+                {
                     let n = self.noms_lieu(*lieu)?;
                     noms.insert(*lieu, n);
                 }
@@ -809,6 +812,23 @@ impl<'f> Corps<'f> {
                 self.service(b, Service::Verifier, &[code, adresse, annotation, e, c]);
                 self.verifier_erreur(b, *echec);
             }
+            I::NaitreListe { src, contexte, echec } => {
+                let (e, c) = self.dyn_(b, *src);
+                match contexte {
+                    fir::ContexteListe::Connu { element, lieu } => {
+                        let (categorie, adresse) = r.lieu(b, *lieu);
+                        let code = b.ins().iconst(types::I64, categorie as i64);
+                        let element = b.ins().iconst(types::I64, i64::from(*element));
+                        self.service(b, Service::NaitreListe, &[code, adresse, element, e, c]);
+                    }
+                    fir::ContexteListe::Argument { fonction, indice } => {
+                        let (fe, fc) = self.dyn_(b, *fonction);
+                        let indice = b.ins().iconst(types::I64, i64::from(*indice));
+                        self.service(b, Service::NaitreArgument, &[fe, fc, indice, e, c]);
+                    }
+                }
+                self.verifier_erreur(b, *echec);
+            }
             I::EntierVersReel { dst, src } => {
                 let v = self.un(b, *src);
                 let x = b.ins().fcvt_from_sint(types::F64, v);
@@ -1198,14 +1218,18 @@ impl<'f> Corps<'f> {
                 let v = b.ins().icmp_imm_s(IntCC::NotEqual, res[0], 0);
                 self.ecrire(b, *dst, v);
             }
-            I::Fermeture { dst, porte, nom, nb_params, captures } => {
+            I::Fermeture { dst, porte, nom, nb_params, captures, listes } => {
                 let f = r.fonction(b, *porte);
                 let code = b.ins().func_addr(types::I64, f);
                 let nom = r.texte(b, *nom);
                 let nb_params = b.ins().iconst(types::I64, *nb_params as i64);
                 let adresse = self.zone_arguments(b, captures);
                 let nb = b.ins().iconst(types::I64, captures.len() as i64);
-                let res = self.service(b, Service::Fermeture, &[code, nom, nb_params, adresse, nb]);
+                let listes = match listes {
+                    Some(t) => r.texte(b, *t),
+                    None => b.ins().iconst(types::I64, 0),
+                };
+                let res = self.service(b, Service::Fermeture, &[code, nom, nb_params, adresse, nb, listes]);
                 self.ecrire_dyn(b, *dst, res[0], res[1]);
             }
             I::Capture { dst, fonction, indice } => {
@@ -1742,7 +1766,7 @@ mod tests {
         let texte = m.texte("bonjour");
         let nom = m.texte("porte");
         let i = &mut p.blocs[0].instrs;
-        i.push(Instr::Fermeture { dst: f, porte, nom, nb_params: 0, captures: vec![] });
+        i.push(Instr::Fermeture { dst: f, porte, nom, nb_params: 0, captures: vec![], listes: None });
         i.push(Instr::Afficher { src: f, echec: SiEchec::remonter(1) });
         i.push(Instr::Constante { dst: a, val: Constante::Entier(40) });
         i.push(Instr::Constante { dst: b, val: Constante::Entier(2) });

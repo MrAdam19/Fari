@@ -1136,6 +1136,174 @@ fn appartenance_erreurs() {
         "0\nvrai\n1\n");
 }
 
+// ─── Listes typées ────────────────────────────────────────────────────────
+
+/// `instruction` sous `assaier` : son message est affiché (« refus : … »).
+fn sous_assaier(instruction: &str) -> String {
+    format!("assaier:\n    {instruction}\nsi damno e:\n    dist \"refus : \" + e\nci fine\n")
+}
+
+#[test]
+fn listes_typees_naissance() {
+    // Une nouvelle liste naît typée à l'endroit annoté ; une liste qui
+    // existe déjà ne change pas.
+    identique("listes_typees_naissance",
+        "quet l: liste[entier] <- [1, 2, 3]\nquet r: liste[reel] <- [1.5, -0.0]\nquet b: liste[bool] <- [vrai, faux]\n\
+         quet t: liste[texte] <- [\"a\"]\nquet v: liste[texte] <- []\nv.ajouter(\"x\")\ndist(l, r, b, t, v, type(l))\n\
+         quet z: liste[entier] <- [0] * 3\nquet c: liste[entier] <- [x * 2 por cadhuna x in [1, 2]]\nquet a <- [5, 6]\n\
+         quet d: liste[entier] <- a + a\nquet e: liste[entier] <- [] + a\nquet f: liste[entier] <- [1] si vrai autrement []\n\
+         quet g: liste[entier] <- a[1..1]\nquet h: liste[entier] <- a.copier()\ndist(z, c, d, e, f, g, h)\n\
+         a.ajouter(\"a ne change pas\")\ndist a\n\
+         quet i: liste[entier] <- intervalle(1, 4)\nquet j: liste[texte] <- \"x,y\".diviser(\",\")\n\
+         quet k: liste[texte] <- {\"k\": 1}.cles()\nquet m: liste[entier] <- trier([3, 1])\ndist(i, j, k, m)\n",
+        "[1, 2, 3] [1.5, -0.0] [vrai, faux] [\"a\"] [\"x\"] liste\n[0, 0, 0] [2, 4] [5, 6, 5, 6] [5, 6] [1] [5] [5, 6]\n\
+         [5, 6, \"a ne change pas\"]\n[1, 2, 3] [\"x\", \"y\"] [\"k\"] [1, 3]\n");
+    // Chaque élément vérifié, sans conversion ; une liste sans type qui
+    // existe déjà est refusée.
+    let mut source = String::new();
+    for i in [
+        "quet m: liste[entier] <- [1, \"a\"]",
+        "quet r: liste[reel] <- [1.5, 2]",
+        "quet n: liste[entier] <- [1, 2 ** 70]",
+        "quet u: liste[bool] <- [] + [vrai, 1]",
+        "quet w: liste[entier] <- [1] + [\"x\"]",
+        "quet a <- [1, 2]\n    quet b: liste[entier] <- a",
+        "quet t: liste[texte] <- [\"a\"]\n    quet b: liste[entier] <- t",
+        "quet c: liste[texte] <- intervalle(1, 2)",
+        "quet a <- [1, \"x\"]\n    quet b: liste[entier] <- a.copier()",
+        "quet d: liste[texte] <- inverser([\"a\", 2])",
+    ] {
+        source.push_str(&sous_assaier(i));
+    }
+    identique("listes_typees_naissance_refus", &source,
+        "refus : Variable 'm' : élément 2 — type 'entier' attendu, reçu 'texte' (valeur : a).\n\
+         refus : Variable 'r' : élément 2 — type 'reel' attendu, reçu 'entier' (valeur : 2).\n\
+         refus : Variable 'n' : élément 2 — entier de 64 bits attendu, reçu un entier trop grand (valeur : 1180591620717411303424).\n\
+         refus : Variable 'u' : élément 2 — type 'bool' attendu, reçu 'entier' (valeur : 1).\n\
+         refus : Variable 'w' : élément 1 — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
+         refus : Variable 'b' : type 'liste[entier]' attendu, reçu 'liste' (valeur : [1, 2]).\n\
+         refus : Variable 'b' : type 'liste[entier]' attendu, reçu 'liste[texte]' (valeur : [\"a\"]).\n\
+         refus : Variable 'c' : élément 1 — type 'texte' attendu, reçu 'entier' (valeur : 1).\n\
+         refus : Variable 'b' : élément 2 — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
+         refus : Variable 'd' : élément 1 — type 'texte' attendu, reçu 'entier' (valeur : 2).\n");
+    erreur("listes_typees_naissance_ligne", "dist 0\nquet m: liste[entier] <- [1, \"a\"]\n", "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 2 — Variable 'm' : élément 2 — type 'entier' attendu, reçu 'texte' (valeur : a).");
+}
+
+#[test]
+fn listes_typees_modifications() {
+    // Tout ajout est vérifié, par n'importe quel nom ; un ajout refusé
+    // laisse la liste intacte.
+    let mut source = String::from("quet l: liste[entier] <- [1, 2, 3]\nquet x: liste <- l\n");
+    for i in [
+        "l.etendre([4, \"x\", 5])",
+        "l[1..2] <- [7, \"y\"]",
+        "l[1..3 pas 2] <- [7, \"y\"]",
+        "l +<- [8, \"z\"]",
+        "x +<- [9, \"w\"]",
+        "l.ajouter(1.5)",
+        "l.inserer(1, \"a\")",
+        "l[2] <- vrai",
+        "x.etendre([\"a\"])",
+        "l[5] <- \"a\"",
+        "l <- 5",
+        "l <- [\"a\"]",
+    ] {
+        source.push_str(&sous_assaier(i));
+        source.push_str("dist(l, x)\n");
+    }
+    source.push_str("l.trier()\nl.inverser()\ndist l.pop()\nl.retirer(3)\nl.ajouter(7)\nl[1] <- 0\nl[2..2] <- [8, 9]\nl.etendre([10])\nl +<- [11]\ndist(l, x)\n");
+    let intacte = |m: &str| format!("refus : {m}\n[1, 2, 3] [1, 2, 3]\n");
+    let attendu = [
+        "etendre(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).",
+        "Tranche : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : y).",
+        "Tranche : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : y).",
+        "Variable 'l' : élément 2 — type 'entier' attendu, reçu 'texte' (valeur : z).",
+        "Opération '+' : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : w).",
+        "ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'reel' (valeur : 1.5).",
+        "inserer(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : a).",
+        "Index 2 : élément de liste[entier] — type 'entier' attendu, reçu 'bool' (valeur : vrai).",
+        "etendre(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : a).",
+        "Index 5 hors bornes (longueur 3).",
+        "Variable 'l' : type 'liste[entier]' attendu, reçu 'entier' (valeur : 5).",
+        "Variable 'l' : élément 1 — type 'entier' attendu, reçu 'texte' (valeur : a).",
+    ]
+    .map(intacte)
+    .concat()
+        + "1\n[0, 8, 9, 10, 11] [0, 8, 9, 10]\n";
+    identique("listes_typees_modifications", &source, &attendu);
+}
+
+#[test]
+fn listes_typees_operations() {
+    // +, *, tranche, copier(), sous_liste() d'une liste[T] : une liste[T] ;
+    // liste typée + liste sans type, dans les deux ordres : une liste[T].
+    let mut source = String::from("quet l: liste[entier] <- [1, 2]\nquet u <- [3, 4]\n");
+    for (nom, expr) in [("a", "l + [4]"), ("b", "u + l"), ("c", "l + u"), ("d", "l * 2"), ("e", "l[2..2]"), ("f", "l.copier()"), ("g", "l.sous_liste(1, 1)")] {
+        source.push_str(&format!("quet {nom} <- {expr}\ndist {nom}\n"));
+        source.push_str(&sous_assaier(&format!("{nom}.ajouter(\"x\")")));
+    }
+    source.push_str("quet total <- []\ntotal <- total + l\ndist total\n");
+    source.push_str(&sous_assaier("total.ajouter(\"trois\")"));
+    source.push_str("dist total\n");
+    for i in ["dist [\"x\"] + l", "quet t: liste[texte] <- []\n    dist l + t", "quet r: liste[reel] <- [1.5]\n    dist r + l", "dist l + 1"] {
+        source.push_str(&sous_assaier(i));
+    }
+    source.push_str("quet r: liste[reel] <- [1.0, 2.0]\ndist(l = r, l = [1, 2], 2 in l, \"{l}\", u)\n");
+    let refus_x = "refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n";
+    let mut attendu: String = ["[1, 2, 4]", "[3, 4, 1, 2]", "[1, 2, 3, 4]", "[1, 2, 1, 2]", "[2]", "[1, 2]", "[1]"]
+        .map(|v| format!("{v}\n{refus_x}"))
+        .concat();
+    attendu.push_str("[1, 2]\nrefus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : trois).\n[1, 2]\n\
+        refus : Opération '+' : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
+        refus : Opération '+' invalide entre liste[entier] et liste[texte]\n\
+        refus : Opération '+' invalide entre liste[reel] et liste[entier]\n\
+        refus : Opération '+' invalide entre liste et entier\n\
+        vrai vrai vrai [1, 2] [3, 4]\n");
+    identique("listes_typees_operations", &source, &attendu);
+}
+
+#[test]
+fn listes_typees_fonctions() {
+    // Paramètres, valeurs par défaut, résultats ; fonctions nommées,
+    // anonymes, employées comme valeurs (variable, élément de liste).
+    identique("listes_typees_fonctions",
+        &("savir f(l: liste[entier]):\n    l.ajouter(9)\n    rendre l\nci fine\ndist(f([1]), f([] + [2]))\n\
+         savir d(l: liste[entier] <- []):\n    l.ajouter(1)\n    rendre l\nci fine\ndist(d(), d())\n\
+         savir r() rend liste[texte]:\n    rendre diviser(\"un deux\", \" \")\nci fine\nquet m <- r()\nm.ajouter(\"trois\")\ndist m\n\
+         quet g <- savir(l: liste[reel]) rend liste[reel]: l + [0.5]\ndist g([1.5])\nquet h <- [g]\ndist h[1]([2.5])\n\
+         quet k <- f\ndist k([3])\nsavir garde(l: liste):\n    rendre l\nci fine\nquet p <- garde(f([4]))\n".to_string() + &sous_assaier("p.ajouter(\"x\")") +
+         "quet c <- 1\nquet ferme <- savir(l: liste[entier], n: entier <- 2): l * n + [c]\ndist ferme([7])\n"),
+        "[1, 9] [2, 9]\n[1] [1]\n[\"un\", \"deux\", \"trois\"]\n[1.5, 0.5]\n[2.5, 0.5]\n[3, 9]\n\
+         refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n[7, 7, 1]\n");
+    let mut source = String::from(
+        "savir f(l: liste[texte]):\n    rendre l\nci fine\nsavir r() rend liste[entier]:\n    quet v <- [1]\n    rendre v\nci fine\n\
+         savir s() rend liste[entier]:\n    rendre [1, 2.5]\nci fine\nsavir d(l: liste[entier] <- [\"x\"]):\n    rendre l\nci fine\n\
+         quet g <- savir(l: liste[reel]): l\nquet h <- [g]\nquet k <- f\nquet a <- [1]\n");
+    for i in ["f([\"a\", 3])", "f(a)", "r()", "s()", "d()", "g([1])", "h[1]([1.5, 2])", "k([nul])", "g([1.5] + [2])", "k(a)",
+              "f([1] si faux autrement [\"b\", 2])"] {
+        source.push_str(&sous_assaier(&format!("dist {i}")));
+    }
+    identique("listes_typees_fonctions_refus", &source,
+        "refus : 'f' : argument 'l', élément 2 — type 'texte' attendu, reçu 'entier' (valeur : 3).\n\
+         refus : 'f' : argument 'l' — type 'liste[texte]' attendu, reçu 'liste' (valeur : [1]).\n\
+         refus : 'r' doit rendre 'liste[entier]', a rendu 'liste' (valeur : [1]).\n\
+         refus : 's' doit rendre 'liste[entier]' : élément 2 — type 'entier' attendu, reçu 'reel' (valeur : 2.5).\n\
+         refus : 'd' : valeur par défaut de 'l', élément 1 — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
+         refus : '<lambda>' : argument 'l', élément 1 — type 'reel' attendu, reçu 'entier' (valeur : 1).\n\
+         refus : '<lambda>' : argument 'l', élément 2 — type 'reel' attendu, reçu 'entier' (valeur : 2).\n\
+         refus : 'f' : argument 'l', élément 1 — type 'texte' attendu, reçu 'noient' (valeur : nul).\n\
+         refus : '<lambda>' : argument 'l', élément 1 — type 'reel' attendu, reçu 'entier' (valeur : 2).\n\
+         refus : 'f' : argument 'l' — type 'liste[texte]' attendu, reçu 'liste' (valeur : [1]).\n\
+         refus : 'f' : argument 'l', élément 2 — type 'texte' attendu, reçu 'entier' (valeur : 2).\n");
+    // Variable qui porte le nom d'une prédéfinie créatrice : sa fonction
+    // rend une liste qui n'est pas typée après coup.
+    deux_fois("listes_typees_variable_creatrice",
+        "quet mots <- savir(t): [t]\nquet b: liste[texte] <- mots(\"a\")\n");
+    erreur("listes_typees_fonction_ligne", "savir f(l: liste[entier]):\n    rendre l\nci fine\ndist 0\ndist f([\"a\"])\n", "0\n",
+        "✦ Sagrament rompu — [prog.fari] Ligne 5 — 'f' : argument 'l', élément 1 — type 'entier' attendu, reçu 'texte' (valeur : a).");
+}
+
 // ─── por cadhuna et compréhensions ────────────────────────────────────────
 
 #[test]

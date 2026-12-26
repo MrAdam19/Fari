@@ -229,6 +229,27 @@ fn listes_nees_typees() {
 }
 
 #[test]
+fn copies_profondes_et_graphes() {
+    // copie_profonde garde le type ; une liste typée mise dans un graphe
+    // garde le sien quand une prédéfinie y ajoute.
+    sortie(
+        &format!(
+            "quet l: liste[entier] <- [1, 2]\nquet c <- copie_profonde(l)\n{}quet u <- copie_profonde([l])\n{}dist(c, u)\n\
+             quet g <- graphe_creer(faux)\nquet n: liste[texte] <- []\ng[\"noeuds\"] <- n\ngraphe_ajouter_noeud(g, \"a\")\n{}dist n\n\
+             quet v: liste[texte] <- []\ng[\"aretes\"][\"a\"] <- v\n{}dist v\n",
+            refus("c.ajouter(\"x\")"),
+            refus("u[1].ajouter(\"x\")"),
+            refus("graphe_ajouter_noeud(g, 5)"),
+            refus("graphe_ajouter_arete(g, \"a\", \"b\")"),
+        ),
+        "refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
+         refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n[1, 2] [[1, 2]]\n\
+         refus : graphe_ajouter_noeud(): élément de liste[texte] — type 'texte' attendu, reçu 'entier' (valeur : 5).\n[\"a\"]\n\
+         refus : graphe_ajouter_arete(): élément de liste[texte] — type 'texte' attendu, reçu 'dict' (valeur : {a: \"b\", poids: 1}).\n[]\n",
+    );
+}
+
+#[test]
 fn liste_sans_type_refusee() {
     erreur("quet a <- [1, 2]\nquet b: liste[entier] <- a\n", "", 2,
         "Variable 'b' : type 'liste[entier]' attendu, reçu 'liste' (valeur : [1, 2]).");

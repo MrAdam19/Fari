@@ -464,7 +464,8 @@ unsafe fn copie_profonde(v: Valeur, ancetres: &mut Vec<(usize, Valeur)>) -> Vale
                 objets::retenir(c);
                 return c;
             }
-            let copie = objets::liste(Vec::new());
+            // La copie garde le type des éléments (comme l'interpréteur).
+            let copie = objets::liste_typee(Vec::new(), l.type_elements());
             ancetres.push((l.adresse(), copie));
             let elements: Vec<Valeur> = l.elements().clone().into_iter().map(|e| copie_profonde(e, ancetres)).collect();
             ancetres.pop();

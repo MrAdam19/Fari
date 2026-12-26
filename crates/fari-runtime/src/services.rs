@@ -6,12 +6,13 @@ use std::io::Write;
 use std::sync::OnceLock;
 
 use fari_abi::{erreur as code_erreur, verification, Contexte, Valeur};
+use fari_commun::types_liste::TypeElement;
 
 use crate::dicts;
 use crate::entiers;
 use crate::fonctionnelles;
 use crate::listes;
-use crate::messages::{self, Lieu};
+use crate::messages::{self, Lieu, OuElement};
 use crate::objets;
 use crate::operations;
 use crate::predefinies;
@@ -256,7 +257,10 @@ fn correspond(annotation: &str, v: V) -> bool {
     match annotation {
         "quelconque" | "any" => true,
         "nombre" => matches!(v, V::Entier(_) | V::Reel(_) | V::Grand(_)),
-        _ => v.type_nom() == annotation,
+        _ => match TypeElement::de_annotation(annotation) {
+            Some(t) => matches!(v, V::Liste(l) if l.type_elements() == Some(t)),
+            None => v.type_nom() == annotation,
+        },
     }
 }
 
@@ -264,7 +268,40 @@ unsafe extern "C" fn verifier(ctx: *mut Contexte, code: u64, noms: u64, annotati
     let annotation = texte_constant(annotation);
     let v = vue(val(e, c));
     if !correspond(annotation, v) {
-        lever(ctx, messages::mauvais_type(lieu(code, noms), annotation, v.type_nom(), &v.afficher()));
+        // Une liste est nommée avec le type de ses éléments.
+        let recu = match v {
+            V::Liste(l) => l.annotation(),
+            _ => v.type_nom(),
+        };
+        lever(ctx, messages::mauvais_type(lieu(code, noms), annotation, recu, &v.afficher()));
+    }
+}
+
+/// Liste neuve à un endroit annoté `liste[T]` (code et noms comme pour
+/// [`verifier`], `element` : le code du type des éléments) : elle naît
+/// typée ; toute autre valeur ne change pas (`Verifier` la juge ensuite).
+unsafe extern "C" fn naitre_liste(ctx: *mut Contexte, code: u64, noms: u64, element: u64, e: u64, c: u64) {
+    let (V::Liste(l), Some(t)) = (vue(val(e, c)), TypeElement::de_code(element as u8)) else {
+        return;
+    };
+    let lieu = lieu(code, noms);
+    if let Err(m) = listes::naitre(l, t, |n| OuElement::Lieu(lieu, n)) {
+        lever(ctx, m);
+    }
+}
+
+/// Argument numéro `indice` d'une fonction appelée comme valeur : si son
+/// paramètre est annoté `liste[T]`, une liste neuve naît typée.
+unsafe extern "C" fn naitre_argument(ctx: *mut Contexte, fe: u64, fc: u64, indice: u64, e: u64, c: u64) {
+    let (V::Fonction(f), V::Liste(l)) = (vue(val(fe, fc)), vue(val(e, c))) else {
+        return;
+    };
+    let Some((t, parametre)) = f.parametre_liste(indice as usize) else {
+        return;
+    };
+    let lieu = Lieu::Parametre { fonction: f.nom(), parametre };
+    if let Err(m) = listes::naitre(l, t, |n| OuElement::Lieu(lieu, n)) {
+        lever(ctx, m);
     }
 }
 
@@ -420,9 +457,9 @@ unsafe extern "C" fn methode(sortie: *mut Valeur, ctx: *mut Contexte, oe: u64, o
     sortie.write(v);
 }
 
-unsafe extern "C" fn fermeture(sortie: *mut Valeur, code: u64, nom: u64, nb_params: u64, captures: u64, nb: u64) {
+unsafe extern "C" fn fermeture(sortie: *mut Valeur, code: u64, nom: u64, nb_params: u64, captures: u64, nb: u64, listes: u64) {
     let captures: &[Valeur] = if nb == 0 { &[] } else { std::slice::from_raw_parts(captures as *const Valeur, nb as usize) };
-    sortie.write(objets::fonction(code as usize, nom, nb_params as usize, objets::copies(captures)));
+    sortie.write(objets::fonction(code as usize, nom, nb_params as usize, objets::copies(captures), listes));
 }
 
 unsafe extern "C" fn capture(sortie: *mut Valeur, e: u64, c: u64, i: u64) {
@@ -474,9 +511,11 @@ pub struct Table {
     pub contient: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> u64,
     pub prendre_erreur: unsafe extern "C" fn(*mut Valeur, *mut Contexte),
     pub oublier_erreur: unsafe extern "C" fn(u64),
-    pub fermeture: unsafe extern "C" fn(*mut Valeur, u64, u64, u64, u64, u64),
+    pub fermeture: unsafe extern "C" fn(*mut Valeur, u64, u64, u64, u64, u64, u64),
     pub capture: unsafe extern "C" fn(*mut Valeur, u64, u64, u64),
     pub appel_valeur: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64),
+    pub naitre_liste: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64),
+    pub naitre_argument: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64),
 }
 
 pub static TABLE: Table = Table {
@@ -516,6 +555,8 @@ pub static TABLE: Table = Table {
     fermeture,
     capture,
     appel_valeur,
+    naitre_liste,
+    naitre_argument,
 };
 
 /// Contexte neuf pour lancer un programme.
@@ -569,6 +610,8 @@ mod tests {
             (Service::Fermeture, offset_of!(Table, fermeture)),
             (Service::Capture, offset_of!(Table, capture)),
             (Service::AppelValeur, offset_of!(Table, appel_valeur)),
+            (Service::NaitreListe, offset_of!(Table, naitre_liste)),
+            (Service::NaitreArgument, offset_of!(Table, naitre_argument)),
         ];
         assert_eq!(decalages.len(), Service::TOUS.len());
         assert_eq!(std::mem::size_of::<Table>(), Service::TOUS.len() * 8);

@@ -281,6 +281,18 @@ pub enum Lieu {
     Defaut { fonction: Texte, parametre: Texte },
 }
 
+/// Endroit annoté `liste[T]` où une liste neuve naît typée
+/// ([`Instr::NaitreListe`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContexteListe {
+    /// Type des éléments (code de `TypeElement`, 1 à 4) et endroit connus à
+    /// la compilation.
+    Connu { element: u8, lieu: Lieu },
+    /// Argument numéro `indice` (à partir de 0) d'une fonction appelée comme
+    /// valeur : son paramètre dira, à l'exécution, s'il est `liste[T]`.
+    Argument { fonction: Local, indice: u32 },
+}
+
 /// Erreurs levées directement par le programme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Erreur {
@@ -307,6 +319,10 @@ pub enum Instr {
     Deballer { dst: Local, src: Local, attendu: Attendu, lieu: Lieu, echec: SiEchec },
     /// Vérifie qu'un `Dyn` correspond à une annotation.
     Verifier { src: Local, attendu: Attendu, lieu: Lieu, echec: SiEchec },
+    /// Une liste neuve (rien d'autre ne la tient, pas encore typée) à un
+    /// endroit annoté `liste[T]` y naît typée, ses éléments vérifiés ; toute
+    /// autre valeur ne change pas.
+    NaitreListe { src: Local, contexte: ContexteListe, echec: SiEchec },
     /// `Entier` → `Reel`.
     EntierVersReel { dst: Local, src: Local },
     OpEntier { dst: Local, op: OpEntier, a: Local, b: Local, echec: SiEchec },
@@ -402,7 +418,7 @@ pub enum Instr {
     /// du résultat —, sans résultat : voir `fari_abi::Porte`), son nom, son
     /// nombre de paramètres et ses copies
     /// des variables (`Dyn`, dans l'ordre de [`Instr::Capture`]).
-    Fermeture { dst: Local, porte: FonctionId, nom: Texte, nb_params: u32, captures: Vec<Local> },
+    Fermeture { dst: Local, porte: FonctionId, nom: Texte, nb_params: u32, captures: Vec<Local>, listes: Option<Texte> },
     /// Copie numéro `indice` des variables de la fonction `fonction` (`Dyn`).
     Capture { dst: Local, fonction: Local, indice: u32 },
     /// Appel d'une valeur (`Dyn`) avec des arguments `Dyn` ; `ligne` : celle
@@ -522,7 +538,7 @@ impl Instr {
             | RemplacerCaractere { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
-            Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
+            Verifier { .. } | NaitreListe { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
             | DictPoser { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } | EcrireResultat { .. }
             | NoterLigne { .. } | Ecrire { .. } | LeverAvecValeur { .. } => None,
         }
@@ -532,7 +548,7 @@ impl Instr {
     pub fn echec(&self) -> Option<SiEchec> {
         use Instr::*;
         match self {
-            Deballer { echec, .. } | Verifier { echec, .. } | OpEntier { echec, .. } | NegEntier { echec, .. }
+            Deballer { echec, .. } | Verifier { echec, .. } | NaitreListe { echec, .. } | OpEntier { echec, .. } | NegEntier { echec, .. }
             | DivEntiers { echec, .. } | OpReel { echec, .. } | OpDyn { echec, .. } | ComparerDyn { echec, .. }
             | NegDyn { echec, .. } | Afficher { echec, .. } | Appel { echec, .. } | Lever { echec, .. }
             | LeverValeur { echec, .. } | BorneDe { echec, .. } | Indexer { echec, .. } | IndexerEcrire { echec, .. }
@@ -551,7 +567,7 @@ impl Instr {
         use Instr::*;
         match self {
             Constante { val, .. } => matches!(val, self::Constante::Nul | self::Constante::Texte(_)),
-            GrandLitteral { .. } | Emballer { .. } | Deballer { .. } | Verifier { .. } | Verite { .. }
+            GrandLitteral { .. } | Emballer { .. } | Deballer { .. } | Verifier { .. } | NaitreListe { .. } | Verite { .. }
             | OpDyn { .. } | ComparerDyn { .. } | NegDyn { .. } | EnTexte { .. } | Afficher { .. }
             | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
             | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. } | TrancheEcrire { .. } | Elements { .. }
@@ -660,6 +676,18 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         est(*dst, t, "déballer")
                     }
                     Instr::Verifier { src, attendu: a, lieu: l, .. } => { est(*src, Dyn, "vérifier")?; attendu(*a)?; lieu(*l) }
+                    Instr::NaitreListe { src, contexte, .. } => {
+                        est(*src, Dyn, "naître")?;
+                        match contexte {
+                            ContexteListe::Connu { element, lieu: l } => {
+                                if !(1..=4).contains(element) {
+                                    return Err(format!("type d'éléments inconnu : {element}"));
+                                }
+                                lieu(*l)
+                            }
+                            ContexteListe::Argument { fonction, .. } => est(*fonction, Dyn, "naître"),
+                        }
+                    }
                     Instr::EntierVersReel { dst, src } => { est(*src, Entier, "conversion")?; est(*dst, Reel, "conversion") }
                     Instr::OpEntier { dst, a, b, .. } => { est(*a, Entier, "op entière")?; est(*b, Entier, "op entière")?; est(*dst, Entier, "op entière") }
                     Instr::NegEntier { dst, src, .. } => { est(*src, Entier, "négation")?; est(*dst, Entier, "négation") }
@@ -779,8 +807,11 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         est(*collection, Dyn, "in")?;
                         est(*dst, Bool, "in")
                     }
-                    Instr::Fermeture { dst, porte, nom, captures, .. } => {
+                    Instr::Fermeture { dst, porte, nom, captures, listes, .. } => {
                         texte(*nom)?;
+                        if let Some(l) = listes {
+                            texte(*l)?;
+                        }
                         let p = m.fonctions.get(porte.0 as usize).ok_or("porte inconnue")?;
                         if p.params() != [Dyn, Entier, Entier, Entier, Entier] || p.retour.is_some() {
                             return Err(format!("{} n'a pas la signature d'une porte", p.nom));
@@ -942,6 +973,12 @@ impl fmt::Display for AffInstr<'_> {
             Instr::Emballer { dst, src } => write!(f, "{} = emballer {}", v(dst), v(src)),
             Instr::Deballer { dst, src, attendu, lieu, echec } => write!(f, "{} = déballer {} {attendu:?} {lieu:?}{}", v(dst), v(src), e(echec)),
             Instr::Verifier { src, attendu, lieu, echec } => write!(f, "vérifier {} {attendu:?} {lieu:?}{}", v(src), e(echec)),
+            Instr::NaitreListe { src, contexte, echec } => match contexte {
+                ContexteListe::Connu { element, lieu } => write!(f, "naître {} liste#{element} {lieu:?}{}", v(src), e(echec)),
+                ContexteListe::Argument { fonction, indice } => {
+                    write!(f, "naître {} argument#{indice} de {}{}", v(src), v(fonction), e(echec))
+                }
+            },
             Instr::EntierVersReel { dst, src } => write!(f, "{} = reel {}", v(dst), v(src)),
             Instr::OpEntier { dst, op, a, b, echec } => write!(f, "{} = {op:?}.e {} {}{}", v(dst), v(a), v(b), e(echec)),
             Instr::NegEntier { dst, src, echec } => write!(f, "{} = -.e {}{}", v(dst), v(src), e(echec)),
@@ -1010,9 +1047,13 @@ impl fmt::Display for AffInstr<'_> {
                 let op = if *nier { "non in" } else { "in" };
                 write!(f, "{} = {} {op} {}{}", v(dst), v(element), v(collection), e(echec))
             }
-            Instr::Fermeture { dst, porte, nom, nb_params, captures } => {
+            Instr::Fermeture { dst, porte, nom, nb_params, captures, listes } => {
                 let c: Vec<String> = captures.iter().map(v).collect();
-                write!(f, "{} = fermeture f{} t{} ({nb_params} param.) [{}]", v(dst), porte.0, nom.0, c.join(", "))
+                write!(f, "{} = fermeture f{} t{} ({nb_params} param.) [{}]", v(dst), porte.0, nom.0, c.join(", "))?;
+                match listes {
+                    Some(l) => write!(f, " listes t{}", l.0),
+                    None => Ok(()),
+                }
             }
             Instr::Capture { dst, fonction, indice } => write!(f, "{} = copie#{indice} de {}", v(dst), v(fonction)),
             Instr::AppelValeur { dst, fonction, args, ligne, echec } => {
