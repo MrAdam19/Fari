@@ -119,10 +119,11 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   `t[i] <- x` fait toujours un texte neuf : les copies (variable, argument,
   copie du niveau principal dans une fonction) ne changent pas. Parcours
   en un seul passage (2 000 001 caractères en 61 ms) ; `in` par
-  empreintes glissantes (Rabin-Karp), linéaire hors collisions, mais plus
-  lent que dans le socle. Une boucle sur `t[i]` reste quadratique, comme
-  avec le socle et l'interpréteur : `por cadhuna` est conseillé. Comparés à l'interpréteur et au socle
-  (cas limites, textes partagés, erreurs, programmes au hasard, charge
+  l'algorithme « Two-Way » de la bibliothèque de Rust, linéaire quel que
+  soit le motif, mais plus lent que dans le socle. Une boucle sur `t[i]`
+  reste quadratique, comme avec le socle et l'interpréteur : `por cadhuna`
+  est conseillé. Comparés à l'interpréteur et au socle (cas limites,
+  textes partagés, erreurs, programmes au hasard, motifs défavorables, charge
   dans 64 Mo d'espace d'adresses, mode instrumenté), sous Linux x86-64,
   ARM64 (qemu), Wine et le vrai Windows de la CI (charge sous un plafond
   de 64 Mo : 143 ms, pic 2,1 Mo ; socle 382 ms, 11,6 Mo).

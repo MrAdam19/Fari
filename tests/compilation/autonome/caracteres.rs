@@ -407,3 +407,161 @@ dist(n, m, total, longueur(s), s[AVANT..APRES], trouve, absent, base[-4..])
     }
     textes_verifies("caracteres_charge_instrumente", &source(500, 2000, 300, 50));
 }
+
+/// `in` sur des textes : motif vide, plus long que le texte, d'un octet,
+/// au début, à la fin, le texte entier ; correspondances partielles
+/// répétées (motifs presque présents, périodiques de période courte ou
+/// longue) ; caractères de 1 à 4 octets qui ne diffèrent que par un octet ;
+/// octets aux mêmes 6 bits de poids faible (« a » et « ! ») ; valeur de
+/// gauche non texte et `non in`.
+const DANS: &str = r#"quet vide <- ""
+quet t <- "abcabcabd"
+dist("" in vide, "" in t, "a" in vide, t in t, (t + "x") in t, ("x" + t) in t, "abd" in t, "abcabd" in t, "abcabcabe" in t)
+dist("ab" in "a", "aa" in "a", "a" in "a", "b" in "a", "a" in "ba", "a" in "ab")
+quet aa <- "a" * 2000
+dist(("a" * 1999 + "b") in aa, ("a" * 2000) in aa, ("a" * 2001) in aa, ("b" + "a" * 10) in aa, ("a" * 10 + "b") in (aa + "b"))
+quet ab <- "ab" * 1000 + "a"
+dist(("ab" * 500 + "b") in ab, ("ab" * 500 + "a") in ab, ("ba" * 500) in ab, ("ab" * 1001) in ab, "aab" in ab, "bab" in ab)
+quet p <- "aab" * 700
+dist(("aab" * 3 + "aac") in p, ("aab" * 3 + "aa") in p, ("abaab" * 2) in p, ("baa" * 699) in p, ("baa" * 700) in p)
+quet u <- "é日a😀" * 50 + "éèê"
+dist("日a😀é" in u, "😀😁" in u, "è" in u, "éèê" in u, "éèë" in u, ("é日a😀" * 50) in u, ("a😀é日" * 50) in u, "日本" in u)
+dist("a" in "!!!", "!" in "a!a", "A!" in "!A!!", "aaa!" in "aa!aaa!", "😀" in "😁😂", "é" in "è")
+dist("abaabaab" in "abaababaabaab", "acba" in "acbacba", "abcd" in "abcabcabcd", "zzzz" in "zzz zzzz", "baaaaa" in "aaaaaabaaaaa")
+dist(12 in "a12b", 2.5 in "2.5", vrai in "vraiment", 13 non in "1 3", "bc" non in "abc", "" non in vide)
+"#;
+
+#[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
+fn autonome_textes_dans() {
+    if !niveau_4() {
+        return;
+    }
+    let r = textes_verifies("dans", DANS);
+    assert_eq!(r.code, Some(0), "{}", r.erreurs);
+    assert_eq!(r.sortie.lines().collect::<Vec<_>>(), [
+        "vrai vrai faux vrai faux faux vrai vrai faux",
+        "faux faux vrai faux vrai vrai",
+        "faux vrai faux faux vrai",
+        "faux vrai vrai faux faux vrai",
+        "faux vrai faux vrai faux",
+        "vrai faux vrai vrai faux vrai faux faux",
+        "faux vrai vrai vrai faux faux",
+        "vrai vrai vrai vrai vrai",
+        "vrai vrai vrai vrai faux faux",
+    ]);
+}
+
+/// Des milliers de `in` au hasard (générateur écrit en Fari, germe fixe) :
+/// motifs faits d'un mot répété, parfois prolongé d'un caractère au début
+/// ou à la fin, cherchés dans des textes faits du même mot et de
+/// caractères isolés, sur deux alphabets (de 1 à 4 octets par caractère) ;
+/// le nombre de motifs trouvés et une empreinte des tours où ils l'ont été,
+/// comparés à l'interpréteur et au socle, puis instrumentés.
+#[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
+fn autonome_textes_dans_au_hasard() {
+    if !niveau_4() {
+        return;
+    }
+    let tours = if lancable() && std::env::var_os("FARI_TEST_LANCEUR").is_some() { 1000 } else { 4000 };
+    for (n, alphabet) in ["abé", "a😀b"].into_iter().enumerate() {
+        let source = r#"quet alphabet <- "ALPHABET"
+quet g: entier <- 7
+quet oui: entier <- 0
+quet somme: entier <- 0
+quet tour: entier <- 0
+in quant tour < TOURS:
+    g <- (g * 1103515245 + 12345) % 2147483648
+    quet mot <- ""
+    quet lm: entier <- (g // 7) % 3 + 1
+    quet j: entier <- 0
+    in quant j < lm:
+        g <- (g * 1103515245 + 12345) % 2147483648
+        mot <- mot + alphabet[(g // 7) % 3 + 1]
+        j <- j + 1
+    ci fine
+    g <- (g * 1103515245 + 12345) % 2147483648
+    quet repet: entier <- (g // 7) % 6
+    quet motif <- mot * repet
+    g <- (g * 1103515245 + 12345) % 2147483648
+    si (g // 7) % 2 = 0:
+        motif <- motif + alphabet[(g // 11) % 3 + 1]
+    ci fine
+    g <- (g * 1103515245 + 12345) % 2147483648
+    si (g // 7) % 5 = 0:
+        motif <- alphabet[(g // 11) % 3 + 1] + motif
+    ci fine
+    quet t <- ""
+    quet lt: entier <- 0
+    g <- (g * 1103515245 + 12345) % 2147483648
+    quet nt: entier <- (g // 7) % 14
+    in quant lt < nt:
+        g <- (g * 1103515245 + 12345) % 2147483648
+        si (g // 7) % 4 = 0:
+            t <- t + alphabet[(g // 11) % 3 + 1]
+        altresi:
+            t <- t + mot
+        ci fine
+        lt <- lt + 1
+    ci fine
+    si motif in t:
+        oui <- oui + 1
+        somme <- (somme * 31 + tour) % 1000000007
+    ci fine
+    tour <- tour + 1
+ci fine
+dist(oui, somme)
+"#
+        .replace("ALPHABET", alphabet)
+        .replace("TOURS", &tours.to_string());
+        let r = textes_verifies(&format!("dans_hasard_{n}"), &source);
+        assert_eq!(r.code, Some(0), "[{alphabet}] {}", r.erreurs);
+        let trouves: usize = r.sortie.split(' ').next().unwrap().parse().unwrap();
+        // Ni presque tous absents, ni presque tous présents.
+        assert!(trouves > tours / 5 && trouves < tours * 4 / 5, "[{alphabet}] {}", r.sortie);
+    }
+}
+
+/// Motifs défavorables : un motif de 100 001 octets presque présent partout
+/// dans un texte d'un million (une recherche naïve y ferait près de 10¹¹
+/// comparaisons), et des motifs périodiques qui échouent à leur fin. Sous
+/// Linux, l'exécutable doit finir en moins d'une minute dans 64 Mo
+/// d'espace d'adresses ; sur le vrai Windows, sous le plafond de la CI
+/// (programmes de genre « charge »), avec sa version socle.
+#[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
+fn autonome_textes_dans_defavorable() {
+    if !niveau_4() {
+        return;
+    }
+    let source = r#"quet aa <- "a" * 1000000
+quet bloc <- "a" * 999 + "b"
+quet bb <- bloc * 1000
+quet cc <- "aab" * 333000 + "aaa"
+dist(("a" * 100000 + "b") in aa, ("a" * 100000) in aa, ("b" + "a" * 100000) in aa)
+dist((bloc * 3 + "a" * 999 + "c") in bb, ("b" + bloc * 300) in bb, (bloc * 1000) in bb)
+dist(("aab" * 3000 + "aaa") in cc, ("aab" * 3000 + "aba") in cc, ("a" * 3 + "b") in cc)
+"#;
+    let r = sans_runtime("dans_defavorable", source);
+    assert_eq!(r.sortie, "faux vrai faux\nfaux vrai vrai\nvrai faux faux\n", "{}", r.erreurs);
+    let d = dossier("n4_dans_defavorable_charge");
+    std::fs::write(d.join("prog.fari"), source).unwrap();
+    compiler_n4(&d);
+    if windows() {
+        exporter("n4_charge_dans", &d, "charge", &r);
+        let s = compiler_avec(&d, &["--socle"], "prog_socle");
+        assert!(s.status.success(), "{}", texte(&s.stderr));
+        exporter_exe("socle_charge_dans", &d, "prog_socle", "charge", &r);
+    }
+    if lancable() && linux() && std::env::var_os("FARI_TEST_LANCEUR").is_none() {
+        let o = Command::new("sh")
+            .args(["-c", "ulimit -v 65536 && exec timeout 60 ./prog"])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(texte(&o.stdout), r.sortie, "{}", texte(&o.stderr));
+        assert!(o.status.success(), "{:?}", o.status);
+    }
+}

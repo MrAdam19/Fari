@@ -1147,130 +1147,200 @@ fn tranche(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes)
     }
 }
 
-/// Module des empreintes de `fari_contient` (premier de Mersenne 2⁶¹ − 1)
-/// et leur base.
-const MODULE_EMPREINTE: i64 = (1 << 61) - 1;
-const BASE_EMPREINTE: i64 = 0x1D2C_3B4A_5968_7F01;
-
-/// `s` (< 2⁶²) modulo 2⁶¹ − 1.
-fn plier(b: &mut FunctionBuilder, s: ir::Value) -> ir::Value {
-    let bas = b.ins().band_imm_u(s, MODULE_EMPREINTE);
-    let haut = b.ins().ushr_imm_u(s, 61);
-    let s = b.ins().iadd(bas, haut);
-    let trop = b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, s, MODULE_EMPREINTE);
-    let moins = b.ins().iadd_imm_s(s, -MODULE_EMPREINTE);
-    b.ins().select(trop, moins, s)
-}
-
-/// `x * y` modulo 2⁶¹ − 1 (`x`, `y` déjà réduits).
-fn multiplier_mod(b: &mut FunctionBuilder, x: ir::Value, y: ir::Value) -> ir::Value {
-    let bas = b.ins().imul(x, y);
-    let haut = b.ins().umulhi(x, y);
-    // Produit = haut·2⁶⁴ + bas ; ses bits au-delà du 61e, puis les 61 premiers.
-    let h = b.ins().ishl_imm_u(haut, 3);
-    let milieu = b.ins().ushr_imm_u(bas, 61);
-    let dessus = b.ins().bor(h, milieu);
-    let dessous = b.ins().band_imm_u(bas, MODULE_EMPREINTE);
-    let s = b.ins().iadd(dessus, dessous);
-    plier(b, s)
+/// Suffixe maximal du motif (`m` octets, `m` ≥ 1) pour l'ordre des octets
+/// (`plus_grand` faux) ou l'ordre inverse : son début et sa période (exacte,
+/// ou trop courte quand la période du motif est longue). Transcrit
+/// `TwoWaySearcher::maximal_suffix` de la bibliothèque de Rust (Crochemore et
+/// Perrin), sans branchement dans la boucle.
+fn suffixe_maximal(b: &mut FunctionBuilder, motif: ir::Value, m: ir::Value, plus_grand: bool) -> (ir::Value, ir::Value) {
+    let i64_ = types::I64;
+    let (boucle, corps, sortie) = (b.create_block(), b.create_block(), b.create_block());
+    for _ in 0..4 {
+        b.append_block_param(boucle, i64_);
+    }
+    b.append_block_param(sortie, i64_);
+    b.append_block_param(sortie, i64_);
+    let zero = b.ins().iconst(i64_, 0);
+    let un = b.ins().iconst(i64_, 1);
+    // gauche (i de l'article), droite (j), decalage (k, depuis 0), periode (p).
+    b.ins().jump(boucle, &[arg(zero), arg(un), arg(zero), arg(un)]);
+    b.switch_to_block(boucle);
+    let [gauche, droite, decalage, periode] = [0, 1, 2, 3].map(|k| b.block_params(boucle)[k]);
+    let j = b.ins().iadd(droite, decalage);
+    let fini = b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, j, m);
+    b.ins().brif(fini, sortie, &[arg(gauche), arg(periode)], corps, &[]);
+    b.switch_to_block(corps);
+    let a = octet(b, motif, j);
+    let i = b.ins().iadd(gauche, decalage);
+    let o = octet(b, motif, i);
+    let petit = b.ins().icmp(if plus_grand { IntCC::UnsignedGreaterThan } else { IntCC::UnsignedLessThan }, a, o);
+    let egal = b.ins().icmp(IntCC::Equal, a, o);
+    let zero = b.ins().iconst(i64_, 0);
+    let un = b.ins().iconst(i64_, 1);
+    let d1 = b.ins().iadd_imm_s(decalage, 1);
+    let r1 = b.ins().iadd(droite, d1);
+    // Égaux : on avance dans la répétition de la période.
+    let bout = b.ins().icmp(IntCC::Equal, d1, periode);
+    let e_droite = b.ins().select(bout, r1, droite);
+    let e_decalage = b.ins().select(bout, zero, d1);
+    // Suffixe plus petit : la période est tout le préfixe vu ; plus grand :
+    // on repart d'ici.
+    let r_plus = b.ins().iadd_imm_s(droite, 1);
+    let p_petit = b.ins().isub(r1, gauche);
+    let n_gauche = b.ins().select(petit, gauche, droite);
+    let n_droite = b.ins().select(petit, r1, r_plus);
+    let n_periode = b.ins().select(petit, p_petit, un);
+    let gauche1 = b.ins().select(egal, gauche, n_gauche);
+    let droite1 = b.ins().select(egal, e_droite, n_droite);
+    let decalage1 = b.ins().select(egal, e_decalage, zero);
+    let periode1 = b.ins().select(egal, periode, n_periode);
+    b.ins().jump(boucle, &[arg(gauche1), arg(droite1), arg(decalage1), arg(periode1)]);
+    b.switch_to_block(sortie);
+    (b.block_params(sortie)[0], b.block_params(sortie)[1])
 }
 
 /// `fari_contient(t, motif) -> 0 ou 1` : comme `str::contains` (le motif
-/// vide est partout). Empreintes glissantes (Rabin-Karp, modulo 2⁶¹ − 1),
-/// chaque égalité d'empreintes vérifiée octet par octet : temps linéaire,
-/// hors collisions d'empreintes.
+/// vide est partout), par l'algorithme « Two-Way » de Crochemore et Perrin,
+/// celui de la bibliothèque de Rust (`TwoWaySearcher`) : une factorisation
+/// critique du motif, puis une recherche en temps linéaire au pire (au plus
+/// 2n comparaisons d'octets), sans mémoire de plus. Comme Rust, un octet
+/// absent du motif (par ses 6 bits de poids faible) au bout de la fenêtre
+/// la fait sauter tout entière.
 fn contient(b: &mut FunctionBuilder, p: &[ir::Value]) {
     let (x, motif) = (p[0], p[1]);
     let i64_ = types::I64;
     let n = b.ins().load(i64_, MEM, x, 8);
     let m = b.ins().load(i64_, MEM, motif, 8);
-    let (oui, non, possible, debut_b, premiers, premiers_corps, recherche, verifier, verifier_corps, avancer_b) = (
-        b.create_block(),
-        b.create_block(),
-        b.create_block(),
-        b.create_block(),
-        b.create_block(),
-        b.create_block(),
-        b.create_block(),
-        b.create_block(),
-        b.create_block(),
-        b.create_block(),
-    );
+    let (oui, non, possible, preparer) = (b.create_block(), b.create_block(), b.create_block(), b.create_block());
     let vide = b.ins().icmp_imm_s(IntCC::Equal, m, 0);
     b.ins().brif(vide, oui, &[], possible, &[]);
     b.switch_to_block(possible);
     let trop_long = b.ins().icmp(IntCC::UnsignedGreaterThan, m, n);
-    b.ins().brif(trop_long, non, &[], debut_b, &[]);
-    // Empreintes du motif et des m premiers octets ; base^(m-1).
-    b.switch_to_block(debut_b);
-    for _ in 0..4 {
-        b.append_block_param(premiers, i64_);
-    }
+    b.ins().brif(trop_long, non, &[], preparer, &[]);
+    b.switch_to_block(preparer);
+    // Factorisation critique : celui des deux suffixes maximaux qui commence
+    // le plus loin.
+    let (c0, p0) = suffixe_maximal(b, motif, m, false);
+    let (c1, p1) = suffixe_maximal(b, motif, m, true);
+    let premier = b.ins().icmp(IntCC::UnsignedGreaterThan, c0, c1);
+    let critique = b.ins().select(premier, c0, c1);
+    let periode = b.ins().select(premier, p0, p1);
+    // Période courte (exacte) si motif[..critique] = motif[periode..periode
+    // + critique] ; sinon, période approchée par max(critique, m -
+    // critique) + 1, et pas de mémoire.
+    let (comparer, comparer_corps, comparer_fin) = (b.create_block(), b.create_block(), b.create_block());
+    b.append_block_param(comparer, i64_);
+    b.append_block_param(comparer_fin, types::I8);
     let zero = b.ins().iconst(i64_, 0);
-    let un = b.ins().iconst(i64_, 1);
-    b.ins().jump(premiers, &[arg(zero), arg(zero), arg(zero), arg(un)]);
-    b.switch_to_block(premiers);
-    // Ces paramètres, à la sortie de la boucle, servent à la recherche.
-    let (j, ht0, hm, puissance) =
-        (b.block_params(premiers)[0], b.block_params(premiers)[1], b.block_params(premiers)[2], b.block_params(premiers)[3]);
-    b.append_block_param(recherche, i64_);
-    b.append_block_param(recherche, i64_);
-    let fini = b.ins().icmp(IntCC::Equal, j, m);
-    b.ins().brif(fini, recherche, &[arg(zero), arg(ht0)], premiers_corps, &[]);
-    b.switch_to_block(premiers_corps);
-    let base = b.ins().iconst(i64_, BASE_EMPREINTE);
-    let ot = octet(b, x, j);
-    let ot = b.ins().uextend(i64_, ot);
-    let om = octet(b, motif, j);
-    let om = b.ins().uextend(i64_, om);
-    let ht1 = multiplier_mod(b, ht0, base);
-    let ht1 = b.ins().iadd(ht1, ot);
-    let ht1 = plier(b, ht1);
-    let hm1 = multiplier_mod(b, hm, base);
-    let hm1 = b.ins().iadd(hm1, om);
-    let hm1 = plier(b, hm1);
-    let suivante = multiplier_mod(b, puissance, base);
-    let pas_premier = b.ins().icmp_imm_s(IntCC::NotEqual, j, 0);
-    let puissance1 = b.ins().select(pas_premier, suivante, puissance);
-    let j1 = b.ins().iadd_imm_s(j, 1);
-    b.ins().jump(premiers, &[arg(j1), arg(ht1), arg(hm1), arg(puissance1)]);
-    // Fenêtre à `pos` : égalité d'empreintes, vérifiée ; sinon glissement.
-    b.switch_to_block(recherche);
-    let (pos, ht) = (b.block_params(recherche)[0], b.block_params(recherche)[1]);
-    b.append_block_param(verifier, i64_);
-    let egales = b.ins().icmp(IntCC::Equal, ht, hm);
-    b.ins().brif(egales, verifier, &[arg(zero)], avancer_b, &[]);
-    b.switch_to_block(verifier);
-    let k = b.block_params(verifier)[0];
+    b.ins().jump(comparer, &[arg(zero)]);
+    b.switch_to_block(comparer);
+    let k = b.block_params(comparer)[0];
+    let tout = b.ins().icmp(IntCC::Equal, k, critique);
+    let vrai = b.ins().iconst(types::I8, 1);
+    b.ins().brif(tout, comparer_fin, &[arg(vrai)], comparer_corps, &[]);
+    b.switch_to_block(comparer_corps);
+    let o = octet(b, motif, k);
+    let kp = b.ins().iadd(k, periode);
+    let q = octet(b, motif, kp);
+    let meme = b.ins().icmp(IntCC::Equal, o, q);
+    let k1 = b.ins().iadd_imm_s(k, 1);
+    let faux = b.ins().iconst(types::I8, 0);
+    b.ins().brif(meme, comparer, &[arg(k1)], comparer_fin, &[arg(faux)]);
+    b.switch_to_block(comparer_fin);
+    let courte = b.block_params(comparer_fin)[0];
+    let reste = b.ins().isub(m, critique);
+    let plus = b.ins().umax(critique, reste);
+    let approchee = b.ins().iadd_imm_s(plus, 1);
+    let periode = b.ins().select(courte, periode, approchee);
+    // Ce que la fenêtre suivante sait déjà de sa gauche, après un échec à
+    // gauche (période courte seulement).
+    let connu = b.ins().isub(m, periode);
+    let zero = b.ins().iconst(i64_, 0);
+    let apres_gauche = b.ins().select(courte, connu, zero);
+    // Octets du motif, par leurs 6 bits de poids faible.
+    let (ensemble, ensemble_corps, chercher) = (b.create_block(), b.create_block(), b.create_block());
+    b.append_block_param(ensemble, i64_);
+    b.append_block_param(ensemble, i64_);
+    b.append_block_param(chercher, i64_);
+    b.ins().jump(ensemble, &[arg(zero), arg(zero)]);
+    b.switch_to_block(ensemble);
+    let (k, bits) = (b.block_params(ensemble)[0], b.block_params(ensemble)[1]);
     let tout = b.ins().icmp(IntCC::Equal, k, m);
-    b.ins().brif(tout, oui, &[], verifier_corps, &[]);
-    b.switch_to_block(verifier_corps);
-    let i = b.ins().iadd(pos, k);
-    let ot = octet(b, x, i);
-    let om = octet(b, motif, k);
-    let meme = b.ins().icmp(IntCC::Equal, ot, om);
+    b.ins().brif(tout, chercher, &[arg(bits)], ensemble_corps, &[]);
+    b.switch_to_block(ensemble_corps);
+    let o = octet(b, motif, k);
+    let o = b.ins().uextend(i64_, o);
+    let un = b.ins().iconst(i64_, 1);
+    let bit = b.ins().ishl(un, o);
+    let bits = b.ins().bor(bits, bit);
     let k = b.ins().iadd_imm_s(k, 1);
-    b.ins().brif(meme, verifier, &[arg(k)], avancer_b, &[]);
-    b.switch_to_block(avancer_b);
+    b.ins().jump(ensemble, &[arg(k), arg(bits)]);
+    // Recherche : fenêtre à `pos`, `memoire` octets de sa gauche déjà
+    // vérifiés.
+    b.switch_to_block(chercher);
+    let bits = b.block_params(chercher)[0];
+    let dernier = b.ins().isub(n, m);
+    let (fenetre, fenetre_corps, droite_b, droite_corps, gauche_b, gauche_corps) =
+        (b.create_block(), b.create_block(), b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    let sauter = b.create_block();
+    b.append_block_param(fenetre, i64_);
+    b.append_block_param(fenetre, i64_);
+    b.append_block_param(droite_b, i64_);
+    b.append_block_param(gauche_b, i64_);
+    b.ins().jump(fenetre, &[arg(zero), arg(zero)]);
+    b.switch_to_block(fenetre);
+    let (pos, memoire) = (b.block_params(fenetre)[0], b.block_params(fenetre)[1]);
+    let dehors = b.ins().icmp(IntCC::UnsignedGreaterThan, pos, dernier);
+    b.ins().brif(dehors, non, &[], fenetre_corps, &[]);
+    b.switch_to_block(fenetre_corps);
     let bout = b.ins().iadd(pos, m);
-    let au_bout = b.ins().icmp(IntCC::Equal, bout, n);
-    let glisser = b.create_block();
-    b.ins().brif(au_bout, non, &[], glisser, &[]);
-    b.switch_to_block(glisser);
-    let base = b.ins().iconst(i64_, BASE_EMPREINTE);
-    let sortant = octet(b, x, pos);
-    let sortant = b.ins().uextend(i64_, sortant);
-    let entrant = octet(b, x, bout);
-    let entrant = b.ins().uextend(i64_, entrant);
-    let retire = multiplier_mod(b, sortant, puissance);
-    let ht = b.ins().iadd_imm_s(ht, MODULE_EMPREINTE);
-    let ht = b.ins().isub(ht, retire);
-    let ht = plier(b, ht);
-    let ht = multiplier_mod(b, ht, base);
-    let ht = b.ins().iadd(ht, entrant);
-    let ht = plier(b, ht);
-    let pos = b.ins().iadd_imm_s(pos, 1);
-    b.ins().jump(recherche, &[arg(pos), arg(ht)]);
+    let bout = b.ins().iadd_imm_s(bout, -1);
+    let o = octet(b, x, bout);
+    let o = b.ins().uextend(i64_, o);
+    let present = b.ins().ushr(bits, o);
+    let present = b.ins().band_imm_u(present, 1);
+    let debut = b.ins().umax(critique, memoire);
+    b.ins().brif(present, droite_b, &[arg(debut)], sauter, &[]);
+    // L'octet du bout n'est pas dans le motif : aucune fenêtre qui le
+    // contient ne peut convenir.
+    b.switch_to_block(sauter);
+    let pos1 = b.ins().iadd(pos, m);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().jump(fenetre, &[arg(pos1), arg(zero)]);
+    // Partie droite du motif, de gauche à droite.
+    b.switch_to_block(droite_b);
+    let i = b.block_params(droite_b)[0];
+    let fin_droite = b.ins().icmp(IntCC::Equal, i, m);
+    b.ins().brif(fin_droite, gauche_b, &[arg(critique)], droite_corps, &[]);
+    b.switch_to_block(droite_corps);
+    let a = octet(b, motif, i);
+    let ip = b.ins().iadd(pos, i);
+    let t = octet(b, x, ip);
+    let meme = b.ins().icmp(IntCC::Equal, a, t);
+    let i1 = b.ins().iadd_imm_s(i, 1);
+    let decaler = b.create_block();
+    b.ins().brif(meme, droite_b, &[arg(i1)], decaler, &[]);
+    b.switch_to_block(decaler);
+    let avance = b.ins().isub(i1, critique);
+    let pos1 = b.ins().iadd(pos, avance);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().jump(fenetre, &[arg(pos1), arg(zero)]);
+    // Partie gauche, de droite à gauche, jusqu'à ce qui est déjà vérifié.
+    b.switch_to_block(gauche_b);
+    let i = b.block_params(gauche_b)[0];
+    let fin_gauche = b.ins().icmp(IntCC::UnsignedLessThanOrEqual, i, memoire);
+    b.ins().brif(fin_gauche, oui, &[], gauche_corps, &[]);
+    b.switch_to_block(gauche_corps);
+    let j = b.ins().iadd_imm_s(i, -1);
+    let a = octet(b, motif, j);
+    let jp = b.ins().iadd(pos, j);
+    let t = octet(b, x, jp);
+    let meme = b.ins().icmp(IntCC::Equal, a, t);
+    let periode_b = b.create_block();
+    b.ins().brif(meme, gauche_b, &[arg(j)], periode_b, &[]);
+    b.switch_to_block(periode_b);
+    let pos1 = b.ins().iadd(pos, periode);
+    b.ins().jump(fenetre, &[arg(pos1), arg(apres_gauche)]);
     b.switch_to_block(oui);
     let r = b.ins().iconst(i64_, 1);
     b.ins().return_(&[r]);

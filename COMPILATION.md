@@ -547,21 +547,27 @@ la traverse).
   `t[i]` coûte le chemin jusqu'au caractère i (depuis le début, ou depuis
   la fin pour un index négatif) ; `t[i] <- x`, ce chemin et la copie du
   texte ; une tranche, un passage sur le texte (deux pour un pas autre
-  que 1) ; `por cadhuna`, un seul passage en tout. `in` compare des
-  empreintes glissantes (Rabin-Karp modulo 2⁶¹ − 1), chaque égalité
-  vérifiée octet par octet : un temps linéaire hors collisions
-  d'empreintes, sans mémoire de plus. Ces fonctions ne sont dans
+  que 1) ; `por cadhuna`, un seul passage en tout. `in` cherche par
+  l'algorithme « Two-Way » de Crochemore et Perrin, celui de la
+  bibliothèque de Rust (`TwoWaySearcher`, transcrit) : au plus 2n
+  comparaisons d'octets quel que soit le motif, sans mémoire de plus ; un
+  octet au bout de la fenêtre qui n'est pas dans le motif (par ses 6 bits
+  de poids faible) la fait sauter tout entière. Ces fonctions ne sont dans
   l'exécutable que si le programme en a besoin. Mesuré sous Linux x86-64
   (meilleur de trois lancements) sur « é日a😀 » répété, de 1 à 4 octets
   par caractère : `por cadhuna` parcourt 250 002 caractères en 8 ms,
   1 000 002 en 30 ms et 2 000 001 en 61 ms, avec un pic de 5,8 Mo dans
   les trois cas (le socle : 50, 197 et 398 ms, avec un pic de 13 à
   100 Mo ; l'interpréteur, construit en mode release mais sans LTO : 161,
-  614 et 1 247 ms). Deux recherches (motif présent à la fin, puis absent)
-  prennent environ 0,03 s dans un texte de 1 000 001 octets et 0,31 s dans
-  un texte de 10 000 001 ; un motif de 10 001 octets au lieu de 1 001 n'y
-  change rien. Une boucle sur `t[i]` est quadratique, et `in` plus lent
-  que dans le socle : voir [Limites actuelles](#limites-actuelles).
+  614 et 1 247 ms). Deux recherches d'un motif de 1 001 octets presque
+  présent partout (« a » répété puis « b », présent à la fin, puis
+  absent) prennent environ 0,07 s dans un texte de 10 000 001 octets ;
+  dans un texte courant (« Hé, ça va ? » répété, 9 600 003 octets), où le
+  bout de la fenêtre est souvent absent du motif, 0,03 s. Des motifs
+  défavorables restent linéaires : 100 001 octets presque présents partout
+  dans un texte d'un million, des motifs périodiques qui échouent à leur
+  fin. Une boucle sur `t[i]` est quadratique, et `in` plus lent que dans
+  le socle : voir [Limites actuelles](#limites-actuelles).
 - Une répétition d'une taille impossible (au-delà d'un mot, ou de
   `isize::MAX` octets) donne la panique de Rust (`capacity overflow`), à
   l'emplacement de la bibliothèque de Rust que l'interpréteur donnerait
@@ -610,14 +616,18 @@ la traverse).
   parcours, `rendre` dans un parcours), les textes partagés (`t[i] <- x` sur une copie, un argument,
   la copie du niveau principal dans une fonction, un texte qu'on
   parcourt), les erreurs (dont au milieu d'un parcours) et des programmes
-  au hasard. Leur programme de charge parcourt un texte de 200 000
-  caractères (500 000 octets), fait 100 000 fois un index, une tranche,
-  un `in` et un remplacement sur des textes neufs, change 3 000
-  caractères d'un texte de 9 000, et cherche un motif de 1 001 octets
-  dans un texte de 100 001 : sous Linux x86-64, il tourne dans 64 Mo
-  d'espace d'adresses, en 0,17 s avec un pic de 5,7 Mo (le socle :
-  0,99 s, 10,5 Mo ; l'interpréteur, construit sans LTO : 0,85 s,
-  25,9 Mo). Sur le vrai Windows (run 51882057451), sous le plafond de
+  au hasard ; pour `in`, ses cas limites (motif vide, plus long que le
+  texte, correspondances partielles répétées, caractères qui ne diffèrent
+  que par un octet), 8 000 recherches au hasard sur deux alphabets
+  (2 000 sous qemu et Wine), et des motifs défavorables qui doivent finir
+  en moins d'une minute dans 64 Mo d'espace d'adresses. Leur programme de
+  charge parcourt un texte de 200 000 caractères (500 000 octets), fait
+  100 000 fois un index, une tranche, un `in` et un remplacement sur des
+  textes neufs, change 3 000 caractères d'un texte de 9 000, et cherche
+  un motif de 1 001 octets dans un texte de 100 001 : sous Linux x86-64,
+  il tourne dans 64 Mo d'espace d'adresses, en 0,17 s avec un pic de
+  5,7 Mo (le socle : 0,99 s, 10,5 Mo ; l'interpréteur, construit sans
+  LTO : 0,85 s, 25,9 Mo). Sur le vrai Windows (run 51882057451), sous le plafond de
   64 Mo, il donne la sortie de l'interpréteur en 143 ms avec un pic de
   2,1 Mo (le socle : 382 ms, 11,6 Mo) ; les programmes des caractères et
   des textes partagés (et leurs versions instrumentées et socle) y sont
@@ -960,7 +970,8 @@ l'on compare deux structures circulaires distinctes.
   construit en mode release mais sans LTO) le sont aussi. Pour parcourir
   un texte, `por cadhuna c in t` fait un seul passage : 2 000 001
   caractères en 61 ms.
-- `in` sur un texte est linéaire, mais plus lent que la recherche de Rust
-  qu'emploient le socle et l'interpréteur : environ 0,31 s, contre 0,05 s
-  (socle) et 0,06 s (interpréteur), pour deux recherches dans un texte de
-  10 000 001 octets sous Linux x86-64.
+- `in` sur un texte reste plus lent que dans le socle (la recherche de la
+  bibliothèque de Rust) : sous Linux x86-64, deux recherches prennent
+  environ 0,07 s contre 0,04 s dans un texte de 10 000 001 octets où le
+  motif est presque présent partout, et 0,027 s contre 0,007 s dans un
+  texte courant de 9 600 003 octets.
