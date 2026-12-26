@@ -560,8 +560,11 @@ la traverse).
   100 000 fois deux réels (jusqu'à 300 chiffres), et fait grandir un
   texte par interpolation jusqu'à 20 000 octets : sous Linux x86-64, il
   tourne dans 64 Mo d'espace d'adresses, en 0,47 s (le socle : 1,57 s),
-  avec un pic de 5,6 Mo pour les deux. Sur le vrai Windows, la CI le lance
-  sous le même plafond de 64 Mo : pas encore vérifié.
+  avec un pic de 5,6 Mo pour les deux. Sur le vrai Windows (run
+  51866845840), sous le même plafond de 64 Mo, il donne la sortie de
+  l'interpréteur en 237 ms avec un pic de 1,5 Mo (le socle : 513 ms,
+  4,7 Mo) ; les programmes des mises en texte (et leurs versions
+  instrumentées et socle) y sont tous conformes.
 
 ##### Mode instrumenté (tests seulement)
 

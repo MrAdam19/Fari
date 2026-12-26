@@ -110,8 +110,8 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   allocation. Comparés à l'interpréteur et au socle (entiers extrêmes,
   réels particuliers, plus de 64 morceaux interpolés, erreurs, programmes
   au hasard, charge dans 64 Mo d'espace d'adresses, mode instrumenté),
-  sous Linux x86-64, ARM64 (qemu) et Wine ; pas encore sur le vrai
-  Windows de la CI.
+  sous Linux x86-64, ARM64 (qemu), Wine et le vrai Windows de la CI
+  (charge sous un plafond de 64 Mo : pic 1,5 Mo, socle 4,7 Mo).
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut
