@@ -617,7 +617,11 @@ la traverse).
   dans un texte de 100 001 : sous Linux x86-64, il tourne dans 64 Mo
   d'espace d'adresses, en 0,17 s avec un pic de 5,7 Mo (le socle :
   0,99 s, 10,5 Mo ; l'interpréteur, construit sans LTO : 0,85 s,
-  25,9 Mo). Sur le vrai Windows : pas encore vérifié.
+  25,9 Mo). Sur le vrai Windows (run 51882057451), sous le plafond de
+  64 Mo, il donne la sortie de l'interpréteur en 143 ms avec un pic de
+  2,1 Mo (le socle : 382 ms, 11,6 Mo) ; les programmes des caractères et
+  des textes partagés (et leurs versions instrumentées et socle) y sont
+  tous conformes.
 
 ##### Mode instrumenté (tests seulement)
 
