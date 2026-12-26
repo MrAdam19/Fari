@@ -6,6 +6,8 @@ use super::*;
 mod textes;
 #[path = "autonome/caracteres.rs"]
 mod caracteres;
+#[path = "autonome/listes.rs"]
+mod listes;
 
 /// `fari compiler prog.fari --autonome --ir` dans un dossier neuf.
 fn ir_autonome(nom: &str, source: &str) -> Output {
@@ -94,11 +96,11 @@ fn autonome_refus() {
         // un booléen), répétés, mesurés, mis en texte, écrits, indexés,
         // tranchés, cherchés (« in »), parcourus et changés caractère par
         // caractère ; le reste est refusé.
-        ("texte_plus_liste", "quet t <- \"a\"\ndist(t + [1])\n", "Ligne 2 — « + » d'un texte et d'une valeur « sans type » (la valeur mise en texte)"),
+        ("texte_plus_nul", "quet t <- \"a\"\ndist(t + nul)\n", "Ligne 2 — « + » d'un texte et d'une valeur « sans type » (la valeur mise en texte)"),
         ("texte_plus_nul", "dist(\"a\" + nul)\n", "Ligne 1 — « + » d'un texte et d'une valeur « sans type »"),
         ("texte_sans_argument", "dist(texte())\n", "Ligne 1 — « texte » avec 0 argument : sans runtime, il en faut un seul."),
         ("texte_deux_arguments", "dist(str(1, 2))\n", "Ligne 1 — « str » avec 2 arguments : sans runtime, il en faut un seul."),
-        ("texte_sans_type", "dist(texte([1]))\n", "Ligne 1 — « texte » d'une valeur sans type"),
+        ("texte_sans_type", "dist(texte(nul))\n", "Ligne 1 — « texte » d'une valeur sans type"),
         ("texte_compare_mixte", "quet t <- \"a\"\nsi t = 1:\n    dist(1)\nci fine\n", "Ligne 2 — comparer un texte et un « entier »"),
         ("texte_verite", "quet t <- \"a\"\nsi t:\n    dist(1)\nci fine\n", "Ligne 2 — la valeur de vérité d'un texte (vrai s'il n'est pas vide)"),
         ("texte_repete_reel", "dist(\"ab\" * 2.0)\n", "Ligne 1 — « * » d'un texte et d'un « reel »"),
@@ -117,12 +119,13 @@ fn autonome_refus() {
         ("texte_lever", "quet t <- \"ab\"\nlever t\n", "Ligne 2 — « lever » d'un texte calculé"),
         ("texte_change_type", "quet t <- \"a\"\nt <- 2\n", "Ligne 2 — « t » change de type (texte puis entier)"),
         ("texte_annote", "quet t: texte <- 1\n", "Ligne 1 — un « entier » là où « texte » est attendu"),
-        ("texte_liste", "quet l <- [\"a\"]\n", "Ligne 1 — les listes, les dictionnaires et les parcours"),
+        ("texte_liste", "quet l <- [\"a\"]\n", "Ligne 1 — « l » reçoit une liste sans type d'éléments (écrite hors d'un endroit annoté « liste[T] ») : pas encore pris en charge sans runtime (niveau 4). Déclarez une variable annotée (« quet l: liste[entier] <- … »)."),
         ("texte_melange", "quet t <- \"a\"\nquet b <- vrai\nquet x <- t si b autrement 1.5\n", "Ligne 3 — un texte employé avec une valeur sans type"),
-        ("longueur_entier", "quet n: entier <- 1\ndist(longueur(n))\n", "Ligne 2 — « longueur » d'un « entier » (seuls les textes en ont une)"),
+        ("longueur_entier", "quet n: entier <- 1\ndist(longueur(n))\n", "Ligne 2 — « longueur » d'un « entier » (seuls les textes et les listes en ont une)"),
         ("entier_texte", "dist(entier(\"3\"))\n", "Ligne 1 — « entier » d'un texte"),
         ("longueur_calcul", "dist(longueur(\"ab\") + 1)\n", "Ligne 1 — calcul sur le résultat de « longueur »"),
-        ("liste", "quet n: entier <- 1\nquet l <- [n, 2]\n", "Ligne 2 — les listes, les dictionnaires et les parcours"),
+        ("liste", "quet n: entier <- 1\nquet l <- [n, 2]\n", "Ligne 2 — « l » reçoit une liste sans type d'éléments"),
+        ("dictionnaire", "quet d <- {\"a\": 1}\n", "Ligne 1 — les listes, les dictionnaires et les parcours"),
         ("predefinie", "quet x <- sin(1.0)\n", "Ligne 1 — la fonction prédéfinie « sin »"),
         ("plancher_dist", "quet x <- 2.5\ndist(plancher(x))\n", "Ligne 2 — « plancher » d'un réel : son résultat est un entier sans limite, ou un réel s'il est infini ; sans runtime, mettez-le dans une variable typée (« quet k: entier <- plancher(…) »)"),
         ("plancher_compare", "quet x <- 2.5\nsi plafond(x) < 3:\n    dist(1)\nci fine\n", "Ligne 2 — « plafond » d'un réel"),
@@ -144,10 +147,12 @@ fn autonome_refus() {
         ("mauvais_type", "quet v: bool <- 1\n", "Ligne 1 — un « entier » là où « bool » est attendu"),
         ("reel_recoit_entier", "quet n: entier <- 1\nquet r: reel <- n\n", "Ligne 2 — un « entier » là où « reel » est attendu"),
         ("argument", "savir f(b: bool):\n    dist(b)\nci fine\nf(1)\n", "Ligne 4 — un « entier » là où « bool » est attendu"),
-        // Listes typées : pas encore sans runtime (le mode automatique prend
-        // le socle).
-        ("liste_typee", "quet l: liste[entier] <- [1]\ndist(l)\n", "Ligne 1 — « l » est annotée « liste[entier] » : sans runtime, écrivez entier, reel, bool ou texte."),
-        ("parametre_liste_typee", "savir f(l: liste[reel]) rend reel:\n    rendre 1.5\nci fine\ndist(f([1.5]))\n", "Ligne 1 — le paramètre « l » de « f » est annoté « liste[reel] » : sans runtime, écrivez entier, reel, bool ou texte."),
+        // Listes : une liste sans type d'éléments (`liste`) est refusée (le
+        // mode automatique prend le socle) ; les refus des listes typées
+        // sont dans `autonome/listes.rs`.
+        ("liste_sans_type", "quet l: liste <- [1]\ndist(l)\n", "Ligne 1 — « l » est annotée « liste » : sans runtime, écrivez entier, reel, bool, texte ou liste[entier] (liste[reel], liste[bool], liste[texte])."),
+        ("parametre_liste_sans_type", "savir f(l: liste) rend reel:\n    rendre 1.5\nci fine\ndist(f([1.5]))\n", "Ligne 1 — le paramètre « l » de « f » est annoté « liste » : sans runtime, écrivez entier, reel, bool, texte ou liste[entier] (liste[reel], liste[bool], liste[texte])."),
+        ("resultat_liste_sans_type", "savir f() rend liste:\n    rendre [1.5]\nci fine\ndist(f())\n", "Ligne 1 — « f » rend « liste » : sans runtime, écrivez « rend entier » (ou reel, bool, texte, liste[entier]…)."),
         // La première construction fautive, dans l'ordre des lignes.
         ("premiere", "quet a: entier <- 1\nquet b <- 2\nsavir f(n):\n    rendre n\nci fine\n", "Ligne 2 — « b »"),
     ];
