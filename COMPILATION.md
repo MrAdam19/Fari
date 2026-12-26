@@ -564,9 +564,9 @@ la traverse).
   l'exécutable que si le programme en a besoin. Mesuré sous Linux x86-64
   (meilleur de trois lancements) sur « é日a😀 » répété, de 1 à 4 octets
   par caractère : `por cadhuna` parcourt 250 002 caractères en 8 ms,
-  1 000 002 en 30 ms et 2 000 001 en 61 ms, avec un pic de 5,8 Mo dans
-  les trois cas (le socle : 50, 197 et 398 ms, avec un pic de 13 à
-  100 Mo ; l'interpréteur, construit en mode release mais sans LTO : 161,
+  1 000 002 en 30 ms et 2 000 001 en 61 ms (le socle : 50, 197 et
+  398 ms, avec un pic de 13 à 100 Mo ; l'interpréteur, construit en mode
+  release mais sans LTO : 161,
   614 et 1 247 ms). Deux recherches d'un motif de 1 001 octets presque
   présent partout (« a » répété puis « b », présent à la fin, puis
   absent) prennent environ 0,07 s dans un texte de 10 000 001 octets ;
@@ -609,8 +609,8 @@ la traverse).
   de charge met 200 000 fois des nombres et des booléens en texte, écrit
   100 000 fois deux réels (jusqu'à 300 chiffres), et fait grandir un
   texte par interpolation jusqu'à 20 000 octets : sous Linux x86-64, il
-  tourne dans 64 Mo d'espace d'adresses, en 0,47 s (le socle : 1,57 s),
-  avec un pic de 5,6 Mo pour les deux. Sur le vrai Windows (run
+  tourne dans 64 Mo d'espace d'adresses, en 0,46 s avec un pic de
+  0,15 Mo (le socle : 1,57 s, 0,7 Mo). Sur le vrai Windows (run
   51866845840), sous le même plafond de 64 Mo, il donne la sortie de
   l'interpréteur en 237 ms avec un pic de 1,5 Mo (le socle : 513 ms,
   4,7 Mo) ; les programmes des mises en texte (et leurs versions
@@ -633,8 +633,8 @@ la traverse).
   100 000 fois un index, une tranche, un `in` et un remplacement sur des
   textes neufs, change 3 000 caractères d'un texte de 9 000, et cherche
   un motif de 1 001 octets dans un texte de 100 001 : sous Linux x86-64,
-  il tourne dans 64 Mo d'espace d'adresses, en 0,17 s avec un pic de
-  5,7 Mo (le socle : 0,99 s, 10,5 Mo ; l'interpréteur, construit sans
+  il tourne dans 64 Mo d'espace d'adresses, en 0,13 s avec un pic de
+  0,6 Mo (le socle : 1,00 s, 10,4 Mo ; l'interpréteur, construit sans
   LTO : 0,85 s, 25,9 Mo). Sur le vrai Windows (run 51882057451), sous le plafond de
   64 Mo, il donne la sortie de l'interpréteur en 143 ms avec un pic de
   2,1 Mo (le socle : 382 ms, 11,6 Mo) ; les programmes des caractères et
