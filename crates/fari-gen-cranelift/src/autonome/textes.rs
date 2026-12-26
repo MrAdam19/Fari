@@ -165,6 +165,20 @@ pub(crate) struct Textes {
     pub depuis_reel: Option<FuncId>,
     /// « vrai » et « faux » (constantes immortelles).
     pub booleens: Option<[DataId; 2]>,
+    /// `fari_position(t, i) -> octet` : début du caractère `i` (à partir
+    /// de 1, négatif depuis la fin), -1 hors bornes.
+    pub position: Option<FuncId>,
+    /// `fari_caractere(ctx, t, octet) -> t` : le caractère qui commence à
+    /// cet octet, un texte neuf.
+    pub caractere: Option<FuncId>,
+    /// `fari_remplacer(ctx, t, octet, v) -> t` : le caractère qui commence à
+    /// cet octet remplacé par le texte `v`.
+    pub remplacer: Option<FuncId>,
+    /// `fari_tranche(ctx, t, debut, fin, pas, bornes) -> t` (`bornes` : 1 si
+    /// le début est donné, 2 si la fin l'est).
+    pub tranche: Option<FuncId>,
+    /// `fari_contient(t, motif) -> 0 ou 1`.
+    pub contient: Option<FuncId>,
     /// Le texte vide (constante immortelle).
     vide: DataId,
     /// Début de l'état de l'allocateur dans le contexte.
@@ -177,25 +191,45 @@ pub(super) fn utilise_des_textes(m: &fari_ir::Module) -> bool {
     m.globales.contains(&fari_ir::Type::Texte) || m.fonctions.iter().any(|f| f.locaux.contains(&fari_ir::Type::Texte))
 }
 
-/// Types des valeurs que le programme met en texte (`VersTexte`).
+/// Fonctions de soutien dont le programme a besoin, en plus de celles de
+/// tous les programmes à textes : types des valeurs mises en texte
+/// (`VersTexte`), index, tranches, `in`, parcours.
 #[derive(Clone, Copy, Default)]
-pub(super) struct MisesEnTexte {
+pub(super) struct Besoins {
     pub entier: bool,
     pub reel: bool,
     pub booleen: bool,
+    pub position: bool,
+    pub caractere: bool,
+    pub remplacer: bool,
+    pub tranche: bool,
+    pub contient: bool,
 }
 
-pub(super) fn mises_en_texte(m: &fari_ir::Module) -> MisesEnTexte {
-    let mut r = MisesEnTexte::default();
+pub(super) fn besoins(m: &fari_ir::Module) -> Besoins {
+    use fari_ir::Instr as I;
+    let mut r = Besoins::default();
     for f in &m.fonctions {
         for i in f.blocs.iter().flat_map(|b| &b.instrs) {
-            if let fari_ir::Instr::VersTexte { src, .. } = i {
-                match f.type_de(*src) {
+            match i {
+                I::VersTexte { src, .. } => match f.type_de(*src) {
                     fari_ir::Type::Entier => r.entier = true,
                     fari_ir::Type::Reel => r.reel = true,
                     fari_ir::Type::Bool => r.booleen = true,
                     _ => {}
+                },
+                I::IndexTexte { .. } => {
+                    r.position = true;
+                    r.caractere = true;
                 }
+                I::CaractereA { .. } => r.caractere = true,
+                I::RemplacerCaractere { .. } => {
+                    r.position = true;
+                    r.remplacer = true;
+                }
+                I::TrancheTexte { .. } => r.tranche = true,
+                I::ContientTexte { .. } => r.contient = true,
+                _ => {}
             }
         }
     }
@@ -215,7 +249,7 @@ fn constante_immortelle(g: &mut Generateur, nom: &str, texte: &str) -> Result<Da
     Ok(id)
 }
 
-pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation, mises: MisesEnTexte) -> Result<Textes, String> {
+pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation, mises: Besoins) -> Result<Textes, String> {
     let sig = |g: &Generateur, n: usize, rend: bool| {
         let mut s: Signature = g.module.make_signature();
         s.params.extend((0..n).map(|_| AbiParam::new(types::I64)));
@@ -246,6 +280,11 @@ pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation, mis
     };
     let depuis_entier = if mises.entier { Some(declarer("fari_texte_entier", 2, true)?) } else { None };
     let depuis_reel = if mises.reel { Some(declarer("fari_texte_reel", 2, true)?) } else { None };
+    let position = if mises.position { Some(declarer("fari_position", 2, true)?) } else { None };
+    let caractere = if mises.caractere { Some(declarer("fari_caractere", 3, true)?) } else { None };
+    let remplacer = if mises.remplacer { Some(declarer("fari_remplacer", 4, true)?) } else { None };
+    let tranche = if mises.tranche { Some(declarer("fari_tranche", 6, true)?) } else { None };
+    let contient = if mises.contient { Some(declarer("fari_contient", 2, true)?) } else { None };
     let vide = constante_immortelle(g, "fari_texte_vide", "")?;
     let booleens = if mises.booleen {
         Some([constante_immortelle(g, "fari_texte_vrai", "vrai")?, constante_immortelle(g, "fari_texte_faux", "faux")?])
@@ -269,6 +308,11 @@ pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation, mis
         depuis_entier,
         depuis_reel,
         booleens,
+        position,
+        caractere,
+        remplacer,
+        tranche,
+        contient,
         vide,
         base,
         mode,
@@ -309,6 +353,21 @@ pub(super) fn definir(s: &mut Soutiens, t: &Textes, emplacements: &Emplacements)
             let n = o.appeler(b, ecrire, &[zone, p[1]])[0];
             nouveau_texte(b, o, t, p[0], zone, n);
         })?;
+    }
+    if let Some(f) = t.position {
+        s.fonction(f, |b, p, _| position(b, p))?;
+    }
+    if let Some(f) = t.caractere {
+        s.fonction(f, |b, p, o| caractere(b, p, o, t))?;
+    }
+    if let Some(f) = t.remplacer {
+        s.fonction(f, |b, p, o| remplacer(b, p, o, t))?;
+    }
+    if let Some(f) = t.tranche {
+        s.fonction(f, |b, p, o| tranche(b, p, o, t))?;
+    }
+    if let Some(f) = t.contient {
+        s.fonction(f, |b, p, _| contient(b, p))?;
     }
     s.fonction(t.epuisee, |b, p, o| memoire_epuisee(b, p, o, t, &memoire))?;
     s.fonction(t.capacite, |b, p, o| capacite_impossible(b, p, o, t, &panique, longueurs))?;
@@ -768,6 +827,456 @@ fn longueur(b: &mut FunctionBuilder, p: &[ir::Value]) {
     b.switch_to_block(fin);
     let n = b.block_params(fin)[0];
     b.ins().return_(&[n]);
+}
+
+/// Octet `i` (à partir de 0, après l'en-tête) du texte `x` (I32).
+fn octet(b: &mut FunctionBuilder, x: ir::Value, i: ir::Value) -> ir::Value {
+    let a = b.ins().iadd(x, i);
+    b.ins().uload8(types::I32, MemFlagsData::trusted(), a, 16)
+}
+
+/// L'octet `o` commence-t-il un caractère (il n'est pas 10xxxxxx) ?
+fn commence(b: &mut FunctionBuilder, o: ir::Value) -> ir::Value {
+    let haut = b.ins().band_imm_u(o, 0xC0);
+    b.ins().icmp_imm_u(IntCC::NotEqual, haut, 0x80)
+}
+
+/// Nombre d'octets (I64) du caractère dont `o` est le premier octet.
+fn largeur(b: &mut FunctionBuilder, o: ir::Value) -> ir::Value {
+    let mut n = b.ins().iconst(types::I64, 1);
+    for seuil in [0xC0, 0xE0, 0xF0] {
+        let plus = b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, o, seuil);
+        let plus = b.ins().uextend(types::I64, plus);
+        n = b.ins().iadd(n, plus);
+    }
+    n
+}
+
+/// `fari_position(t, i) -> octet` : début du caractère `i`, à partir de 1
+/// (vers l'avant) ou négatif depuis la fin (vers l'arrière) ; -1 hors
+/// bornes (et pour 0). Le temps est celui du chemin jusqu'au caractère.
+fn position(b: &mut FunctionBuilder, p: &[ir::Value]) {
+    let (x, i) = (p[0], p[1]);
+    let i64_ = types::I64;
+    let l = b.ins().load(i64_, MEM, x, 8);
+    let (avant, autre, arriere_debut, hors, trouve) =
+        (b.create_block(), b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    let (boucle, corps, arriere, recul) = (b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    b.append_block_param(trouve, i64_);
+    let positif = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, i, 0);
+    b.ins().brif(positif, avant, &[], autre, &[]);
+    // Vers l'avant : le i-ième début de caractère.
+    b.switch_to_block(avant);
+    b.append_block_param(boucle, i64_);
+    b.append_block_param(boucle, i64_);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().jump(boucle, &[arg(zero), arg(zero)]);
+    b.switch_to_block(boucle);
+    let (pos, c) = (b.block_params(boucle)[0], b.block_params(boucle)[1]);
+    let fini = b.ins().icmp(IntCC::Equal, pos, l);
+    b.ins().brif(fini, hors, &[], corps, &[]);
+    b.switch_to_block(corps);
+    let o8 = octet(b, x, pos);
+    let debut = commence(b, o8);
+    let un = b.ins().uextend(i64_, debut);
+    let c = b.ins().iadd(c, un);
+    let egal = b.ins().icmp(IntCC::Equal, c, i);
+    let ici = b.ins().band(debut, egal);
+    let suivant = b.ins().iadd_imm_s(pos, 1);
+    b.ins().brif(ici, trouve, &[arg(pos)], boucle, &[arg(suivant), arg(c)]);
+    // 0 : hors bornes ; négatif : vers l'arrière, |i| débuts de caractère.
+    b.switch_to_block(autre);
+    let nul = b.ins().icmp_imm_s(IntCC::Equal, i, 0);
+    b.ins().brif(nul, hors, &[], arriere_debut, &[]);
+    b.switch_to_block(arriere_debut);
+    b.append_block_param(arriere, i64_);
+    b.append_block_param(arriere, i64_);
+    // -i sans signe : 2⁶³ pour i64::MIN.
+    let k = b.ins().ineg(i);
+    b.ins().jump(arriere, &[arg(l), arg(k)]);
+    b.switch_to_block(arriere);
+    let (pos, k) = (b.block_params(arriere)[0], b.block_params(arriere)[1]);
+    let au_debut = b.ins().icmp_imm_s(IntCC::Equal, pos, 0);
+    b.ins().brif(au_debut, hors, &[], recul, &[]);
+    b.switch_to_block(recul);
+    let pos = b.ins().iadd_imm_s(pos, -1);
+    let o8 = octet(b, x, pos);
+    let debut = commence(b, o8);
+    let un = b.ins().uextend(i64_, debut);
+    let k = b.ins().isub(k, un);
+    let dernier = b.ins().icmp_imm_s(IntCC::Equal, k, 0);
+    let ici = b.ins().band(debut, dernier);
+    b.ins().brif(ici, trouve, &[arg(pos)], arriere, &[arg(pos), arg(k)]);
+    b.switch_to_block(hors);
+    let moins = b.ins().iconst(i64_, -1);
+    b.ins().return_(&[moins]);
+    b.switch_to_block(trouve);
+    let r = b.block_params(trouve)[0];
+    b.ins().return_(&[r]);
+}
+
+/// `fari_caractere(ctx, t, octet) -> t` : le caractère qui commence à cet
+/// octet, un texte neuf.
+fn caractere(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes) {
+    let (ctx, x, pos) = (p[0], p[1], p[2]);
+    let o8 = octet(b, x, pos);
+    let w = largeur(b, o8);
+    let source = b.ins().iadd(x, pos);
+    let source = b.ins().iadd_imm_s(source, 16);
+    nouveau_texte(b, o, t, ctx, source, w);
+}
+
+/// `fari_remplacer(ctx, t, octet, v) -> t` : le caractère qui commence à
+/// cet octet remplacé par tout le texte `v` (vide : le caractère ôté), un
+/// texte neuf (le texte vide constant si rien ne reste).
+fn remplacer(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes) {
+    let (ctx, x, pos, v) = (p[0], p[1], p[2], p[3]);
+    let i64_ = types::I64;
+    let l = b.ins().load(i64_, MEM, x, 8);
+    let lv = b.ins().load(i64_, MEM, v, 8);
+    let o8 = octet(b, x, pos);
+    let w = largeur(b, o8);
+    let reste = b.ins().iadd(pos, w);
+    let apres = b.ins().isub(l, reste);
+    let sans = b.ins().isub(l, w);
+    let n = b.ins().iadd(sans, lv);
+    let (rendre_vide, plein) = (b.create_block(), b.create_block());
+    let vide = b.ins().icmp_imm_s(IntCC::Equal, n, 0);
+    b.ins().brif(vide, rendre_vide, &[], plein, &[]);
+    b.switch_to_block(rendre_vide);
+    let a = o.adresse(b, t.vide);
+    b.ins().return_(&[a]);
+    b.switch_to_block(plein);
+    let f = t.allouer;
+    let q = o.appeler(b, f, &[ctx, n])[0];
+    let d = b.ins().iadd_imm_s(q, 16);
+    let sx = b.ins().iadd_imm_s(x, 16);
+    let sv = b.ins().iadd_imm_s(v, 16);
+    let copier = o.s.copier;
+    o.appeler(b, copier, &[d, sx, pos]);
+    let d2 = b.ins().iadd(d, pos);
+    o.appeler(b, copier, &[d2, sv, lv]);
+    let d3 = b.ins().iadd(d2, lv);
+    let s3 = b.ins().iadd(sx, reste);
+    o.appeler(b, copier, &[d3, s3, apres]);
+    b.ins().return_(&[q]);
+}
+
+/// Octet où commence le caractère `cible` (à partir de 0, au plus le nombre
+/// de caractères : la fin), depuis le caractère `c` qui commence à `pos`.
+fn avancer(b: &mut FunctionBuilder, x: ir::Value, pos: ir::Value, c: ir::Value, cible: ir::Value) -> ir::Value {
+    let i64_ = types::I64;
+    let (boucle, corps, fin) = (b.create_block(), b.create_block(), b.create_block());
+    b.append_block_param(boucle, i64_);
+    b.append_block_param(boucle, i64_);
+    b.append_block_param(fin, i64_);
+    b.ins().jump(boucle, &[arg(pos), arg(c)]);
+    b.switch_to_block(boucle);
+    let (pos, c) = (b.block_params(boucle)[0], b.block_params(boucle)[1]);
+    let la = b.ins().icmp(IntCC::Equal, c, cible);
+    b.ins().brif(la, fin, &[arg(pos)], corps, &[]);
+    b.switch_to_block(corps);
+    let o8 = octet(b, x, pos);
+    let w = largeur(b, o8);
+    let pos = b.ins().iadd(pos, w);
+    let c = b.ins().iadd_imm_s(c, 1);
+    b.ins().jump(boucle, &[arg(pos), arg(c)]);
+    b.switch_to_block(fin);
+    b.block_params(fin)[0]
+}
+
+/// Parcours des caractères d'une tranche, octets [`debut`, `fin`[, vers
+/// l'avant ou (`arriere`) vers l'arrière, en en prenant un tous les `pas`
+/// (sans signe, au moins 1), le premier compris. Rend le nombre d'octets
+/// pris ; avec `vers`, les y copie à la suite.
+#[allow(clippy::too_many_arguments)]
+fn parcourir_tranche(
+    b: &mut FunctionBuilder,
+    o: &mut Outils,
+    x: ir::Value,
+    debut: ir::Value,
+    fin: ir::Value,
+    pas: ir::Value,
+    arriere: bool,
+    vers: Option<ir::Value>,
+) -> ir::Value {
+    let i64_ = types::I64;
+    let (boucle, caractere, prendre, sauter, suite, fini) =
+        (b.create_block(), b.create_block(), b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    // Paramètres : position (vers l'avant, début du caractère suivant ;
+    // vers l'arrière, fin du précédent), caractères à sauter, octets pris.
+    for _ in 0..3 {
+        b.append_block_param(boucle, i64_);
+    }
+    b.append_block_param(fini, i64_);
+    let zero = b.ins().iconst(i64_, 0);
+    let depart = if arriere { fin } else { debut };
+    b.ins().jump(boucle, &[arg(depart), arg(zero), arg(zero)]);
+    b.switch_to_block(boucle);
+    let (pos, reste, pris) = (b.block_params(boucle)[0], b.block_params(boucle)[1], b.block_params(boucle)[2]);
+    let borne = if arriere { debut } else { fin };
+    let au_bout = b.ins().icmp(IntCC::Equal, pos, borne);
+    b.ins().brif(au_bout, fini, &[arg(pris)], caractere, &[]);
+    b.switch_to_block(caractere);
+    // Le caractère : son début et sa largeur.
+    let (debut_c, w) = if arriere {
+        let (recul, trouve) = (b.create_block(), b.create_block());
+        b.append_block_param(recul, i64_);
+        b.append_block_param(trouve, i64_);
+        let p = b.ins().iadd_imm_s(pos, -1);
+        b.ins().jump(recul, &[arg(p)]);
+        b.switch_to_block(recul);
+        let p = b.block_params(recul)[0];
+        let o8 = octet(b, x, p);
+        let d = commence(b, o8);
+        let avant = b.ins().iadd_imm_s(p, -1);
+        b.ins().brif(d, trouve, &[arg(p)], recul, &[arg(avant)]);
+        b.switch_to_block(trouve);
+        let p = b.block_params(trouve)[0];
+        let w = b.ins().isub(pos, p);
+        (p, w)
+    } else {
+        let o8 = octet(b, x, pos);
+        (pos, largeur(b, o8))
+    };
+    let suivante = if arriere { debut_c } else { b.ins().iadd(pos, w) };
+    b.append_block_param(suite, i64_);
+    b.append_block_param(suite, i64_);
+    let maintenant = b.ins().icmp_imm_s(IntCC::Equal, reste, 0);
+    b.ins().brif(maintenant, prendre, &[], sauter, &[]);
+    b.switch_to_block(prendre);
+    if let Some(vers) = vers {
+        let d = b.ins().iadd(vers, pris);
+        let s = b.ins().iadd(x, debut_c);
+        let s = b.ins().iadd_imm_s(s, 16);
+        let copier = o.s.copier;
+        o.appeler(b, copier, &[d, s, w]);
+    }
+    let pris2 = b.ins().iadd(pris, w);
+    let reste2 = b.ins().iadd_imm_s(pas, -1);
+    b.ins().jump(suite, &[arg(reste2), arg(pris2)]);
+    b.switch_to_block(sauter);
+    let reste3 = b.ins().iadd_imm_s(reste, -1);
+    b.ins().jump(suite, &[arg(reste3), arg(pris)]);
+    b.switch_to_block(suite);
+    let (reste, pris) = (b.block_params(suite)[0], b.block_params(suite)[1]);
+    b.ins().jump(boucle, &[arg(suivante), arg(reste), arg(pris)]);
+    b.switch_to_block(fini);
+    b.block_params(fini)[0]
+}
+
+/// `fari_tranche(ctx, t, debut, fin, pas, bornes) -> t` : comme
+/// `fari_commun::tranche::indices` (bornes à partir de 1, fin comprise,
+/// négatives depuis la fin ; `pas` non nul), en temps linéaire. Tout le
+/// texte : lui-même (une référence de plus) ; rien : le texte vide.
+fn tranche(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes) {
+    let (ctx, x, debut, fin, pas, bornes) = (p[0], p[1], p[2], p[3], p[4], p[5]);
+    let i64_ = types::I64;
+    let f = t.longueur;
+    let n = o.appeler(b, f, &[x])[0];
+    let zero = b.ins().iconst(i64_, 0);
+    // Premier caractère : (d - 1).max(0) ou (n + d).max(0), 0 sans début ;
+    // au plus n.
+    let d_positif = b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, debut, 0);
+    let a = b.ins().iadd_imm_s(debut, -1);
+    let a = b.ins().smax(a, zero);
+    let c = b.ins().iadd(n, debut);
+    let c = b.ins().smax(c, zero);
+    let si = b.ins().select(d_positif, a, c);
+    let avec_debut = b.ins().band_imm_u(bornes, 1);
+    let si = b.ins().select(avec_debut, si, zero);
+    let si = b.ins().smin(si, n);
+    // Fin exclue : f.min(n) ou (n + f + 1).max(0), n sans fin.
+    let f_positif = b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, fin, 0);
+    let a = b.ins().smin(fin, n);
+    let c = b.ins().iadd(n, fin);
+    let c = b.ins().iadd_imm_s(c, 1);
+    let c = b.ins().smax(c, zero);
+    let ei = b.ins().select(f_positif, a, c);
+    let avec_fin = b.ins().band_imm_u(bornes, 2);
+    let ei = b.ins().select(avec_fin, ei, n);
+    let (rendre_vide, quelque_chose) = (b.create_block(), b.create_block());
+    let rien = b.ins().icmp(IntCC::SignedGreaterThanOrEqual, si, ei);
+    b.ins().brif(rien, rendre_vide, &[], quelque_chose, &[]);
+    b.switch_to_block(rendre_vide);
+    let v = o.adresse(b, t.vide);
+    b.ins().return_(&[v]);
+    b.switch_to_block(quelque_chose);
+    // Octets des deux bornes, en un passage.
+    let bsi = avancer(b, x, zero, zero, si);
+    let bei = avancer(b, x, bsi, si, ei);
+    let (un, autre, tout, morceau_b, montant, descendant) =
+        (b.create_block(), b.create_block(), b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    let pas_un = b.ins().icmp_imm_s(IntCC::Equal, pas, 1);
+    b.ins().brif(pas_un, un, &[], autre, &[]);
+    // Pas 1 : les octets d'un seul tenant.
+    b.switch_to_block(un);
+    let l = b.ins().load(i64_, MEM, x, 8);
+    let depuis_debut = b.ins().icmp_imm_s(IntCC::Equal, bsi, 0);
+    let jusqu_a_fin = b.ins().icmp(IntCC::Equal, bei, l);
+    let entier = b.ins().band(depuis_debut, jusqu_a_fin);
+    b.ins().brif(entier, tout, &[], morceau_b, &[]);
+    b.switch_to_block(tout);
+    let f = t.retenir;
+    o.appeler(b, f, &[ctx, x]);
+    b.ins().return_(&[x]);
+    b.switch_to_block(morceau_b);
+    let m = b.ins().isub(bei, bsi);
+    let source = b.ins().iadd(x, bsi);
+    let source = b.ins().iadd_imm_s(source, 16);
+    let f = t.allouer;
+    let q = o.appeler(b, f, &[ctx, m])[0];
+    let d = b.ins().iadd_imm_s(q, 16);
+    let copier = o.s.copier;
+    o.appeler(b, copier, &[d, source, m]);
+    b.ins().return_(&[q]);
+    // Autre pas : la taille d'abord (un passage), puis la copie.
+    b.switch_to_block(autre);
+    let positif = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, pas, 0);
+    b.ins().brif(positif, montant, &[], descendant, &[]);
+    for (bloc, arriere) in [(montant, false), (descendant, true)] {
+        b.switch_to_block(bloc);
+        // |pas| sans signe (2⁶³ pour i64::MIN).
+        let k = if arriere { b.ins().ineg(pas) } else { pas };
+        let taille = parcourir_tranche(b, o, x, bsi, bei, k, arriere, None);
+        let f = t.allouer;
+        let q = o.appeler(b, f, &[ctx, taille])[0];
+        let d = b.ins().iadd_imm_s(q, 16);
+        parcourir_tranche(b, o, x, bsi, bei, k, arriere, Some(d));
+        b.ins().return_(&[q]);
+    }
+}
+
+/// Module des empreintes de `fari_contient` (premier de Mersenne 2⁶¹ − 1)
+/// et leur base.
+const MODULE_EMPREINTE: i64 = (1 << 61) - 1;
+const BASE_EMPREINTE: i64 = 0x1D2C_3B4A_5968_7F01;
+
+/// `s` (< 2⁶²) modulo 2⁶¹ − 1.
+fn plier(b: &mut FunctionBuilder, s: ir::Value) -> ir::Value {
+    let bas = b.ins().band_imm_u(s, MODULE_EMPREINTE);
+    let haut = b.ins().ushr_imm_u(s, 61);
+    let s = b.ins().iadd(bas, haut);
+    let trop = b.ins().icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, s, MODULE_EMPREINTE);
+    let moins = b.ins().iadd_imm_s(s, -MODULE_EMPREINTE);
+    b.ins().select(trop, moins, s)
+}
+
+/// `x * y` modulo 2⁶¹ − 1 (`x`, `y` déjà réduits).
+fn multiplier_mod(b: &mut FunctionBuilder, x: ir::Value, y: ir::Value) -> ir::Value {
+    let bas = b.ins().imul(x, y);
+    let haut = b.ins().umulhi(x, y);
+    // Produit = haut·2⁶⁴ + bas ; ses bits au-delà du 61e, puis les 61 premiers.
+    let h = b.ins().ishl_imm_u(haut, 3);
+    let milieu = b.ins().ushr_imm_u(bas, 61);
+    let dessus = b.ins().bor(h, milieu);
+    let dessous = b.ins().band_imm_u(bas, MODULE_EMPREINTE);
+    let s = b.ins().iadd(dessus, dessous);
+    plier(b, s)
+}
+
+/// `fari_contient(t, motif) -> 0 ou 1` : comme `str::contains` (le motif
+/// vide est partout). Empreintes glissantes (Rabin-Karp, modulo 2⁶¹ − 1),
+/// chaque égalité d'empreintes vérifiée octet par octet : temps linéaire,
+/// hors collisions d'empreintes.
+fn contient(b: &mut FunctionBuilder, p: &[ir::Value]) {
+    let (x, motif) = (p[0], p[1]);
+    let i64_ = types::I64;
+    let n = b.ins().load(i64_, MEM, x, 8);
+    let m = b.ins().load(i64_, MEM, motif, 8);
+    let (oui, non, possible, debut_b, premiers, premiers_corps, recherche, verifier, verifier_corps, avancer_b) = (
+        b.create_block(),
+        b.create_block(),
+        b.create_block(),
+        b.create_block(),
+        b.create_block(),
+        b.create_block(),
+        b.create_block(),
+        b.create_block(),
+        b.create_block(),
+        b.create_block(),
+    );
+    let vide = b.ins().icmp_imm_s(IntCC::Equal, m, 0);
+    b.ins().brif(vide, oui, &[], possible, &[]);
+    b.switch_to_block(possible);
+    let trop_long = b.ins().icmp(IntCC::UnsignedGreaterThan, m, n);
+    b.ins().brif(trop_long, non, &[], debut_b, &[]);
+    // Empreintes du motif et des m premiers octets ; base^(m-1).
+    b.switch_to_block(debut_b);
+    for _ in 0..4 {
+        b.append_block_param(premiers, i64_);
+    }
+    let zero = b.ins().iconst(i64_, 0);
+    let un = b.ins().iconst(i64_, 1);
+    b.ins().jump(premiers, &[arg(zero), arg(zero), arg(zero), arg(un)]);
+    b.switch_to_block(premiers);
+    // Ces paramètres, à la sortie de la boucle, servent à la recherche.
+    let (j, ht0, hm, puissance) =
+        (b.block_params(premiers)[0], b.block_params(premiers)[1], b.block_params(premiers)[2], b.block_params(premiers)[3]);
+    b.append_block_param(recherche, i64_);
+    b.append_block_param(recherche, i64_);
+    let fini = b.ins().icmp(IntCC::Equal, j, m);
+    b.ins().brif(fini, recherche, &[arg(zero), arg(ht0)], premiers_corps, &[]);
+    b.switch_to_block(premiers_corps);
+    let base = b.ins().iconst(i64_, BASE_EMPREINTE);
+    let ot = octet(b, x, j);
+    let ot = b.ins().uextend(i64_, ot);
+    let om = octet(b, motif, j);
+    let om = b.ins().uextend(i64_, om);
+    let ht1 = multiplier_mod(b, ht0, base);
+    let ht1 = b.ins().iadd(ht1, ot);
+    let ht1 = plier(b, ht1);
+    let hm1 = multiplier_mod(b, hm, base);
+    let hm1 = b.ins().iadd(hm1, om);
+    let hm1 = plier(b, hm1);
+    let suivante = multiplier_mod(b, puissance, base);
+    let pas_premier = b.ins().icmp_imm_s(IntCC::NotEqual, j, 0);
+    let puissance1 = b.ins().select(pas_premier, suivante, puissance);
+    let j1 = b.ins().iadd_imm_s(j, 1);
+    b.ins().jump(premiers, &[arg(j1), arg(ht1), arg(hm1), arg(puissance1)]);
+    // Fenêtre à `pos` : égalité d'empreintes, vérifiée ; sinon glissement.
+    b.switch_to_block(recherche);
+    let (pos, ht) = (b.block_params(recherche)[0], b.block_params(recherche)[1]);
+    b.append_block_param(verifier, i64_);
+    let egales = b.ins().icmp(IntCC::Equal, ht, hm);
+    b.ins().brif(egales, verifier, &[arg(zero)], avancer_b, &[]);
+    b.switch_to_block(verifier);
+    let k = b.block_params(verifier)[0];
+    let tout = b.ins().icmp(IntCC::Equal, k, m);
+    b.ins().brif(tout, oui, &[], verifier_corps, &[]);
+    b.switch_to_block(verifier_corps);
+    let i = b.ins().iadd(pos, k);
+    let ot = octet(b, x, i);
+    let om = octet(b, motif, k);
+    let meme = b.ins().icmp(IntCC::Equal, ot, om);
+    let k = b.ins().iadd_imm_s(k, 1);
+    b.ins().brif(meme, verifier, &[arg(k)], avancer_b, &[]);
+    b.switch_to_block(avancer_b);
+    let bout = b.ins().iadd(pos, m);
+    let au_bout = b.ins().icmp(IntCC::Equal, bout, n);
+    let glisser = b.create_block();
+    b.ins().brif(au_bout, non, &[], glisser, &[]);
+    b.switch_to_block(glisser);
+    let base = b.ins().iconst(i64_, BASE_EMPREINTE);
+    let sortant = octet(b, x, pos);
+    let sortant = b.ins().uextend(i64_, sortant);
+    let entrant = octet(b, x, bout);
+    let entrant = b.ins().uextend(i64_, entrant);
+    let retire = multiplier_mod(b, sortant, puissance);
+    let ht = b.ins().iadd_imm_s(ht, MODULE_EMPREINTE);
+    let ht = b.ins().isub(ht, retire);
+    let ht = plier(b, ht);
+    let ht = multiplier_mod(b, ht, base);
+    let ht = b.ins().iadd(ht, entrant);
+    let ht = plier(b, ht);
+    let pos = b.ins().iadd_imm_s(pos, 1);
+    b.ins().jump(recherche, &[arg(pos), arg(ht)]);
+    b.switch_to_block(oui);
+    let r = b.ins().iconst(i64_, 1);
+    b.ins().return_(&[r]);
+    b.switch_to_block(non);
+    let r = b.ins().iconst(i64_, 0);
+    b.ins().return_(&[r]);
 }
 
 /// Ajoute à `ligne` la constante `d` de `n` octets.

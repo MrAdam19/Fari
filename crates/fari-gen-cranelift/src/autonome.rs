@@ -72,6 +72,12 @@ pub const VALEUR_REEL: u64 = 1;
 /// Réel entier écrit sans « .0 ».
 pub const VALEUR_REEL_SANS_DECIMALE: u64 = 2;
 pub const SORTIE_FERMEE: &str = "Sortie standard fermée (tuyau rompu).";
+/// Index d'un texte hors bornes (`CTX_A` : l'index) : « Index N hors
+/// bornes. », comme l'interpréteur.
+pub const CODE_INDEX: u64 = 11;
+/// Écriture à un index d'un texte hors bornes (`CTX_A` : l'index, `CTX_B` :
+/// la longueur) : « Index N hors bornes (longueur L). ».
+pub const CODE_INDEX_LONGUEUR: u64 = 12;
 
 /// Nombre de caractères le plus grand d'un entier de 64 bits écrit en
 /// décimal (`-9223372036854775808`).
@@ -408,7 +414,7 @@ fn declarer_soutien(g: &mut Generateur, linux: bool, instrumentation: Instrument
     // L'état de l'allocateur des textes suit les variables globales.
     let fin_globales = CTX_GLOBALES as usize + 8 * g.m.globales.len();
     let textes = if avec_textes {
-        Some(textes::declarer(g, fin_globales as i32, instrumentation, textes::mises_en_texte(g.m))?)
+        Some(textes::declarer(g, fin_globales as i32, instrumentation, textes::besoins(g.m))?)
     } else {
         None
     };
@@ -1436,6 +1442,10 @@ const DEPASSEMENT: &str = "Dépassement : ";
 const DEPASSEMENT_FIN: &str = " ne tient pas dans un entier de 64 bits (entier typé).";
 const EXPOSANT: &str = "Puissance d'entiers typés : l'exposant ";
 const EXPOSANT_FIN: &str = " est négatif (écrire des réels pour un résultat fractionnaire).";
+const INDEX: &str = "Index ";
+const INDEX_FIN: &str = " hors bornes.";
+const INDEX_LONGUEUR: &str = " hors bornes (longueur ";
+const INDEX_LONGUEUR_FIN: &str = ").";
 const INDICE: &str = "\n  ↳ Vouliez-vous dire « ";
 const INDICE_FIN: &str = " » ?";
 
@@ -1508,6 +1518,8 @@ impl Rapport {
                         fir::Instr::OpReel { op: fir::OpReel::Modulo, .. } => {
                             codes.insert(code_erreur::MODULO_PAR_ZERO);
                         }
+                        fir::Instr::IndexTexte { .. } => { codes.insert(CODE_INDEX); }
+                        fir::Instr::RemplacerCaractere { .. } => { codes.insert(CODE_INDEX_LONGUEUR); }
                         fir::Instr::LeverAvecValeur { avant, valeur, apres, sans_decimale, .. } => {
                             let t = |x: &fir::Texte| m.textes[x.0 as usize].len();
                             let genre = match (f.type_de(*valeur), sans_decimale) {
@@ -1549,6 +1561,8 @@ impl Rapport {
                     self.valeur_max + if c >> 8 == VALEUR_ENTIER { chiffres } else { affichage_reel::TAILLE_REEL as usize }
                 }
                 code_erreur::EXPOSANT_NEGATIF => EXPOSANT.len() + chiffres + EXPOSANT_FIN.len(),
+                CODE_INDEX => INDEX.len() + chiffres + INDEX_FIN.len(),
+                CODE_INDEX_LONGUEUR => INDEX.len() + 2 * chiffres + INDEX_LONGUEUR.len() + INDEX_LONGUEUR_FIN.len(),
                 c if c & 0xFF == code_erreur::DEPASSEMENT => DEPASSEMENT.len() + 2 * chiffres + 6 + DEPASSEMENT_FIN.len(),
                 c => message_fixe(c).map_or(0, str::len),
             })
@@ -1583,6 +1597,15 @@ impl Rapport {
                 code_erreur::EXPOSANT_NEGATIF => {
                     ajouter(EXPOSANT)?;
                     ajouter(EXPOSANT_FIN)?;
+                }
+                CODE_INDEX => {
+                    ajouter(INDEX)?;
+                    ajouter(INDEX_FIN)?;
+                }
+                CODE_INDEX_LONGUEUR => {
+                    ajouter(INDEX)?;
+                    ajouter(INDEX_LONGUEUR)?;
+                    ajouter(INDEX_LONGUEUR_FIN)?;
                 }
                 c if c & 0xFF == code_erreur::DEPASSEMENT => {
                     ajouter(DEPASSEMENT)?;
@@ -1669,6 +1692,18 @@ impl Rapport {
                     constante(b, o, EXPOSANT);
                     ligne.entier(b, o, x);
                     constante(b, o, EXPOSANT_FIN);
+                }
+                CODE_INDEX => {
+                    constante(b, o, INDEX);
+                    ligne.entier(b, o, x);
+                    constante(b, o, INDEX_FIN);
+                }
+                CODE_INDEX_LONGUEUR => {
+                    constante(b, o, INDEX);
+                    ligne.entier(b, o, x);
+                    constante(b, o, INDEX_LONGUEUR);
+                    ligne.entier(b, o, y);
+                    constante(b, o, INDEX_LONGUEUR_FIN);
                 }
                 c if c & 0xFF == CODE_VALEUR => {
                     ligne.texte(b, o, x);
@@ -1794,6 +1829,7 @@ mod tests {
         let mut f = fir::Fonction::nouvelle("principale", &[], None);
         let (a, n, r, c, k, x) = (f.local(Type::Texte), f.local(Type::Entier), f.local(Type::Texte), f.local(Type::Texte), f.local(Type::Entier), f.local(Type::Bool));
         let (y, e) = (f.local(Type::Reel), f.local(Type::Texte));
+        let (z, w) = (f.local(Type::Entier), f.local(Type::Texte));
         f.blocs[0].instrs = vec![
             Instr::TexteConstant { dst: a, texte: fir::Texte(1) },
             Instr::EcrireGlobale { globale: 0, src: a },
@@ -1810,6 +1846,16 @@ mod tests {
             Instr::VersTexte { dst: e, src: y },
             Instr::VersTexte { dst: e, src: x },
             Instr::Ecrire { morceaux: vec![Morceau::Valeur(e)], echec: SiEchec::remonter(3) },
+            // Caractère à un octet, index, tranches, in, octets, remplacement.
+            Instr::Constante { dst: z, val: Constante::Entier(0) },
+            Instr::CaractereA { dst: w, suite: z, texte: c, position: z },
+            Instr::IndexTexte { dst: e, texte: c, indice: n, echec: SiEchec::remonter(4) },
+            Instr::TrancheTexte { dst: e, texte: c, debut: Some(n), fin: None, pas: k },
+            Instr::TrancheTexte { dst: e, texte: c, debut: None, fin: Some(n), pas: n },
+            Instr::ContientTexte { dst: x, texte: c, motif: w },
+            Instr::OctetsTexte { dst: z, texte: c },
+            Instr::RemplacerCaractere { dst: c, texte: c, indice: n, valeur: w, echec: SiEchec::remonter(5) },
+            Instr::Ecrire { morceaux: vec![Morceau::Valeur(c), Morceau::Valeur(e), Morceau::Valeur(x), Morceau::Valeur(z)], echec: SiEchec::remonter(6) },
         ];
         f.blocs[0].fin = Fin::Rendre(None);
         m.principale = m.ajouter(f);
@@ -1827,6 +1873,9 @@ mod tests {
                 let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
                 assert!(contient("fari_allouer") && contient("memory allocation of ") && contient("capacity overflow"), "{triple}");
                 assert!(contient("fari_texte_entier") && contient("fari_texte_reel") && contient("fari_texte_vrai"), "{triple}");
+                for nom in ["fari_position", "fari_caractere", "fari_remplacer", "fari_tranche", "fari_contient", " hors bornes (longueur "] {
+                    assert!(contient(nom), "{triple} {nom}");
+                }
                 assert_eq!(contient("fuite de mémoire"), instrumentation.active(), "{triple} {instrumentation:?}");
                 if triple.contains("windows") {
                     for nom in KERNEL32_TEXTES {
@@ -1842,6 +1891,9 @@ mod tests {
         let objet = generer_autonome(&sans, "x86_64-unknown-linux-musl").unwrap();
         let contient = |s: &[u8]| objet.windows(s.len()).any(|w| w == s);
         assert!(!contient(b"fari_texte_entier") && !contient(b"fari_texte_reel") && !contient(b"fari_texte_vrai"));
+        for nom in ["fari_position", "fari_caractere", "fari_remplacer", "fari_tranche", "fari_contient", " hors bornes"] {
+            assert!(!contient(nom.as_bytes()), "{nom}");
+        }
         // Sans texte, rien de tout cela.
         let objet = generer_autonome(&module_autonome(), "x86_64-unknown-linux-musl").unwrap();
         assert!(!objet.windows(12).any(|w| w == b"fari_allouer"));

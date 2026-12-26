@@ -449,6 +449,26 @@ pub enum Instr {
     /// l'écrit (`dst` : `Texte`, niveau 4). La mémoire épuisée arrête le
     /// programme, comme dans la runtime.
     VersTexte { dst: Local, src: Local },
+    /// `texte[indice]` (`indice` : `Entier`, à partir de 1, négatif depuis
+    /// la fin) : le caractère, un texte neuf ; hors bornes, l'erreur de
+    /// l'interpréteur (niveau 4).
+    IndexTexte { dst: Local, texte: Local, indice: Local, echec: SiEchec },
+    /// `texte[debut..fin pas pas]` : bornes `Entier` ou absentes, `pas`
+    /// `Entier` non nul (vérifié avant), comme `fari_commun::tranche`
+    /// (niveau 4).
+    TrancheTexte { dst: Local, texte: Local, debut: Option<Local>, fin: Option<Local>, pas: Local },
+    /// `motif in texte` (deux `Texte`) : `dst` (`Bool`) (niveau 4).
+    ContientTexte { dst: Local, texte: Local, motif: Local },
+    /// Nombre d'octets d'un `Texte` (`dst` : `Entier`, niveau 4).
+    OctetsTexte { dst: Local, texte: Local },
+    /// Le caractère qui commence à l'octet `position` (`Entier`, un début
+    /// de caractère avant la fin) d'un `Texte` : `dst` (`Texte`), et
+    /// `suite` (`Entier`), l'octet qui le suit (niveau 4).
+    CaractereA { dst: Local, suite: Local, texte: Local, position: Local },
+    /// `texte[indice] <- valeur` (`valeur` : `Texte`) : le texte où le
+    /// caractère `indice` est remplacé par `valeur`, un texte neuf ; hors
+    /// bornes, l'erreur de l'interpréteur (niveau 4).
+    RemplacerCaractere { dst: Local, texte: Local, indice: Local, valeur: Local, echec: SiEchec },
 }
 
 /// Morceau d'une ligne écrite par [`Instr::Ecrire`].
@@ -497,7 +517,9 @@ impl Instr {
             | MettreDeCote { dst } | Fermeture { dst, .. } | Capture { dst, .. } | AppelValeur { dst, .. }
             | LireArgument { dst, .. } | FonctionReelle { dst, .. } | FonctionEntiere { dst, .. }
             | ReelVersEntier { dst, .. } | TexteConstant { dst, .. } | Concatener { dst, .. } | Repeter { dst, .. }
-            | LongueurTexte { dst, .. } | VersTexte { dst, .. } => Some(*dst),
+            | LongueurTexte { dst, .. } | VersTexte { dst, .. } | IndexTexte { dst, .. } | TrancheTexte { dst, .. }
+            | ContientTexte { dst, .. } | OctetsTexte { dst, .. } | CaractereA { dst, .. }
+            | RemplacerCaractere { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
@@ -516,7 +538,8 @@ impl Instr {
             | LeverValeur { echec, .. } | BorneDe { echec, .. } | Indexer { echec, .. } | IndexerEcrire { echec, .. }
             | Tranche { echec, .. } | TrancheEcrire { echec, .. } | Elements { echec, .. } | Methode { echec, .. }
             | Contient { echec, .. } | Predefinie { echec, .. } | Remettre { echec, .. } | Echouer { echec }
-            | AppelValeur { echec, .. } | Ecrire { echec, .. } | LeverAvecValeur { echec, .. } => Some(*echec),
+            | AppelValeur { echec, .. } | Ecrire { echec, .. } | LeverAvecValeur { echec, .. }
+            | IndexTexte { echec, .. } | RemplacerCaractere { echec, .. } => Some(*echec),
             _ => None,
         }
     }
@@ -789,6 +812,28 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         }
                         est(*dst, Texte, "mise en texte")
                     }
+                    Instr::IndexTexte { dst, texte: t, indice, .. } => {
+                        est(*t, Texte, "index")?; est(*indice, Entier, "index")?; est(*dst, Texte, "index")
+                    }
+                    Instr::TrancheTexte { dst, texte: t, debut, fin, pas } => {
+                        est(*t, Texte, "tranche")?;
+                        for borne in [debut, fin].into_iter().flatten() {
+                            est(*borne, Entier, "tranche")?;
+                        }
+                        est(*pas, Entier, "tranche")?; est(*dst, Texte, "tranche")
+                    }
+                    Instr::ContientTexte { dst, texte: t, motif } => {
+                        est(*t, Texte, "in")?; est(*motif, Texte, "in")?; est(*dst, Bool, "in")
+                    }
+                    Instr::OctetsTexte { dst, texte: t } => { est(*t, Texte, "octets")?; est(*dst, Entier, "octets") }
+                    Instr::CaractereA { dst, suite, texte: t, position } => {
+                        est(*t, Texte, "caractère")?; est(*position, Entier, "caractère")?;
+                        est(*suite, Entier, "caractère")?; est(*dst, Texte, "caractère")
+                    }
+                    Instr::RemplacerCaractere { dst, texte: t, indice, valeur, .. } => {
+                        est(*t, Texte, "remplacer")?; est(*indice, Entier, "remplacer")?;
+                        est(*valeur, Texte, "remplacer")?; est(*dst, Texte, "remplacer")
+                    }
                     Instr::Ecrire { morceaux, .. } => {
                         for m in morceaux {
                             match m {
@@ -996,6 +1041,17 @@ impl fmt::Display for AffInstr<'_> {
             Instr::Repeter { dst, texte, fois } => write!(f, "{} = {} *.t {}", v(dst), v(texte), v(fois)),
             Instr::LongueurTexte { dst, texte } => write!(f, "{} = longueur.t {}", v(dst), v(texte)),
             Instr::VersTexte { dst, src } => write!(f, "{} = en_texte {}", v(dst), v(src)),
+            Instr::IndexTexte { dst, texte, indice, echec } => write!(f, "{} = {}[{}].t{}", v(dst), v(texte), v(indice), e(echec)),
+            Instr::TrancheTexte { dst, texte, debut, fin, pas } => {
+                let borne = |b: &Option<Local>| b.map(|l| v(&l)).unwrap_or_default();
+                write!(f, "{} = {}[{}..{} pas {}].t", v(dst), v(texte), borne(debut), borne(fin), v(pas))
+            }
+            Instr::ContientTexte { dst, texte, motif } => write!(f, "{} = {} in.t {}", v(dst), v(motif), v(texte)),
+            Instr::OctetsTexte { dst, texte } => write!(f, "{} = octets.t {}", v(dst), v(texte)),
+            Instr::CaractereA { dst, suite, texte, position } => write!(f, "{}, {} = caractère.t {} @ {}", v(dst), v(suite), v(texte), v(position)),
+            Instr::RemplacerCaractere { dst, texte, indice, valeur, echec } => {
+                write!(f, "{} = {}[{}] <- {}.t{}", v(dst), v(texte), v(indice), v(valeur), e(echec))
+            }
         }
     }
 }
@@ -1100,6 +1156,25 @@ mod tests {
         assert!(m.to_string().contains("v0 = en_texte v5"), "{m}");
         m.fonctions[0].blocs[0].instrs.push(Instr::VersTexte { dst: a, src: b });
         assert!(verifier(&m).unwrap_err().contains("mise en texte"));
+        // Index, tranche, in, parcours et remplacement d'un caractère.
+        m.fonctions[0].blocs[0].instrs.pop();
+        let (p, q) = (m.fonctions[0].local(Type::Entier), m.fonctions[0].local(Type::Entier));
+        m.fonctions[0].blocs[0].instrs.extend([
+            Instr::IndexTexte { dst: a, texte: b, indice: n, echec: SiEchec::remonter(2) },
+            Instr::TrancheTexte { dst: a, texte: b, debut: Some(n), fin: None, pas: k },
+            Instr::ContientTexte { dst: c, texte: b, motif: a },
+            Instr::OctetsTexte { dst: p, texte: b },
+            Instr::CaractereA { dst: a, suite: q, texte: b, position: p },
+            Instr::RemplacerCaractere { dst: b, texte: b, indice: n, valeur: a, echec: SiEchec::remonter(3) },
+        ]);
+        verifier(&m).unwrap();
+        autonome(&m).unwrap();
+        let texte = m.to_string();
+        assert!(texte.contains("v0 = v1[v2.. pas v3].t"), "{texte}");
+        assert!(texte.contains("v4 = v0 in.t v1") && texte.contains("caractère.t v1 @ v6"), "{texte}");
+        // Une tranche a des bornes entières.
+        m.fonctions[0].blocs[0].instrs.push(Instr::TrancheTexte { dst: a, texte: b, debut: Some(r), fin: None, pas: k });
+        assert!(verifier(&m).unwrap_err().contains("tranche"));
     }
 
     #[test]

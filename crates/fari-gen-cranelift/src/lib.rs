@@ -1294,6 +1294,70 @@ impl<'f> Corps<'f> {
                 };
                 self.ecrire_texte(b, *dst, v);
             }
+            I::IndexTexte { dst, texte, indice, echec } => {
+                let t = r.soutien()?.textes.as_ref().ok_or("textes sans soutien")?;
+                let position = t.position.ok_or("position dans un texte non déclarée")?;
+                let caractere = t.caractere.ok_or("caractère d'un texte non déclaré")?;
+                let (x, i) = (self.un(b, *texte), self.un(b, *indice));
+                let p = r.appeler(b, position, &[x, i])[0];
+                let hors = b.ins().icmp_imm_s(IntCC::SignedLessThan, p, 0);
+                let zero = b.ins().iconst(types::I64, 0);
+                self.lever_si(b, hors, autonome::CODE_INDEX, i, zero, *echec);
+                let v = r.appeler(b, caractere, &[self.ctx, x, p])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::TrancheTexte { dst, texte, debut, fin, pas } => {
+                let f = r.soutien()?.textes.as_ref().ok_or("textes sans soutien")?.tranche.ok_or("tranche non déclarée")?;
+                let x = self.un(b, *texte);
+                let zero = b.ins().iconst(types::I64, 0);
+                let d = match debut { Some(l) => self.un(b, *l), None => zero };
+                let e = match fin { Some(l) => self.un(b, *l), None => zero };
+                let k = self.un(b, *pas);
+                let bornes = b.ins().iconst(types::I64, i64::from(debut.is_some()) | i64::from(fin.is_some()) << 1);
+                let v = r.appeler(b, f, &[self.ctx, x, d, e, k, bornes])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::ContientTexte { dst, texte, motif } => {
+                let f = r.soutien()?.textes.as_ref().ok_or("textes sans soutien")?.contient.ok_or("« in » non déclaré")?;
+                let (x, m) = (self.un(b, *texte), self.un(b, *motif));
+                let oui = r.appeler(b, f, &[x, m])[0];
+                let v = b.ins().ireduce(types::I8, oui);
+                self.ecrire(b, *dst, v);
+            }
+            I::OctetsTexte { dst, texte } => {
+                let x = self.un(b, *texte);
+                let n = b.ins().load(types::I64, MEM, x, 8);
+                self.ecrire(b, *dst, n);
+            }
+            I::CaractereA { dst, suite, texte, position } => {
+                let f = r.soutien()?.textes.as_ref().ok_or("textes sans soutien")?.caractere.ok_or("caractère non déclaré")?;
+                let (x, p) = (self.un(b, *texte), self.un(b, *position));
+                let v = r.appeler(b, f, &[self.ctx, x, p])[0];
+                let w = b.ins().load(types::I64, MEM, v, 8);
+                let apres = b.ins().iadd(p, w);
+                self.ecrire_texte(b, *dst, v);
+                self.ecrire(b, *suite, apres);
+            }
+            I::RemplacerCaractere { dst, texte, indice, valeur, echec } => {
+                let t = r.soutien()?.textes.as_ref().ok_or("textes sans soutien")?;
+                let position = t.position.ok_or("position dans un texte non déclarée")?;
+                let remplacer = t.remplacer.ok_or("remplacement dans un texte non déclaré")?;
+                let longueur = t.longueur;
+                let (x, i, v) = (self.un(b, *texte), self.un(b, *indice), self.un(b, *valeur));
+                let p = r.appeler(b, position, &[x, i])[0];
+                // Hors bornes : l'erreur, avec la longueur (comptée alors seulement).
+                let (hors_b, dedans) = (b.create_block(), b.create_block());
+                let hors = b.ins().icmp_imm_s(IntCC::SignedLessThan, p, 0);
+                b.ins().brif(hors, hors_b, &[], dedans, &[]);
+                b.switch_to_block(hors_b);
+                let n = r.appeler(b, longueur, &[x])[0];
+                self.lever(b, autonome::CODE_INDEX_LONGUEUR, i, n);
+                let bloc = self.bloc_echec(b, *echec);
+                b.ins().jump(bloc, &[]);
+                b.switch_to_block(dedans);
+                let q = r.appeler(b, remplacer, &[self.ctx, x, p, v])[0];
+                self.ecrire_texte(b, *dst, q);
+            }
             I::FonctionReelle { dst, f, src } => {
                 let x = self.un(b, *src);
                 let v = fonctions_reelles::fonction_reelle(b, *f, x);
