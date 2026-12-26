@@ -100,8 +100,9 @@ fari compiler : mode socle (runtime incluse) — sans runtime impossible : [prog
   une liste neuve naît typée à l'endroit annoté, le type vit sur la liste
   et chaque ajout est vérifié. Une fonction employée comme valeur
   (fermeture, variable, `h[1](…)`) emporte les types de ses paramètres :
-  une liste créée par un argument y naît typée aussi. Pas encore sans
-  runtime (niveau 4).
+  une liste créée par un argument y naît typée aussi. Sans runtime
+  (niveau 4), les opérations de base : voir
+  [Listes sans runtime](#listes-sans-runtime).
 - **Indexation des textes** : `t[i]`, `t[a..b pas p]` (par caractères, pas
   par octets), et `t[i] <- "x"`, `t[a..b] <- "xy"`, qui refont le texte et
   le réaffectent à la variable ou à l'élément de liste.
@@ -425,7 +426,8 @@ main (voir [Windows x86-64](#windows-x86-64)).
 Ce que ce mode accepte aujourd'hui :
 
 - des fonctions dont les paramètres et le résultat sont `entier`, `reel`,
-  `bool` ou `texte`, et des procédures (sans `rend`) ; la récursion ;
+  `bool`, `texte` ou `liste[T]`, et des procédures (sans `rend`) ; la
+  récursion ;
 - des variables `entier` annotées ; `reel` et `bool` peuvent être déduits
   de leur valeur (`quet r <- 2.5`). Un entier non annoté est refusé, avec
   ce qu'il faut écrire (`quet n: entier <- …`) : sans annotation, un entier
@@ -488,15 +490,20 @@ Ce que ce mode accepte aujourd'hui :
   `por cadhuna c in t` (une seule variable) et `t[i] <- x` (`x` texte,
   nombre ou booléen, mis en texte ; aussi `t[i][j] <- x`) ; voir
   [Textes sans runtime](#textes-sans-runtime) ;
+- les listes typées `liste[entier]`, `liste[reel]`, `liste[bool]` et
+  `liste[texte]` : index, tranches, `+`, `*`, `=`, `in`, `por cadhuna`,
+  `ajouter`, `inserer`, `pop`, `vider`, `copier` ; voir
+  [Listes sans runtime](#listes-sans-runtime) ;
 - `lever "texte"`, et une fonction typée qui finit sans rendre ;
 - plusieurs fichiers (`querre`), le rapport d'erreur nommant le bon.
 
 Le reste (`//` et `**` avec un réel, un texte mêlé à une valeur sans type
-comme une liste ou `nul`, la valeur de vérité d'un texte, l'index ou les
+comme `nul`, la valeur de vérité d'un texte, l'index ou les
 bornes d'une tranche d'un texte d'un autre type qu'entier, l'affectation
 d'une tranche d'un texte, le parcours d'un texte à plusieurs variables, les
-méthodes des textes, `entier(t)`, listes, les autres
-fonctions prédéfinies comme `sin`, `min` d'entiers et de réels mêlés,
+méthodes des textes, `entier(t)`, les listes sans type d'éléments, mêlées
+ou imbriquées, les dictionnaires, les autres fonctions prédéfinies comme
+`sin`, `min` d'entiers et de réels mêlés,
 `assaier`…) est refusé avec la ligne et la raison, et le mode automatique
 prend alors le socle.
 
@@ -664,6 +671,113 @@ sans runtime), instrumenté (FARI_INSTRUMENTE=1, pour les tests) ». Avec le
 socle, la variable est sans effet, et la ligne du mode le dit aussi. Un
 programme instrumenté garde tous ses blocs libérés : il n'est pas fait
 pour un long calcul.
+
+#### Listes sans runtime
+
+Les listes typées `liste[entier]`, `liste[reel]`, `liste[bool]` et
+`liste[texte]` se compilent sans runtime : variables annotées, paramètres,
+résultats (`rend liste[texte]`), valeurs par défaut, copies du niveau
+principal dans une fonction.
+
+- Opérations : listes écrites (`[1, 2]`, `[]`), `l[i]` (à partir de 1,
+  négatif depuis la fin), `l[i] <- x`, `longueur`, tranches
+  `l[a..b pas p]`, `+` entre deux listes, `l * n`, `=` et `!=`, `in` et
+  `non in`, la liste mise en texte comme l'écrit l'interpréteur (`dist`,
+  `texte(l)`, `"…" + l`, `l in "…"`), `por cadhuna x in l` (une seule
+  variable), et les méthodes `ajouter`, `inserer`, `pop` (sans argument ou
+  avec une place), `vider` et `copier` (et leurs autres noms `append`,
+  `insert`, `depiler`, `clear`, `copy`), avec le nombre exact d'arguments.
+  Mêmes positions et mêmes messages que l'interpréteur (« Index N hors
+  bornes. », « Index N hors bornes (longueur L). », « pop(): liste
+  vide. », « pop(): indice N hors limites (liste de L élément(s)). »,
+  « Tranche: le pas ne peut pas être zéro. », « Opération '+' invalide
+  entre liste[entier] et liste[reel] »).
+- Typage, selon les règles des listes typées : une liste écrite à un
+  endroit annoté y naît typée, et chaque élément est vérifié à la
+  compilation. Un élément d'un autre type (`l.ajouter(1.5)` dans une
+  `liste[entier]`) est refusé, puisque l'interpréteur le refuserait au
+  lancement. Une liste sans type d'éléments (écrite hors d'un endroit
+  annoté) n'est acceptée qu'employée sur-le-champ (`dist([1, 2])`,
+  `l + [3]`, `por cadhuna x in [1, 2]`) ; rangée dans une variable
+  (`quet m <- [1, 2]`), elle est refusée : dans l'interpréteur, elle
+  accepterait ensuite n'importe quel élément. Une copie d'une liste typée
+  (`quet m <- l`) est acceptée.
+- Partage, comme l'interpréteur : `m <- l` et le passage en argument
+  désignent la même liste ; `p <- …` dans une fonction ne change que
+  `p` ; une fonction voit la liste du niveau principal telle qu'elle était
+  à sa définition, et la change ; `+`, les tranches, `copier()` et `*` font
+  des listes neuves ; `por cadhuna` prend les éléments au départ (la liste
+  peut changer pendant le parcours sans changer les tours) ; `=` compare
+  les valeurs (`[1, 2] = [1.0, 2.0]` est vrai).
+- Comme dans l'interpréteur, un élément d'une `liste[entier]` (`l[i]`,
+  `l.pop()`, la variable d'un parcours) est un entier sans type (sans
+  limite) : il s'écrit, se compare, se range dans un `entier`, mais un
+  calcul direct avec lui est refusé, avec ce qu'il faut écrire
+  (`quet k: entier <- l[i]`).
+- Une liste est un bloc de 16 octets de l'allocateur des textes (compte,
+  longueur, adresse des éléments) ; ses éléments sont dans un second bloc,
+  8 octets chacun, remplacé par un bloc deux fois plus grand quand il est
+  plein. L'adresse de la liste ne change jamais. Une liste de textes
+  possède ses textes : ils sont relâchés quand la liste meurt, qu'un
+  élément est remplacé ou retiré, ou que la liste est vidée, y compris
+  quand une erreur arrête le programme. `ajouter` et `pop()` coûtent un
+  temps constant (amorti) ; `inserer` et `pop(i)` déplacent les éléments
+  qui suivent ; `in` et `=` parcourent les éléments.
+- Mémoire épuisée par une liste trop grande (`l * n`) : le message de Rust
+  (`memory allocation of N bytes failed`, puis la note sur
+  `RUST_BACKTRACE`) et l'arrêt par SIGABRT, comme le socle et
+  l'interpréteur. N diffère : l'interpréteur et le socle font grandir leur
+  liste, le niveau 4 demande la taille entière d'un coup (ou la plus
+  grande possible si elle dépasse). Vérifié sous Linux x86-64 seulement.
+- Refusés pour l'instant, avec la ligne et la raison (le mode automatique
+  prend alors le socle) : les listes sans annotation `liste[T]`, mêlées ou
+  contenant `nul`, les listes imbriquées, les autres méthodes (`trier`,
+  `joindre`…), `<` et `>` entre listes, l'affectation d'une tranche, les
+  compréhensions, `n * l` (écrire `l * n`), la valeur de vérité d'une
+  liste (écrire `longueur(l) > 0`), les autres fonctions prédéfinies sur
+  une liste (`somme`…), et `assaier`.
+- Les tests (`tests/compilation/autonome/listes.rs`) comparent à
+  l'interpréteur et au socle, et vérifient instrumentés : un programme de
+  chaque opération sur les quatre types d'éléments ; des cas limites
+  (liste écrite par `dist` après l'évaluation de toutes ses valeurs,
+  `t[i][j] <- x` dans une liste de textes, réels particuliers, listes
+  vides, fonctions qui rendent une liste, liste qui grandit par les deux
+  bouts) ; les cinq règles de partage ; une liste changée pendant son
+  parcours (ajout, `vider`, réaffectation, `pop`, `avant`, `cessar`,
+  parcours imbriqués de la même liste, `rendre` au milieu) ; le comptage
+  des références (élément remis à sa place ou copié dans la même liste,
+  valeur par défaut changée, liste rendue telle quelle, valeurs jetées,
+  récursion) ; des listes à travers un module ; 24 erreurs au milieu de
+  textes rangés dans des listes, dont dans une fonction, dans un parcours
+  et pendant que des listes temporaires sont vivantes ; une modification
+  refusée (sans runtime, le message donne la longueur restée intacte ;
+  avec `assaier`, le socle montre la liste inchangée, comme
+  l'interpréteur) ; 41 refus. Tous passent sous Linux x86-64, ARM64
+  (qemu) et Wine (sauf la mémoire épuisée et le plafond de 64 Mo, sous
+  Linux natif seulement). Le programme de charge fait un million
+  d'`ajouter`, puis crée et lâche 100 000 petites listes d'entiers et
+  100 000 de textes : sous Linux x86-64, il tourne dans 64 Mo d'espace
+  d'adresses ; le même programme, plus court, est vérifié instrumenté.
+- Mesuré sous Linux x86-64 (meilleur de 3 à 5 lancements ; pic de mémoire
+  lu dans `VmHWM` à la sortie du programme) : le programme de charge prend
+  0,035 s avec un pic de 8,1 Mo (le socle : 0,148 s, 15,9 Mo) ; un
+  programme mêlé (crible de 2 millions de booléens, un million d'`ajouter`
+  puis de `pop()`, 200 000 textes et un `in`, 300 000 `inserer` à la fin,
+  une tranche avec pas parcourue), 0,149 s et 34,6 Mo (le socle : 1,172 s,
+  63,5 Mo). Opération par opération, le niveau 4 est de 1,4 à 7 fois plus
+  rapide que le socle : 3 millions de `l[i]` en 0,038 s (0,076 s),
+  30 000 `inserer` en tête en 0,66 s (3,15 s), 300 `in` absents dans
+  100 000 entiers en 0,038 s (0,261 s), 30 égalités de deux listes d'un
+  million en 0,092 s (0,409 s), 30 tranches `l[.. pas 2]` d'un million en
+  0,181 s (0,866 s), 30 000 `pop(1)` en 0,349 s (0,581 s), 30 `copier()`
+  d'un million en 0,554 s (0,774 s), 200 000 réels et 200 000 textes mis
+  en texte en 0,090 s (0,317 s). Le pic est environ deux fois plus petit
+  qu'avec le socle quand les listes sont grandes.
+- Tailles : un programme qui affiche une `liste[entier]` fait 6 720 octets
+  (x86-64), une liste de textes avec `ajouter` 7 488 ; le programme des
+  tests qui emploie chaque opération, 35 408 octets (25 776 pour ARM64,
+  35 840 pour Windows), contre 919 408 avec le socle ; le programme de
+  charge, 9 040 (7 984, 9 728), contre 848 832.
 
 #### Windows x86-64
 

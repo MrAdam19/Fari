@@ -127,6 +127,23 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   dans 64 Mo d'espace d'adresses, mode instrumenté), sous Linux x86-64,
   ARM64 (qemu), Wine et le vrai Windows de la CI (charge sous un plafond
   de 64 Mo : 143 ms, pic 2,1 Mo ; socle 382 ms, 11,6 Mo).
+- **Listes typées sans runtime** : `liste[entier]`, `liste[reel]`,
+  `liste[bool]` et `liste[texte]` en variables, paramètres, résultats et
+  valeurs par défaut ; `l[i]`, `l[i] <- x`, `longueur`, tranches avec
+  pas, `+`, `l * n`, `=`, `in`, mise en texte, `por cadhuna`, `ajouter`,
+  `inserer`, `pop`, `vider`, `copier`. Mêmes règles de typage et de
+  partage, mêmes messages que l'interpréteur ; un élément d'un autre type
+  est refusé à la compilation, une liste sans type rangée dans une
+  variable aussi (le socle la prend). Comparées à l'interpréteur et au
+  socle (chaque opération, cas limites, règles de partage, liste changée
+  pendant son parcours, erreurs, refus, mémoire épuisée, charge d'un
+  million d'`ajouter` et de 200 000 petites listes dans 64 Mo d'espace
+  d'adresses, mode instrumenté qui compte désormais les blocs des textes
+  et des listes), sous Linux x86-64, ARM64 (qemu) et Wine. Sous Linux
+  x86-64, la charge prend 0,035 s avec un pic de 8,1 Mo (le socle :
+  0,148 s, 15,9 Mo), et les opérations mesurées une à une sont de 1,4 à
+  7 fois plus rapides qu'avec le socle. Le programme de chaque opération fait 35 408 octets
+  (le socle : 919 408).
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut
