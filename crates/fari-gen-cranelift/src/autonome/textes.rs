@@ -98,9 +98,9 @@ const NOTE: &str = "note: run with `RUST_BACKTRACE=1` environment variable to di
 const PANIQUE: &str = ") panicked at ";
 const CAPACITE: &str = ":\ncapacity overflow\n";
 const FUITE_DEBUT: &str = "fari (instrumenté) : fuite de mémoire : ";
-const FUITE_MILIEU: &str = " texte(s) jamais libéré(s), ";
+const FUITE_MILIEU: &str = " bloc(s) jamais libéré(s), ";
 const FUITE_FIN: &str = " octet(s).\n";
-const DOUBLE: &str = "fari (instrumenté) : double libération d'un texte.\n";
+const DOUBLE: &str = "fari (instrumenté) : double libération d'un bloc.\n";
 
 /// Emplacements (fichier:ligne:colonne) de la panique « capacity overflow »
 /// de Rust dans `str::repeat` : quand la taille ne tient pas dans un mot,
@@ -137,7 +137,8 @@ pub fn emplacement_windows(e: &str) -> String {
 pub(crate) struct Textes {
     /// `fari_allouer(ctx, n) -> bloc` : compte 1, longueur `n`.
     pub allouer: FuncId,
-    liberer: FuncId,
+    /// `fari_liberer(ctx, bloc)` : rend le bloc à l'allocateur.
+    pub(super) liberer: FuncId,
     /// `fari_retenir(ctx, t)` : une référence de plus (rien pour 0 ou une
     /// constante).
     pub retenir: FuncId,
@@ -151,7 +152,8 @@ pub(crate) struct Textes {
     pub comparer: FuncId,
     /// `fari_longueur(t) -> caractères`.
     pub longueur: FuncId,
-    epuisee: FuncId,
+    /// `fari_memoire_epuisee(n)` : le message de Rust, puis l'arrêt.
+    pub(super) epuisee: FuncId,
     capacite: FuncId,
     avorter: FuncId,
     /// `fari_bilan(ctx)` : en mode instrumenté seulement, les fuites.
@@ -184,11 +186,14 @@ pub(crate) struct Textes {
     /// Début de l'état de l'allocateur dans le contexte.
     base: i32,
     pub mode: Instrumentation,
+    /// Listes (seulement si le programme en a).
+    pub listes: Option<super::listes::Listes>,
 }
 
-/// Le programme a-t-il des textes ?
+/// Le programme a-t-il des textes ou des listes (qui en emploient
+/// l'allocateur) ?
 pub(super) fn utilise_des_textes(m: &fari_ir::Module) -> bool {
-    m.globales.contains(&fari_ir::Type::Texte) || m.fonctions.iter().any(|f| f.locaux.contains(&fari_ir::Type::Texte))
+    m.globales.iter().chain(m.fonctions.iter().flat_map(|f| f.locaux.iter())).any(|t| t.compte())
 }
 
 /// Fonctions de soutien dont le programme a besoin, en plus de celles de
@@ -285,6 +290,10 @@ pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation, mis
     let remplacer = if mises.remplacer { Some(declarer("fari_remplacer", 4, true)?) } else { None };
     let tranche = if mises.tranche { Some(declarer("fari_tranche", 6, true)?) } else { None };
     let contient = if mises.contient { Some(declarer("fari_contient", 2, true)?) } else { None };
+    let listes = match super::listes::besoins(g.m) {
+        Some(r) => Some(super::listes::declarer(g, r)?),
+        None => None,
+    };
     let vide = constante_immortelle(g, "fari_texte_vide", "")?;
     let booleens = if mises.booleen {
         Some([constante_immortelle(g, "fari_texte_vrai", "vrai")?, constante_immortelle(g, "fari_texte_faux", "faux")?])
@@ -316,6 +325,7 @@ pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation, mis
         vide,
         base,
         mode,
+        listes,
     })
 }
 
@@ -332,8 +342,8 @@ pub(super) fn definir(s: &mut Soutiens, t: &Textes, emplacements: &Emplacements)
     let longueurs = [produit.len() as i64, capacite.len() as i64];
     s.fonction(t.allouer, |b, p, o| allouer(b, p, o, t))?;
     s.fonction(t.liberer, |b, p, o| liberer(b, p, o, t))?;
-    s.fonction(t.retenir, |b, p, o| retenir(b, p, o, t, false))?;
-    s.fonction(t.relacher, |b, p, o| retenir(b, p, o, t, true))?;
+    s.fonction(t.retenir, |b, p, o| retenir(b, p, o, t, false, t.liberer))?;
+    s.fonction(t.relacher, |b, p, o| retenir(b, p, o, t, true, t.liberer))?;
     s.fonction(t.concatener, |b, p, o| concatener(b, p, o, t))?;
     s.fonction(t.repeter, |b, p, o| repeter(b, p, o, t))?;
     s.fonction(t.comparer, |b, p, _| comparer(b, p))?;
@@ -368,6 +378,9 @@ pub(super) fn definir(s: &mut Soutiens, t: &Textes, emplacements: &Emplacements)
     }
     if let Some(f) = t.contient {
         s.fonction(f, |b, p, _| contient(b, p))?;
+    }
+    if let Some(l) = &t.listes {
+        super::listes::definir(s, t, l)?;
     }
     s.fonction(t.epuisee, |b, p, o| memoire_epuisee(b, p, o, t, &memoire))?;
     s.fonction(t.capacite, |b, p, o| capacite_impossible(b, p, o, t, &panique, longueurs))?;
@@ -599,8 +612,9 @@ fn liberer(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes)
 }
 
 /// `fari_retenir(ctx, t)` ou, avec `relacher`, `fari_relacher(ctx, t)` :
-/// rien pour 0 ou une constante.
-fn retenir(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes, relacher: bool) {
+/// rien pour 0 ou une constante. À zéro, `liberer(ctx, t)` (pour une liste :
+/// ses éléments aussi).
+pub(super) fn retenir(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes, relacher: bool, liberer: FuncId) {
     let (ctx, q) = (p[0], p[1]);
     let i64_ = types::I64;
     let (lire, compter_ref, fin) = (b.create_block(), b.create_block(), b.create_block());
@@ -630,15 +644,14 @@ fn retenir(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes,
             b.ins().jump(fin, &[]);
         }
         (true, _) => {
-            let (garder, liberer) = (b.create_block(), b.create_block());
+            let (garder, liberer_b) = (b.create_block(), b.create_block());
             let moins = b.ins().iadd_imm_s(compte, -1);
-            b.ins().brif(moins, garder, &[], liberer, &[]);
+            b.ins().brif(moins, garder, &[], liberer_b, &[]);
             b.switch_to_block(garder);
             b.ins().store(MEM, moins, q, 0);
             b.ins().jump(fin, &[]);
-            b.switch_to_block(liberer);
-            let f = t.liberer;
-            o.appeler(b, f, &[ctx, q]);
+            b.switch_to_block(liberer_b);
+            o.appeler(b, liberer, &[ctx, q]);
             b.ins().jump(fin, &[]);
         }
     }

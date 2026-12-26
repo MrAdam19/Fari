@@ -234,7 +234,7 @@ fn autonome_textes_instrumente() {
     assert!(fuite.starts_with("fari (instrumenté) : fuite de mémoire : ") && fuite.ends_with(" octet(s)."), "{}", f.erreurs);
     let x = executer(natif(d.join(exe("double"))).current_dir(&d));
     assert_eq!(x.code, Some(99), "{}", x.erreurs);
-    assert!(x.erreurs.ends_with("fari (instrumenté) : double libération d'un texte.\n"), "{}", x.erreurs);
+    assert!(x.erreurs.ends_with("fari (instrumenté) : double libération d'un bloc.\n"), "{}", x.erreurs);
 }
 
 /// Masque le numéro du fil dans le message d'une panique de Rust.

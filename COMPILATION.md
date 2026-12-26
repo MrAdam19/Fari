@@ -645,16 +645,16 @@ la traverse).
 
 La variable d'environnement `FARI_INSTRUMENTE`, réservée aux tests, fait
 produire à `fari compiler` un programme sans runtime qui vérifie ses
-textes :
+blocs (textes et listes) :
 
 - `1` : un bloc libéré est empoisonné, effacé et jamais réutilisé ; le
   retenir ou le relâcher ensuite est une double libération (« fari
-  (instrumenté) : double libération d'un texte. », code 99). À la fin du
+  (instrumenté) : double libération d'un bloc. », code 99). À la fin du
   programme, après les copies du niveau principal, un bloc encore vivant
-  est une fuite (« fari (instrumenté) : fuite de mémoire : N texte(s)
+  est une fuite (« fari (instrumenté) : fuite de mémoire : N bloc(s)
   jamais libéré(s), M octet(s). », code 98).
 - `fuite` et `double` : les mêmes vérifications, avec une faute voulue
-  (aucun texte n'est jamais libéré ; retenir ne compte rien), pour
+  (aucun bloc n'est jamais libéré ; retenir ne compte rien), pour
   vérifier qu'elles sont vues.
 - Vide, elle compte comme absente ; toute autre valeur est refusée
   (code 2).

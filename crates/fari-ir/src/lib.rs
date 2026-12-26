@@ -18,7 +18,9 @@
 //! - Sans runtime (niveau 4), un texte est de type `Texte` : l'adresse d'un
 //!   bloc (compte de références, longueur, octets UTF-8), alloué par le code
 //!   produit lui-même.
-//! - Une variable `Dyn` ou `Texte` possède sa valeur : y écrire libère
+//! - Sans runtime, une liste `liste[T]` est de type `Liste` : l'adresse
+//!   d'un bloc compté, dont les éléments sont dans un bloc à part.
+//! - Une variable `Dyn`, `Texte` ou `Liste` possède sa valeur : y écrire libère
 //!   l'ancienne, et toutes sont libérées à la sortie de la fonction. Le
 //!   générateur s'en charge ; l'IR n'a pas d'instruction de libération.
 //! - Une instruction qui peut échouer porte un [`SiEchec`] : la ligne du
@@ -44,6 +46,54 @@ pub enum Type {
     /// immortelle ; les autres sont alloués par le code produit et libérés
     /// quand leur compte tombe à zéro.
     Texte,
+    /// Liste sans runtime (niveau 4 seulement) : l'adresse d'un bloc
+    /// `{compte, 16, longueur, éléments}`, alloué comme un texte ; les
+    /// éléments (8 octets chacun, du type donné, sans étiquette) sont dans
+    /// un bloc à part, qui grandit. Une liste neuve a un compte de 1 ; elle
+    /// est libérée (et ses textes relâchés) quand son compte tombe à zéro.
+    Liste(Element),
+}
+
+/// Type des éléments d'une liste sans runtime (`liste[T]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Element {
+    Entier,
+    Reel,
+    /// 0 ou 1, sur 8 octets.
+    Bool,
+    /// Une référence comptée.
+    Texte,
+}
+
+impl Element {
+    /// Type d'un élément lu.
+    pub fn type_(self) -> Type {
+        match self {
+            Element::Entier => Type::Entier,
+            Element::Reel => Type::Reel,
+            Element::Bool => Type::Bool,
+            Element::Texte => Type::Texte,
+        }
+    }
+
+    /// Type des éléments d'une liste dont les éléments sont de type `t`.
+    pub fn de(t: Type) -> Option<Element> {
+        match t {
+            Type::Entier => Some(Element::Entier),
+            Type::Reel => Some(Element::Reel),
+            Type::Bool => Some(Element::Bool),
+            Type::Texte => Some(Element::Texte),
+            Type::Dyn | Type::Liste(_) => None,
+        }
+    }
+}
+
+impl Type {
+    /// Une référence comptée sans runtime (texte, liste) : un local de ce
+    /// type possède sa valeur.
+    pub fn compte(self) -> bool {
+        matches!(self, Type::Texte | Type::Liste(_))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -485,6 +535,57 @@ pub enum Instr {
     /// caractère `indice` est remplacé par `valeur`, un texte neuf ; hors
     /// bornes, l'erreur de l'interpréteur (niveau 4).
     RemplacerCaractere { dst: Local, texte: Local, indice: Local, valeur: Local, echec: SiEchec },
+    /// Liste neuve faite des `elements`, dans l'ordre, chacun du type de ses
+    /// éléments (niveau 4). La mémoire épuisée arrête le programme.
+    ListeNeuve { dst: Local, elements: Vec<Local> },
+    /// Nombre d'éléments d'une liste (`dst` : `Entier`, niveau 4).
+    LongueurListe { dst: Local, liste: Local },
+    /// `liste[indice]` (`indice` : `Entier`, à partir de 1, négatif depuis
+    /// la fin) ; hors bornes, « Index N hors bornes. » (niveau 4).
+    LireListe { dst: Local, liste: Local, indice: Local, echec: SiEchec },
+    /// L'élément numéro `position` (`Entier`, à partir de 0, dans les
+    /// bornes : un parcours) d'une liste (niveau 4).
+    ElementListe { dst: Local, liste: Local, position: Local },
+    /// `liste[indice] <- valeur` (du type des éléments) ; hors bornes,
+    /// « Index N hors bornes (longueur L). », la liste intacte (niveau 4).
+    EcrireListe { liste: Local, indice: Local, valeur: Local, echec: SiEchec },
+    /// `liste.ajouter(valeur)` (niveau 4).
+    AjouterListe { liste: Local, valeur: Local },
+    /// `liste.inserer(indice, valeur)` comme l'interpréteur : à la place
+    /// `indice - 1` bornée à 0, ou à la fin au-delà (niveau 4).
+    InsererListe { liste: Local, indice: Local, valeur: Local },
+    /// `liste.pop()` (le dernier élément) ou `liste.pop(indice)` (à partir
+    /// de 1) : l'élément retiré ; les erreurs de l'interpréteur (« pop():
+    /// liste vide. », « pop(): indice N hors limites (liste de L
+    /// élément(s)). »), la liste intacte (niveau 4).
+    RetirerListe { dst: Local, liste: Local, indice: Option<Local>, echec: SiEchec },
+    /// `liste.vider()` (niveau 4).
+    ViderListe { liste: Local },
+    /// Copie superficielle d'une liste : une liste neuve du même type
+    /// (niveau 4).
+    CopierListe { dst: Local, liste: Local },
+    /// `a + b`, deux listes du même type d'éléments : une liste neuve
+    /// (niveau 4).
+    ConcatenerListes { dst: Local, a: Local, b: Local },
+    /// `liste * fois` (`fois` : `Entier`) : une liste neuve, vide si
+    /// `fois <= 0` (niveau 4). Une taille impossible ou la mémoire épuisée
+    /// arrête le programme.
+    RepeterListe { dst: Local, liste: Local, fois: Local },
+    /// `liste[debut..fin pas pas]` : bornes `Entier` ou absentes, `pas`
+    /// `Entier` non nul (vérifié avant), comme `fari_commun::tranche` : une
+    /// liste neuve (niveau 4).
+    TrancheListe { dst: Local, liste: Local, debut: Option<Local>, fin: Option<Local>, pas: Local },
+    /// `valeur in liste` (`dst` : `Bool`) : un élément égal à `valeur`
+    /// selon le `=` de Fari (entier et réel comparés en réels, booléen et
+    /// entier comme 0 et 1 ; autres types : jamais égaux) (niveau 4).
+    ContientListe { dst: Local, liste: Local, valeur: Local },
+    /// `a = b` entre deux listes (`dst` : `Bool`) : la même liste, ou les
+    /// mêmes longueurs et des éléments égaux deux à deux (comme
+    /// `ContientListe`) (niveau 4).
+    ListesEgales { dst: Local, a: Local, b: Local },
+    /// La liste écrite comme `dist` l'écrit (`dst` : `Texte`) : `[1, 2.5,
+    /// vrai, "a"]`, les `"` d'un texte précédés de `\` (niveau 4).
+    ListeEnTexte { dst: Local, liste: Local },
 }
 
 /// Morceau d'une ligne écrite par [`Instr::Ecrire`].
@@ -535,12 +636,16 @@ impl Instr {
             | ReelVersEntier { dst, .. } | TexteConstant { dst, .. } | Concatener { dst, .. } | Repeter { dst, .. }
             | LongueurTexte { dst, .. } | VersTexte { dst, .. } | IndexTexte { dst, .. } | TrancheTexte { dst, .. }
             | ContientTexte { dst, .. } | OctetsTexte { dst, .. } | CaractereA { dst, .. }
-            | RemplacerCaractere { dst, .. } => Some(*dst),
+            | RemplacerCaractere { dst, .. } | ListeNeuve { dst, .. } | LongueurListe { dst, .. }
+            | LireListe { dst, .. } | ElementListe { dst, .. } | RetirerListe { dst, .. } | CopierListe { dst, .. }
+            | ConcatenerListes { dst, .. } | RepeterListe { dst, .. } | TrancheListe { dst, .. }
+            | ContientListe { dst, .. } | ListesEgales { dst, .. } | ListeEnTexte { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | NaitreListe { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
             | DictPoser { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } | EcrireResultat { .. }
-            | NoterLigne { .. } | Ecrire { .. } | LeverAvecValeur { .. } => None,
+            | NoterLigne { .. } | Ecrire { .. } | LeverAvecValeur { .. } | EcrireListe { .. } | AjouterListe { .. }
+            | InsererListe { .. } | ViderListe { .. } => None,
         }
     }
 
@@ -555,7 +660,8 @@ impl Instr {
             | Tranche { echec, .. } | TrancheEcrire { echec, .. } | Elements { echec, .. } | Methode { echec, .. }
             | Contient { echec, .. } | Predefinie { echec, .. } | Remettre { echec, .. } | Echouer { echec }
             | AppelValeur { echec, .. } | Ecrire { echec, .. } | LeverAvecValeur { echec, .. }
-            | IndexTexte { echec, .. } | RemplacerCaractere { echec, .. } => Some(*echec),
+            | IndexTexte { echec, .. } | RemplacerCaractere { echec, .. } | LireListe { echec, .. }
+            | EcrireListe { echec, .. } | RetirerListe { echec, .. } => Some(*echec),
             _ => None,
         }
     }
@@ -624,6 +730,12 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
     let est = |l: Local, t: Type, quoi: &str| -> Result<(), String> {
         let lt = local(l)?;
         if lt == t { Ok(()) } else { Err(format!("{quoi} : local {} de type {lt:?}, {t:?} attendu", l.0)) }
+    };
+    let liste = |l: Local, quoi: &str| -> Result<Element, String> {
+        match local(l)? {
+            Liste(e) => Ok(e),
+            t => Err(format!("{quoi} : local {} de type {t:?}, liste attendue", l.0)),
+        }
     };
     let attendu = |a: Attendu| match a {
         Attendu::Annotation(t) => texte(t),
@@ -865,12 +977,68 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         est(*t, Texte, "remplacer")?; est(*indice, Entier, "remplacer")?;
                         est(*valeur, Texte, "remplacer")?; est(*dst, Texte, "remplacer")
                     }
+                    Instr::ListeNeuve { dst, elements } => {
+                        let e = liste(*dst, "liste neuve")?;
+                        for x in elements { est(*x, e.type_(), "élément")?; }
+                        Ok(())
+                    }
+                    Instr::LongueurListe { dst, liste: l } => { liste(*l, "longueur")?; est(*dst, Entier, "longueur") }
+                    Instr::LireListe { dst, liste: l, indice, .. } => {
+                        let e = liste(*l, "lire")?;
+                        est(*indice, Entier, "lire")?; est(*dst, e.type_(), "lire")
+                    }
+                    Instr::ElementListe { dst, liste: l, position } => {
+                        let e = liste(*l, "élément")?;
+                        est(*position, Entier, "élément")?; est(*dst, e.type_(), "élément")
+                    }
+                    Instr::EcrireListe { liste: l, indice, valeur, .. } => {
+                        let e = liste(*l, "écrire")?;
+                        est(*indice, Entier, "écrire")?; est(*valeur, e.type_(), "écrire")
+                    }
+                    Instr::AjouterListe { liste: l, valeur } => { let e = liste(*l, "ajouter")?; est(*valeur, e.type_(), "ajouter") }
+                    Instr::InsererListe { liste: l, indice, valeur } => {
+                        let e = liste(*l, "insérer")?;
+                        est(*indice, Entier, "insérer")?; est(*valeur, e.type_(), "insérer")
+                    }
+                    Instr::RetirerListe { dst, liste: l, indice, .. } => {
+                        let e = liste(*l, "pop")?;
+                        if let Some(i) = indice { est(*i, Entier, "pop")?; }
+                        est(*dst, e.type_(), "pop")
+                    }
+                    Instr::ViderListe { liste: l } => liste(*l, "vider").map(|_| ()),
+                    Instr::CopierListe { dst, liste: l } => { let e = liste(*l, "copier")?; est(*dst, Liste(e), "copier") }
+                    Instr::ConcatenerListes { dst, a, b } => {
+                        let e = liste(*a, "concaténer")?;
+                        est(*b, Liste(e), "concaténer")?; est(*dst, Liste(e), "concaténer")
+                    }
+                    Instr::RepeterListe { dst, liste: l, fois } => {
+                        let e = liste(*l, "répéter")?;
+                        est(*fois, Entier, "répéter")?; est(*dst, Liste(e), "répéter")
+                    }
+                    Instr::TrancheListe { dst, liste: l, debut, fin, pas } => {
+                        let e = liste(*l, "tranche")?;
+                        for borne in [debut, fin].into_iter().flatten() {
+                            est(*borne, Entier, "tranche")?;
+                        }
+                        est(*pas, Entier, "tranche")?; est(*dst, Liste(e), "tranche")
+                    }
+                    Instr::ContientListe { dst, liste: l, valeur } => {
+                        liste(*l, "in")?;
+                        let t = local(*valeur)?;
+                        if Element::de(t).is_none() {
+                            return Err(format!("in : valeur de type {t:?}"));
+                        }
+                        est(*dst, Bool, "in")
+                    }
+                    Instr::ListesEgales { dst, a, b } => { liste(*a, "=")?; liste(*b, "=")?; est(*dst, Bool, "=") }
+                    Instr::ListeEnTexte { dst, liste: l } => { liste(*l, "en texte")?; est(*dst, Texte, "en texte") }
                     Instr::Ecrire { morceaux, .. } => {
                         for m in morceaux {
                             match m {
                                 Morceau::Texte(t) => texte(*t)?,
                                 Morceau::Valeur(l) => {
-                                    if local(*l)? == Dyn { return Err(format!("écrire : local {} Dyn", l.0)); }
+                                    let t = local(*l)?;
+                                    if Element::de(t).is_none() { return Err(format!("écrire : local {} {t:?}", l.0)); }
                                 }
                             }
                         }
@@ -1056,6 +1224,33 @@ impl fmt::Display for AffInstr<'_> {
                 }
             }
             Instr::Capture { dst, fonction, indice } => write!(f, "{} = copie#{indice} de {}", v(dst), v(fonction)),
+            Instr::ListeNeuve { dst, elements } => {
+                let el: Vec<String> = elements.iter().map(v).collect();
+                write!(f, "{} = liste [{}]", v(dst), el.join(", "))
+            }
+            Instr::LongueurListe { dst, liste } => write!(f, "{} = longueur.l {}", v(dst), v(liste)),
+            Instr::LireListe { dst, liste, indice, echec } => write!(f, "{} = {}[{}].l{}", v(dst), v(liste), v(indice), e(echec)),
+            Instr::ElementListe { dst, liste, position } => write!(f, "{} = {}[#{}].l", v(dst), v(liste), v(position)),
+            Instr::EcrireListe { liste, indice, valeur, echec } => {
+                write!(f, "{}[{}].l <- {}{}", v(liste), v(indice), v(valeur), e(echec))
+            }
+            Instr::AjouterListe { liste, valeur } => write!(f, "{}.ajouter.l({})", v(liste), v(valeur)),
+            Instr::InsererListe { liste, indice, valeur } => write!(f, "{}.inserer.l({}, {})", v(liste), v(indice), v(valeur)),
+            Instr::RetirerListe { dst, liste, indice, echec } => {
+                let i = indice.as_ref().map_or(String::new(), v);
+                write!(f, "{} = {}.pop.l({}){}", v(dst), v(liste), i, e(echec))
+            }
+            Instr::ViderListe { liste } => write!(f, "{}.vider.l()", v(liste)),
+            Instr::CopierListe { dst, liste } => write!(f, "{} = copie.l {}", v(dst), v(liste)),
+            Instr::ConcatenerListes { dst, a, b } => write!(f, "{} = {} +.l {}", v(dst), v(a), v(b)),
+            Instr::RepeterListe { dst, liste, fois } => write!(f, "{} = {} *.l {}", v(dst), v(liste), v(fois)),
+            Instr::TrancheListe { dst, liste, debut, fin, pas } => {
+                let b = |x: &Option<Local>| x.as_ref().map_or(String::new(), v);
+                write!(f, "{} = {}[{}..{} pas {}].l", v(dst), v(liste), b(debut), b(fin), v(pas))
+            }
+            Instr::ContientListe { dst, liste, valeur } => write!(f, "{} = {} in.l {}", v(dst), v(valeur), v(liste)),
+            Instr::ListesEgales { dst, a, b } => write!(f, "{} = {} =.l {}", v(dst), v(a), v(b)),
+            Instr::ListeEnTexte { dst, liste } => write!(f, "{} = texte.l {}", v(dst), v(liste)),
             Instr::AppelValeur { dst, fonction, args, ligne, echec } => {
                 let a: Vec<String> = args.iter().map(v).collect();
                 write!(f, "{} = {}({}) ligne {ligne}{}", v(dst), v(fonction), a.join(", "), e(echec))
@@ -1216,6 +1411,63 @@ mod tests {
         // Une tranche a des bornes entières.
         m.fonctions[0].blocs[0].instrs.push(Instr::TrancheTexte { dst: a, texte: b, debut: Some(r), fin: None, pas: k });
         assert!(verifier(&m).unwrap_err().contains("tranche"));
+    }
+
+    #[test]
+    fn listes_sans_runtime() {
+        let mut m = Module::default();
+        m.fichier = m.texte("essai.fari");
+        let ab = m.texte("ab");
+        let mut f = Fonction::nouvelle("principal", &[], None);
+        let le = Type::Liste(Element::Entier);
+        let (l, k, n, x, t, lt, s, c, r) = (f.local(le), f.local(le), f.local(Type::Entier), f.local(Type::Entier),
+            f.local(Type::Texte), f.local(Type::Liste(Element::Texte)), f.local(Type::Texte), f.local(Type::Bool), f.local(Type::Reel));
+        f.blocs[0].instrs = vec![
+            Instr::Constante { dst: n, val: Constante::Entier(2) },
+            Instr::ListeNeuve { dst: l, elements: vec![n, n] },
+            Instr::LongueurListe { dst: x, liste: l },
+            Instr::LireListe { dst: x, liste: l, indice: n, echec: SiEchec::remonter(1) },
+            Instr::ElementListe { dst: x, liste: l, position: n },
+            Instr::EcrireListe { liste: l, indice: n, valeur: x, echec: SiEchec::remonter(2) },
+            Instr::AjouterListe { liste: l, valeur: x },
+            Instr::InsererListe { liste: l, indice: n, valeur: x },
+            Instr::RetirerListe { dst: x, liste: l, indice: None, echec: SiEchec::remonter(3) },
+            Instr::RetirerListe { dst: x, liste: l, indice: Some(n), echec: SiEchec::remonter(3) },
+            Instr::CopierListe { dst: k, liste: l },
+            Instr::ConcatenerListes { dst: k, a: l, b: k },
+            Instr::RepeterListe { dst: k, liste: l, fois: n },
+            Instr::TrancheListe { dst: k, liste: l, debut: Some(n), fin: None, pas: n },
+            Instr::ViderListe { liste: k },
+            Instr::Constante { dst: r, val: Constante::Reel(2.0) },
+            Instr::ContientListe { dst: c, liste: l, valeur: r },
+            Instr::ListesEgales { dst: c, a: l, b: lt },
+            Instr::TexteConstant { dst: t, texte: ab },
+            Instr::ListeNeuve { dst: lt, elements: vec![t] },
+            Instr::ListeEnTexte { dst: s, liste: lt },
+            Instr::Ecrire { morceaux: vec![Morceau::Valeur(s), Morceau::Valeur(c)], echec: SiEchec::remonter(4) },
+        ];
+        f.blocs[0].fin = Fin::Rendre(None);
+        m.principale = m.ajouter(f);
+        verifier(&m).unwrap();
+        autonome(&m).unwrap();
+        let texte = m.to_string();
+        assert!(texte.contains("v0 = liste [v2, v2]") && texte.contains("v1 = v0 +.l v1") && texte.contains("v7 = v8 in.l v0"), "{texte}");
+        assert!(texte.contains("v1 = v0[v2.. pas v2].l") && texte.contains("v3 = v0.pop.l()") && texte.contains("v6 = texte.l v5"), "{texte}");
+        assert!(Type::Liste(Element::Texte).compte() && Type::Texte.compte() && !Type::Entier.compte());
+        let refus = |i: Instr, quoi: &str| {
+            let mut m = m.clone();
+            m.fonctions[0].blocs[0].instrs.push(i);
+            let e = verifier(&m).unwrap_err();
+            assert!(e.contains(quoi), "{e}");
+        };
+        // Un élément du type de la liste ; deux listes du même type pour
+        // « + » ; une liste ne s'écrit pas directement.
+        refus(Instr::AjouterListe { liste: l, valeur: t }, "ajouter");
+        refus(Instr::ListeNeuve { dst: l, elements: vec![r] }, "élément");
+        refus(Instr::ConcatenerListes { dst: k, a: l, b: lt }, "concaténer");
+        refus(Instr::LireListe { dst: t, liste: l, indice: n, echec: SiEchec::remonter(1) }, "lire");
+        refus(Instr::LongueurListe { dst: x, liste: n }, "liste attendue");
+        refus(Instr::Ecrire { morceaux: vec![Morceau::Valeur(l)], echec: SiEchec::remonter(1) }, "écrire");
     }
 
     #[test]

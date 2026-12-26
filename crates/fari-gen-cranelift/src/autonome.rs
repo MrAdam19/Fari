@@ -43,6 +43,7 @@ use fari_ir as fir;
 
 use super::{affichage_reel, modulo_reel, Generateur, MEM};
 
+pub(crate) mod listes;
 mod textes;
 pub use textes::{emplacement_windows, Emplacements, Instrumentation, ABANDON_WINDOWS, CODE_DOUBLE, CODE_FUITE};
 
@@ -78,6 +79,11 @@ pub const CODE_INDEX: u64 = 11;
 /// Écriture à un index d'un texte hors bornes (`CTX_A` : l'index, `CTX_B` :
 /// la longueur) : « Index N hors bornes (longueur L). ».
 pub const CODE_INDEX_LONGUEUR: u64 = 12;
+/// `pop()` d'une liste vide : « pop(): liste vide. ».
+pub const CODE_POP_VIDE: u64 = 13;
+/// `pop(n)` hors bornes (`CTX_A` : `n`, `CTX_B` : la longueur) : « pop():
+/// indice N hors limites (liste de L élément(s)). ».
+pub const CODE_POP_INDICE: u64 = 14;
 
 /// Nombre de caractères le plus grand d'un entier de 64 bits écrit en
 /// décimal (`-9223372036854775808`).
@@ -293,7 +299,7 @@ fn affiche_des_reels(m: &fir::Module) -> bool {
             fir::Instr::VersTexte { src, .. } => f.type_de(*src) == fir::Type::Reel,
             _ => false,
         })
-    })
+    }) || listes::ecrit_des_reels(m)
 }
 
 /// Réglages d'un programme sans runtime.
@@ -664,10 +670,20 @@ impl Soutiens<'_, '_> {
             textes::definir(self, t, &options.emplacements)?;
         }
         let principale = self.g.fonctions[self.g.m.principale.0 as usize];
-        let globales_textes: Vec<i32> = (self.g.m.globales.iter().enumerate())
-            .filter(|(_, t)| **t == fir::Type::Texte)
-            .map(|(i, _)| CTX_GLOBALES + 8 * i as i32)
-            .collect();
+        // Textes et listes des variables globales, avec leur fonction de
+        // relâchement.
+        let mut globales_textes: Vec<(i32, FuncId)> = Vec::new();
+        if let Some(t) = &s.textes {
+            for (i, ty) in self.g.m.globales.iter().enumerate() {
+                let f = match ty {
+                    fir::Type::Texte => t.relacher,
+                    fir::Type::Liste(fir::Element::Texte) => t.listes.as_ref().and_then(|l| l.relacher_textes).ok_or("listes de textes sans soutien")?,
+                    fir::Type::Liste(_) => t.listes.as_ref().and_then(|l| l.relacher).ok_or("listes sans soutien")?,
+                    _ => continue,
+                };
+                globales_textes.push((CTX_GLOBALES + 8 * i as i32, f));
+            }
+        }
         self.fonction(s.lancer, |b, _, o| lancer(b, o, principale, &globales_textes))?;
         match &s.linux {
             Some(l) => {
@@ -1166,15 +1182,15 @@ fn puissance(b: &mut FunctionBuilder, p: &[ir::Value]) {
 }
 
 /// `fari_lancer()` : le programme, puis la fin (code 0, 141 ou 1).
-fn lancer(b: &mut FunctionBuilder, o: &mut Outils, principale: FuncId, globales_textes: &[i32]) {
+fn lancer(b: &mut FunctionBuilder, o: &mut Outils, principale: FuncId, globales_textes: &[(i32, FuncId)]) {
     let ctx = o.contexte(b);
     o.appeler(b, principale, &[ctx]);
     // Les textes des variables globales, puis (mode instrumenté) le bilan
     // des fuites : quelle que soit la fin du programme.
     if let Some(t) = o.s.textes.clone() {
-        for d in globales_textes {
+        for (d, relacher) in globales_textes {
             let v = b.ins().load(types::I64, MEM, ctx, *d);
-            o.appeler(b, t.relacher, &[ctx, v]);
+            o.appeler(b, *relacher, &[ctx, v]);
         }
         if let Some(f) = t.bilan {
             o.appeler(b, f, &[ctx]);
@@ -1446,6 +1462,9 @@ const INDEX: &str = "Index ";
 const INDEX_FIN: &str = " hors bornes.";
 const INDEX_LONGUEUR: &str = " hors bornes (longueur ";
 const INDEX_LONGUEUR_FIN: &str = ").";
+const POP_INDICE: &str = "pop(): indice ";
+const POP_INDICE_MILIEU: &str = " hors limites (liste de ";
+const POP_INDICE_FIN: &str = " élément(s)).";
 const INDICE: &str = "\n  ↳ Vouliez-vous dire « ";
 const INDICE_FIN: &str = " » ?";
 
@@ -1469,6 +1488,7 @@ fn message_fixe(code: u64) -> Option<&'static str> {
         code_erreur::MODULO_PAR_ZERO => Some("Modulo par zéro."),
         code_erreur::CESSAR_HORS_BOUCLE => Some("'cessar' en dehors d'une boucle."),
         code_erreur::AVANT_HORS_BOUCLE => Some("'avant' en dehors d'une boucle."),
+        CODE_POP_VIDE => Some("pop(): liste vide."),
         _ => None,
     }
 }
@@ -1519,7 +1539,16 @@ impl Rapport {
                             codes.insert(code_erreur::MODULO_PAR_ZERO);
                         }
                         fir::Instr::IndexTexte { .. } => { codes.insert(CODE_INDEX); }
-                        fir::Instr::RemplacerCaractere { .. } => { codes.insert(CODE_INDEX_LONGUEUR); }
+                        fir::Instr::RemplacerCaractere { .. } | fir::Instr::EcrireListe { .. } => {
+                            codes.insert(CODE_INDEX_LONGUEUR);
+                        }
+                        fir::Instr::LireListe { .. } => { codes.insert(CODE_INDEX); }
+                        fir::Instr::RetirerListe { indice, .. } => {
+                            codes.insert(CODE_POP_VIDE);
+                            if indice.is_some() {
+                                codes.insert(CODE_POP_INDICE);
+                            }
+                        }
                         fir::Instr::LeverAvecValeur { avant, valeur, apres, sans_decimale, .. } => {
                             let t = |x: &fir::Texte| m.textes[x.0 as usize].len();
                             let genre = match (f.type_de(*valeur), sans_decimale) {
@@ -1563,6 +1592,7 @@ impl Rapport {
                 code_erreur::EXPOSANT_NEGATIF => EXPOSANT.len() + chiffres + EXPOSANT_FIN.len(),
                 CODE_INDEX => INDEX.len() + chiffres + INDEX_FIN.len(),
                 CODE_INDEX_LONGUEUR => INDEX.len() + 2 * chiffres + INDEX_LONGUEUR.len() + INDEX_LONGUEUR_FIN.len(),
+                CODE_POP_INDICE => POP_INDICE.len() + 2 * chiffres + POP_INDICE_MILIEU.len() + POP_INDICE_FIN.len(),
                 c if c & 0xFF == code_erreur::DEPASSEMENT => DEPASSEMENT.len() + 2 * chiffres + 6 + DEPASSEMENT_FIN.len(),
                 c => message_fixe(c).map_or(0, str::len),
             })
@@ -1606,6 +1636,11 @@ impl Rapport {
                     ajouter(INDEX)?;
                     ajouter(INDEX_LONGUEUR)?;
                     ajouter(INDEX_LONGUEUR_FIN)?;
+                }
+                CODE_POP_INDICE => {
+                    ajouter(POP_INDICE)?;
+                    ajouter(POP_INDICE_MILIEU)?;
+                    ajouter(POP_INDICE_FIN)?;
                 }
                 c if c & 0xFF == code_erreur::DEPASSEMENT => {
                     ajouter(DEPASSEMENT)?;
@@ -1704,6 +1739,13 @@ impl Rapport {
                     constante(b, o, INDEX_LONGUEUR);
                     ligne.entier(b, o, y);
                     constante(b, o, INDEX_LONGUEUR_FIN);
+                }
+                CODE_POP_INDICE => {
+                    constante(b, o, POP_INDICE);
+                    ligne.entier(b, o, x);
+                    constante(b, o, POP_INDICE_MILIEU);
+                    ligne.entier(b, o, y);
+                    constante(b, o, POP_INDICE_FIN);
                 }
                 c if c & 0xFF == CODE_VALEUR => {
                     ligne.texte(b, o, x);
@@ -1897,6 +1939,100 @@ mod tests {
         // Sans texte, rien de tout cela.
         let objet = generer_autonome(&module_autonome(), "x86_64-unknown-linux-musl").unwrap();
         assert!(!objet.windows(12).any(|w| w == b"fari_allouer"));
+    }
+
+    /// Toutes les instructions des listes, une liste globale de textes et
+    /// une fonction qui prend et rend une liste de réels.
+    fn module_listes() -> fir::Module {
+        use fir::Element as E;
+        let mut m = fir::Module {
+            textes: vec!["essai.fari".into(), "a\"b".into()],
+            globales: vec![Type::Liste(E::Texte)],
+            ..Default::default()
+        };
+        let lr = Type::Liste(E::Reel);
+        let mut double = fir::Fonction::nouvelle("double", &[lr], Some(lr));
+        let (l, d) = (fir::Local(0), double.local(lr));
+        double.blocs[0].instrs = vec![Instr::ConcatenerListes { dst: d, a: l, b: l }];
+        double.blocs[0].fin = Fin::Rendre(Some(d));
+        let double = m.ajouter(double);
+        let mut f = fir::Fonction::nouvelle("principale", &[], None);
+        let (le, lt, n, x, t, s, c) = (f.local(Type::Liste(E::Entier)), f.local(Type::Liste(E::Texte)), f.local(Type::Entier),
+            f.local(Type::Entier), f.local(Type::Texte), f.local(Type::Texte), f.local(Type::Bool));
+        let (r, lr1, lr2, lb) = (f.local(Type::Reel), f.local(lr), f.local(lr), f.local(Type::Liste(E::Bool)));
+        f.blocs[0].instrs = vec![
+            Instr::Constante { dst: n, val: Constante::Entier(2) },
+            Instr::ListeNeuve { dst: le, elements: vec![n, n] },
+            Instr::AjouterListe { liste: le, valeur: n },
+            Instr::InsererListe { liste: le, indice: n, valeur: n },
+            Instr::LireListe { dst: x, liste: le, indice: n, echec: SiEchec::remonter(1) },
+            Instr::EcrireListe { liste: le, indice: n, valeur: x, echec: SiEchec::remonter(2) },
+            Instr::RetirerListe { dst: x, liste: le, indice: None, echec: SiEchec::remonter(3) },
+            Instr::RetirerListe { dst: x, liste: le, indice: Some(n), echec: SiEchec::remonter(3) },
+            Instr::ElementListe { dst: x, liste: le, position: n },
+            Instr::LongueurListe { dst: x, liste: le },
+            Instr::RepeterListe { dst: le, liste: le, fois: n },
+            Instr::TrancheListe { dst: le, liste: le, debut: Some(n), fin: None, pas: n },
+            Instr::ContientListe { dst: c, liste: le, valeur: x },
+            Instr::TexteConstant { dst: t, texte: fir::Texte(1) },
+            Instr::ListeNeuve { dst: lt, elements: vec![t, t] },
+            Instr::EcrireGlobale { globale: 0, src: lt },
+            Instr::CopierListe { dst: lt, liste: lt },
+            Instr::ContientListe { dst: c, liste: lt, valeur: t },
+            Instr::ListeEnTexte { dst: s, liste: lt },
+            Instr::ViderListe { liste: lt },
+            Instr::Constante { dst: r, val: Constante::Reel(2.5) },
+            Instr::ListeNeuve { dst: lr1, elements: vec![r] },
+            Instr::Appel { dst: Some(lr2), fonction: double, args: vec![lr1], echec: SiEchec::remonter(4) },
+            Instr::ListesEgales { dst: c, a: lr1, b: le },
+            Instr::ListeEnTexte { dst: t, liste: lr2 },
+            Instr::ListeNeuve { dst: lb, elements: vec![c] },
+            Instr::ListeEnTexte { dst: t, liste: lb },
+            Instr::ListeEnTexte { dst: t, liste: le },
+            Instr::Ecrire { morceaux: vec![Morceau::Valeur(s), Morceau::Valeur(t), Morceau::Valeur(c)], echec: SiEchec::remonter(5) },
+        ];
+        f.blocs[0].fin = Fin::Rendre(None);
+        m.principale = m.ajouter(f);
+        m
+    }
+
+    #[test]
+    fn listes_sur_chaque_systeme() {
+        let m = module_listes();
+        fir::verifier(&m).unwrap();
+        fir::autonome(&m).unwrap();
+        for triple in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-pc-windows-gnu"] {
+            for instrumentation in [Instrumentation::Aucune, Instrumentation::Verifiee, Instrumentation::FuiteVoulue, Instrumentation::DoubleVoulue] {
+                let options = Options { instrumentation, ..Options::default() };
+                let objet = generer_autonome_avec(&m, triple, &options).unwrap_or_else(|e| panic!("{triple} {instrumentation:?} : {e}"));
+                let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
+                for nom in ["fari_liste_neuve", "fari_relacher_liste", "fari_relacher_liste_textes", "fari_liste_ajouter",
+                    "fari_liste_inserer", "fari_liste_retirer", "fari_liste_vider", "fari_liste_copier", "fari_listes_concatener",
+                    "fari_liste_repeter", "fari_liste_tranche", "fari_liste_contient", "fari_listes_egales",
+                    "fari_liste_texte_entiers", "fari_liste_texte_reels", "fari_liste_texte_booleens", "fari_liste_texte_textes",
+                    "pop(): liste vide.", "pop(): indice ", " hors bornes (longueur "] {
+                    assert!(contient(nom), "{triple} {nom}");
+                }
+            }
+        }
+        // Seulement ce qui sert : une liste d'entiers écrite, rien d'autre.
+        let mut peu = fir::Module { textes: vec!["essai.fari".into()], ..Default::default() };
+        let mut f = fir::Fonction::nouvelle("principale", &[], None);
+        let (l, n, t) = (f.local(Type::Liste(fir::Element::Entier)), f.local(Type::Entier), f.local(Type::Texte));
+        f.blocs[0].instrs = vec![
+            Instr::Constante { dst: n, val: Constante::Entier(2) },
+            Instr::ListeNeuve { dst: l, elements: vec![n] },
+            Instr::ListeEnTexte { dst: t, liste: l },
+            Instr::Ecrire { morceaux: vec![Morceau::Valeur(t)], echec: SiEchec::remonter(1) },
+        ];
+        f.blocs[0].fin = Fin::Rendre(None);
+        peu.principale = peu.ajouter(f);
+        let objet = generer_autonome(&peu, "x86_64-unknown-linux-musl").unwrap_or_else(|e| panic!("{e}"));
+        let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
+        assert!(contient("fari_liste_texte_entiers") && contient("fari_relacher_liste"));
+        for nom in ["fari_liste_ajouter", "fari_liste_tranche", "fari_liste_texte_reels", "fari_relacher_liste_textes", "pop():"] {
+            assert!(!contient(nom), "{nom}");
+        }
     }
 
     #[test]

@@ -110,16 +110,20 @@ enum Rep {
     /// ligne qui peut échouer), soit un code proportionnel au nombre de
     /// lignes multiplié par le nombre de locaux.
     Dyn(ir::StackSlot),
-    /// Texte sans runtime : l'adresse de son bloc, dans un mot sur la pile
-    /// (pour la même raison) ; 0 tant que rien n'y est écrit.
-    Texte(ir::StackSlot),
+    /// Texte ou liste sans runtime : l'adresse de son bloc, dans un mot sur
+    /// la pile (pour la même raison) ; 0 tant que rien n'y est écrit.
+    Ref(ir::StackSlot),
 }
 
-/// Sans runtime : retenir et relâcher un texte (fonctions de soutien).
+/// Sans runtime : retenir et relâcher un texte ou une liste (fonctions de
+/// soutien).
 #[derive(Clone, Copy)]
 struct RefsTextes {
     retenir: ir::FuncRef,
     relacher: ir::FuncRef,
+    /// Listes d'entiers, de réels ou de booléens ; listes de textes.
+    relacher_liste: Option<ir::FuncRef>,
+    relacher_liste_textes: Option<ir::FuncRef>,
 }
 
 fn type_cl(t: fir::Type) -> Vec<ir::Type> {
@@ -128,7 +132,7 @@ fn type_cl(t: fir::Type) -> Vec<ir::Type> {
         fir::Type::Reel => vec![types::F64],
         fir::Type::Bool => vec![types::I8],
         fir::Type::Dyn => vec![types::I64, types::I64],
-        fir::Type::Texte => vec![types::I64],
+        fir::Type::Texte | fir::Type::Liste(_) => vec![types::I64],
     }
 }
 
@@ -237,8 +241,8 @@ impl<'m> Generateur<'m> {
             }
         }
         let config = self.module.isa().frontend_config();
-        if self.soutien.is_none() && (f.locaux.contains(&fir::Type::Texte) || self.m.globales.contains(&fir::Type::Texte)) {
-            return Err(format!("{} : texte sans runtime dans un programme avec runtime", f.nom));
+        if self.soutien.is_none() && (f.locaux.iter().chain(&self.m.globales).any(|t| t.compte())) {
+            return Err(format!("{} : texte ou liste sans runtime dans un programme avec runtime", f.nom));
         }
         {
             let mut refs = Refs {
@@ -252,8 +256,17 @@ impl<'m> Generateur<'m> {
                 cache_s: HashMap::new(),
             };
             let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
-            let textes = (self.soutien.as_ref().and_then(|s| s.textes.as_ref()))
-                .map(|t| RefsTextes { retenir: refs.soutien_ref(&mut b, t.retenir), relacher: refs.soutien_ref(&mut b, t.relacher) });
+            let textes = (self.soutien.as_ref().and_then(|s| s.textes.clone())).map(|t| {
+                let listes = t.listes.as_ref();
+                let relacher_liste = listes.and_then(|l| l.relacher).map(|f| refs.soutien_ref(&mut b, f));
+                let relacher_liste_textes = listes.and_then(|l| l.relacher_textes).map(|f| refs.soutien_ref(&mut b, f));
+                RefsTextes {
+                    retenir: refs.soutien_ref(&mut b, t.retenir),
+                    relacher: refs.soutien_ref(&mut b, t.relacher),
+                    relacher_liste,
+                    relacher_liste_textes,
+                }
+            });
             let mut corps = Corps::nouveau(&mut b, f, self.m, fir::FonctionId(i as u32) == self.m.principale, textes);
             corps.autonome = self.soutien.is_some();
             for (n, bloc) in f.blocs.iter().enumerate() {
@@ -334,6 +347,12 @@ impl Refs<'_> {
         self.soutien.ok_or_else(|| "instruction du niveau 4 dans un programme avec runtime".to_string())
     }
 
+    /// Fonctions de soutien des listes.
+    fn listes(&self) -> Result<autonome::listes::Listes, String> {
+        let t = self.soutien()?.textes.as_ref().ok_or("listes sans soutien des textes")?;
+        t.listes.clone().ok_or_else(|| "listes sans soutien".to_string())
+    }
+
     /// Référence d'une fonction de soutien dans la fonction en cours.
     fn soutien_ref(&mut self, b: &mut FunctionBuilder, f: FuncId) -> ir::FuncRef {
         match self.cache_s.get(&f) {
@@ -390,7 +409,7 @@ impl<'f> Corps<'f> {
         for t in &f.locaux {
             reps.push(match t {
                 fir::Type::Dyn => Rep::Dyn(b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, 16, 3))),
-                fir::Type::Texte => Rep::Texte(b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, 8, 3))),
+                t if t.compte() => Rep::Ref(b.create_sized_stack_slot(ir::StackSlotData::new(ir::StackSlotKind::ExplicitSlot, 8, 3))),
                 autre => {
                     let ty = type_cl(*autre)[0];
                     Rep::Un(b.declare_var(ty), ty)
@@ -431,7 +450,7 @@ impl<'f> Corps<'f> {
                         corps.retenir(b, params[p], params[p + 1]);
                         p += 1;
                     }
-                    Rep::Texte(zone) => {
+                    Rep::Ref(zone) => {
                         b.ins().stack_store(types::I64, params[p], *zone, 0);
                         corps.retenir_texte(b, params[p]);
                     }
@@ -448,7 +467,7 @@ impl<'f> Corps<'f> {
                         b.ins().stack_store(types::I64, z, *zone, 0);
                         b.ins().stack_store(types::I64, z, *zone, 8);
                     }
-                    Rep::Texte(zone) => {
+                    Rep::Ref(zone) => {
                         let z = b.ins().iconst(types::I64, 0);
                         b.ins().stack_store(types::I64, z, *zone, 0);
                     }
@@ -463,7 +482,7 @@ impl<'f> Corps<'f> {
         match self.reps[l.0 as usize] {
             Rep::Un(v, _) => vec![b.use_var(v)],
             Rep::Dyn(zone) => vec![b.ins().stack_load(types::I64, types::I64, zone, 0), b.ins().stack_load(types::I64, types::I64, zone, 8)],
-            Rep::Texte(zone) => vec![b.ins().stack_load(types::I64, types::I64, zone, 0)],
+            Rep::Ref(zone) => vec![b.ins().stack_load(types::I64, types::I64, zone, 0)],
         }
     }
 
@@ -481,11 +500,12 @@ impl<'f> Corps<'f> {
         match self.reps[l.0 as usize] {
             Rep::Un(var, _) => b.def_var(var, v),
             Rep::Dyn(..) => unreachable!("local Dyn écrit comme typé"),
-            Rep::Texte(..) => unreachable!("local Texte écrit comme typé"),
+            Rep::Ref(..) => unreachable!("local Texte ou Liste écrit comme typé"),
         }
     }
 
-    /// Sans runtime : une référence de plus sur le texte `v`.
+    /// Sans runtime : une référence de plus sur le texte ou la liste `v`
+    /// (le compte est au même endroit).
     fn retenir_texte(&mut self, b: &mut FunctionBuilder, v: ir::Value) {
         let t = self.textes.expect("soutien des textes");
         b.ins().call(t.retenir, &[self.ctx, v]);
@@ -493,17 +513,61 @@ impl<'f> Corps<'f> {
 
     /// Sans runtime : une référence de moins sur le texte `v`.
     fn relacher_texte(&mut self, b: &mut FunctionBuilder, v: ir::Value) {
-        let t = self.textes.expect("soutien des textes");
-        b.ins().call(t.relacher, &[self.ctx, v]);
+        self.relacher_ref(b, fir::Type::Texte, v);
     }
 
-    /// Écrit un local Texte avec un texte dont on possède la référence :
-    /// l'ancien est relâché (après, pour le cas où c'est le même).
+    /// Sans runtime : une référence de moins sur `v`, de type `t` (texte ou
+    /// liste) ; à zéro, la liste relâche ses textes.
+    fn relacher_ref(&mut self, b: &mut FunctionBuilder, t: fir::Type, v: ir::Value) {
+        let r = self.textes.expect("soutien des textes");
+        let f = match t {
+            fir::Type::Liste(fir::Element::Texte) => r.relacher_liste_textes.expect("soutien des listes de textes"),
+            fir::Type::Liste(_) => r.relacher_liste.expect("soutien des listes"),
+            _ => r.relacher,
+        };
+        b.ins().call(f, &[self.ctx, v]);
+    }
+
+    /// Écrit un local Texte ou Liste avec une valeur dont on possède la
+    /// référence : l'ancienne est relâchée (après, pour le cas où c'est la
+    /// même).
     fn ecrire_texte(&mut self, b: &mut FunctionBuilder, l: fir::Local, v: ir::Value) {
-        let Rep::Texte(zone) = self.reps[l.0 as usize] else { unreachable!("local non texte écrit comme texte") };
+        let Rep::Ref(zone) = self.reps[l.0 as usize] else { unreachable!("local non texte écrit comme texte") };
         let ancien = b.ins().stack_load(types::I64, types::I64, zone, 0);
         b.ins().stack_store(types::I64, v, zone, 0);
-        self.relacher_texte(b, ancien);
+        let t = self.f.type_de(l);
+        self.relacher_ref(b, t, ancien);
+    }
+
+    /// Écrit dans `dst` l'élément de liste `w` (un mot) : un texte est
+    /// retenu (la liste garde le sien).
+    fn ecrire_element(&mut self, b: &mut FunctionBuilder, dst: fir::Local, w: ir::Value) {
+        match self.f.type_de(dst) {
+            fir::Type::Texte => {
+                self.retenir_texte(b, w);
+                self.ecrire_texte(b, dst, w);
+            }
+            t => {
+                let v = depuis_mot(b, t, w);
+                self.ecrire(b, dst, v);
+            }
+        }
+    }
+
+    /// La valeur `l` en élément de liste ; un texte retenu (pour la liste).
+    fn mot_retenu(&mut self, b: &mut FunctionBuilder, l: fir::Local) -> ir::Value {
+        let t = self.f.type_de(l);
+        let v = self.un(b, l);
+        if t == fir::Type::Texte {
+            self.retenir_texte(b, v);
+        }
+        en_mot(b, t, v)
+    }
+
+    /// 1 si `liste` est une liste de textes, 0 sinon.
+    fn drapeau_textes(&mut self, b: &mut FunctionBuilder, liste: fir::Local) -> Result<ir::Value, String> {
+        let e = element_de(self.f.type_de(liste))?;
+        Ok(b.ins().iconst(types::I64, i64::from(e == fir::Element::Texte)))
     }
 
     /// Écrit un local Dyn avec une valeur dont on possède la référence :
@@ -516,7 +580,7 @@ impl<'f> Corps<'f> {
                 b.ins().stack_store(types::I64, e, zone, 0);
                 b.ins().stack_store(types::I64, c, zone, 8);
             }
-            Rep::Un(..) | Rep::Texte(..) => unreachable!("local typé écrit comme Dyn"),
+            Rep::Un(..) | Rep::Ref(..) => unreachable!("local typé écrit comme Dyn"),
         }
     }
 
@@ -675,7 +739,7 @@ impl<'f> Corps<'f> {
                         let vals = self.val(b, l);
                         match self.f.type_de(l) {
                             fir::Type::Dyn => self.retenir(b, vals[0], vals[1]),
-                            fir::Type::Texte => self.retenir_texte(b, vals[0]),
+                            t if t.compte() => self.retenir_texte(b, vals[0]),
                             _ => {}
                         }
                         vals
@@ -745,7 +809,7 @@ impl<'f> Corps<'f> {
                     let (e, c) = self.dyn_(b, *src);
                     self.retenir(b, e, c);
                     self.ecrire_dyn(b, *dst, e, c);
-                } else if self.f.type_de(*src) == fir::Type::Texte {
+                } else if self.f.type_de(*src).compte() {
                     let v = self.un(b, *src);
                     self.retenir_texte(b, v);
                     self.ecrire_texte(b, *dst, v);
@@ -971,29 +1035,30 @@ impl<'f> Corps<'f> {
                 if let Some(d) = dst {
                     match self.f.type_de(*d) {
                         fir::Type::Dyn => self.ecrire_dyn(b, *d, resultats[0], resultats[1]),
-                        fir::Type::Texte => self.ecrire_texte(b, *d, resultats[0]),
+                        t if t.compte() => self.ecrire_texte(b, *d, resultats[0]),
                         _ => self.ecrire(b, *d, resultats[0]),
                     }
                 } else if self.m.fonction(*fonction).retour == Some(fir::Type::Dyn) {
                     self.relacher(b, resultats[0], resultats[1]);
-                } else if self.m.fonction(*fonction).retour == Some(fir::Type::Texte) {
-                    self.relacher_texte(b, resultats[0]);
+                } else if let Some(t) = self.m.fonction(*fonction).retour.filter(|t| t.compte()) {
+                    self.relacher_ref(b, t, resultats[0]);
                 }
             }
-            // Sans runtime : un texte, dans le contexte (la globale garde sa
-            // référence).
-            I::LireGlobale { dst, globale } if self.autonome && self.f.type_de(*dst) == fir::Type::Texte => {
+            // Sans runtime : un texte ou une liste, dans le contexte (la
+            // globale garde sa référence).
+            I::LireGlobale { dst, globale } if self.autonome && self.f.type_de(*dst).compte() => {
                 let v = b.ins().load(types::I64, MEM, self.ctx, autonome::CTX_GLOBALES + 8 * *globale as i32);
                 self.retenir_texte(b, v);
                 self.ecrire_texte(b, *dst, v);
             }
-            I::EcrireGlobale { globale, src } if self.autonome && self.f.type_de(*src) == fir::Type::Texte => {
+            I::EcrireGlobale { globale, src } if self.autonome && self.f.type_de(*src).compte() => {
                 let v = self.un(b, *src);
                 self.retenir_texte(b, v);
                 let d = autonome::CTX_GLOBALES + 8 * *globale as i32;
                 let ancien = b.ins().load(types::I64, MEM, self.ctx, d);
                 b.ins().store(MEM, v, self.ctx, d);
-                self.relacher_texte(b, ancien);
+                let t = self.f.type_de(*src);
+                self.relacher_ref(b, t, ancien);
             }
             // Sans runtime : une valeur typée, dans le contexte.
             I::LireGlobale { dst, globale } if self.autonome => {
@@ -1382,6 +1447,185 @@ impl<'f> Corps<'f> {
                 let q = r.appeler(b, remplacer, &[self.ctx, x, p, v])[0];
                 self.ecrire_texte(b, *dst, q);
             }
+            I::ListeNeuve { dst, elements } => {
+                let l = r.listes()?;
+                let n = b.ins().iconst(types::I64, elements.len() as i64);
+                let q = r.appeler(b, l.neuve, &[self.ctx, n])[0];
+                if !elements.is_empty() {
+                    let e = b.ins().load(types::I64, MEM, q, autonome::listes::ELEMENTS);
+                    for (k, x) in elements.iter().enumerate() {
+                        let t = self.f.type_de(*x);
+                        let v = self.un(b, *x);
+                        if t == fir::Type::Texte {
+                            self.retenir_texte(b, v);
+                        }
+                        let w = en_mot(b, t, v);
+                        b.ins().store(MEM, w, e, autonome::listes::DONNEES + 8 * k as i32);
+                    }
+                }
+                self.ecrire_texte(b, *dst, q);
+            }
+            I::LongueurListe { dst, liste } => {
+                let q = self.un(b, *liste);
+                let n = b.ins().load(types::I64, MEM, q, autonome::listes::LONGUEUR);
+                self.ecrire(b, *dst, n);
+            }
+            I::LireListe { dst, liste, indice, echec } => {
+                let (q, i) = (self.un(b, *liste), self.un(b, *indice));
+                let n = b.ins().load(types::I64, MEM, q, autonome::listes::LONGUEUR);
+                let pos = position_liste(b, i, n);
+                let hors = b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, pos, n);
+                let zero = b.ins().iconst(types::I64, 0);
+                self.lever_si(b, hors, autonome::CODE_INDEX, i, zero, *echec);
+                let w = lire_element(b, q, pos);
+                self.ecrire_element(b, *dst, w);
+            }
+            I::ElementListe { dst, liste, position } => {
+                let (q, pos) = (self.un(b, *liste), self.un(b, *position));
+                let w = lire_element(b, q, pos);
+                self.ecrire_element(b, *dst, w);
+            }
+            I::EcrireListe { liste, indice, valeur, echec } => {
+                let (q, i) = (self.un(b, *liste), self.un(b, *indice));
+                let n = b.ins().load(types::I64, MEM, q, autonome::listes::LONGUEUR);
+                let pos = position_liste(b, i, n);
+                let hors = b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, pos, n);
+                self.lever_si(b, hors, autonome::CODE_INDEX_LONGUEUR, i, n, *echec);
+                let e = b.ins().load(types::I64, MEM, q, autonome::listes::ELEMENTS);
+                let d = b.ins().ishl_imm_u(pos, 3);
+                let a = b.ins().iadd(e, d);
+                let t = self.f.type_de(*valeur);
+                let v = self.un(b, *valeur);
+                let w = en_mot(b, t, v);
+                if t == fir::Type::Texte {
+                    // La nouvelle valeur retenue avant que l'ancienne parte.
+                    self.retenir_texte(b, v);
+                    let ancien = b.ins().load(types::I64, MEM, a, autonome::listes::DONNEES);
+                    b.ins().store(MEM, w, a, autonome::listes::DONNEES);
+                    self.relacher_texte(b, ancien);
+                } else {
+                    b.ins().store(MEM, w, a, autonome::listes::DONNEES);
+                }
+            }
+            I::AjouterListe { liste, valeur } => {
+                let f = r.listes()?.ajouter.ok_or("« ajouter » non déclarée")?;
+                let w = self.mot_retenu(b, *valeur);
+                let q = self.un(b, *liste);
+                r.appeler(b, f, &[self.ctx, q, w]);
+            }
+            I::InsererListe { liste, indice, valeur } => {
+                let f = r.listes()?.inserer.ok_or("« inserer » non déclarée")?;
+                let w = self.mot_retenu(b, *valeur);
+                let (q, i) = (self.un(b, *liste), self.un(b, *indice));
+                r.appeler(b, f, &[self.ctx, q, i, w]);
+            }
+            I::RetirerListe { dst, liste, indice, echec } => {
+                let f = r.listes()?.retirer.ok_or("« pop » non déclarée")?;
+                let q = self.un(b, *liste);
+                let n = b.ins().load(types::I64, MEM, q, autonome::listes::LONGUEUR);
+                let vide = b.ins().icmp_imm_s(IntCC::Equal, n, 0);
+                let zero = b.ins().iconst(types::I64, 0);
+                self.lever_si(b, vide, autonome::CODE_POP_VIDE, zero, zero, *echec);
+                let pos = match indice {
+                    Some(i) => {
+                        let i = self.un(b, *i);
+                        let p = b.ins().iadd_imm_s(i, -1);
+                        let hors = b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, p, n);
+                        self.lever_si(b, hors, autonome::CODE_POP_INDICE, i, n, *echec);
+                        p
+                    }
+                    None => b.ins().iadd_imm_s(n, -1),
+                };
+                let w = r.appeler(b, f, &[self.ctx, q, pos])[0];
+                // Un texte retiré : sa référence passe de la liste à `dst`.
+                match self.f.type_de(*dst) {
+                    fir::Type::Texte => self.ecrire_texte(b, *dst, w),
+                    t => {
+                        let v = depuis_mot(b, t, w);
+                        self.ecrire(b, *dst, v);
+                    }
+                }
+            }
+            I::ViderListe { liste } => {
+                let f = r.listes()?.vider.ok_or("« vider » non déclarée")?;
+                let q = self.un(b, *liste);
+                let textes = self.drapeau_textes(b, *liste)?;
+                r.appeler(b, f, &[self.ctx, q, textes]);
+            }
+            I::CopierListe { dst, liste } => {
+                let f = r.listes()?.copier.ok_or("« copier » non déclarée")?;
+                let q = self.un(b, *liste);
+                let textes = self.drapeau_textes(b, *liste)?;
+                let v = r.appeler(b, f, &[self.ctx, q, textes])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::ConcatenerListes { dst, a, b: rhs } => {
+                let f = r.listes()?.concatener.ok_or("« + » de listes non déclaré")?;
+                let (x, y) = (self.un(b, *a), self.un(b, *rhs));
+                let textes = self.drapeau_textes(b, *a)?;
+                let v = r.appeler(b, f, &[self.ctx, x, y, textes])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::RepeterListe { dst, liste, fois } => {
+                let f = r.listes()?.repeter.ok_or("« * » de listes non déclaré")?;
+                let (q, k) = (self.un(b, *liste), self.un(b, *fois));
+                let textes = self.drapeau_textes(b, *liste)?;
+                let v = r.appeler(b, f, &[self.ctx, q, k, textes])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::TrancheListe { dst, liste, debut, fin, pas } => {
+                let f = r.listes()?.tranche.ok_or("tranche de liste non déclarée")?;
+                let q = self.un(b, *liste);
+                let zero = b.ins().iconst(types::I64, 0);
+                let d = match debut { Some(l) => self.un(b, *l), None => zero };
+                let e = match fin { Some(l) => self.un(b, *l), None => zero };
+                let k = self.un(b, *pas);
+                let bornes = b.ins().iconst(types::I64, i64::from(debut.is_some()) | i64::from(fin.is_some()) << 1);
+                let textes = self.drapeau_textes(b, *liste)?;
+                let v = r.appeler(b, f, &[self.ctx, q, d, e, k, bornes, textes])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::ContientListe { dst, liste, valeur } => {
+                let el = element_de(self.f.type_de(*liste))?.type_();
+                let tv = self.f.type_de(*valeur);
+                let v = self.un(b, *valeur);
+                let oui = match autonome::listes::mode_egalite(el, tv) {
+                    None => b.ins().iconst(types::I8, 0),
+                    Some(mode) => {
+                        let f = r.listes()?.trouver.ok_or("« in » de liste non déclaré")?;
+                        // Un entier cherché parmi des réels : mis en réel.
+                        let (mode, w) = if mode == autonome::listes::egalite::REEL_ENTIER {
+                            let x = b.ins().fcvt_from_sint(types::F64, v);
+                            (autonome::listes::egalite::REELS, en_mot(b, fir::Type::Reel, x))
+                        } else {
+                            (mode, en_mot(b, tv, v))
+                        };
+                        let q = self.un(b, *liste);
+                        let m = b.ins().iconst(types::I64, mode);
+                        let res = r.appeler(b, f, &[self.ctx, q, w, m])[0];
+                        b.ins().ireduce(types::I8, res)
+                    }
+                };
+                self.ecrire(b, *dst, oui);
+            }
+            I::ListesEgales { dst, a, b: rhs } => {
+                let f = r.listes()?.egales.ok_or("« = » de listes non déclaré")?;
+                let ea = element_de(self.f.type_de(*a))?.type_();
+                let eb = element_de(self.f.type_de(*rhs))?.type_();
+                let mode = autonome::listes::mode_egalite(ea, eb).unwrap_or(autonome::listes::egalite::JAMAIS);
+                let (x, y) = (self.un(b, *a), self.un(b, *rhs));
+                let m = b.ins().iconst(types::I64, mode);
+                let res = r.appeler(b, f, &[self.ctx, x, y, m])[0];
+                let v = b.ins().ireduce(types::I8, res);
+                self.ecrire(b, *dst, v);
+            }
+            I::ListeEnTexte { dst, liste } => {
+                let e = element_de(self.f.type_de(*liste))?;
+                let f = r.listes()?.en_texte[autonome::listes::rang(e)].ok_or("liste mise en texte non déclarée")?;
+                let q = self.un(b, *liste);
+                let v = r.appeler(b, f, &[self.ctx, q])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
             I::FonctionReelle { dst, f, src } => {
                 let x = self.un(b, *src);
                 let v = fonctions_reelles::fonction_reelle(b, *f, x);
@@ -1676,12 +1920,58 @@ impl<'f> Corps<'f> {
             if *t == fir::Type::Dyn {
                 let (e, c) = self.dyn_(b, fir::Local(n as u32));
                 self.relacher(b, e, c);
-            } else if *t == fir::Type::Texte {
+            } else if t.compte() {
                 let v = self.un(b, fir::Local(n as u32));
-                self.relacher_texte(b, v);
+                self.relacher_ref(b, *t, v);
             }
         }
         b.ins().return_(&resultats);
+    }
+}
+
+/// Sans runtime : place (à partir de 0) de l'élément d'indice `i` (à partir
+/// de 1, négatif depuis la fin) d'une liste de longueur `n`, comme
+/// `Value::index_get` ; hors bornes : une place au moins égale à `n` (sans
+/// signe).
+fn position_liste(b: &mut FunctionBuilder, i: ir::Value, n: ir::Value) -> ir::Value {
+    let negatif = b.ins().icmp_imm_s(IntCC::SignedLessThan, i, 0);
+    let depuis_fin = b.ins().iadd(n, i);
+    let depuis_debut = b.ins().iadd_imm_s(i, -1);
+    b.ins().select(negatif, depuis_fin, depuis_debut)
+}
+
+/// Sans runtime : l'élément à la place `pos` (dans les bornes) de la liste
+/// `q`, un mot.
+fn lire_element(b: &mut FunctionBuilder, q: ir::Value, pos: ir::Value) -> ir::Value {
+    let e = b.ins().load(types::I64, MEM, q, autonome::listes::ELEMENTS);
+    let d = b.ins().ishl_imm_u(pos, 3);
+    let a = b.ins().iadd(e, d);
+    b.ins().load(types::I64, MEM, a, autonome::listes::DONNEES)
+}
+
+/// Sans runtime : une valeur de type `t` en élément de liste (un mot).
+fn en_mot(b: &mut FunctionBuilder, t: fir::Type, v: ir::Value) -> ir::Value {
+    match t {
+        fir::Type::Reel => b.ins().bitcast(types::I64, MemFlagsData::new(), v),
+        fir::Type::Bool => b.ins().uextend(types::I64, v),
+        _ => v,
+    }
+}
+
+/// Sans runtime : un élément de liste (un mot) en valeur de type `t`.
+fn depuis_mot(b: &mut FunctionBuilder, t: fir::Type, w: ir::Value) -> ir::Value {
+    match t {
+        fir::Type::Reel => b.ins().bitcast(types::F64, MemFlagsData::new(), w),
+        fir::Type::Bool => b.ins().ireduce(types::I8, w),
+        _ => w,
+    }
+}
+
+/// Type des éléments d'un local liste.
+fn element_de(t: fir::Type) -> Result<fir::Element, String> {
+    match t {
+        fir::Type::Liste(e) => Ok(e),
+        autre => Err(format!("liste attendue, {autre:?} trouvé")),
     }
 }
 
