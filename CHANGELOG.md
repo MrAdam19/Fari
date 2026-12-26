@@ -112,6 +112,19 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   au hasard, charge dans 64 Mo d'espace d'adresses, mode instrumenté),
   sous Linux x86-64, ARM64 (qemu), Wine et le vrai Windows de la CI
   (charge sous un plafond de 64 Mo : pic 1,5 Mo, socle 4,7 Mo).
+- **Caractères des textes sans runtime** : `t[i]` (index entier, à partir
+  de 1, négatif depuis la fin), tranches avec pas (`t[a..b pas p]`), `in`
+  et `non in` (la valeur de gauche mise en texte), `por cadhuna c in t`
+  et `t[i] <- x`, avec les positions et les messages de l'interpréteur.
+  `t[i] <- x` fait toujours un texte neuf : les copies (variable, argument,
+  copie du niveau principal dans une fonction) ne changent pas. Parcours
+  en un seul passage (2 000 001 caractères en 61 ms) ; `in` par
+  empreintes glissantes (Rabin-Karp), linéaire hors collisions, mais plus
+  lent que dans le socle. Une boucle sur `t[i]` reste quadratique, comme
+  avec le socle et l'interpréteur : `por cadhuna` est conseillé. Comparés à l'interpréteur et au socle
+  (cas limites, textes partagés, erreurs, programmes au hasard, charge
+  dans 64 Mo d'espace d'adresses, mode instrumenté), sous Linux x86-64,
+  ARM64 (qemu) et Wine ; pas encore sur le vrai Windows de la CI.
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut

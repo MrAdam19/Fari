@@ -473,14 +473,21 @@ Ce que ce mode accepte aujourd'hui :
   booléen (dans les deux ordres : la valeur écrite comme `dist` l'écrit),
   donc les textes interpolés (`"n = {n}"`, sans mise en forme), et
   `texte(x)` (ou `str`, `chaine`, `en_chaine`) d'un entier, d'un réel,
-  d'un booléen ou d'un texte ; voir
+  d'un booléen ou d'un texte ; l'index d'un texte (`t[i]`, par un entier :
+  à partir de 1, négatif depuis la fin), ses tranches (`t[a..b pas p]`,
+  bornes entières ou absentes, pas quelconque non nul), `in` et `non in`
+  (la valeur de gauche, texte, nombre ou booléen, mise en texte),
+  `por cadhuna c in t` (une seule variable) et `t[i] <- x` (`x` texte,
+  nombre ou booléen, mis en texte ; aussi `t[i][j] <- x`) ; voir
   [Textes sans runtime](#textes-sans-runtime) ;
 - `lever "texte"`, et une fonction typée qui finit sans rendre ;
 - plusieurs fichiers (`querre`), le rapport d'erreur nommant le bon.
 
 Le reste (`//` et `**` avec un réel, un texte mêlé à une valeur sans type
-comme une liste ou `nul`, la valeur de vérité d'un texte, l'index, les
-tranches et les méthodes des textes, `entier(t)`, listes, les autres
+comme une liste ou `nul`, la valeur de vérité d'un texte, l'index ou les
+bornes d'une tranche d'un texte d'un autre type qu'entier, l'affectation
+d'une tranche d'un texte, le parcours d'un texte à plusieurs variables, les
+méthodes des textes, `entier(t)`, listes, les autres
 fonctions prédéfinies comme `sin`, `min` d'entiers et de réels mêlés,
 `assaier`…) est refusé avec la ligne et la raison, et le mode automatique
 prend alors le socle.
@@ -526,6 +533,35 @@ la traverse).
   « faux », sans rien allouer ; un entier écrit en chiffres, un texte
   constant. Ces fonctions et ces constantes ne sont dans l'exécutable que
   si le programme en a besoin.
+- L'index, les tranches, `in`, les parcours et les remplacements d'un
+  caractère suivent l'interpréteur : mêmes positions (les tranches par les
+  règles de `fari_commun::tranche`, communes avec l'interpréteur), mêmes
+  messages (« Index N hors bornes. », « Index N hors bornes (longueur
+  L). », « Tranche: le pas ne peut pas être zéro. »). Un texte n'est
+  jamais changé en place : `t[i] <- x` fait un texte neuf, réaffecté à la
+  cible, et ses copies (une autre variable, un argument, la copie du
+  niveau principal dans une fonction) ne changent pas. `por cadhuna`
+  retient le texte pris au départ pendant tout le parcours : le corps peut
+  changer la variable sans changer les tours.
+- Les positions se comptent en caractères en parcourant les octets :
+  `t[i]` coûte le chemin jusqu'au caractère i (depuis le début, ou depuis
+  la fin pour un index négatif) ; `t[i] <- x`, ce chemin et la copie du
+  texte ; une tranche, un passage sur le texte (deux pour un pas autre
+  que 1) ; `por cadhuna`, un seul passage en tout. `in` compare des
+  empreintes glissantes (Rabin-Karp modulo 2⁶¹ − 1), chaque égalité
+  vérifiée octet par octet : un temps linéaire hors collisions
+  d'empreintes, sans mémoire de plus. Ces fonctions ne sont dans
+  l'exécutable que si le programme en a besoin. Mesuré sous Linux x86-64
+  (meilleur de trois lancements) sur « é日a😀 » répété, de 1 à 4 octets
+  par caractère : `por cadhuna` parcourt 250 002 caractères en 8 ms,
+  1 000 002 en 30 ms et 2 000 001 en 61 ms, avec un pic de 5,8 Mo dans
+  les trois cas (le socle : 50, 197 et 398 ms, avec un pic de 13 à
+  100 Mo ; l'interpréteur, construit en mode release mais sans LTO : 161,
+  614 et 1 247 ms). Deux recherches (motif présent à la fin, puis absent)
+  prennent environ 0,03 s dans un texte de 1 000 001 octets et 0,31 s dans
+  un texte de 10 000 001 ; un motif de 10 001 octets au lieu de 1 001 n'y
+  change rien. Une boucle sur `t[i]` est quadratique, et `in` plus lent
+  que dans le socle : voir [Limites actuelles](#limites-actuelles).
 - Une répétition d'une taille impossible (au-delà d'un mot, ou de
   `isize::MAX` octets) donne la panique de Rust (`capacity overflow`), à
   l'emplacement de la bibliothèque de Rust que l'interpréteur donnerait
@@ -565,6 +601,23 @@ la traverse).
   l'interpréteur en 237 ms avec un pic de 1,5 Mo (le socle : 513 ms,
   4,7 Mo) ; les programmes des mises en texte (et leurs versions
   instrumentées et socle) y sont tous conformes.
+- L'index, les tranches, `in`, les parcours et les remplacements ont leurs
+  tests (`tests/compilation/autonome/caracteres.rs`), comparés à
+  l'interpréteur et au socle et vérifiés instrumentés : un programme de
+  chaque opération et de ses cas limites (caractères de 1 à 4 octets,
+  index négatifs et extrêmes, bornes hors du texte ou croisées, pas
+  extrêmes (2⁶³ − 1 et −2⁶³), texte vide, texte changé pendant son
+  parcours, `rendre` dans un parcours), les textes partagés (`t[i] <- x` sur une copie, un argument,
+  la copie du niveau principal dans une fonction, un texte qu'on
+  parcourt), les erreurs (dont au milieu d'un parcours) et des programmes
+  au hasard. Leur programme de charge parcourt un texte de 200 000
+  caractères (500 000 octets), fait 100 000 fois un index, une tranche,
+  un `in` et un remplacement sur des textes neufs, change 3 000
+  caractères d'un texte de 9 000, et cherche un motif de 1 001 octets
+  dans un texte de 100 001 : sous Linux x86-64, il tourne dans 64 Mo
+  d'espace d'adresses, en 0,17 s avec un pic de 5,7 Mo (le socle :
+  0,99 s, 10,5 Mo ; l'interpréteur, construit sans LTO : 0,85 s,
+  25,9 Mo). Sur le vrai Windows : pas encore vérifié.
 
 ##### Mode instrumenté (tests seulement)
 
@@ -894,3 +947,16 @@ l'on compare deux structures circulaires distinctes.
   contre 4,25 s). La cause n'est pas mesurée ; une hypothèse est que chacun
   de ses 300 textes de 1 Mo, au-delà de 64 Kio, demande ses pages à
   Windows puis les lui rend (`VirtualAlloc`, `VirtualFree`).
+- Une boucle sur les index d'un texte (`t[i]` pour `i` de 1 à
+  `longueur(t)`) est quadratique : chaque `t[i]` compte les caractères
+  depuis le début du texte (depuis la fin pour un index négatif). Mesuré
+  sous Linux x86-64 sur « é日a😀 » répété, en comptant les « 日 » :
+  10 000 caractères en 0,22 s, 20 000 en 0,85 s, 40 000 en 3,4 s. Le
+  socle (0,80, 3,6 et 13,2 s) et l'interpréteur (0,27, 1,05 et 5,6 s,
+  construit en mode release mais sans LTO) le sont aussi. Pour parcourir
+  un texte, `por cadhuna c in t` fait un seul passage : 2 000 001
+  caractères en 61 ms.
+- `in` sur un texte est linéaire, mais plus lent que la recherche de Rust
+  qu'emploient le socle et l'interpréteur : environ 0,31 s, contre 0,05 s
+  (socle) et 0,06 s (interpréteur), pour deux recherches dans un texte de
+  10 000 001 octets sous Linux x86-64.
