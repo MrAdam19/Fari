@@ -32,7 +32,7 @@ fn compiler_instrumente(d: &Path, valeur: &str, sortie: &str) -> Output {
 /// doit faire exactement de même (aucune fuite, aucune double libération).
 /// Sous Windows, il est exporté (« n4_instrumente_nom ») pour le vrai
 /// Windows de la CI.
-fn textes_verifies(nom: &str, source: &str) -> Execution {
+pub(super) fn textes_verifies(nom: &str, source: &str) -> Execution {
     let r = sans_runtime_et_socle(nom, source);
     let d = dossier(&format!("n4i_{nom}"));
     std::fs::write(d.join("prog.fari"), source).unwrap();

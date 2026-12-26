@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "autonome/textes.rs"]
 mod textes;
+#[path = "autonome/caracteres.rs"]
+mod caracteres;
 
 /// `fari compiler prog.fari --autonome --ir` dans un dossier neuf.
 fn ir_autonome(nom: &str, source: &str) -> Output {
@@ -88,8 +90,10 @@ fn autonome_refus() {
         ("parametre", "savir f(n):\n    rendre n\nci fine\ndist(f(2))\n", "Ligne 1 — le paramètre « n » de « f » n'a pas de type : écrivez « n: entier »"),
         ("sans_rend", "savir f(n: entier):\n    rendre n + 1\nci fine\ndist(f(2))\n", "Ligne 1 — « f » rend une valeur sans en déclarer le type : écrivez « rend entier »"),
         ("capture", "quet limite: entier <- 10\nsavir f(n: entier) rend entier:\n    rendre n * limite\nci fine\ndist(f(2))\n", "Ligne 3 — calcul sur « limite », variable du niveau principal lue par « f » : dans la fonction, sa copie est un entier sans type (sans limite). Copiez-la dans une variable typée (« quet k: entier <- limite »)"),
-        // Textes : seulement comparés, mis bout à bout (entre eux ou avec un
-        // nombre ou un booléen), répétés, mesurés, mis en texte et écrits.
+        // Textes : comparés, mis bout à bout (entre eux ou avec un nombre ou
+        // un booléen), répétés, mesurés, mis en texte, écrits, indexés,
+        // tranchés, cherchés (« in »), parcourus et changés caractère par
+        // caractère ; le reste est refusé.
         ("texte_plus_liste", "quet t <- \"a\"\ndist(t + [1])\n", "Ligne 2 — « + » d'un texte et d'une valeur « sans type » (la valeur mise en texte)"),
         ("texte_plus_nul", "dist(\"a\" + nul)\n", "Ligne 1 — « + » d'un texte et d'une valeur « sans type »"),
         ("texte_sans_argument", "dist(texte())\n", "Ligne 1 — « texte » avec 0 argument : sans runtime, il en faut un seul."),
@@ -99,8 +103,16 @@ fn autonome_refus() {
         ("texte_verite", "quet t <- \"a\"\nsi t:\n    dist(1)\nci fine\n", "Ligne 2 — la valeur de vérité d'un texte (vrai s'il n'est pas vide)"),
         ("texte_repete_reel", "dist(\"ab\" * 2.0)\n", "Ligne 1 — « * » d'un texte et d'un « reel »"),
         ("texte_moins", "dist(\"a\" - \"b\")\n", "Ligne 1 — ce calcul avec un texte"),
-        ("texte_dans", "dist(\"a\" in \"abc\")\n", "Ligne 1 — « in » avec un texte"),
-        ("texte_index", "quet t <- \"ab\"\ndist(t[0])\n", "Ligne 2 — l'index d'un texte (« t[i] »)"),
+        ("texte_dans_entier", "quet n: entier <- 3\ndist(\"a\" in n)\n", "Ligne 2 — « in » dans un « entier » (ce n'est pas une collection)"),
+        ("texte_dans_nul", "dist(nul in \"abc\")\n", "Ligne 1 — « in » d'une valeur « sans type » dans un texte"),
+        ("texte_index_reel", "quet t <- \"ab\"\nquet r <- 1.5\ndist(t[r])\n", "Ligne 3 — l'index d'un texte par un « reel » (l'interpréteur le convertit en entier)"),
+        ("texte_index_texte", "quet t <- \"ab\"\ndist(t[\"1\"])\n", "Ligne 2 — l'index d'un texte par un « texte »"),
+        ("texte_tranche_bool", "quet t <- \"ab\"\ndist(t[vrai..])\n", "Ligne 2 — le début d'une tranche d'un texte de type « bool »"),
+        ("texte_tranche_pas", "quet t <- \"ab\"\ndist(t[.. pas 1.5])\n", "Ligne 2 — le pas d'une tranche d'un texte de type « reel »"),
+        ("texte_ecrit_reel", "quet t <- \"ab\"\nt[1.0] <- \"x\"\n", "Ligne 2 — l'index d'un texte par un « reel »"),
+        ("texte_ecrit_nul", "quet t <- \"ab\"\nt[1] <- nul\n", "Ligne 2 — « t[i] <- … » d'une valeur « sans type » dans un texte"),
+        ("texte_tranche_ecrite", "quet t <- \"ab\"\nt[1..1] <- \"x\"\n", "Ligne 2 — l'affectation d'une tranche d'un texte (« t[a..b] <- … »)"),
+        ("texte_parcours_paires", "quet t <- \"ab\"\npor cadhuna a, b in t:\n    dist(a)\nci fine\n", "Ligne 2 — « por cadhuna » à plusieurs variables sur un texte"),
         ("texte_methode", "quet t <- \"ab\"\ndist(t.majuscules())\n", "Ligne 2 — la méthode « majuscules » d'un texte"),
         ("texte_lever", "quet t <- \"ab\"\nlever t\n", "Ligne 2 — « lever » d'un texte calculé"),
         ("texte_change_type", "quet t <- \"a\"\nt <- 2\n", "Ligne 2 — « t » change de type (texte puis entier)"),

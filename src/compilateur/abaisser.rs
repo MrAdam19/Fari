@@ -1242,8 +1242,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Stmt::Assign { target: AssignTarget::Index { obj, index }, value, .. } => {
                 // Comme l'interpréteur : la valeur, puis l'index, puis l'objet.
                 let v = self.expr(value)?;
-                let v = self.en_dyn(v);
-                self.affecter_index(obj, index, v)?;
+                if self.s.autonome {
+                    self.affecter_index_autonome(obj, index, v)?;
+                } else {
+                    let v = self.en_dyn(v);
+                    self.affecter_index(obj, index, v)?;
+                }
             }
             Stmt::Assign { target: AssignTarget::Slice { obj, start, end, step }, value, .. } => {
                 // La valeur, mise en éléments avant tout le reste ; puis
@@ -1254,6 +1258,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let elements = self.f.local(Type::Dyn);
                 self.emettre(Instr::Elements { dst: elements, src: v.local, genre: fir::Iteration::Simple, echec });
                 let o = self.expr(obj)?;
+                self.refuser_texte(o, "l'affectation d'une tranche d'un texte (« t[a..b] <- … »)");
                 let o = self.en_dyn(o);
                 let debut = self.borne_tranche(start.as_ref())?;
                 let fin = self.borne_tranche(end.as_ref())?;
@@ -1603,9 +1608,14 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// éléments pris au départ, variables neuves à chaque tour.
     fn por_cadhuna(&mut self, vars: &[String], iterable: &'p Expr, corps: &'p [Stmt], ligne: usize) -> Result<(), Erreur> {
         self.ligne = ligne;
+        let v = self.expr(iterable)?;
+        self.ligne = ligne;
+        if self.s.autonome && self.type_de(v.local) == Type::Texte {
+            return self.por_cadhuna_texte(vars, v, corps);
+        }
         // Plusieurs variables : les paires `[clé, valeur]` d'un dictionnaire.
         let genre = if vars.len() > 1 { fir::Iteration::Paires } else { fir::Iteration::Simple };
-        let p = self.parcours_ouvrir(iterable, genre)?;
+        let p = self.parcours_valeur(v, genre);
         self.portees.push(HashMap::new());
         let mut a_vider = vec![p.element];
         if let [var] = vars {
@@ -1698,6 +1708,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let ligne = self.ligne;
         let v = self.expr(iterable)?;
         self.ligne = ligne;
+        Ok(self.parcours_valeur(v, genre))
+    }
+
+    /// Comme `parcours_ouvrir`, la valeur déjà évaluée.
+    fn parcours_valeur(&mut self, v: Val, genre: fir::Iteration) -> Parcours {
         let v = self.en_dyn(v);
         let liste = self.f.local(Type::Dyn);
         let echec = self.echec();
@@ -1715,7 +1730,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         self.aller(corps);
         let element = self.f.local(Type::Dyn);
         self.emettre(Instr::Element { dst: element, liste, indice: k });
-        Ok(Parcours { liste, k, element, test, suivant, sortie })
+        Parcours { liste, k, element, test, suivant, sortie }
     }
 
     /// Fin d'un tour, élément suivant ; après le parcours, les éléments et
@@ -1892,7 +1907,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             Expr::Index { obj, index } => {
                 let o = self.expr(obj)?;
-                self.refuser_texte(o, "l'index d'un texte (« t[i] »)");
+                if self.s.autonome && self.type_de(o.local) == Type::Texte {
+                    return self.index_texte(o, index);
+                }
                 let o = self.en_dyn(o);
                 let i = self.expr(index)?;
                 let i = self.en_dyn(i);
@@ -1903,7 +1920,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             Expr::Slice { obj, start, end, step } => {
                 let o = self.expr(obj)?;
-                self.refuser_texte(o, "une tranche d'un texte (« t[a:b] »)");
+                if self.s.autonome && self.type_de(o.local) == Type::Texte {
+                    return self.tranche_texte(o, [start.as_deref(), end.as_deref(), step.as_deref()]);
+                }
                 let o = self.en_dyn(o);
                 let debut = self.borne_tranche(start.as_deref())?;
                 let fin = self.borne_tranche(end.as_deref())?;
@@ -1937,6 +1956,156 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         if self.s.autonome && self.type_de(v.local) == Type::Texte {
             self.refuser(format!("{quoi} : {SANS_RUNTIME}."));
         }
+    }
+
+    /// Sans runtime, l'index d'un texte : un entier (à partir de 1, négatif
+    /// depuis la fin) ; le caractère, un texte neuf.
+    fn index_texte(&mut self, o: Val, index: &'p Expr) -> Result<Val, Erreur> {
+        let i = self.expr(index)?;
+        if !self.index_entier(i) {
+            return Ok(self.valeur_morte(Type::Texte));
+        }
+        let dst = self.f.local(Type::Texte);
+        let echec = self.echec();
+        self.emettre(Instr::IndexTexte { dst, texte: o.local, indice: i.local, echec });
+        Ok(Val::temp(dst))
+    }
+
+    /// L'index d'un texte est-il un entier ? Sinon, refus : l'interpréteur
+    /// convertit un réel, un booléen ou un texte de chiffres.
+    fn index_entier(&mut self, i: Val) -> bool {
+        let t = self.type_de(i.local);
+        if t != Type::Entier {
+            self.refuser(format!(
+                "l'index d'un texte par un « {} » (l'interpréteur le convertit en entier) : {SANS_RUNTIME}. \
+                 Écrivez un entier.", nom_type(t)));
+        }
+        t == Type::Entier
+    }
+
+    /// Sans runtime, `t[debut..fin pas p]` : bornes entières ou absentes,
+    /// comme l'interpréteur (évaluées dans l'ordre, puis le pas vérifié).
+    fn tranche_texte(&mut self, o: Val, bornes: [Option<&'p Expr>; 3]) -> Result<Val, Erreur> {
+        let mut valeurs = [None; 3];
+        for (k, e) in bornes.into_iter().enumerate() {
+            let Some(e) = e else { continue };
+            let v = self.expr(e)?;
+            let t = self.type_de(v.local);
+            if t != Type::Entier {
+                let quoi = ["le début", "la fin", "le pas"][k];
+                self.refuser(format!(
+                    "{quoi} d'une tranche d'un texte de type « {} » (l'interpréteur le convertit en entier, ou l'ignore) : \
+                     {SANS_RUNTIME}. Écrivez un entier.", nom_type(t)));
+                return Ok(self.valeur_morte(Type::Texte));
+            }
+            valeurs[k] = Some(v);
+        }
+        let pas = match valeurs[2] {
+            Some(v) => v,
+            None => self.constante(Constante::Entier(1), Type::Entier),
+        };
+        if pas.entier.is_none_or(|n| n == 0) {
+            let zero = self.constante(Constante::Entier(0), Type::Entier);
+            let nul = self.f.local(Type::Bool);
+            self.emettre(Instr::Comparer { dst: nul, op: fir::Cmp::Egal, a: pas.local, b: zero.local });
+            let (erreur, suite) = (self.f.bloc(), self.f.bloc());
+            self.terminer(Fin::Si { cond: nul, alors: erreur, sinon: suite });
+            self.aller(erreur);
+            let echec = self.echec();
+            self.lever_message("Tranche: le pas ne peut pas être zéro.", echec);
+            self.aller(suite);
+        }
+        let dst = self.f.local(Type::Texte);
+        self.emettre(Instr::TrancheTexte {
+            dst,
+            texte: o.local,
+            debut: valeurs[0].map(|v| v.local),
+            fin: valeurs[1].map(|v| v.local),
+            pas: pas.local,
+        });
+        Ok(Val::temp(dst))
+    }
+
+    /// Sans runtime, `obj[index] <- v` (`v` déjà évaluée) : l'index, puis
+    /// l'objet. Un texte est reconstruit (le caractère remplacé par `v` mise
+    /// en texte, un texte neuf : les copies du texte ne changent pas) et
+    /// réaffecté à la cible, comme l'interpréteur.
+    fn affecter_index_autonome(&mut self, obj: &'p Expr, index: &'p Expr, v: Val) -> Result<(), Erreur> {
+        let i = self.expr(index)?;
+        let o = self.expr(obj)?;
+        if self.type_de(o.local) != Type::Texte {
+            // Les autres valeurs sont celles de la runtime (refusées).
+            let (v, i, o) = (self.en_dyn(v), self.en_dyn(i), self.en_dyn(o));
+            let texte = self.f.local(Type::Dyn);
+            let echec = self.echec();
+            self.emettre(Instr::IndexerEcrire { texte, objet: o.local, index: i.local, valeur: v.local, echec });
+            return Ok(());
+        }
+        let tv = self.type_de(v.local);
+        if !matches!(tv, Type::Texte | Type::Entier | Type::Reel | Type::Bool) {
+            self.refuser(format!(
+                "« t[i] <- … » d'une valeur « {} » dans un texte (la valeur mise en texte) : {SANS_RUNTIME}.", nom_type(tv)));
+            return Ok(());
+        }
+        if !self.index_entier(i) {
+            return Ok(());
+        }
+        let v = self.vers_texte(v);
+        let dst = self.f.local(Type::Texte);
+        let echec = self.echec();
+        self.emettre(Instr::RemplacerCaractere { dst, texte: o.local, indice: i.local, valeur: v.local, echec });
+        let t = Val::temp(dst);
+        match obj {
+            Expr::Ident(nom) => self.affecter(nom, t),
+            Expr::Index { obj, index } => self.affecter_index_autonome(obj, index, t),
+            _ => {
+                let echec = self.echec();
+                self.lever_message("Affectation dans un texte : cible non réassignable (variable, index ou attribut attendu).", echec);
+                Ok(())
+            }
+        }
+    }
+
+    /// Sans runtime, `por cadhuna c in t` : les caractères du texte pris au
+    /// départ (retenu pendant le parcours : le corps peut changer la
+    /// variable), un par tour, en temps linéaire ; la variable est neuve à
+    /// chaque tour.
+    fn por_cadhuna_texte(&mut self, vars: &[String], v: Val, corps: &'p [Stmt]) -> Result<(), Erreur> {
+        let [var] = vars else {
+            self.refuser(format!("« por cadhuna » à plusieurs variables sur un texte : {SANS_RUNTIME}."));
+            return Ok(());
+        };
+        let source = self.local_variable(v);
+        let n = self.f.local(Type::Entier);
+        self.emettre(Instr::OctetsTexte { dst: n, texte: source });
+        let pos = self.f.local(Type::Entier);
+        self.emettre(Instr::Constante { dst: pos, val: Constante::Entier(0) });
+        let (test, corps_b, suivant, sortie) = (self.f.bloc(), self.f.bloc(), self.f.bloc(), self.f.bloc());
+        self.terminer(Fin::Saut(test));
+        self.aller(test);
+        let encore = self.f.local(Type::Bool);
+        self.emettre(Instr::Comparer { dst: encore, op: fir::Cmp::Inferieur, a: pos, b: n });
+        self.terminer(Fin::Si { cond: encore, alors: corps_b, sinon: sortie });
+        self.aller(corps_b);
+        let c = self.f.local(Type::Texte);
+        self.emettre(Instr::CaractereA { dst: c, suite: pos, texte: source, position: pos });
+        self.portees.push(HashMap::new());
+        self.lier(var, Var { local: c, typee: None });
+        self.boucles.push(Boucle { continuer: suivant, sortie, finaux: self.finaux.len() });
+        let r = self.bloc_ast(corps);
+        self.boucles.pop();
+        self.portees.pop();
+        r?;
+        self.terminer(Fin::Saut(suivant));
+        self.aller(suivant);
+        self.terminer(Fin::Saut(test));
+        // Après le parcours, le texte et le dernier caractère sont rendus.
+        self.aller(sortie);
+        let vide = self.texte("");
+        for l in [source, c] {
+            self.emettre(Instr::TexteConstant { dst: l, texte: vide });
+        }
+        Ok(())
     }
 
     /// Sans runtime : refus d'un calcul sur des entiers sans type (variable
@@ -2214,8 +2383,24 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                      l'erreur de ce calcul est {SANS_RUNTIME}.", nom_type(autre)));
                 self.valeur_morte(Type::Texte)
             }
+            BinOp::In | BinOp::NotIn if tb == Type::Texte && matches!(ta, Type::Texte | Type::Entier | Type::Reel | Type::Bool) => {
+                // Comme l'interpréteur : la valeur de gauche mise en texte.
+                let motif = self.vers_texte(a);
+                let dst = self.f.local(Type::Bool);
+                self.emettre(Instr::ContientTexte { dst, texte: b.local, motif: motif.local });
+                if *op == BinOp::In {
+                    return Val::temp(dst);
+                }
+                let non = self.f.local(Type::Bool);
+                self.emettre(Instr::Non { dst: non, src: dst });
+                Val::temp(non)
+            }
+            BinOp::In | BinOp::NotIn if tb == Type::Texte => {
+                self.refuser(format!("« in » d'une valeur « {} » dans un texte (la valeur mise en texte) : {SANS_RUNTIME}.", nom_type(ta)));
+                self.valeur_morte(Type::Bool)
+            }
             BinOp::In | BinOp::NotIn => {
-                self.refuser(format!("« in » avec un texte : {SANS_RUNTIME}."));
+                self.refuser(format!("« in » dans un « {} » (ce n'est pas une collection) : {SANS_RUNTIME}.", nom_type(tb)));
                 self.valeur_morte(Type::Bool)
             }
             _ => {
