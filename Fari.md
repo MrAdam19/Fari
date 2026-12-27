@@ -279,10 +279,17 @@ régression pour chaque fonctionnalité/correction (dans
   `m <- [[0] * 2] * 2` puis `m[1][1] <- 5` donne `[[5, 0], [5, 0]]` ;
   `c <- copie_profonde([[0] * 2] * 2)` puis `c[1][1] <- 5` donne
   `[[5, 0], [0, 0]]` (typée ou non, l'original intact) ; `+`, tranche,
-  `copier()` et `*` font une nouvelle liste extérieure aux mêmes lignes. **Pour convertir une liste sans type** :
+  `copier()` et `*` font une nouvelle liste extérieure aux mêmes lignes.
+  **Pour convertir une liste sans type** :
   `quet t: liste[liste[entier]] <- copie_profonde(u)` crée des listes
   typées à tous les niveaux, chaque élément vérifié, sans toucher à `u`
   (`u + []` et `u.copier()` gardent les lignes de `u`, sans type : refus).
+  De même, `trier` et `inverser` créent la liste extérieure mais gardent
+  les lignes de leur argument, sans type pour un littéral ou une liste
+  sans type : `quet t: liste[liste[entier]] <- trier([[2], [1]])` est
+  refusé, **`copie_profonde(trier([[2], [1]]))` est la façon de faire**.
+  Une matrice déjà typée se trie directement : `trier(m)` garde ses
+  lignes typées (partagées avec `m`).
   Une liste typée ne se contient pas (`m.ajouter(m)` est refusé par le
   type) ; une liste sans type peut se contenir, et contenir une liste
   typée. Compilé : avec le socle (le niveau 4 refuse les listes imbriquées)

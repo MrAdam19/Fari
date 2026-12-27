@@ -1579,6 +1579,91 @@ fn listes_imbriquees_sans_runtime() {
         "savir d(p: liste[liste[entier]] <- [[0]]):\n    p[1].ajouter(1)\n    rendre p\nci fine\ndist(d(), d())\n", "[[0, 1]] [[0, 1]]\n");
 }
 
+#[test]
+fn listes_imbriquees_venues_d_un_module() {
+    controle_des_marques();
+    // Une matrice typée venue d'un module (querre), quand le programme
+    // principal n'écrit aucune liste typée : mêmes naissances et mêmes refus
+    // que si le programme écrivait lui-même l'annotation.
+    let module = "savir matrice() rend liste[liste[entier]]:\n    rendre [[1, 2], [3]]\nci fine\n\
+                  quet modele: liste[liste[entier]] <- [[0]]\n";
+    let mut principal = String::from(
+        "quet m <- matrice()\nquet u <- [1]\nm.ajouter([4])\nm.inserer(1, [5])\nm.etendre([[6]])\nm[2] <- [7, 8]\nm[3..3] <- [[9]]\n\
+         quet s <- m + [[10]]\ndist(m, s)\n");
+    for i in 1..=5 {
+        principal.push_str(&sous_assaier(&format!("m[{i}].ajouter(\"x\")")));
+    }
+    principal.push_str(&sous_assaier("s[6].ajouter(\"x\")"));
+    for i in ["m.ajouter([1.5])", "m.ajouter(u)", "m[1] <- [2.5]", "m[1..1] <- [[\"y\"]]", "m.etendre([[1], [\"z\"]])"] {
+        principal.push_str(&sous_assaier(i));
+    }
+    principal.push_str("dist m\nsavir g(x: liste):\n    x.ajouter([13])\n    x[1] <- [14]\nci fine\ng(m)\ndist m\n");
+    principal.push_str(&sous_assaier("m[1].ajouter(\"x\")"));
+    principal.push_str(&sous_assaier("m[6].ajouter(\"x\")"));
+    principal.push_str("quet n <- M.matrice()\nn.ajouter([15])\nmodele.ajouter([16])\ndist(n, modele)\n");
+    principal.push_str(&sous_assaier("n[3].ajouter(\"x\")"));
+    principal.push_str(&sous_assaier("modele[2].ajouter(\"x\")"));
+    principal.push_str("quet w <- [[0]]\nw.ajouter([1])\nw[2].ajouter(\"x\")\ndist w\n");
+    assert!(!principal.contains("liste["), "le programme principal ne doit écrire aucune liste typée");
+    let refus_x = "refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n";
+    let attendu = format!(
+        "[[5], [7, 8], [9], [4], [6]] [[5], [7, 8], [9], [4], [6], [10]]\n{}\
+         refus : ajouter(): élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 1.5).\n\
+         refus : ajouter(): élément de liste[liste[entier]] — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).\n\
+         refus : Index 1 : élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 2.5).\n\
+         refus : Tranche : élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'texte' (valeur : y).\n\
+         refus : etendre(): élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'texte' (valeur : z).\n\
+         [[5], [7, 8], [9], [4], [6]]\n[[14], [7, 8], [9], [4], [6], [13]]\n{refus_x}{refus_x}\
+         [[1, 2], [3], [15]] [[0], [16]]\n{refus_x}{refus_x}[[0], [1, \"x\"]]\n",
+        refus_x.repeat(6),
+    );
+    let nom = "listes_imbriquees_module";
+    let r = deux_fois_modules(nom, &[("mat.fari", module), ("prog.fari", &format!("querre \"mat\"\nquerre \"mat\" comme M\n{principal}"))],
+        "prog.fari");
+    assert_eq!((r.sortie.as_str(), r.erreurs.as_str(), r.code), (attendu.as_str(), "", Some(0)), "[{nom}]");
+    // Le niveau 4 refuse le programme qui emploie la liste imbriquée du
+    // module (le mode automatique a pris le socle). Le premier refus montré
+    // est celui du programme principal (« matrice() » y est sans type). Le
+    // niveau 4 ne vise pas encore macOS.
+    if !macos() {
+        let d = dossier("listes_imbriquees_module_autonome");
+        std::fs::write(d.join("mat.fari"), module).unwrap();
+        std::fs::write(d.join("prog.fari"), "querre \"mat\"\ndist matrice()\n").unwrap();
+        let c = compiler_avec(&d, &["--autonome"], "prog_autonome");
+        assert_eq!(c.status.code(), Some(1), "[{nom}] {}", texte(&c.stderr));
+        assert!(texte(&c.stderr).contains("Compilation impossible sans runtime"), "[{nom}] {}", texte(&c.stderr));
+    }
+    // Le même programme d'un seul fichier : même résultat.
+    identique("listes_imbriquees_module_un_fichier", &format!("{module}{}", principal.replace("M.matrice", "matrice")), &attendu);
+}
+
+#[test]
+fn listes_imbriquees_trier_puis_copie_profonde() {
+    controle_des_marques();
+    // trier (comme inverser, unique…) crée la liste extérieure, mais ses
+    // lignes restent celles de l'argument : sans type, elles sont refusées à
+    // une place typée. copie_profonde(trier(…)) les fait naître typées.
+    let mut source = String::from("quet u <- [[3, 1], [2]]\n");
+    source.push_str(&sous_assaier("quet a: liste[liste[entier]] <- trier([[2], [1]])"));
+    source.push_str(&sous_assaier("quet b: liste[liste[entier]] <- trier(u)"));
+    source.push_str(&sous_assaier("quet g: liste[liste[entier]] <- inverser([[2], [1]])"));
+    source.push_str(
+        "quet c: liste[liste[entier]] <- copie_profonde(trier([[2], [1]]))\nquet d: liste[liste[entier]] <- copie_profonde(trier(u))\n\
+         d[1].ajouter(4)\ndist(c, d, u)\n");
+    source.push_str(&sous_assaier("c[1].ajouter(\"x\")"));
+    source.push_str(&sous_assaier("d[2].ajouter(\"x\")"));
+    // Une matrice déjà typée : trier garde ses lignes typées (partagées).
+    source.push_str("quet m: liste[liste[entier]] <- [[5], [4]]\nquet e: liste[liste[entier]] <- trier(m)\ne[1].ajouter(6)\ndist(e, m)\n");
+    source.push_str(&sous_assaier("e[2].ajouter(\"x\")"));
+    source.push_str("quet f: liste[liste[entier]] <- copie_profonde(inverser(u))\ndist f\n");
+    let refus_x = "refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n";
+    identique("listes_imbriquees_trier", &source, &format!(
+        "refus : Variable 'a' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).\n\
+         refus : Variable 'b' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [2]).\n\
+         refus : Variable 'g' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).\n\
+         [[1], [2]] [[2, 4], [3, 1]] [[3, 1], [2]]\n{refus_x}{refus_x}[[4, 6], [5]] [[5], [4, 6]]\n{refus_x}[[2], [3, 1]]\n"));
+}
+
 // ─── por cadhuna et compréhensions ────────────────────────────────────────
 
 #[test]
@@ -2937,24 +3022,24 @@ fn deux_fois_modules(nom: &str, fichiers: &[(&str, &str)], principal: &str) -> E
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(f, source).unwrap();
     }
-    let interprete = executer(Command::new(FARI).arg(principal).current_dir(&d));
+    let interprete = executer(avec_controle(Command::new(FARI).arg(principal).current_dir(&d)));
     let c = compiler_fichier(&d, principal);
     assert!(c.status.success(), "[{nom}] compilation refusée :\n{}", texte(&c.stderr));
     exporter(nom, &d, "egal", &interprete);
     if !lancable() {
         return interprete;
     }
-    let natif = executer(natif(d.join(exe("prog"))).current_dir(&d));
+    let natif = executer(avec_controle(natif(d.join(exe("prog"))).current_dir(&d)));
     assert_eq!(natif, interprete, "[{nom}] le programme compilé diffère de l'interpréteur");
     natif
 }
 
 fn compiler_fichier(d: &Path, principal: &str) -> Output {
-    Command::new(FARI)
+    avec_controle(Command::new(FARI)
         .args(["compiler", principal, "-o", &exe("prog")])
         .args(option_cible())
         .env("FARI_SOCLE", socle())
-        .current_dir(d)
+        .current_dir(d))
         .output()
         .unwrap()
 }

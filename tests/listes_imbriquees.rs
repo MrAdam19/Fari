@@ -268,6 +268,31 @@ fn copie_profonde_convertit() {
 }
 
 #[test]
+fn trier_puis_copie_profonde() {
+    // trier crée la liste extérieure, mais ses lignes restent celles de
+    // l'argument : sans type, refusées à une place typée.
+    // copie_profonde(trier(…)) les fait naître typées.
+    let mut source = String::from("quet u <- [[3, 1], [2]]\n");
+    source.push_str(&refus("quet a: liste[liste[entier]] <- trier([[2], [1]])"));
+    source.push_str(&refus("quet b: liste[liste[entier]] <- trier(u)"));
+    source.push_str(&refus("quet g: liste[liste[entier]] <- inverser([[2], [1]])"));
+    source.push_str(
+        "quet c: liste[liste[entier]] <- copie_profonde(trier([[2], [1]]))\nquet d: liste[liste[entier]] <- copie_profonde(trier(u))\n\
+         d[1].ajouter(4)\ndist(c, d, u)\n");
+    source.push_str(&refus("c[1].ajouter(\"x\")"));
+    source.push_str(&refus("d[2].ajouter(\"x\")"));
+    // Une matrice déjà typée : trier garde ses lignes typées (partagées).
+    source.push_str("quet m: liste[liste[entier]] <- [[5], [4]]\nquet e: liste[liste[entier]] <- trier(m)\ne[1].ajouter(6)\ndist(e, m)\n");
+    source.push_str(&refus("e[2].ajouter(\"x\")"));
+    let refus_x = "refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n";
+    sortie(&source, &format!(
+        "refus : Variable 'a' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).\n\
+         refus : Variable 'b' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [2]).\n\
+         refus : Variable 'g' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).\n\
+         [[1], [2]] [[2, 4], [3, 1]] [[3, 1], [2]]\n{refus_x}{refus_x}[[4, 6], [5]] [[5], [4, 6]]\n{refus_x}"));
+}
+
+#[test]
 fn affectation_indexee_et_tranche() {
     // m[i] <- […] : la valeur est évaluée d'abord ; les listes qu'elle crée
     // prennent leur type une fois m et l'indice connus.

@@ -245,8 +245,9 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   `copie_profonde` les sépare, et c'est la façon de convertir une liste
   sans type : à une place typée, `copie_profonde(u)` crée des listes
   typées à tous les niveaux sans toucher à `u` (à une place `liste[T]`
-  aussi, où elle était refusée). Contrat du socle :
-  version 6. Voir [`Fari.md`](Fari.md).
+  aussi, où elle était refusée). `trier` et `inverser` gardent les lignes
+  de leur argument : pour une matrice sans type, `copie_profonde(trier(u))`
+  à la place typée. Contrat du socle : version 6. Voir [`Fari.md`](Fari.md).
 - Trois messages des listes typées changent (l'erreur reste une erreur).
   L'erreur vient maintenant après le calcul de toute l'expression : dans
   `quet l: liste[entier] <- [1, "a"] + f()`, `f` est appelée avant
