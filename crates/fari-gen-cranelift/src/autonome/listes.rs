@@ -12,13 +12,21 @@
 //! grand. L'adresse de la liste ne change donc jamais : toutes ses copies
 //! voient ses changements, comme dans l'interpréteur.
 //!
-//! Au niveau 4, une liste ne contient pas de liste : il n'y a pas de cycle,
-//! le comptage des références suffit.
+//! Une liste de listes (`liste[liste[T]]`, une matrice) a pour éléments
+//! les adresses de ses lignes, des références qu'elle possède : deux places
+//! peuvent tenir la même ligne (`[[0] * 2] * 2`), et ses changements se
+//! voient des deux. Une liste typée ne se contient jamais (son type le
+//! refuse) : il n'y a pas de cycle, le comptage des références suffit.
+//!
+//! Ce qui dépend du type des éléments est produit pour chaque type présent :
+//! la libération par [`Espece`] (profondeur, textes ou non), l'égalité par
+//! profondeur de comparaison, la mise en texte par type.
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, types, AbiParam, InstBuilder, MemFlagsData, Signature};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{FuncId, Linkage, Module};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::textes::{self, Textes};
 use super::{Generateur, Ligne, Outils, Soutiens, CHIFFRES_MAX};
@@ -64,33 +72,108 @@ pub(crate) fn mode_egalite(a: fir::Type, b: fir::Type) -> Option<i64> {
     })
 }
 
+/// Espèce d'une liste, pour la libérer, la vider ou la copier en
+/// profondeur : sa profondeur (1 pour `liste[T]`, 2 pour
+/// `liste[liste[T]]`…) et si les éléments du bas sont des textes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct Espece {
+    pub profondeur: u8,
+    pub textes: bool,
+}
+
+impl Espece {
+    /// Espèce d'une liste d'éléments `e`.
+    pub(crate) fn de(e: fir::Element) -> Espece {
+        Espece { profondeur: e.profondeur() + 1, textes: e.base() == fir::Element::Texte }
+    }
+
+    /// Espèce de ses lignes (profondeur 2 ou plus).
+    fn ligne(self) -> Espece {
+        Espece { profondeur: self.profondeur - 1, textes: self.textes }
+    }
+
+    /// Elle et les espèces de ses lignes, de lignes en lignes.
+    fn et_ses_lignes(self) -> impl Iterator<Item = Espece> {
+        (1..=self.profondeur).rev().map(move |profondeur| Espece { profondeur, textes: self.textes })
+    }
+
+    /// Nom d'une fonction de soutien pour cette espèce : `base`, suivi de
+    /// `_textes` si les éléments du bas sont des textes, puis de `_p2`…
+    /// au-delà de la profondeur 1.
+    fn nom(self, base: &str) -> String {
+        let mut n = base.to_string();
+        if self.textes {
+            n.push_str("_textes");
+        }
+        if self.profondeur > 1 {
+            n.push_str(&format!("_p{}", self.profondeur));
+        }
+        n
+    }
+}
+
+/// Profondeur et mode de la comparaison de deux listes d'éléments `a` et
+/// `b`, comme `Value::egal` : de même profondeur, leurs éléments du bas
+/// comparés selon leurs types ; sinon, comparées à la plus petite
+/// profondeur, où les éléments de l'une sont des listes et ceux de l'autre
+/// non (jamais égaux : seules deux listes vides le sont).
+pub(crate) fn comparaison(a: fir::Element, b: fir::Element) -> (u8, i64) {
+    let (pa, pb) = (a.profondeur() + 1, b.profondeur() + 1);
+    if pa == pb {
+        (pa, mode_egalite(a.base().type_(), b.base().type_()).unwrap_or(egalite::JAMAIS))
+    } else {
+        (pa.min(pb), egalite::JAMAIS)
+    }
+}
+
 /// Fonctions de soutien des listes dont le programme a besoin.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(super) struct Besoins {
-    /// Listes d'entiers, de réels ou de booléens ; listes de textes.
-    nombres: bool,
-    textes: bool,
+    /// Espèces des listes du programme, et de leurs lignes.
+    especes: BTreeSet<Espece>,
     ajouter: bool,
     inserer: bool,
     retirer: bool,
+    /// `vider()` d'une liste de profondeur 1 ; d'une liste de listes, par
+    /// espèce.
     vider: bool,
+    vider_lignes: BTreeSet<Espece>,
     copier: bool,
     concatener: bool,
     repeter: bool,
     tranche: bool,
     trouver: bool,
-    egales: bool,
-    en_texte: [bool; 4],
+    /// `v in m` d'une liste dans une liste de listes : profondeurs de
+    /// comparaison.
+    contient_lignes: BTreeSet<u8>,
+    /// `=` de listes : profondeurs de comparaison (et celles d'en dessous).
+    egales: BTreeSet<u8>,
+    /// Codes des types des listes mises en texte (et de leurs lignes).
+    en_texte: BTreeSet<u8>,
+    /// Copies profondes de listes de listes, par espèce (et celles de leurs
+    /// lignes) ; une liste de profondeur 1 se copie avec `copier`.
+    copie_profonde: BTreeSet<Espece>,
 }
 
-/// Rang d'un type d'éléments (dans `Listes::en_texte`).
+/// Rang d'un type d'éléments du bas (entier, réel, booléen, texte) : 0 à 3.
 pub(crate) fn rang(e: fir::Element) -> usize {
-    match e {
+    match e.base() {
         fir::Element::Entier => 0,
         fir::Element::Reel => 1,
         fir::Element::Bool => 2,
         fir::Element::Texte => 3,
+        fir::Element::Liste(_) => unreachable!("le type du bas n'est pas une liste"),
     }
+}
+
+/// Code du type d'une liste d'éléments `e` (`TypeListe::code`).
+pub(crate) fn code(e: fir::Element) -> u8 {
+    e.code_liste().expect("une liste d'une profondeur permise")
+}
+
+/// Type des éléments d'une liste de code `c`.
+fn element_du_code(c: u8) -> fir::Element {
+    fir::Ligne::de_code(c).expect("un code de liste").element()
 }
 
 /// Le programme a-t-il des listes ? Ce dont elles ont besoin.
@@ -98,15 +181,17 @@ pub(super) fn besoins(m: &fir::Module) -> Option<Besoins> {
     use fir::Instr as I;
     let mut r = Besoins::default();
     for t in m.globales.iter().chain(m.fonctions.iter().flat_map(|f| f.locaux.iter())) {
-        match t {
-            fir::Type::Liste(fir::Element::Texte) => r.textes = true,
-            fir::Type::Liste(_) => r.nombres = true,
-            _ => {}
+        if let fir::Type::Liste(e) = t {
+            r.especes.extend(Espece::de(*e).et_ses_lignes());
         }
     }
-    if !r.nombres && !r.textes {
+    if r.especes.is_empty() {
         return None;
     }
+    let element = |f: &fir::Fonction, l: fir::Local| match f.type_de(l) {
+        fir::Type::Liste(e) => Some(e),
+        _ => None,
+    };
     for f in &m.fonctions {
         for i in f.blocs.iter().flat_map(|b| &b.instrs) {
             match i {
@@ -116,16 +201,43 @@ pub(super) fn besoins(m: &fir::Module) -> Option<Besoins> {
                     r.inserer = true;
                 }
                 I::RetirerListe { .. } => r.retirer = true,
-                I::ViderListe { .. } => r.vider = true,
+                I::ViderListe { liste } => match element(f, *liste).map(Espece::de) {
+                    Some(s) if s.profondeur > 1 => {
+                        r.vider_lignes.insert(s);
+                    }
+                    _ => r.vider = true,
+                },
                 I::CopierListe { .. } => r.copier = true,
+                I::CopieProfondeListe { liste, .. } => {
+                    r.copier = true;
+                    if let Some(s) = element(f, *liste).map(Espece::de) {
+                        r.copie_profonde.extend(s.et_ses_lignes().filter(|s| s.profondeur > 1));
+                    }
+                }
                 I::ConcatenerListes { .. } => r.concatener = true,
                 I::RepeterListe { .. } => r.repeter = true,
                 I::TrancheListe { .. } => r.tranche = true,
-                I::ContientListe { .. } => r.trouver = true,
-                I::ListesEgales { .. } => r.egales = true,
+                I::ContientListe { liste, valeur, .. } => match (element(f, *liste), f.type_de(*valeur)) {
+                    (Some(fir::Element::Liste(ligne)), fir::Type::Liste(v)) => {
+                        let (d, _) = comparaison(ligne.element(), v);
+                        r.contient_lignes.insert(d);
+                        r.egales.extend(1..=d);
+                    }
+                    _ => r.trouver = true,
+                },
+                I::ListesEgales { a, b, .. } => {
+                    if let (Some(x), Some(y)) = (element(f, *a), element(f, *b)) {
+                        r.egales.extend(1..=comparaison(x, y).0);
+                    }
+                }
                 I::ListeEnTexte { liste, .. } => {
-                    if let fir::Type::Liste(e) = f.type_de(*liste) {
-                        r.en_texte[rang(e)] = true;
+                    if let Some(e) = element(f, *liste) {
+                        let mut c = code(e);
+                        r.en_texte.insert(c);
+                        while c > 4 {
+                            c -= 4;
+                            r.en_texte.insert(c);
+                        }
                     }
                 }
                 _ => {}
@@ -135,11 +247,12 @@ pub(super) fn besoins(m: &fir::Module) -> Option<Besoins> {
     Some(r)
 }
 
-/// Le programme écrit-il une liste de réels ?
+/// Le programme écrit-il une liste de réels (ou de lignes de réels) ?
 pub(super) fn ecrit_des_reels(m: &fir::Module) -> bool {
     m.fonctions.iter().any(|f| {
         f.blocs.iter().flat_map(|b| &b.instrs).any(|i| {
-            matches!(i, fir::Instr::ListeEnTexte { liste, .. } if f.type_de(*liste) == fir::Type::Liste(fir::Element::Reel))
+            matches!(i, fir::Instr::ListeEnTexte { liste, .. }
+                if matches!(f.type_de(*liste), fir::Type::Liste(e) if e.base() == fir::Element::Reel))
         })
     })
 }
@@ -151,12 +264,12 @@ pub(crate) struct Listes {
     /// éléments à écrire.
     pub neuve: FuncId,
     /// `fari_relacher_liste(ctx, l)` (listes d'entiers, de réels ou de
-    /// booléens) et `fari_relacher_liste_textes(ctx, l)` : une référence de
-    /// moins ; à zéro, la liste est libérée (et ses textes relâchés).
-    pub relacher: Option<FuncId>,
-    pub relacher_textes: Option<FuncId>,
-    liberer: Option<FuncId>,
-    liberer_textes: Option<FuncId>,
+    /// booléens), `fari_relacher_liste_textes(ctx, l)`, puis
+    /// `fari_relacher_liste_p2`… (listes de listes), par espèce : une
+    /// référence de moins ; à zéro, la liste est libérée (ses textes et ses
+    /// lignes relâchés).
+    pub relacher: BTreeMap<Espece, FuncId>,
+    liberer: BTreeMap<Espece, FuncId>,
     /// `fari_liste_agrandir(ctx, l, besoin)` : une capacité d'au moins
     /// `besoin` éléments.
     agrandir: Option<FuncId>,
@@ -167,23 +280,43 @@ pub(crate) struct Listes {
     /// `fari_liste_retirer(ctx, l, position) -> mot` (position dans les
     /// bornes, à partir de 0).
     pub retirer: Option<FuncId>,
-    /// `fari_liste_vider(ctx, l, textes)`.
+    /// `fari_liste_vider(ctx, l, textes)` (profondeur 1) ; par espèce,
+    /// `fari_liste_vider_p2(ctx, l)`… (listes de listes).
     pub vider: Option<FuncId>,
-    /// `fari_liste_copier(ctx, l, textes) -> l`.
+    pub vider_lignes: BTreeMap<Espece, FuncId>,
+    /// `fari_liste_copier(ctx, l, comptes) -> l` (`comptes` : les éléments
+    /// sont des références, retenues par la copie).
     pub copier: Option<FuncId>,
-    /// `fari_listes_concatener(ctx, a, b, textes) -> l`.
+    /// `fari_listes_concatener(ctx, a, b, comptes) -> l`.
     pub concatener: Option<FuncId>,
-    /// `fari_liste_repeter(ctx, l, n, textes) -> l`.
+    /// `fari_liste_repeter(ctx, l, n, comptes) -> l`.
     pub repeter: Option<FuncId>,
-    /// `fari_liste_tranche(ctx, l, debut, fin, pas, bornes, textes) -> l`.
+    /// `fari_liste_tranche(ctx, l, debut, fin, pas, bornes, comptes) -> l`.
     pub tranche: Option<FuncId>,
     /// `fari_liste_contient(ctx, l, mot, mode) -> 0 ou 1` (voir [`egalite`]).
     pub trouver: Option<FuncId>,
-    /// `fari_listes_egales(ctx, a, b, mode) -> 0 ou 1`.
-    pub egales: Option<FuncId>,
+    /// `fari_liste_contient_listes_p<d>(ctx, l, v, mode) -> 0 ou 1` : une
+    /// ligne de `l` égale à la liste `v` (comparées à la profondeur `d`,
+    /// voir [`comparaison`]).
+    pub contient_lignes: BTreeMap<u8, FuncId>,
+    /// `fari_listes_egales(ctx, a, b, mode) -> 0 ou 1`, puis
+    /// `fari_listes_egales_p2`… : par profondeur de comparaison.
+    pub egales: BTreeMap<u8, FuncId>,
     /// `fari_liste_texte_<type>(ctx, l) -> t` : la liste écrite comme
-    /// `dist` l'écrit (par [`rang`] du type des éléments).
-    pub en_texte: [Option<FuncId>; 4],
+    /// `dist` l'écrit, par code du type de la liste.
+    pub en_texte: BTreeMap<u8, FuncId>,
+    /// `fari_liste_copie_profonde_p2(ctx, l) -> l`… : par espèce (listes de
+    /// listes).
+    pub copie_profonde: BTreeMap<Espece, FuncId>,
+}
+
+/// Nom de la mise en texte d'une liste d'éléments `e`.
+fn nom_en_texte(e: fir::Element) -> String {
+    let base = ["fari_liste_texte_entiers", "fari_liste_texte_reels", "fari_liste_texte_booleens", "fari_liste_texte_textes"][rang(e)];
+    match e.profondeur() {
+        0 => base.to_string(),
+        p => format!("{base}_p{}", p + 1),
+    }
 }
 
 pub(super) fn declarer(g: &mut Generateur, r: Besoins) -> Result<Listes, String> {
@@ -195,14 +328,37 @@ pub(super) fn declarer(g: &mut Generateur, r: Besoins) -> Result<Listes, String>
         }
         g.module.declare_function(nom, Linkage::Local, &s).map_err(|e| format!("{nom} : {e}"))
     };
+    let mut relacher = BTreeMap::new();
+    let mut liberer = BTreeMap::new();
+    for e in &r.especes {
+        relacher.insert(*e, declarer(&e.nom("fari_relacher_liste"), 2, false)?);
+        liberer.insert(*e, declarer(&e.nom("fari_liberer_liste"), 2, false)?);
+    }
+    let mut vider_lignes = BTreeMap::new();
+    for e in &r.vider_lignes {
+        vider_lignes.insert(*e, declarer(&e.nom("fari_liste_vider"), 2, false)?);
+    }
+    let mut contient_lignes = BTreeMap::new();
+    for d in &r.contient_lignes {
+        contient_lignes.insert(*d, declarer(&format!("fari_liste_contient_listes_p{d}"), 4, true)?);
+    }
+    let mut egales = BTreeMap::new();
+    for d in &r.egales {
+        let nom = if *d == 1 { "fari_listes_egales".to_string() } else { format!("fari_listes_egales_p{d}") };
+        egales.insert(*d, declarer(&nom, 4, true)?);
+    }
+    let mut en_texte = BTreeMap::new();
+    for c in &r.en_texte {
+        en_texte.insert(*c, declarer(&nom_en_texte(element_du_code(*c)), 2, true)?);
+    }
+    let mut copie_profonde = BTreeMap::new();
+    for e in &r.copie_profonde {
+        copie_profonde.insert(*e, declarer(&e.nom("fari_liste_copie_profonde"), 2, true)?);
+    }
     let mut si = |oui: bool, nom: &str, n: usize, rend: bool| -> Result<Option<FuncId>, String> {
         if oui { declarer(nom, n, rend).map(Some) } else { Ok(None) }
     };
     let neuve = si(true, "fari_liste_neuve", 2, true)?.expect("toujours");
-    let relacher = si(r.nombres, "fari_relacher_liste", 2, false)?;
-    let relacher_textes = si(r.textes, "fari_relacher_liste_textes", 2, false)?;
-    let liberer = si(r.nombres, "fari_liberer_liste", 2, false)?;
-    let liberer_textes = si(r.textes, "fari_liberer_liste_textes", 2, false)?;
     let agrandir = si(r.ajouter || r.inserer, "fari_liste_agrandir", 3, false)?;
     let ajouter = si(r.ajouter, "fari_liste_ajouter", 3, false)?;
     let inserer = si(r.inserer, "fari_liste_inserer", 4, false)?;
@@ -213,40 +369,40 @@ pub(super) fn declarer(g: &mut Generateur, r: Besoins) -> Result<Listes, String>
     let repeter = si(r.repeter, "fari_liste_repeter", 4, true)?;
     let tranche = si(r.tranche, "fari_liste_tranche", 7, true)?;
     let trouver = si(r.trouver, "fari_liste_contient", 4, true)?;
-    let egales = si(r.egales, "fari_listes_egales", 4, true)?;
-    let noms = ["fari_liste_texte_entiers", "fari_liste_texte_reels", "fari_liste_texte_booleens", "fari_liste_texte_textes"];
-    let mut en_texte = [None; 4];
-    for (k, nom) in noms.iter().enumerate() {
-        en_texte[k] = si(r.en_texte[k], nom, 2, true)?;
-    }
     Ok(Listes {
         neuve,
         relacher,
-        relacher_textes,
         liberer,
-        liberer_textes,
         agrandir,
         ajouter,
         inserer,
         retirer,
         vider,
+        vider_lignes,
         copier,
         concatener,
         repeter,
         tranche,
         trouver,
+        contient_lignes,
         egales,
         en_texte,
+        copie_profonde,
     })
 }
 
 pub(super) fn definir(s: &mut Soutiens, t: &Textes, l: &Listes) -> Result<(), String> {
     s.fonction(l.neuve, |b, p, o| neuve(b, p, o, t))?;
-    for (relacher, liberer, textes) in [(l.relacher, l.liberer, false), (l.relacher_textes, l.liberer_textes, true)] {
-        if let (Some(relacher), Some(liberer)) = (relacher, liberer) {
-            s.fonction(liberer, |b, p, o| liberer_liste(b, p, o, t, textes))?;
-            s.fonction(relacher, |b, p, o| textes::retenir(b, p, o, t, true, liberer))?;
-        }
+    for (e, relacher) in &l.relacher {
+        let liberer = l.liberer[e];
+        // Les éléments relâchés : rien (nombres), les textes, ou les lignes.
+        let element = match e.profondeur {
+            1 if e.textes => Some(t.relacher),
+            1 => None,
+            _ => Some(l.relacher[&e.ligne()]),
+        };
+        s.fonction(liberer, |b, p, o| liberer_liste(b, p, o, t, element))?;
+        s.fonction(*relacher, |b, p, o| textes::retenir(b, p, o, t, true, liberer))?;
     }
     if let Some(f) = l.agrandir {
         s.fonction(f, |b, p, o| agrandir(b, p, o, t))?;
@@ -263,6 +419,10 @@ pub(super) fn definir(s: &mut Soutiens, t: &Textes, l: &Listes) -> Result<(), St
     if let Some(f) = l.vider {
         s.fonction(f, |b, p, o| vider(b, p, o, t))?;
     }
+    for (e, f) in &l.vider_lignes {
+        let ligne = l.relacher[&e.ligne()];
+        s.fonction(*f, |b, p, o| vider_lignes(b, p, o, ligne))?;
+    }
     if let Some(f) = l.copier {
         s.fonction(f, |b, p, o| copier(b, p, o, t, l))?;
     }
@@ -278,15 +438,46 @@ pub(super) fn definir(s: &mut Soutiens, t: &Textes, l: &Listes) -> Result<(), St
     if let Some(f) = l.trouver {
         s.fonction(f, |b, p, o| trouver(b, p, o, t))?;
     }
-    if let Some(f) = l.egales {
-        s.fonction(f, |b, p, o| egales(b, p, o, t))?;
+    for (d, f) in &l.contient_lignes {
+        let egales = l.egales[d];
+        s.fonction(*f, |b, p, o| contient_lignes(b, p, o, egales))?;
     }
-    for (k, f) in l.en_texte.iter().enumerate() {
-        if let Some(f) = f {
-            s.fonction(*f, |b, p, o| en_texte(b, p, o, t, k))?;
+    for (d, f) in &l.egales {
+        match *d {
+            1 => s.fonction(*f, |b, p, o| egales(b, p, o, t))?,
+            _ => {
+                let dessous = l.egales[&(d - 1)];
+                s.fonction(*f, |b, p, o| egales_lignes(b, p, o, dessous))?;
+            }
         }
     }
+    for (c, f) in &l.en_texte {
+        match *c {
+            1..=4 => s.fonction(*f, |b, p, o| en_texte(b, p, o, t, usize::from(c - 1)))?,
+            _ => {
+                let ligne = l.en_texte[&(c - 4)];
+                s.fonction(*f, |b, p, o| en_texte_lignes(b, p, o, t, ligne))?;
+            }
+        }
+    }
+    for (e, f) in &l.copie_profonde {
+        let ligne = e.ligne();
+        let copie = match ligne.profondeur {
+            1 => Copie::Surface(l.copier.expect("copier déclarée"), ligne.textes),
+            _ => Copie::Profonde(l.copie_profonde[&ligne]),
+        };
+        s.fonction(*f, |b, p, o| copie_profonde(b, p, o, l, copie))?;
+    }
     Ok(())
+}
+
+/// Copie d'une ligne dans une copie profonde.
+#[derive(Clone, Copy)]
+enum Copie {
+    /// `fari_liste_copier(ctx, ligne, textes)` : une ligne de profondeur 1.
+    Surface(FuncId, bool),
+    /// Une ligne de listes : sa copie profonde.
+    Profonde(FuncId),
 }
 
 fn arg(v: ir::Value) -> ir::BlockArg {
@@ -380,21 +571,21 @@ fn neuve(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes) {
     b.ins().return_(&[l]);
 }
 
-/// `fari_liberer_liste(ctx, l)` (avec `textes` : `fari_liberer_liste_textes`) :
-/// le compte de la liste est tombé à zéro.
-fn liberer_liste(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes, textes: bool) {
+/// `fari_liberer_liste…(ctx, l)` : le compte de la liste est tombé à zéro ;
+/// chaque élément relâché par `element` (un texte, une ligne), s'il y en a.
+fn liberer_liste(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes, element: Option<FuncId>) {
     let (ctx, l) = (p[0], p[1]);
     let e = b.ins().load(types::I64, MEM, l, ELEMENTS);
     let (avec, fin) = (b.create_block(), b.create_block());
     b.ins().brif(e, avec, &[], fin, &[]);
     b.switch_to_block(avec);
-    if textes {
+    if let Some(relacher) = element {
         let n = b.ins().load(types::I64, MEM, l, LONGUEUR);
         let zero = b.ins().iconst(types::I64, 0);
         pour(b, o, zero, n, |b, o, k| {
             let a = place(b, e, k);
             let x = b.ins().load(types::I64, MEM, a, 0);
-            o.appeler(b, t.relacher, &[ctx, x]);
+            o.appeler(b, relacher, &[ctx, x]);
         });
     }
     o.appeler(b, t.liberer, &[ctx, e]);
@@ -573,6 +764,23 @@ fn vider(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes) {
     b.switch_to_block(fin);
     let zero = b.ins().iconst(i64_, 0);
     b.ins().store(MEM, zero, q, LONGUEUR);
+    b.ins().return_(&[]);
+}
+
+/// `fari_liste_vider_p2(ctx, l)`… : longueur 0 (le bloc d'éléments
+/// gardé), puis ses lignes relâchées par `ligne`.
+fn vider_lignes(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, ligne: FuncId) {
+    let (ctx, q) = (p[0], p[1]);
+    let i64_ = types::I64;
+    let n = b.ins().load(i64_, MEM, q, LONGUEUR);
+    let e = b.ins().load(i64_, MEM, q, ELEMENTS);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().store(MEM, zero, q, LONGUEUR);
+    pour(b, o, zero, n, |b, o, k| {
+        let a = place(b, e, k);
+        let x = b.ins().load(i64_, MEM, a, 0);
+        o.appeler(b, ligne, &[ctx, x]);
+    });
     b.ins().return_(&[]);
 }
 
@@ -891,6 +1099,173 @@ fn egales(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes) 
     b.switch_to_block(non);
     let zero = b.ins().iconst(i64_, 0);
     b.ins().return_(&[zero]);
+}
+
+/// `fari_listes_egales_p<k>(ctx, a, b, mode) -> 0 ou 1` (profondeur 2 ou
+/// plus) : la même liste, ou les mêmes longueurs et des lignes égales deux
+/// à deux selon `dessous` (la comparaison de la profondeur d'en dessous),
+/// comme `Value::egal`.
+fn egales_lignes(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, dessous: FuncId) {
+    let (ctx, x, y, mode) = (p[0], p[1], p[2], p[3]);
+    let i64_ = types::I64;
+    let (oui, non, longueurs, lignes) = (b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    let meme = b.ins().icmp(IntCC::Equal, x, y);
+    b.ins().brif(meme, oui, &[], longueurs, &[]);
+    b.switch_to_block(longueurs);
+    let nx = b.ins().load(i64_, MEM, x, LONGUEUR);
+    let ny = b.ins().load(i64_, MEM, y, LONGUEUR);
+    let differentes = b.ins().icmp(IntCC::NotEqual, nx, ny);
+    b.ins().brif(differentes, non, &[], lignes, &[]);
+    b.switch_to_block(lignes);
+    let ex = b.ins().load(i64_, MEM, x, ELEMENTS);
+    let ey = b.ins().load(i64_, MEM, y, ELEMENTS);
+    let (tete, corps) = (b.create_block(), b.create_block());
+    b.append_block_param(tete, i64_);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().jump(tete, &[arg(zero)]);
+    b.switch_to_block(tete);
+    let k = b.block_params(tete)[0];
+    let reste = b.ins().icmp(IntCC::UnsignedLessThan, k, nx);
+    b.ins().brif(reste, corps, &[], oui, &[]);
+    b.switch_to_block(corps);
+    let u = {
+        let a = place(b, ex, k);
+        b.ins().load(i64_, MEM, a, 0)
+    };
+    let v = {
+        let a = place(b, ey, k);
+        b.ins().load(i64_, MEM, a, 0)
+    };
+    let egal = o.appeler(b, dessous, &[ctx, u, v, mode])[0];
+    let suivant = b.ins().iadd_imm_s(k, 1);
+    b.ins().brif(egal, tete, &[arg(suivant)], non, &[]);
+    b.switch_to_block(oui);
+    let un = b.ins().iconst(i64_, 1);
+    b.ins().return_(&[un]);
+    b.switch_to_block(non);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().return_(&[zero]);
+}
+
+/// `fari_liste_contient_listes_p<d>(ctx, l, v, mode) -> 0 ou 1` : une ligne
+/// de `l` égale à la liste `v` selon `egales` (la comparaison de profondeur
+/// `d`).
+fn contient_lignes(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, egales: FuncId) {
+    let (ctx, q, v, mode) = (p[0], p[1], p[2], p[3]);
+    let i64_ = types::I64;
+    let n = b.ins().load(i64_, MEM, q, LONGUEUR);
+    let e = b.ins().load(i64_, MEM, q, ELEMENTS);
+    let (tete, corps, trouve, absent) = (b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    b.append_block_param(tete, i64_);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().jump(tete, &[arg(zero)]);
+    b.switch_to_block(tete);
+    let k = b.block_params(tete)[0];
+    let reste = b.ins().icmp(IntCC::UnsignedLessThan, k, n);
+    b.ins().brif(reste, corps, &[], absent, &[]);
+    b.switch_to_block(corps);
+    let a = place(b, e, k);
+    let ligne = b.ins().load(i64_, MEM, a, 0);
+    let egal = o.appeler(b, egales, &[ctx, ligne, v, mode])[0];
+    let suivant = b.ins().iadd_imm_s(k, 1);
+    b.ins().brif(egal, trouve, &[], tete, &[arg(suivant)]);
+    b.switch_to_block(trouve);
+    let un = b.ins().iconst(i64_, 1);
+    b.ins().return_(&[un]);
+    b.switch_to_block(absent);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().return_(&[zero]);
+}
+
+/// `fari_liste_copie_profonde_p<k>(ctx, l) -> l` (profondeur 2 ou plus) :
+/// une liste neuve dont chaque ligne est une copie (profonde) de la ligne
+/// de `l`, comme `copie_profonde` de l'interpréteur (une ligne partagée est
+/// copiée à chaque place).
+fn copie_profonde(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, l: &Listes, ligne: Copie) {
+    let (ctx, q) = (p[0], p[1]);
+    let i64_ = types::I64;
+    let n = b.ins().load(i64_, MEM, q, LONGUEUR);
+    let r = o.appeler(b, l.neuve, &[ctx, n])[0];
+    let (remplir, fin) = (b.create_block(), b.create_block());
+    b.ins().brif(n, remplir, &[], fin, &[]);
+    b.switch_to_block(remplir);
+    let e = b.ins().load(i64_, MEM, q, ELEMENTS);
+    let er = b.ins().load(i64_, MEM, r, ELEMENTS);
+    let zero = b.ins().iconst(i64_, 0);
+    pour(b, o, zero, n, |b, o, k| {
+        let a = place(b, e, k);
+        let x = b.ins().load(i64_, MEM, a, 0);
+        let c = match ligne {
+            Copie::Surface(copier, textes) => {
+                let textes = b.ins().iconst(i64_, i64::from(textes));
+                o.appeler(b, copier, &[ctx, x, textes])[0]
+            }
+            Copie::Profonde(f) => o.appeler(b, f, &[ctx, x])[0],
+        };
+        let ar = place(b, er, k);
+        b.ins().store(MEM, c, ar, 0);
+    });
+    b.ins().jump(fin, &[]);
+    b.switch_to_block(fin);
+    b.ins().return_(&[r]);
+}
+
+/// `fari_liste_texte_<type>_p<k>(ctx, l) -> t` (profondeur 2 ou plus) :
+/// `[a, b, …]`, chaque ligne écrite par `ligne`. Les textes des lignes sont
+/// gardés dans un bloc de travail, mesurés, puis copiés dans un texte de la
+/// taille exacte.
+fn en_texte_lignes(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes, ligne: FuncId) {
+    let (ctx, q) = (p[0], p[1]);
+    let i64_ = types::I64;
+    let n = b.ins().load(i64_, MEM, q, LONGUEUR);
+    let e = b.ins().load(i64_, MEM, q, ELEMENTS);
+    let zero = b.ins().iconst(i64_, 0);
+    let octets = b.ins().ishl_imm_u(n, 3);
+    let travail = o.appeler(b, t.allouer, &[ctx, octets])[0];
+    // Crochets et séparateurs : 2 × n octets (2 pour aucune ligne).
+    let taille = b.declare_var(i64_);
+    let separateurs = b.ins().ishl_imm_u(n, 1);
+    let deux = b.ins().iconst(i64_, 2);
+    let vide = b.ins().icmp_imm_s(IntCC::Equal, n, 0);
+    let s0 = b.ins().select(vide, deux, separateurs);
+    b.def_var(taille, s0);
+    pour(b, o, zero, n, |b, o, k| {
+        let a = place(b, e, k);
+        let x = b.ins().load(i64_, MEM, a, 0);
+        let texte = o.appeler(b, ligne, &[ctx, x])[0];
+        let at = place(b, travail, k);
+        b.ins().store(MEM, texte, at, 0);
+        let l = b.ins().load(i64_, MEM, texte, 8);
+        let s = b.use_var(taille);
+        let s = b.ins().iadd(s, l);
+        b.def_var(taille, s);
+    });
+    let total = b.use_var(taille);
+    let r = o.appeler(b, t.allouer, &[ctx, total])[0];
+    let debut = b.ins().iadd_imm_s(r, 16);
+    let sortie = Ligne::nouvelle(b, debut);
+    poser(b, &sortie, b"[");
+    pour(b, o, zero, n, |b, o, k| {
+        let (separer, ecrire) = (b.create_block(), b.create_block());
+        b.ins().brif(k, separer, &[], ecrire, &[]);
+        b.switch_to_block(separer);
+        poser(b, &sortie, b", ");
+        b.ins().jump(ecrire, &[]);
+        b.switch_to_block(ecrire);
+        let at = place(b, travail, k);
+        let texte = b.ins().load(i64_, MEM, at, 0);
+        let l = b.ins().load(i64_, MEM, texte, 8);
+        let depuis = b.ins().iadd_imm_s(texte, 16);
+        let pos = b.use_var(sortie.pos);
+        let f = o.s.copier;
+        o.appeler(b, f, &[pos, depuis, l]);
+        let suite = b.ins().iadd(pos, l);
+        b.def_var(sortie.pos, suite);
+        o.appeler(b, t.relacher, &[ctx, texte]);
+    });
+    poser(b, &sortie, b"]");
+    o.appeler(b, t.liberer, &[ctx, travail]);
+    b.ins().return_(&[r]);
 }
 
 /// Écrit les octets `octets` à la suite de la ligne.

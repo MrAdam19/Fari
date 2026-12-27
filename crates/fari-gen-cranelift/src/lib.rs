@@ -117,13 +117,12 @@ enum Rep {
 
 /// Sans runtime : retenir et relâcher un texte ou une liste (fonctions de
 /// soutien).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct RefsTextes {
     retenir: ir::FuncRef,
     relacher: ir::FuncRef,
-    /// Listes d'entiers, de réels ou de booléens ; listes de textes.
-    relacher_liste: Option<ir::FuncRef>,
-    relacher_liste_textes: Option<ir::FuncRef>,
+    /// Relâcher une liste, par espèce.
+    relacher_listes: std::collections::BTreeMap<autonome::listes::Espece, ir::FuncRef>,
 }
 
 fn type_cl(t: fir::Type) -> Vec<ir::Type> {
@@ -257,14 +256,14 @@ impl<'m> Generateur<'m> {
             };
             let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
             let textes = (self.soutien.as_ref().and_then(|s| s.textes.clone())).map(|t| {
-                let listes = t.listes.as_ref();
-                let relacher_liste = listes.and_then(|l| l.relacher).map(|f| refs.soutien_ref(&mut b, f));
-                let relacher_liste_textes = listes.and_then(|l| l.relacher_textes).map(|f| refs.soutien_ref(&mut b, f));
+                let relacher_listes = match t.listes.as_ref() {
+                    Some(l) => l.relacher.iter().map(|(e, f)| (*e, refs.soutien_ref(&mut b, *f))).collect(),
+                    None => Default::default(),
+                };
                 RefsTextes {
                     retenir: refs.soutien_ref(&mut b, t.retenir),
                     relacher: refs.soutien_ref(&mut b, t.relacher),
-                    relacher_liste,
-                    relacher_liste_textes,
+                    relacher_listes,
                 }
             });
             let mut corps = Corps::nouveau(&mut b, f, self.m, fir::FonctionId(i as u32) == self.m.principale, textes);
@@ -507,8 +506,8 @@ impl<'f> Corps<'f> {
     /// Sans runtime : une référence de plus sur le texte ou la liste `v`
     /// (le compte est au même endroit).
     fn retenir_texte(&mut self, b: &mut FunctionBuilder, v: ir::Value) {
-        let t = self.textes.expect("soutien des textes");
-        b.ins().call(t.retenir, &[self.ctx, v]);
+        let retenir = self.textes.as_ref().expect("soutien des textes").retenir;
+        b.ins().call(retenir, &[self.ctx, v]);
     }
 
     /// Sans runtime : une référence de moins sur le texte `v`.
@@ -517,12 +516,11 @@ impl<'f> Corps<'f> {
     }
 
     /// Sans runtime : une référence de moins sur `v`, de type `t` (texte ou
-    /// liste) ; à zéro, la liste relâche ses textes.
+    /// liste) ; à zéro, la liste relâche ses textes et ses lignes.
     fn relacher_ref(&mut self, b: &mut FunctionBuilder, t: fir::Type, v: ir::Value) {
-        let r = self.textes.expect("soutien des textes");
+        let r = self.textes.as_ref().expect("soutien des textes");
         let f = match t {
-            fir::Type::Liste(fir::Element::Texte) => r.relacher_liste_textes.expect("soutien des listes de textes"),
-            fir::Type::Liste(_) => r.relacher_liste.expect("soutien des listes"),
+            fir::Type::Liste(e) => *r.relacher_listes.get(&autonome::listes::Espece::de(e)).expect("soutien de cette espèce de listes"),
             _ => r.relacher,
         };
         b.ins().call(f, &[self.ctx, v]);
@@ -543,7 +541,7 @@ impl<'f> Corps<'f> {
     /// retenu (la liste garde le sien).
     fn ecrire_element(&mut self, b: &mut FunctionBuilder, dst: fir::Local, w: ir::Value) {
         match self.f.type_de(dst) {
-            fir::Type::Texte => {
+            t if t.compte() => {
                 self.retenir_texte(b, w);
                 self.ecrire_texte(b, dst, w);
             }
@@ -554,20 +552,22 @@ impl<'f> Corps<'f> {
         }
     }
 
-    /// La valeur `l` en élément de liste ; un texte retenu (pour la liste).
+    /// La valeur `l` en élément de liste ; un texte ou une liste retenu
+    /// (pour la liste).
     fn mot_retenu(&mut self, b: &mut FunctionBuilder, l: fir::Local) -> ir::Value {
         let t = self.f.type_de(l);
         let v = self.un(b, l);
-        if t == fir::Type::Texte {
+        if t.compte() {
             self.retenir_texte(b, v);
         }
         en_mot(b, t, v)
     }
 
-    /// 1 si `liste` est une liste de textes, 0 sinon.
-    fn drapeau_textes(&mut self, b: &mut FunctionBuilder, liste: fir::Local) -> Result<ir::Value, String> {
+    /// 1 si les éléments de `liste` sont des références comptées (textes,
+    /// lignes), 0 sinon.
+    fn drapeau_comptes(&mut self, b: &mut FunctionBuilder, liste: fir::Local) -> Result<ir::Value, String> {
         let e = element_de(self.f.type_de(liste))?;
-        Ok(b.ins().iconst(types::I64, i64::from(e == fir::Element::Texte)))
+        Ok(b.ins().iconst(types::I64, i64::from(e.compte())))
     }
 
     /// Écrit un local Dyn avec une valeur dont on possède la référence :
@@ -1471,7 +1471,7 @@ impl<'f> Corps<'f> {
                     for (k, x) in elements.iter().enumerate() {
                         let t = self.f.type_de(*x);
                         let v = self.un(b, *x);
-                        if t == fir::Type::Texte {
+                        if t.compte() {
                             self.retenir_texte(b, v);
                         }
                         let w = en_mot(b, t, v);
@@ -1512,12 +1512,12 @@ impl<'f> Corps<'f> {
                 let t = self.f.type_de(*valeur);
                 let v = self.un(b, *valeur);
                 let w = en_mot(b, t, v);
-                if t == fir::Type::Texte {
+                if t.compte() {
                     // La nouvelle valeur retenue avant que l'ancienne parte.
                     self.retenir_texte(b, v);
                     let ancien = b.ins().load(types::I64, MEM, a, autonome::listes::DONNEES);
                     b.ins().store(MEM, w, a, autonome::listes::DONNEES);
-                    self.relacher_texte(b, ancien);
+                    self.relacher_ref(b, t, ancien);
                 } else {
                     b.ins().store(MEM, w, a, autonome::listes::DONNEES);
                 }
@@ -1552,9 +1552,10 @@ impl<'f> Corps<'f> {
                     None => b.ins().iadd_imm_s(n, -1),
                 };
                 let w = r.appeler(b, f, &[self.ctx, q, pos])[0];
-                // Un texte retiré : sa référence passe de la liste à `dst`.
+                // Un texte ou une ligne retiré : sa référence passe de la liste
+                // à `dst`.
                 match self.f.type_de(*dst) {
-                    fir::Type::Texte => self.ecrire_texte(b, *dst, w),
+                    t if t.compte() => self.ecrire_texte(b, *dst, w),
                     t => {
                         let v = depuis_mot(b, t, w);
                         self.ecrire(b, *dst, v);
@@ -1562,29 +1563,50 @@ impl<'f> Corps<'f> {
                 }
             }
             I::ViderListe { liste } => {
-                let f = r.listes()?.vider.ok_or("« vider » non déclarée")?;
+                let e = element_de(self.f.type_de(*liste))?;
+                let espece = autonome::listes::Espece::de(e);
                 let q = self.un(b, *liste);
-                let textes = self.drapeau_textes(b, *liste)?;
-                r.appeler(b, f, &[self.ctx, q, textes]);
+                if espece.profondeur > 1 {
+                    let f = *r.listes()?.vider_lignes.get(&espece).ok_or("« vider » de lignes non déclarée")?;
+                    r.appeler(b, f, &[self.ctx, q]);
+                } else {
+                    let f = r.listes()?.vider.ok_or("« vider » non déclarée")?;
+                    let textes = b.ins().iconst(types::I64, i64::from(e == fir::Element::Texte));
+                    r.appeler(b, f, &[self.ctx, q, textes]);
+                }
+            }
+            I::CopieProfondeListe { dst, liste } => {
+                let e = element_de(self.f.type_de(*liste))?;
+                let espece = autonome::listes::Espece::de(e);
+                let q = self.un(b, *liste);
+                let v = if espece.profondeur > 1 {
+                    let f = *r.listes()?.copie_profonde.get(&espece).ok_or("copie profonde non déclarée")?;
+                    r.appeler(b, f, &[self.ctx, q])[0]
+                } else {
+                    let f = r.listes()?.copier.ok_or("« copier » non déclarée")?;
+                    let textes = b.ins().iconst(types::I64, i64::from(e.compte()));
+                    r.appeler(b, f, &[self.ctx, q, textes])[0]
+                };
+                self.ecrire_texte(b, *dst, v);
             }
             I::CopierListe { dst, liste } => {
                 let f = r.listes()?.copier.ok_or("« copier » non déclarée")?;
                 let q = self.un(b, *liste);
-                let textes = self.drapeau_textes(b, *liste)?;
+                let textes = self.drapeau_comptes(b, *liste)?;
                 let v = r.appeler(b, f, &[self.ctx, q, textes])[0];
                 self.ecrire_texte(b, *dst, v);
             }
             I::ConcatenerListes { dst, a, b: rhs } => {
                 let f = r.listes()?.concatener.ok_or("« + » de listes non déclaré")?;
                 let (x, y) = (self.un(b, *a), self.un(b, *rhs));
-                let textes = self.drapeau_textes(b, *a)?;
+                let textes = self.drapeau_comptes(b, *a)?;
                 let v = r.appeler(b, f, &[self.ctx, x, y, textes])[0];
                 self.ecrire_texte(b, *dst, v);
             }
             I::RepeterListe { dst, liste, fois } => {
                 let f = r.listes()?.repeter.ok_or("« * » de listes non déclaré")?;
                 let (q, k) = (self.un(b, *liste), self.un(b, *fois));
-                let textes = self.drapeau_textes(b, *liste)?;
+                let textes = self.drapeau_comptes(b, *liste)?;
                 let v = r.appeler(b, f, &[self.ctx, q, k, textes])[0];
                 self.ecrire_texte(b, *dst, v);
             }
@@ -1596,14 +1618,26 @@ impl<'f> Corps<'f> {
                 let e = match fin { Some(l) => self.un(b, *l), None => zero };
                 let k = self.un(b, *pas);
                 let bornes = b.ins().iconst(types::I64, i64::from(debut.is_some()) | i64::from(fin.is_some()) << 1);
-                let textes = self.drapeau_textes(b, *liste)?;
+                let textes = self.drapeau_comptes(b, *liste)?;
                 let v = r.appeler(b, f, &[self.ctx, q, d, e, k, bornes, textes])[0];
                 self.ecrire_texte(b, *dst, v);
             }
             I::ContientListe { dst, liste, valeur } => {
-                let el = element_de(self.f.type_de(*liste))?.type_();
+                let el = element_de(self.f.type_de(*liste))?;
                 let tv = self.f.type_de(*valeur);
                 let v = self.un(b, *valeur);
+                if let (fir::Element::Liste(ligne), fir::Type::Liste(ev)) = (el, tv) {
+                    // Une liste parmi des lignes : comparée à chacune.
+                    let (d, mode) = autonome::listes::comparaison(ligne.element(), ev);
+                    let f = *r.listes()?.contient_lignes.get(&d).ok_or("« in » de lignes non déclaré")?;
+                    let q = self.un(b, *liste);
+                    let m = b.ins().iconst(types::I64, mode);
+                    let res = r.appeler(b, f, &[self.ctx, q, v, m])[0];
+                    let oui = b.ins().ireduce(types::I8, res);
+                    self.ecrire(b, *dst, oui);
+                    return Ok(());
+                }
+                let el = el.type_();
                 let oui = match autonome::listes::mode_egalite(el, tv) {
                     None => b.ins().iconst(types::I8, 0),
                     Some(mode) => {
@@ -1624,10 +1658,10 @@ impl<'f> Corps<'f> {
                 self.ecrire(b, *dst, oui);
             }
             I::ListesEgales { dst, a, b: rhs } => {
-                let f = r.listes()?.egales.ok_or("« = » de listes non déclaré")?;
-                let ea = element_de(self.f.type_de(*a))?.type_();
-                let eb = element_de(self.f.type_de(*rhs))?.type_();
-                let mode = autonome::listes::mode_egalite(ea, eb).unwrap_or(autonome::listes::egalite::JAMAIS);
+                let ea = element_de(self.f.type_de(*a))?;
+                let eb = element_de(self.f.type_de(*rhs))?;
+                let (d, mode) = autonome::listes::comparaison(ea, eb);
+                let f = *r.listes()?.egales.get(&d).ok_or("« = » de listes non déclaré")?;
                 let (x, y) = (self.un(b, *a), self.un(b, *rhs));
                 let m = b.ins().iconst(types::I64, mode);
                 let res = r.appeler(b, f, &[self.ctx, x, y, m])[0];
@@ -1636,7 +1670,7 @@ impl<'f> Corps<'f> {
             }
             I::ListeEnTexte { dst, liste } => {
                 let e = element_de(self.f.type_de(*liste))?;
-                let f = r.listes()?.en_texte[autonome::listes::rang(e)].ok_or("liste mise en texte non déclarée")?;
+                let f = *r.listes()?.en_texte.get(&autonome::listes::code(e)).ok_or("liste mise en texte non déclarée")?;
                 let q = self.un(b, *liste);
                 let v = r.appeler(b, f, &[self.ctx, q])[0];
                 self.ecrire_texte(b, *dst, v);

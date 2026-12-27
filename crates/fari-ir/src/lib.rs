@@ -63,6 +63,42 @@ pub enum Element {
     Bool,
     /// Une référence comptée.
     Texte,
+    /// Une liste (une référence comptée, partagée : ses copies voient ses
+    /// changements), de type [`Ligne`] : une liste imbriquée.
+    Liste(Ligne),
+}
+
+/// Type d'une liste élément d'une liste (une ligne d'une matrice) : le
+/// code de son type (`TypeListe::code` de l'interpréteur, 1 à 252 :
+/// `rang du type du bas + 1 + 4 × (profondeur − 1)`, les types du bas dans
+/// l'ordre entier, réel, booléen, texte).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Ligne(u8);
+
+/// Code le plus grand d'un type de liste (profondeur 63).
+const CODE_MAX: u8 = 252;
+
+impl Ligne {
+    /// Le code de son type (1 à 252).
+    pub fn code(self) -> u8 {
+        self.0
+    }
+
+    /// Type de ses éléments.
+    pub fn element(self) -> Element {
+        match self.0 {
+            1 => Element::Entier,
+            2 => Element::Reel,
+            3 => Element::Bool,
+            4 => Element::Texte,
+            c => Element::Liste(Ligne(c - 4)),
+        }
+    }
+
+    /// Type d'une liste de code `code` (1 à 252).
+    pub fn de_code(code: u8) -> Option<Ligne> {
+        (1..=CODE_MAX).contains(&code).then_some(Ligne(code))
+    }
 }
 
 impl Element {
@@ -73,18 +109,56 @@ impl Element {
             Element::Reel => Type::Reel,
             Element::Bool => Type::Bool,
             Element::Texte => Type::Texte,
+            Element::Liste(l) => Type::Liste(l.element()),
         }
     }
 
-    /// Type des éléments d'une liste dont les éléments sont de type `t`.
+    /// Type des éléments d'une liste dont les éléments sont de type `t`
+    /// (`None` : sans runtime, une liste n'en contient pas ; ou une liste
+    /// trop profonde).
     pub fn de(t: Type) -> Option<Element> {
         match t {
             Type::Entier => Some(Element::Entier),
             Type::Reel => Some(Element::Reel),
             Type::Bool => Some(Element::Bool),
             Type::Texte => Some(Element::Texte),
-            Type::Dyn | Type::Liste(_) => None,
+            Type::Liste(e) => e.code_liste().map(|c| Element::Liste(Ligne(c))),
+            Type::Dyn => None,
         }
+    }
+
+    /// Code du type d'une liste d'éléments de ce type (`None` au-delà de la
+    /// profondeur 63).
+    pub fn code_liste(self) -> Option<u8> {
+        match self {
+            Element::Entier => Some(1),
+            Element::Reel => Some(2),
+            Element::Bool => Some(3),
+            Element::Texte => Some(4),
+            Element::Liste(l) => l.0.checked_add(4).filter(|c| *c <= CODE_MAX),
+        }
+    }
+
+    /// Nombre de listes autour du type du bas : 0 pour un entier, un réel,
+    /// un booléen ou un texte, 1 pour une `liste[T]`…
+    pub fn profondeur(self) -> u8 {
+        match self {
+            Element::Liste(l) => (l.0 - 1) / 4 + 1,
+            _ => 0,
+        }
+    }
+
+    /// Type du bas (entier, réel, booléen ou texte).
+    pub fn base(self) -> Element {
+        match self {
+            Element::Liste(l) => l.element().base(),
+            e => e,
+        }
+    }
+
+    /// Une référence comptée (texte, liste).
+    pub fn compte(self) -> bool {
+        matches!(self, Element::Texte | Element::Liste(_))
     }
 }
 
@@ -575,6 +649,10 @@ pub enum Instr {
     /// Copie superficielle d'une liste : une liste neuve du même type
     /// (niveau 4).
     CopierListe { dst: Local, liste: Local },
+    /// `copie_profonde(liste)` : une liste neuve du même type, et à chaque
+    /// niveau des listes neuves (deux lignes partagées deviennent deux
+    /// copies), comme l'interpréteur (niveau 4).
+    CopieProfondeListe { dst: Local, liste: Local },
     /// `a + b`, deux listes du même type d'éléments : une liste neuve
     /// (niveau 4).
     ConcatenerListes { dst: Local, a: Local, b: Local },
@@ -649,7 +727,7 @@ impl Instr {
             | ContientTexte { dst, .. } | OctetsTexte { dst, .. } | CaractereA { dst, .. }
             | RemplacerCaractere { dst, .. } | ListeNeuve { dst, .. } | LongueurListe { dst, .. }
             | LireListe { dst, .. } | ElementListe { dst, .. } | RetirerListe { dst, .. } | CopierListe { dst, .. }
-            | ConcatenerListes { dst, .. } | RepeterListe { dst, .. } | TrancheListe { dst, .. }
+            | CopieProfondeListe { dst, .. } | ConcatenerListes { dst, .. } | RepeterListe { dst, .. } | TrancheListe { dst, .. }
             | ContientListe { dst, .. } | ListesEgales { dst, .. } | ListeEnTexte { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
@@ -1022,6 +1100,10 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                     }
                     Instr::ViderListe { liste: l } => liste(*l, "vider").map(|_| ()),
                     Instr::CopierListe { dst, liste: l } => { let e = liste(*l, "copier")?; est(*dst, Liste(e), "copier") }
+                    Instr::CopieProfondeListe { dst, liste: l } => {
+                        let e = liste(*l, "copie profonde")?;
+                        est(*dst, Liste(e), "copie profonde")
+                    }
                     Instr::ConcatenerListes { dst, a, b } => {
                         let e = liste(*a, "concaténer")?;
                         est(*b, Liste(e), "concaténer")?; est(*dst, Liste(e), "concaténer")
@@ -1053,7 +1135,7 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                                 Morceau::Texte(t) => texte(*t)?,
                                 Morceau::Valeur(l) => {
                                     let t = local(*l)?;
-                                    if Element::de(t).is_none() { return Err(format!("écrire : local {} {t:?}", l.0)); }
+                                    if !matches!(t, Entier | Reel | Bool | Texte) { return Err(format!("écrire : local {} {t:?}", l.0)); }
                                 }
                             }
                         }
@@ -1263,6 +1345,7 @@ impl fmt::Display for AffInstr<'_> {
             }
             Instr::ViderListe { liste } => write!(f, "{}.vider.l()", v(liste)),
             Instr::CopierListe { dst, liste } => write!(f, "{} = copie.l {}", v(dst), v(liste)),
+            Instr::CopieProfondeListe { dst, liste } => write!(f, "{} = copie_profonde.l {}", v(dst), v(liste)),
             Instr::ConcatenerListes { dst, a, b } => write!(f, "{} = {} +.l {}", v(dst), v(a), v(b)),
             Instr::RepeterListe { dst, liste, fois } => write!(f, "{} = {} *.l {}", v(dst), v(liste), v(fois)),
             Instr::TrancheListe { dst, liste, debut, fin, pas } => {
@@ -1489,6 +1572,60 @@ mod tests {
         refus(Instr::LireListe { dst: t, liste: l, indice: n, echec: SiEchec::remonter(1) }, "lire");
         refus(Instr::LongueurListe { dst: x, liste: n }, "liste attendue");
         refus(Instr::Ecrire { morceaux: vec![Morceau::Valeur(l)], echec: SiEchec::remonter(1) }, "écrire");
+    }
+
+    /// Listes imbriquées : les codes de `TypeListe`, la profondeur, le type
+    /// du bas ; au-delà de la profondeur 63, pas de type.
+    #[test]
+    fn listes_imbriquees() {
+        let ligne = Element::de(Type::Liste(Element::Entier)).unwrap();
+        assert_eq!(ligne, Element::Liste(Ligne::de_code(1).unwrap()));
+        assert_eq!(ligne.type_(), Type::Liste(Element::Entier));
+        assert_eq!((ligne.profondeur(), ligne.base(), ligne.code_liste()), (1, Element::Entier, Some(5)));
+        let cube = Element::de(Type::Liste(Element::de(Type::Liste(Element::Texte)).unwrap())).unwrap();
+        assert_eq!((cube.profondeur(), cube.base(), cube.code_liste()), (2, Element::Texte, Some(12)));
+        assert!(cube.compte() && ligne.compte() && Element::Texte.compte() && !Element::Reel.compte());
+        // Profondeur 63 (code 252) : la plus grande.
+        let mut e = Element::Bool;
+        for _ in 0..62 {
+            e = Element::de(Type::Liste(e)).unwrap();
+        }
+        assert_eq!((e.profondeur(), e.code_liste()), (62, Some(251)));
+        assert_eq!(Element::de(Type::Liste(e)).map(Element::profondeur), Some(63));
+        assert_eq!(Element::de(Type::Liste(Element::de(Type::Liste(e)).unwrap())), None);
+        assert_eq!((Ligne::de_code(0), Ligne::de_code(253)), (None, None));
+        // Une matrice : ses lignes lues, écrites, ajoutées ; sa copie
+        // profonde du même type.
+        let mut m = Module::default();
+        m.fichier = m.texte("essai.fari");
+        let mut f = Fonction::nouvelle("principal", &[], None);
+        let lignes = Type::Liste(ligne);
+        let (mat, r, i, autre) = (f.local(lignes), f.local(Type::Liste(Element::Entier)), f.local(Type::Entier), f.local(Type::Liste(Element::Reel)));
+        let dedans = f.local(Type::Bool);
+        f.blocs[0].instrs = vec![
+            Instr::ListeNeuve { dst: r, elements: vec![] },
+            Instr::ListeNeuve { dst: mat, elements: vec![r, r] },
+            Instr::Constante { dst: i, val: Constante::Entier(1) },
+            Instr::LireListe { dst: r, liste: mat, indice: i, echec: SiEchec::remonter(1) },
+            Instr::EcrireListe { liste: mat, indice: i, valeur: r, echec: SiEchec::remonter(1) },
+            Instr::AjouterListe { liste: mat, valeur: r },
+            Instr::CopieProfondeListe { dst: mat, liste: mat },
+            Instr::ContientListe { dst: dedans, liste: mat, valeur: r },
+        ];
+        f.blocs[0].fin = Fin::Rendre(None);
+        m.principale = m.ajouter(f);
+        verifier(&m).unwrap();
+        autonome(&m).unwrap();
+        assert!(m.to_string().contains("copie_profonde.l"), "{m}");
+        let refus = |i: Instr, quoi: &str| {
+            let mut m = m.clone();
+            m.fonctions[0].blocs[0].instrs.push(i);
+            let e = verifier(&m).unwrap_err();
+            assert!(e.contains(quoi), "{e}");
+        };
+        refus(Instr::AjouterListe { liste: mat, valeur: autre }, "ajouter");
+        refus(Instr::CopieProfondeListe { dst: r, liste: mat }, "copie profonde");
+        refus(Instr::Ecrire { morceaux: vec![Morceau::Valeur(r)], echec: SiEchec::remonter(1) }, "écrire");
     }
 
     #[test]

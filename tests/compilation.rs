@@ -1559,24 +1559,32 @@ fn listes_imbriquees_controle_eprouve() {
 
 #[test]
 fn listes_imbriquees_sans_runtime() {
-    // Le niveau 4 refuse les listes imbriquées (le mode automatique prend
-    // alors le socle). Il ne vise pas encore macOS (« --autonome » y est
-    // refusé d'emblée) : seule cette partie est sautée ; la comparaison de
-    // l'interpréteur et du socle tourne partout.
+    // Le niveau 4 compile les listes imbriquées, comme l'interpréteur (une
+    // fonction valeur y reste refusée). Il ne vise pas encore macOS
+    // (« --autonome » y est refusé d'emblée) : seule cette partie est
+    // sautée ; la comparaison de l'interpréteur et du socle tourne partout.
     if !macos() {
-        for (nom, source) in [
-            ("imbriquee_variable", "quet m: liste[liste[entier]] <- [[1]]\ndist m[1][1]\n"),
-            ("imbriquee_parametre", "savir f(m: liste[liste[entier]]) rend entier:\n    rendre 1\nci fine\ndist f([[1]])\n"),
-            ("imbriquee_defaut", "savir d(p: liste[liste[entier]] <- [[0]]):\n    rendre p\nci fine\nquet q <- d()\ndist q\n"),
-            ("imbriquee_lambda", "quet g <- savir(p: liste[liste[entier]]) rend liste[liste[entier]]: p\ndist g([[1], [2]])\n"),
+        for (nom, source, attendu) in [
+            ("imbriquee_variable", "quet m: liste[liste[entier]] <- [[1]]\ndist m[1][1]\n", "1\n"),
+            ("imbriquee_parametre", "savir f(m: liste[liste[entier]]) rend entier:\n    rendre longueur(m[1])\nci fine\ndist f([[1]])\n", "1\n"),
+            ("imbriquee_defaut", "savir d(p: liste[liste[entier]] <- [[0]]) rend liste[liste[entier]]:\n    rendre p\nci fine\n\
+                quet q <- d()\ndist q\n", "[[0]]\n"),
         ] {
             let d = dossier(&format!("listes_{nom}"));
             std::fs::write(d.join("prog.fari"), source).unwrap();
             let c = compiler_avec(&d, &["--autonome"], "prog");
-            let e = texte(&c.stderr);
-            assert_eq!(c.status.code(), Some(1), "[{nom}] {e}");
-            assert!(e.contains("les listes imbriquées (« liste[liste[entier]] ») : "), "[{nom}] {e}");
+            assert!(c.status.success(), "[{nom}] {}", texte(&c.stderr));
+            if lancable() {
+                let x = executer(natif(d.join(exe("prog"))).current_dir(&d));
+                assert_eq!((x.sortie.as_str(), x.erreurs.as_str(), x.code), (attendu, "", Some(0)), "[{nom}]");
+            }
         }
+        let d = dossier("listes_imbriquee_lambda");
+        std::fs::write(d.join("prog.fari"), "quet g <- savir(p: liste[liste[entier]]) rend liste[liste[entier]]: p\ndist g([[1], [2]])\n").unwrap();
+        let c = compiler_avec(&d, &["--autonome"], "prog");
+        let e = texte(&c.stderr);
+        assert_eq!(c.status.code(), Some(1), "{e}");
+        assert!(e.contains("les fonctions employées comme valeurs : "), "{e}");
     }
     identique("listes_imbriquees_mode_automatique", "quet m: liste[liste[entier]] <- [[1], [2]]\ndist m[2][1]\n", "2\n");
     identique("listes_imbriquees_mode_automatique_defaut",
@@ -1625,17 +1633,18 @@ fn listes_imbriquees_venues_d_un_module() {
     let r = deux_fois_modules(nom, &[("mat.fari", module), ("prog.fari", &format!("querre \"mat\"\nquerre \"mat\" comme M\n{principal}"))],
         "prog.fari");
     assert_eq!((r.sortie.as_str(), r.erreurs.as_str(), r.code), (attendu.as_str(), "", Some(0)), "[{nom}]");
-    // Le niveau 4 refuse le programme qui emploie la liste imbriquée du
-    // module (le mode automatique a pris le socle). Le premier refus montré
-    // est celui du programme principal (« matrice() » y est sans type). Le
-    // niveau 4 ne vise pas encore macOS.
+    // Le niveau 4 compile la matrice du module, rangée dans une variable
+    // sans annotation du programme (il ne vise pas encore macOS).
     if !macos() {
         let d = dossier("listes_imbriquees_module_autonome");
         std::fs::write(d.join("mat.fari"), module).unwrap();
-        std::fs::write(d.join("prog.fari"), "querre \"mat\"\ndist matrice()\n").unwrap();
+        std::fs::write(d.join("prog.fari"), "querre \"mat\"\nquet m <- matrice()\nm[2].ajouter(4)\ndist(m, modele)\n").unwrap();
         let c = compiler_avec(&d, &["--autonome"], "prog_autonome");
-        assert_eq!(c.status.code(), Some(1), "[{nom}] {}", texte(&c.stderr));
-        assert!(texte(&c.stderr).contains("Compilation impossible sans runtime"), "[{nom}] {}", texte(&c.stderr));
+        assert!(c.status.success(), "[{nom}] {}", texte(&c.stderr));
+        if lancable() {
+            let x = executer(natif(d.join(exe("prog_autonome"))).current_dir(&d));
+            assert_eq!((x.sortie.as_str(), x.erreurs.as_str(), x.code), ("[[1, 2], [3, 4]] [[0]]\n", "", Some(0)), "[{nom}]");
+        }
     }
     // Le même programme d'un seul fichier : même résultat.
     identique("listes_imbriquees_module_un_fichier", &format!("{module}{}", principal.replace("M.matrice", "matrice")), &attendu);

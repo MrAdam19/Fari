@@ -565,7 +565,7 @@ fn autonome_listes_refus() {
         ("copie_reaffectee", format!("{l}savir f():\n    l <- [7]\n    dist(l)\nci fine\nf()\n"), "Ligne 3 — « l » reçoit une liste sans type d'éléments"),
         ("ternaire_rangee", format!("{l}quet m <- l si vrai autrement [2]\n"), "Ligne 2 — « m » reçoit une liste sans type d'éléments"),
         ("melee", "dist([1, \"a\"])\n".into(), "Ligne 1 — une liste qui mêle des « entier » et des « texte » : pas encore pris en charge sans runtime (niveau 4). Une liste typée (« liste[entier] »…) n'a qu'un type d'éléments."),
-        ("imbriquee", "dist([[1]])\n".into(), "Ligne 1 — les listes imbriquées (une liste dans une liste)"),
+        ("imbriquee_rangee", "quet u <- [[1], [2]]\n".into(), "Ligne 1 — « u » reçoit une liste sans type d'éléments"),
         ("nul", "dist([nul])\n".into(), "Ligne 1 — une liste qui contient une valeur « sans type »"),
         ("element", format!("{l}l.ajouter(1.5)\n"), "Ligne 2 — « ajouter » d'une valeur « reel » dans une « liste[entier] » (l'interpréteur la refuse)"),
         ("element_index", format!("{l}l[1] <- \"a\"\n"), "Ligne 2 — « l[i] <- … » d'une valeur « texte » dans une « liste[entier] »"),

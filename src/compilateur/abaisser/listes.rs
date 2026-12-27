@@ -1,5 +1,7 @@
 //! Listes typées sans runtime (niveau 4) : `liste[entier]`, `liste[reel]`,
-//! `liste[bool]`, `liste[texte]`.
+//! `liste[bool]`, `liste[texte]`, et les listes de listes
+//! (`liste[liste[entier]]`…), dont les lignes sont partagées comme dans
+//! l'interpréteur.
 //!
 //! Une liste du niveau 4 est toujours une liste typée de l'interpréteur :
 //! née à un endroit annoté `liste[T]` (variable, paramètre, résultat,
@@ -9,6 +11,13 @@
 //! sert sur-le-champ, jamais rangée dans une variable (où l'interpréteur la
 //! laisserait recevoir n'importe quoi).
 //!
+//! Une liste de listes à une place typée y naît typée à chaque niveau où
+//! l'interpréteur la marque (`eval_marque`) : un littéral, ses lignes
+//! littérales, `+` et `*`, une copie profonde. Une tranche ou une copie
+//! d'une liste de listes sans type n'est neuve qu'au premier niveau : ses
+//! lignes restent sans type, et l'interpréteur les refuse (voir
+//! [`SansType`]).
+//!
 //! Les erreurs dont le message dépend des valeurs (index hors bornes,
 //! `pop()`) sont celles de l'interpréteur, à l'exécution ; un élément d'un
 //! autre type, refusé à coup sûr par l'interpréteur avec sa valeur dans le
@@ -16,39 +25,90 @@
 //! le socle).
 
 use super::*;
+use std::borrow::Cow;
+
+/// Type IR d'une liste typée (de toute profondeur).
+pub(super) fn type_de(t: TypeListe) -> Type {
+    Type::Liste(fir::Ligne::de_code(t.code()).expect("un code de liste").element())
+}
 
 /// Type IR d'une `liste[T]`.
 pub(super) fn type_liste(t: TypeElement) -> Type {
-    Type::Liste(element(t))
+    type_de(TypeListe::simple(t))
 }
 
-/// Type IR des éléments d'une `liste[T]`.
-fn element(t: TypeElement) -> fir::Element {
-    match t {
-        TypeElement::Entier => fir::Element::Entier,
-        TypeElement::Reel => fir::Element::Reel,
-        TypeElement::Bool => fir::Element::Bool,
-        TypeElement::Texte => fir::Element::Texte,
-    }
+/// Type (`TypeListe`) d'une liste d'éléments `e`.
+pub(super) fn type_liste_de(e: fir::Element) -> TypeListe {
+    e.code_liste().and_then(TypeListe::de_code).expect("une liste d'une profondeur permise")
 }
 
-/// Annotation d'une liste d'éléments `e` (`liste[entier]`…).
-pub(super) fn annotation(e: fir::Element) -> &'static str {
-    match e {
-        fir::Element::Entier => "liste[entier]",
-        fir::Element::Reel => "liste[reel]",
-        fir::Element::Bool => "liste[bool]",
-        fir::Element::Texte => "liste[texte]",
-    }
+/// Annotation d'une liste d'éléments `e` (`liste[entier]`,
+/// `liste[liste[reel]]`…).
+pub(super) fn annotation(e: fir::Element) -> Cow<'static, str> {
+    type_liste_de(e).annotation()
 }
 
-/// Liste neuve sans type d'éléments (écrite hors d'un endroit annoté).
+/// Liste sans type d'éléments (écrite hors d'un endroit annoté, ou prise
+/// dans une telle liste) : ce qu'elle deviendrait à une place typée, où
+/// l'interpréteur ferait naître typées les listes marquées.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum SansType {
-    /// Ses éléments ont tous le type de la liste.
+    /// Ses éléments ont tous le type de la liste ; neuve à chaque niveau
+    /// (un littéral et ses lignes littérales, `+` ou `*` de telles listes,
+    /// une copie profonde) : elle naîtrait typée.
     Homogene,
     /// `[]` : son type IR (`liste[entier]`) n'est qu'une convention.
     Vide,
+    /// Liste de listes neuve, dont les lignes ne le sont pas (tranche,
+    /// `copier()` d'une liste sans type) : ses lignes resteraient sans type
+    /// (l'interpréteur les refuse).
+    Exterieure,
+    /// Liste qui existe déjà, sans type (une ligne d'une liste sans type) :
+    /// l'interpréteur la refuse à une place typée.
+    Inerte,
+}
+
+impl SansType {
+    /// Gravité : `Vide` et `Homogene` naissent, les autres non.
+    fn rang(self) -> u8 {
+        match self {
+            SansType::Vide => 0,
+            SansType::Homogene => 1,
+            SansType::Exterieure => 2,
+            SansType::Inerte => 3,
+        }
+    }
+
+    /// Une liste neuve faite de listes sans type : une liste de profondeur 1
+    /// est neuve à son seul niveau (`Homogene`) ; au-delà, elle l'est à chaque
+    /// niveau si chacune l'était.
+    fn neuve(profondeur: u8, pire: SansType) -> SansType {
+        match pire {
+            SansType::Vide | SansType::Homogene => pire,
+            _ if profondeur == 1 => SansType::Homogene,
+            _ => SansType::Exterieure,
+        }
+    }
+
+    /// Copie au premier niveau (tranche, `copier()`, `*`) d'une liste sans
+    /// type de profondeur `profondeur`.
+    fn copie(self, profondeur: u8) -> SansType {
+        match self {
+            SansType::Vide => SansType::Vide,
+            SansType::Homogene if profondeur == 1 => SansType::Homogene,
+            SansType::Homogene => SansType::Exterieure,
+            autre => SansType::neuve(profondeur, autre),
+        }
+    }
+}
+
+/// Profondeur d'une liste de type `t` (0 pour une valeur qui n'en est pas
+/// une).
+fn profondeur(t: Type) -> u8 {
+    match t {
+        Type::Liste(e) => e.profondeur() + 1,
+        _ => 0,
+    }
 }
 
 impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
@@ -69,34 +129,32 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// `dst` (une branche de `a si c autrement b`, valant `a` ou `b`) est
-    /// sans type si l'une d'elles l'est.
+    /// sans type si l'une d'elles l'est (la plus grave des deux).
     pub(super) fn sans_type_de_l_une(&mut self, dst: fir::Local, a: fir::Local, b: fir::Local) {
         let (sa, sb) = (self.sans_type.get(&a).copied(), self.sans_type.get(&b).copied());
         let s = match (sa, sb) {
             (None, None) => return,
             (Some(SansType::Vide), Some(SansType::Vide)) => SansType::Vide,
-            _ => SansType::Homogene,
+            (x, y) => [x, y].into_iter().flatten().chain([SansType::Homogene]).max_by_key(|s| s.rang()).expect("une au moins"),
         };
         self.sans_type.insert(dst, s);
     }
 
-    /// Une valeur à un endroit annoté `liste[T]` : une `liste[T]` de
-    /// l'interpréteur ; sinon l'erreur est sûre (refusée : son message
-    /// montre la valeur).
-    pub(super) fn convertir_liste(&mut self, v: Val, t: TypeElement) -> Val {
-        let attendu = type_liste(t);
+    /// Une valeur à un endroit annoté `liste[T]` (ou `liste[liste[T]]`…) :
+    /// une liste de ce type dans l'interpréteur ; sinon l'erreur est sûre
+    /// (refusée : son message montre la valeur).
+    pub(super) fn convertir_liste(&mut self, v: Val, t: TypeListe) -> Val {
+        let attendu = type_de(t);
         let source = self.type_de(v.local);
         if self.sans_type.contains_key(&v.local) {
-            self.refuser(format!(
-                "une liste sans type d'éléments là où « {} » est attendue : {SANS_RUNTIME}.", TypeListe::simple(t).annotation()));
+            self.refuser(format!("une liste sans type d'éléments là où « {} » est attendue : {SANS_RUNTIME}.", t.annotation()));
             return self.valeur_morte(attendu);
         }
         if source == attendu {
             return v;
         }
         let article = if matches!(source, Type::Liste(_)) { "une" } else { "un" };
-        self.refuser(format!(
-            "{article} « {} » là où « {} » est attendue : {SANS_RUNTIME}.", nom_type(source), TypeListe::simple(t).annotation()));
+        self.refuser(format!("{article} « {} » là où « {} » est attendue : {SANS_RUNTIME}.", nom_type(source), t.annotation()));
         self.valeur_morte(attendu)
     }
 
@@ -104,9 +162,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// `liste[T]` : une liste qu'elle crée y naît typée, comme
     /// `eval_attendu` dans l'interpréteur.
     pub(super) fn expr_liste_autonome(&mut self, e: &'p Expr, contexte: fir::ContexteListe) -> Result<Val, Erreur> {
-        let fir::ContexteListe::Connu { type_liste, .. } = contexte else { return self.expr(e) };
-        // Une liste imbriquée est refusée sans runtime (voir `imbriquee`).
-        let Some(t) = TypeListe::de_code(type_liste).filter(|t| t.profondeur() == 1).map(TypeListe::base) else { return self.expr(e) };
+        let fir::ContexteListe::Connu { type_liste, lieu } = contexte else { return self.expr(e) };
+        let Some(t) = TypeListe::de_code(type_liste) else { return self.expr(e) };
         match e {
             Expr::Ternary { cond, then_val, else_val } => self.ternaire(cond, then_val, else_val, Branches::Liste(contexte)),
             Expr::BinOp { left, op: op @ (BinOp::Add | BinOp::Mul), right } => {
@@ -115,6 +172,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let v = self.binop(op, a, b)?;
                 Ok(self.naitre_autonome(v, t))
             }
+            // Ses lignes vont à une place de leur type : un littéral y naît.
+            Expr::List(elements) if t.profondeur() > 1 => self.liste_de_lignes(elements, t, lieu),
             Expr::List(_) | Expr::ListComp { .. } | Expr::Slice { .. } => {
                 let v = self.expr(e)?;
                 Ok(self.naitre_autonome(v, t))
@@ -123,16 +182,37 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let v = self.expr(e)?;
                 Ok(self.naitre_autonome(v, t))
             }
-            // Les prédéfinies créatrices sont refusées sans runtime.
+            Expr::Call { .. } if matches!(self.creatrice(e), Creatrice::Oui { profonde: true }) => {
+                let v = self.expr(e)?;
+                Ok(self.naitre_autonome(v, t))
+            }
+            // Les autres prédéfinies créatrices sont refusées sans runtime.
             _ => self.expr(e),
         }
     }
 
-    /// La liste neuve `v` naît `liste[T]` : sans type, elle le devient si
-    /// ses éléments sont de type `T` (l'interpréteur refuserait sinon le
-    /// premier, avec sa valeur) ; typée, elle reste telle quelle.
-    fn naitre_autonome(&mut self, v: Val, t: TypeElement) -> Val {
-        let attendu = type_liste(t);
+    /// `[a, b, …]` à un endroit annoté `t` d'une liste de listes : chaque
+    /// élément, dans l'ordre, à une place du type de ses lignes (un littéral
+    /// y naît typé, comme `eval_marque` marque chaque niveau d'un littéral).
+    fn liste_de_lignes(&mut self, elements: &'p [Expr], t: TypeListe, lieu: Lieu) -> Result<Val, Erreur> {
+        let ligne = t.interieur().expect("une liste de listes");
+        let contexte = fir::ContexteListe::Connu { type_liste: ligne.code(), lieu };
+        let mut locaux = Vec::with_capacity(elements.len());
+        for e in elements {
+            let v = self.expr_liste(e, contexte)?;
+            locaux.push(self.convertir_liste(v, ligne).local);
+        }
+        let dst = self.f.local(type_de(t));
+        self.emettre(Instr::ListeNeuve { dst, elements: locaux });
+        Ok(Val::temp(dst))
+    }
+
+    /// La liste neuve `v` naît du type `t` : sans type, elle le devient si
+    /// ses éléments (à chaque niveau) sont de son type et neufs
+    /// (l'interpréteur refuserait sinon le premier, avec sa valeur) ; typée,
+    /// elle reste telle quelle.
+    fn naitre_autonome(&mut self, v: Val, t: TypeListe) -> Val {
+        let attendu = type_de(t);
         match self.sans_type.remove(&v.local) {
             None => v,
             Some(SansType::Vide) if self.type_de(v.local) == attendu => v,
@@ -143,10 +223,23 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             Some(SansType::Homogene) if self.type_de(v.local) == attendu => v,
             Some(SansType::Homogene) => {
-                let e = self.element_de(v.local).map_or("sans type", |e| nom_type(e.type_()));
+                let e = self.element_de(v.local).map_or(Cow::Borrowed("sans type"), |e| nom_type(e.type_()));
                 self.refuser(format!(
                     "une liste d'éléments « {e} » là où « {} » est attendue (l'interpréteur refuse ses éléments) : \
-                     {SANS_RUNTIME}.", TypeListe::simple(t).annotation()));
+                     {SANS_RUNTIME}.", t.annotation()));
+                self.valeur_morte(attendu)
+            }
+            Some(SansType::Exterieure) => {
+                self.refuser(format!(
+                    "une liste de listes neuve dont les lignes ne le sont pas (tranche ou « copier() » d'une liste sans \
+                     type) là où « {} » est attendue : ses lignes restent sans type (l'interpréteur les refuse) : \
+                     {SANS_RUNTIME}. Écrivez « copie_profonde(…) ».", t.annotation()));
+                self.valeur_morte(attendu)
+            }
+            Some(SansType::Inerte) => {
+                self.refuser(format!(
+                    "une liste sans type d'éléments (prise dans une liste sans type) là où « {} » est attendue \
+                     (l'interpréteur la refuse) : {SANS_RUNTIME}. Écrivez « copie_profonde(…) ».", t.annotation()));
                 self.valeur_morte(attendu)
             }
         }
@@ -154,20 +247,27 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// `[a, b, …]` hors d'un endroit annoté : une liste sans type, dont les
     /// éléments (évalués dans l'ordre) doivent être d'un même type entier,
-    /// réel, booléen ou texte.
+    /// réel, booléen, texte, ou d'un même type de liste (les `[]` s'y
+    /// accordent).
     pub(super) fn liste_litterale(&mut self, elements: &'p [Expr]) -> Result<Val, Erreur> {
-        let mut locaux = Vec::with_capacity(elements.len());
-        let mut genre: Option<Type> = None;
+        let mut valeurs = Vec::with_capacity(elements.len());
         for e in elements {
-            let v = self.expr(e)?;
+            valeurs.push(self.expr(e)?);
+        }
+        let mut genre: Option<Type> = None;
+        for v in &valeurs {
             let t = self.type_de(v.local);
             if fir::Element::de(t).is_none() {
                 let quoi = match t {
-                    Type::Liste(_) => "les listes imbriquées (une liste dans une liste)".to_string(),
+                    Type::Liste(_) => "les listes trop profondes (plus de 63 niveaux)".to_string(),
                     _ => format!("une liste qui contient une valeur « {} »", nom_type(t)),
                 };
                 self.refuser(format!("{quoi} : {SANS_RUNTIME}."));
                 return Ok(self.valeur_morte(type_liste(TypeElement::Entier)));
+            }
+            // Une ligne `[]` prend le type des autres.
+            if self.sans_type.get(&v.local) == Some(&SansType::Vide) {
+                continue;
             }
             match genre {
                 Some(g) if g != t => {
@@ -178,15 +278,44 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 }
                 _ => genre = Some(t),
             }
-            // La liste garde sa propre valeur (un texte est retenu).
+        }
+        let genre = genre.or_else(|| valeurs.first().map(|v| self.type_de(v.local)));
+        let e = genre.and_then(fir::Element::de).unwrap_or(fir::Element::Entier);
+        // La liste garde sa propre valeur (un texte, une ligne, est retenu).
+        let mut locaux = Vec::with_capacity(valeurs.len());
+        let mut pire = SansType::Homogene;
+        for v in valeurs {
+            let v = match genre {
+                Some(Type::Liste(ligne)) => self.accorder_vide(v, ligne),
+                _ => v,
+            };
+            if let Some(s) = self.sans_type.get(&v.local) {
+                pire = [pire, *s].into_iter().max_by_key(|s| s.rang()).expect("deux");
+            }
             locaux.push(v.local);
         }
-        let e = genre.and_then(fir::Element::de).unwrap_or(fir::Element::Entier);
         let dst = self.f.local(Type::Liste(e));
         self.emettre(Instr::ListeNeuve { dst, elements: locaux });
-        let s = if elements.is_empty() { SansType::Vide } else { SansType::Homogene };
+        let s = if elements.is_empty() { SansType::Vide } else { SansType::neuve(profondeur(Type::Liste(e)), pire) };
         self.sans_type.insert(dst, s);
         Ok(Val::temp(dst))
+    }
+
+    /// Une copie au premier niveau (`dst`, du type de `source`) d'une liste
+    /// sans type le reste (voir [`SansType::copie`]).
+    fn sans_type_de_la_copie(&mut self, dst: fir::Local, source: fir::Local) {
+        if let Some(s) = self.sans_type.get(&source).copied() {
+            let p = profondeur(self.type_de(source));
+            self.sans_type.insert(dst, s.copie(p));
+        }
+    }
+
+    /// Un élément `dst` lu dans la liste `liste` : une ligne d'une liste sans
+    /// type est elle-même sans type.
+    fn sans_type_de_la_ligne(&mut self, dst: fir::Local, liste: fir::Local) {
+        if matches!(self.type_de(dst), Type::Liste(_)) && self.sans_type.contains_key(&liste) {
+            self.sans_type.insert(dst, SansType::Inerte);
+        }
     }
 
     /// L'index d'une liste est-il un entier ? Sinon, refus : l'interpréteur
@@ -215,6 +344,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         if e == fir::Element::Entier {
             self.libres.insert(dst, Libre::Element);
         }
+        self.sans_type_de_la_ligne(dst, o.local);
         Ok(Val::temp(dst))
     }
 
@@ -260,9 +390,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             fin: valeurs[1].map(|v| v.local),
             pas: pas.local,
         });
-        if let Some(s) = self.sans_type.get(&o.local).copied() {
-            self.sans_type.insert(dst, s);
-        }
+        self.sans_type_de_la_copie(dst, o.local);
         Ok(Val::temp(dst))
     }
 
@@ -273,10 +401,15 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     fn element_permis(&mut self, l: fir::Local, v: Val, quoi: &str) -> bool {
         let e = self.element_de(l).expect("une liste");
         let t = self.type_de(v.local);
-        if t == e.type_() && !(self.sans_type.get(&l) == Some(&SansType::Vide)) {
+        let ligne_sans_type = self.sans_type.contains_key(&v.local);
+        if t == e.type_() && !ligne_sans_type && !(self.sans_type.get(&l) == Some(&SansType::Vide)) {
             return true;
         }
-        if self.sans_type.contains_key(&l) {
+        if ligne_sans_type && !self.sans_type.contains_key(&l) {
+            self.refuser(format!(
+                "« {quoi} » d'une liste sans type d'éléments dans une « {} » (l'interpréteur la refuse) : {SANS_RUNTIME}. \
+                 Écrivez « copie_profonde(…) ».", annotation(e)));
+        } else if self.sans_type.contains_key(&l) {
             self.refuser(format!(
                 "« {quoi} » d'une valeur « {} » dans une liste sans type d'éléments : {SANS_RUNTIME}. \
                  Rangez d'abord la liste dans une variable annotée (« quet l: liste[entier] <- … »).", nom_type(t)));
@@ -292,6 +425,14 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// remplacé, la liste changée sur place ; hors bornes, l'erreur de
     /// l'interpréteur, la liste intacte.
     pub(super) fn ecrire_liste(&mut self, o: Val, i: Val, v: Val) {
+        // Une ligne neuve (marquée par l'interpréteur) naît du type des
+        // lignes, une fois la liste connue.
+        let v = match self.element_de(o.local) {
+            Some(fir::Element::Liste(ligne)) if self.sans_type.contains_key(&v.local) && !self.sans_type.contains_key(&o.local) => {
+                self.naitre_autonome(v, type_liste_de(ligne.element()))
+            }
+            _ => v,
+        };
         if !self.element_permis(o.local, v, "l[i] <- …") || !self.index_de_liste(i) {
             return;
         }
@@ -328,7 +469,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             BinOp::Mul if la && tb == Type::Entier => {
                 let dst = self.f.local(ta);
                 self.emettre(Instr::RepeterListe { dst, liste: a.local, fois: b.local });
+                // `*` (marqué par l'interpréteur) garde ses lignes : neuves si
+                // elles l'étaient.
                 if let Some(s) = self.sans_type.get(&a.local).copied() {
+                    let s = match s {
+                        SansType::Vide | SansType::Homogene => s,
+                        autre => SansType::neuve(profondeur(ta), autre),
+                    };
                     self.sans_type.insert(dst, s);
                 }
                 Val::temp(dst)
@@ -380,6 +527,24 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
     }
 
+    /// `copie_profonde(v)` d'une liste : une liste neuve à chaque niveau, du
+    /// même type ; d'une liste sans type, neuve à chaque niveau (elle naîtrait
+    /// typée à une place typée, comme `marquer_copie`).
+    pub(super) fn copie_profonde_autonome(&mut self, v: Val) -> Val {
+        let t = self.type_de(v.local);
+        if !matches!(t, Type::Liste(_)) {
+            self.refuser(format!("« copie_profonde » d'une valeur « {} » (seules les listes y sont prises) : {SANS_RUNTIME}.", nom_type(t)));
+            return self.valeur_morte(Type::Dyn);
+        }
+        let dst = self.f.local(t);
+        self.emettre(Instr::CopieProfondeListe { dst, liste: v.local });
+        if let Some(s) = self.sans_type.get(&v.local).copied() {
+            let s = if s == SansType::Vide { SansType::Vide } else { SansType::Homogene };
+            self.sans_type.insert(dst, s);
+        }
+        Val::temp(dst)
+    }
+
     /// `dst`, nié si `nier`.
     fn nier_si(&mut self, dst: fir::Local, nier: bool) -> Val {
         if !nier {
@@ -392,8 +557,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// `a + b`, deux listes : comme l'interpréteur, une liste typée
     /// l'emporte (les éléments d'une liste sans type y entrent s'ils sont de
-    /// son type) ; deux listes typées de types différents, l'erreur
-    /// « Opération '+' invalide ».
+    /// son type ; pour une liste de listes, ses lignes neuves naissent du
+    /// type des lignes, comme `binop_entrante`) ; deux listes typées de types
+    /// différents, l'erreur « Opération '+' invalide ».
     fn concatener_listes(&mut self, a: Val, b: Val) -> Val {
         let eb = self.element_de(b.local).expect("une liste");
         let a = self.accorder_vide(a, eb);
@@ -406,7 +572,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             match (sa, sb) {
                 (None, None) => {
                     // Deux listes typées : l'erreur sûre, au message connu.
-                    let message = fari_runtime::messages::listes_incompatibles("+", annotation(ea), annotation(eb));
+                    let message = fari_runtime::messages::listes_incompatibles("+", &annotation(ea), &annotation(eb));
                     let echec = self.echec();
                     self.lever_message(&message, echec);
                 }
@@ -424,14 +590,28 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             return self.valeur_morte(if sa.is_none() { ta } else { tb });
         }
+        // Une liste de listes typée et une sans type dont les lignes ne sont
+        // pas neuves : l'interpréteur refuse ses lignes (sans type).
+        let p = profondeur(ta);
+        if p > 1 {
+            let typee = if sa.is_none() { sb } else { sa };
+            if (sa.is_none() || sb.is_none()) && typee.is_some_and(|s| matches!(s, SansType::Exterieure | SansType::Inerte)) {
+                let e = self.element_de(a.local).expect("une liste");
+                self.refuser(format!(
+                    "« + » d'une « {} » et d'une liste de listes sans type dont les lignes ne sont pas neuves (l'interpréteur \
+                     refuse ses lignes) : {SANS_RUNTIME}. Écrivez « copie_profonde(…) ».", annotation(e)));
+                return self.valeur_morte(ta);
+            }
+        }
         let dst = self.f.local(ta);
         self.emettre(Instr::ConcatenerListes { dst, a: a.local, b: b.local });
         match (sa, sb) {
             (Some(SansType::Vide), Some(SansType::Vide)) => {
                 self.sans_type.insert(dst, SansType::Vide);
             }
-            (Some(_), Some(_)) => {
-                self.sans_type.insert(dst, SansType::Homogene);
+            (Some(x), Some(y)) => {
+                let pire = [x, y, SansType::Homogene].into_iter().max_by_key(|s| s.rang()).expect("trois");
+                self.sans_type.insert(dst, SansType::neuve(p, pire));
             }
             _ => {}
         }
@@ -466,9 +646,25 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             self.refuser(format!("« {methode} » avec {n} argument{s} : sans runtime, {il_faut}."));
             return Ok(self.valeur_morte(Type::Dyn));
         }
+        // L'élément d'une liste de listes typée (`m.ajouter([3])`) y va à
+        // une place du type de ses lignes, comme `argument_entrant`.
+        let entrant = match (nom, e) {
+            ("ajouter", fir::Element::Liste(_)) => Some(0),
+            ("inserer", fir::Element::Liste(_)) => Some(1),
+            _ => None,
+        }
+        .filter(|_| !self.sans_type.contains_key(&o.local));
         let mut valeurs = Vec::with_capacity(args.len());
-        for a in args {
-            valeurs.push(self.expr(a)?);
+        for (k, a) in args.iter().enumerate() {
+            let v = match (entrant, e) {
+                (Some(i), fir::Element::Liste(ligne)) if i == k => {
+                    let lieu = Lieu::Variable { nom: self.texte(methode) };
+                    let t = type_liste_de(ligne.element());
+                    self.expr_liste(a, fir::ContexteListe::Connu { type_liste: t.code(), lieu })?
+                }
+                _ => self.expr(a)?,
+            };
+            valeurs.push(v);
         }
         let rien = matches!(nom, "ajouter" | "inserer" | "vider");
         if rien && utilise {
@@ -506,14 +702,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 if e == fir::Element::Entier {
                     self.libres.insert(dst, Libre::Element);
                 }
+                self.sans_type_de_la_ligne(dst, o.local);
                 return Ok(Val::temp(dst));
             }
             ("copier", []) => {
                 let dst = self.f.local(Type::Liste(e));
                 self.emettre(Instr::CopierListe { dst, liste: o.local });
-                if let Some(s) = self.sans_type.get(&o.local).copied() {
-                    self.sans_type.insert(dst, s);
-                }
+                self.sans_type_de_la_copie(dst, o.local);
                 return Ok(Val::temp(dst));
             }
             _ => unreachable!("arité vérifiée"),
@@ -531,6 +726,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         };
         let t = self.type_de(v.local);
         let e = self.element_de(v.local).expect("une liste");
+        if matches!(e, fir::Element::Liste(_)) && self.sans_type.contains_key(&v.local) {
+            // Chaque tour rangerait une ligne sans type dans la variable.
+            self.refuser_rangement_sans_type(&super::super::modules::sans_marques(var));
+            return Ok(());
+        }
         let source = self.f.local(t);
         self.emettre(Instr::CopierListe { dst: source, liste: v.local });
         let n = self.f.local(Type::Entier);
@@ -565,9 +765,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         // Après le parcours, la copie et le dernier élément sont rendus.
         self.aller(sortie);
         self.emettre(Instr::ListeNeuve { dst: source, elements: Vec::new() });
-        if e == fir::Element::Texte {
-            let vide = self.texte("");
-            self.emettre(Instr::TexteConstant { dst: x, texte: vide });
+        match e {
+            fir::Element::Texte => {
+                let vide = self.texte("");
+                self.emettre(Instr::TexteConstant { dst: x, texte: vide });
+            }
+            fir::Element::Liste(_) => self.emettre(Instr::ListeNeuve { dst: x, elements: Vec::new() }),
+            _ => {}
         }
         Ok(())
     }

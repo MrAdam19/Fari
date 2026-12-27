@@ -14,7 +14,7 @@ fn mode_instrumente(valeur: &str) -> String {
 
 /// Compile `prog.fari` de `d` en mode automatique et instrumenté
 /// (`FARI_INSTRUMENTE` = `valeur`), vers `sortie`.
-fn compiler_instrumente(d: &Path, valeur: &str, sortie: &str) -> Output {
+pub(super) fn compiler_instrumente(d: &Path, valeur: &str, sortie: &str) -> Output {
     let c = Command::new(FARI)
         .args(["compiler", "prog.fari", "-o", &exe(sortie)])
         .args(option_cible())

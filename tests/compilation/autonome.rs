@@ -8,6 +8,8 @@ mod textes;
 mod caracteres;
 #[path = "autonome/listes.rs"]
 mod listes;
+#[path = "autonome/listes_imbriquees.rs"]
+mod listes_imbriquees;
 
 /// `fari compiler prog.fari --autonome --ir` dans un dossier neuf.
 fn ir_autonome(nom: &str, source: &str) -> Output {

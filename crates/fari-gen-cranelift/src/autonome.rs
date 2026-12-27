@@ -677,8 +677,11 @@ impl Soutiens<'_, '_> {
             for (i, ty) in self.g.m.globales.iter().enumerate() {
                 let f = match ty {
                     fir::Type::Texte => t.relacher,
-                    fir::Type::Liste(fir::Element::Texte) => t.listes.as_ref().and_then(|l| l.relacher_textes).ok_or("listes de textes sans soutien")?,
-                    fir::Type::Liste(_) => t.listes.as_ref().and_then(|l| l.relacher).ok_or("listes sans soutien")?,
+                    fir::Type::Liste(e) => t
+                        .listes
+                        .as_ref()
+                        .and_then(|l| l.relacher.get(&listes::Espece::de(*e)).copied())
+                        .ok_or("listes sans soutien")?,
                     _ => continue,
                 };
                 globales_textes.push((CTX_GLOBALES + 8 * i as i32, f));

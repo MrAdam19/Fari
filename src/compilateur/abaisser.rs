@@ -16,7 +16,7 @@ use crate::typage::{est_statique, statique_de, Statique};
 use fari_commun::types_liste::{TypeElement, TypeListe};
 
 mod listes;
-use listes::{type_liste, SansType};
+use listes::SansType;
 
 /// Ce qu'une valeur doit être à un endroit annoté.
 #[derive(Clone, Copy)]
@@ -45,7 +45,7 @@ fn type_de_cible(c: Cible, autonome: bool) -> Type {
         Cible::Statique(Statique::Reel) => Type::Reel,
         Cible::Statique(Statique::Bool) => Type::Bool,
         Cible::Statique(Statique::Texte) if autonome => Type::Texte,
-        Cible::Annotation(a) if autonome => TypeListe::de_annotation(a).filter(|t| t.profondeur() == 1).map_or(Type::Dyn, |t| type_liste(t.base())),
+        Cible::Annotation(a) if autonome => TypeListe::de_annotation(a).map_or(Type::Dyn, listes::type_de),
         _ => Type::Dyn,
     }
 }
@@ -305,20 +305,15 @@ fn rend_une_valeur(corps: &[Stmt]) -> bool {
 }
 
 /// Nom d'un type IR dans les messages.
-fn nom_type(t: Type) -> &'static str {
-    match t {
+fn nom_type(t: Type) -> std::borrow::Cow<'static, str> {
+    std::borrow::Cow::Borrowed(match t {
         Type::Entier => "entier",
         Type::Reel => "reel",
         Type::Bool => "bool",
         Type::Texte => "texte",
-        Type::Liste(e) => listes::annotation(e),
+        Type::Liste(e) => return listes::annotation(e),
         Type::Dyn => "sans type",
-    }
-}
-
-/// Sans runtime : refus d'une liste imbriquée (`liste[liste[entier]]`…).
-fn imbriquee(annotation: &str) -> String {
-    format!("les listes imbriquées (« {annotation} ») : {SANS_RUNTIME}.")
+    })
 }
 
 /// Sans runtime : refus des paramètres et du résultat de la fonction `f`
@@ -329,7 +324,6 @@ fn refuser_signature(s: &mut Partage, f: &super::analyse::Fonction) {
     for p in f.params {
         let message = match (cible_de(p.type_ann.as_deref()), p.type_ann.as_deref()) {
             (Cible::Statique(_), _) => continue,
-            (_, Some(a)) if TypeListe::de_annotation(a).is_some_and(|t| t.profondeur() > 1) => imbriquee(a),
             (_, Some(a)) if TypeListe::de_annotation(a).is_some() => continue,
             (_, Some(a)) => format!(
                 "le paramètre « {} » de « {nom} » est annoté « {a} » : sans runtime, écrivez entier, reel, bool, texte ou \
@@ -340,7 +334,6 @@ fn refuser_signature(s: &mut Partage, f: &super::analyse::Fonction) {
     }
     match f.ret_type {
         Some("entier" | "reel" | "bool" | "texte") => {}
-        Some(a) if TypeListe::de_annotation(a).is_some_and(|t| t.profondeur() > 1) => s.refuser(f.ligne, imbriquee(a)),
         Some(a) if TypeListe::de_annotation(a).is_some() => {}
         Some(a) => s.refuser(f.ligne, format!(
             "« {nom} » rend « {a} » : sans runtime, écrivez « rend entier » (ou reel, bool, texte, liste[entier]…).")),
@@ -852,13 +845,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             return self.entier_en_attente(a, cible, lieu, echec);
         }
         if let (true, Cible::Annotation(a)) = (self.s.autonome, cible) {
-            match TypeListe::de_annotation(a) {
-                Some(t) if t.profondeur() > 1 => {
-                    self.refuser(imbriquee(a));
-                    return self.valeur_morte(Type::Dyn);
-                }
-                Some(t) => return self.convertir_liste(v, t.base()),
-                None => {}
+            if let Some(t) = TypeListe::de_annotation(a) {
+                return self.convertir_liste(v, t);
             }
         }
         let attendu = match cible {
@@ -1334,11 +1322,6 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Stmt::VarDecl { name, type_ann, value, .. } => {
                 let cible = cible_de(type_ann.as_deref());
                 let liste = liste_de(type_ann.as_deref());
-                if let (true, Some(t), Some(a)) = (self.s.autonome, liste, type_ann.as_deref()) {
-                    if t.profondeur() > 1 {
-                        self.refuser(imbriquee(a));
-                    }
-                }
                 let v = match value {
                     Some(e) if matches!(cible, Cible::Statique(Statique::Entier)) => self.expr_vers_entier(e)?,
                     Some(e) => match liste {
@@ -2033,6 +2016,33 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     self.emettre(Instr::EffacerMarques { src: v.local });
                 }
                 v
+            }
+            Expr::BinOp { left, op: BinOp::Add, right } if self.s.autonome && crate::listes_typees::imbriquees_vues() => {
+                // Comme `binop_entrante` : une liste créée naît du type de
+                // l'autre opérande s'il est typé (`m + [[]]`, `[[1]] + m`).
+                let contexte = |c: &mut Self, t: TypeListe| fir::ContexteListe::Connu {
+                    type_liste: t.code(),
+                    lieu: Lieu::Variable { nom: c.texte("+") },
+                };
+                let droite = match &**right {
+                    Expr::Ident(n) if self.cree_une_liste(left) => self.chercher(n).and_then(|v| v.liste),
+                    _ => None,
+                };
+                let a = match droite {
+                    Some(t) => {
+                        let c = contexte(self, t);
+                        self.expr_liste(left, c)?
+                    }
+                    None => self.expr(left)?,
+                };
+                let b = match self.type_de(a.local) {
+                    Type::Liste(e) if !self.sans_type.contains_key(&a.local) && self.cree_une_liste(right) => {
+                        let c = contexte(self, listes::type_liste_de(e));
+                        self.expr_liste(right, c)?
+                    }
+                    _ => self.expr(right)?,
+                };
+                self.binop(&BinOp::Add, a, b)?
             }
             Expr::BinOp { left, op, right } => {
                 let a = self.expr(left)?;
@@ -2938,6 +2948,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
         if matches!(nom, "texte" | "str" | "en_chaine" | "chaine") {
             return self.texte_autonome(nom, args).map(Some);
+        }
+        if crate::listes_typees::copie_profonde(nom, args) {
+            let v = self.expr(&args[0])?;
+            return Ok(Some(self.copie_profonde_autonome(v)));
         }
         let Some(genre) = Numerique::de(nom) else { return Ok(None) };
         let mut valeurs = Vec::with_capacity(args.len());
