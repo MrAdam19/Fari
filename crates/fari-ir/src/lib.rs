@@ -331,13 +331,13 @@ pub enum Lieu {
     Defaut { fonction: Texte, parametre: Texte },
 }
 
-/// Endroit annoté `liste[T]` où une liste neuve naît typée
+/// Endroit annoté `liste[T]` où une liste marquée naît typée
 /// ([`Instr::NaitreListe`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ContexteListe {
-    /// Type des éléments (code de `TypeElement`, 1 à 4) et endroit connus à
+    /// Type de la liste (code de `TypeListe`, 1 à 252) et endroit connus à
     /// la compilation.
-    Connu { element: u8, lieu: Lieu },
+    Connu { type_liste: u8, lieu: Lieu },
     /// Argument numéro `indice` (à partir de 0) d'une fonction appelée comme
     /// valeur : son paramètre dira, à l'exécution, s'il est `liste[T]`.
     Argument { fonction: Local, indice: u32 },
@@ -369,10 +369,21 @@ pub enum Instr {
     Deballer { dst: Local, src: Local, attendu: Attendu, lieu: Lieu, echec: SiEchec },
     /// Vérifie qu'un `Dyn` correspond à une annotation.
     Verifier { src: Local, attendu: Attendu, lieu: Lieu, echec: SiEchec },
-    /// Une liste neuve (rien d'autre ne la tient, pas encore typée) à un
-    /// endroit annoté `liste[T]` y naît typée, ses éléments vérifiés ; toute
-    /// autre valeur ne change pas.
+    /// Une liste marquée ([`Instr::MarquerListe`]) à un endroit annoté
+    /// `liste[T]` y naît typée, ses éléments vérifiés (et ses listes
+    /// marquées à chaque niveau) ; toute autre valeur ne change pas.
     NaitreListe { src: Local, contexte: ContexteListe, echec: SiEchec },
+    /// Une liste que l'expression vient de créer, en route vers une place
+    /// qui peut être typée, est marquée si rien d'autre ne la tient : elle
+    /// prendra le type de sa place, ou redeviendra sans type. `profonde` :
+    /// `copie_profonde(u)`, toutes les listes sans type de la copie.
+    MarquerListe { src: Local, profonde: bool },
+    /// Les listes marquées d'une valeur qui ne va pas à une place typée
+    /// redeviennent sans type.
+    EffacerMarques { src: Local },
+    /// Contrôle des marques (tests seulement) : aucune liste accessible par
+    /// ces variables (`Dyn`) ni par les variables globales n'est marquée.
+    ControlerMarques { valeurs: Vec<Local>, ligne: u32 },
     /// `Entier` → `Reel`.
     EntierVersReel { dst: Local, src: Local },
     OpEntier { dst: Local, op: OpEntier, a: Local, b: Local, echec: SiEchec },
@@ -642,7 +653,7 @@ impl Instr {
             | ContientListe { dst, .. } | ListesEgales { dst, .. } | ListeEnTexte { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
-            Verifier { .. } | NaitreListe { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
+            Verifier { .. } | NaitreListe { .. } | MarquerListe { .. } | EffacerMarques { .. } | ControlerMarques { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
             | DictPoser { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } | EcrireResultat { .. }
             | NoterLigne { .. } | Ecrire { .. } | LeverAvecValeur { .. } | EcrireListe { .. } | AjouterListe { .. }
             | InsererListe { .. } | ViderListe { .. } => None,
@@ -673,7 +684,8 @@ impl Instr {
         use Instr::*;
         match self {
             Constante { val, .. } => matches!(val, self::Constante::Nul | self::Constante::Texte(_)),
-            GrandLitteral { .. } | Emballer { .. } | Deballer { .. } | Verifier { .. } | NaitreListe { .. } | Verite { .. }
+            GrandLitteral { .. } | Emballer { .. } | Deballer { .. } | Verifier { .. } | NaitreListe { .. } | MarquerListe { .. }
+            | EffacerMarques { .. } | ControlerMarques { .. } | Verite { .. }
             | OpDyn { .. } | ComparerDyn { .. } | NegDyn { .. } | EnTexte { .. } | Afficher { .. }
             | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
             | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. } | TrancheEcrire { .. } | Elements { .. }
@@ -791,9 +803,9 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                     Instr::NaitreListe { src, contexte, .. } => {
                         est(*src, Dyn, "naître")?;
                         match contexte {
-                            ContexteListe::Connu { element, lieu: l } => {
-                                if !(1..=4).contains(element) {
-                                    return Err(format!("type d'éléments inconnu : {element}"));
+                            ContexteListe::Connu { type_liste, lieu: l } => {
+                                if !(1..=252).contains(type_liste) {
+                                    return Err(format!("type de liste inconnu : {type_liste}"));
                                 }
                                 lieu(*l)
                             }
@@ -889,6 +901,9 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         est(*dst, Dyn, "élément")
                     }
                     Instr::Ajouter { liste, valeur } => { est(*liste, Dyn, "ajouter")?; est(*valeur, Dyn, "ajouter") }
+                    Instr::MarquerListe { src, .. } => est(*src, Dyn, "marquer"),
+                    Instr::EffacerMarques { src } => est(*src, Dyn, "effacer"),
+                    Instr::ControlerMarques { valeurs, .. } => valeurs.iter().try_for_each(|v| est(*v, Dyn, "contrôler")),
                     Instr::Predefinie { dst, args, .. } => {
                         for a in args {
                             est(*a, Dyn, "prédéfinie")?;
@@ -1142,7 +1157,7 @@ impl fmt::Display for AffInstr<'_> {
             Instr::Deballer { dst, src, attendu, lieu, echec } => write!(f, "{} = déballer {} {attendu:?} {lieu:?}{}", v(dst), v(src), e(echec)),
             Instr::Verifier { src, attendu, lieu, echec } => write!(f, "vérifier {} {attendu:?} {lieu:?}{}", v(src), e(echec)),
             Instr::NaitreListe { src, contexte, echec } => match contexte {
-                ContexteListe::Connu { element, lieu } => write!(f, "naître {} liste#{element} {lieu:?}{}", v(src), e(echec)),
+                ContexteListe::Connu { type_liste, lieu } => write!(f, "naître {} liste#{type_liste} {lieu:?}{}", v(src), e(echec)),
                 ContexteListe::Argument { fonction, indice } => {
                     write!(f, "naître {} argument#{indice} de {}{}", v(src), v(fonction), e(echec))
                 }
@@ -1197,6 +1212,12 @@ impl fmt::Display for AffInstr<'_> {
             Instr::Longueur { dst, liste } => write!(f, "{} = longueur {}", v(dst), v(liste)),
             Instr::Element { dst, liste, indice } => write!(f, "{} = {}[{}]", v(dst), v(liste), v(indice)),
             Instr::Ajouter { liste, valeur } => write!(f, "{}.ajouter({})", v(liste), v(valeur)),
+            Instr::MarquerListe { src, profonde } => write!(f, "marquer {}{}", v(src), if *profonde { " profonde" } else { "" }),
+            Instr::EffacerMarques { src } => write!(f, "effacer {}", v(src)),
+            Instr::ControlerMarques { valeurs, ligne } => {
+                let vs: Vec<String> = valeurs.iter().map(&v).collect();
+                write!(f, "contrôler [{}] ligne {ligne}", vs.join(", "))
+            }
             Instr::Predefinie { dst, fonction, args, ligne, echec } => {
                 let a: Vec<String> = args.iter().map(v).collect();
                 write!(f, "{} = prédéfinie#{fonction}({}) ligne {ligne}{}", v(dst), a.join(", "), e(echec))

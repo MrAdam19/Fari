@@ -21,8 +21,11 @@ fn lancer(source: &str) -> (String, String, Option<i32>) {
     let id = COMPTEUR.fetch_add(1, Ordering::SeqCst);
     let chemin = std::env::temp_dir().join(format!("fari_listes_typees_{}_{id}.fari", std::process::id()));
     std::fs::write(&chemin, source).unwrap();
+    // Contrôle des marques (réservé aux tests) : après chaque instruction,
+    // aucune liste accessible n'attend encore le type de sa place.
     let mut enfant = Command::new(env!("CARGO_BIN_EXE_fari"))
         .arg(&chemin)
+        .env("FARI_CONTROLE_MARQUES", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -141,7 +144,7 @@ fn modifications_refusees_sans_effet() {
         "etendre(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).",
         "Tranche : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : y).",
         "Tranche : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : y).",
-        "Variable 'l' : élément 2 — type 'entier' attendu, reçu 'texte' (valeur : z).",
+        "Opération '+' : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : z).",
         "Opération '+' : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : w).",
         "ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'reel' (valeur : 1.5).",
         "inserer(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : a).",
@@ -356,7 +359,7 @@ fn fonction_cherchee_avant_ses_arguments() {
 fn types_parametres_encore_refuses() {
     for (source, t, base) in [
         ("quet l: liste[nombre] <- [1]\n", "liste[nombre]", "liste"),
-        ("quet l: liste[liste[entier]] <- [[1]]\n", "liste[liste[entier]]", "liste"),
+        ("quet l: liste[liste[nombre]] <- [[1]]\n", "liste[liste[nombre]]", "liste"),
         ("savir f() rend liste[quelconque]:\n    rendre []\nci fine\n", "liste[quelconque]", "liste"),
         ("savir f(d: dict[texte, entier]):\n    rendre d\nci fine\n", "dict[texte, entier]", "dict"),
     ] {

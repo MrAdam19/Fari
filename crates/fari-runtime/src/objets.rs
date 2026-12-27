@@ -10,7 +10,8 @@ use std::cell::{Cell, UnsafeCell};
 use std::sync::atomic::{fence, AtomicUsize, Ordering};
 
 use fari_abi::{etiquette, EnTeteTexte, Valeur, IMMORTEL};
-use fari_commun::types_liste::TypeElement;
+use fari_commun::types_liste::{TypeListe, CODE_MARQUE};
+use std::borrow::Cow;
 use indexmap::IndexMap;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
@@ -31,10 +32,12 @@ struct ObjGrand {
 pub struct ObjListe {
     compte: AtomicUsize,
     elements: UnsafeCell<Vec<Valeur>>,
-    /// Type des éléments (`liste[entier]`…) : 0 sans type, sinon le code
-    /// de [`TypeElement`]. Fixé à la naissance de la liste, jamais changé
-    /// ensuite ; chaque élément ajouté est vérifié (voir `listes`).
-    type_elements: Cell<u8>,
+    /// Type de la liste (`liste[entier]`, `liste[liste[entier]]`…) : 0 sans
+    /// type, sinon le code de [`TypeListe`] ; [`CODE_MARQUE`] : liste que
+    /// l'expression en cours vient de créer, qui prendra le type de sa place
+    /// en y arrivant (ou redeviendra sans type). Un type posé ne change plus ;
+    /// chaque élément ajouté est vérifié (voir `listes`).
+    code: Cell<u8>,
 }
 
 impl ObjListe {
@@ -61,25 +64,54 @@ impl ObjListe {
         self as *const ObjListe as usize
     }
 
-    /// Type des éléments d'une liste typée.
-    pub fn type_elements(&self) -> Option<TypeElement> {
-        TypeElement::de_code(self.type_elements.get())
+    /// Type de la liste (`None` : sans type, ou marquée).
+    pub fn type_liste(&self) -> Option<TypeListe> {
+        TypeListe::de_code(self.code.get())
     }
 
     /// Annotation de la liste : « liste » ou « liste[entier] »…
-    pub fn annotation(&self) -> &'static str {
-        self.type_elements().map_or("liste", TypeElement::annotation)
+    pub fn annotation(&self) -> Cow<'static, str> {
+        self.type_liste().map_or(Cow::Borrowed("liste"), TypeListe::annotation)
     }
 
-    /// Liste sans type que rien d'autre ne tient : une liste qui vient de
-    /// naître, qu'une annotation `liste[T]` peut encore typer.
-    pub fn neuve_sans_type(&self) -> bool {
-        self.type_elements.get() == 0 && self.compte.load(Ordering::Relaxed) == 1
+    /// Liste que l'expression en cours vient de créer, pas encore arrivée
+    /// à sa place ?
+    pub fn marquee(&self) -> bool {
+        self.code.get() == CODE_MARQUE
     }
 
-    /// Fixe le type des éléments (à la naissance de la liste seulement).
-    pub(crate) fn typer(&self, t: TypeElement) {
-        self.type_elements.set(t.code());
+    /// Sans type et marquée seulement si rien d'autre ne la tient : une liste
+    /// qui vient de naître.
+    pub fn marquer(&self) {
+        if self.code.get() == 0 && self.compte.load(Ordering::Relaxed) == 1 {
+            self.code.set(CODE_MARQUE);
+        }
+    }
+
+    /// Sans type (et pas marquée) ?
+    pub(crate) fn sans_type(&self) -> bool {
+        self.code.get() == 0
+    }
+
+    /// Marque une liste neuve d'une copie profonde, quel que soit son
+    /// compte (une copie peut se contenir).
+    pub(crate) fn marquer_copie(&self) {
+        self.code.set(CODE_MARQUE);
+    }
+
+    /// Enlève la marque : la liste est arrivée à une place sans type.
+    pub(crate) fn effacer(&self) {
+        self.code.set(0);
+    }
+
+    /// Fixe le type d'une liste marquée qui arrive à sa place.
+    pub(crate) fn typer(&self, t: TypeListe) {
+        self.code.set(t.code());
+    }
+
+    /// Compte de références à la création ? (une liste neuve : 1)
+    pub(crate) fn seule(&self) -> bool {
+        self.compte.load(Ordering::Relaxed) == 1
     }
 }
 
@@ -154,8 +186,8 @@ pub struct ObjFonction {
     pub nb_params: usize,
     pub captures: Vec<Valeur>,
     /// Paramètres annotés `liste[T]` (texte constant du code généré), 0 s'il
-    /// n'y en a pas : pour chaque paramètre, le code de son [`TypeElement`]
-    /// (un chiffre, 0 : aucun) suivi de son nom, séparés par « \0 ».
+    /// n'y en a pas : pour chaque paramètre, « code:nom » (le code de son
+    /// [`TypeListe`] en décimal, 0 : aucun), séparés par « \0 ».
     listes: u64,
 }
 
@@ -166,16 +198,16 @@ impl ObjFonction {
         unsafe { lire_texte(self.nom) }
     }
 
-    /// Type des éléments et nom du paramètre numéro `i` (à partir de 0)
-    /// s'il est annoté `liste[T]`.
-    pub fn parametre_liste(&self, i: usize) -> Option<(TypeElement, &str)> {
+    /// Type et nom du paramètre numéro `i` (à partir de 0) s'il est annoté
+    /// `liste[T]`.
+    pub fn parametre_liste(&self, i: usize) -> Option<(TypeListe, &str)> {
         if self.listes == 0 {
             return None;
         }
         // SAFETY : un texte constant du code généré, jamais libéré.
         let p = unsafe { lire_texte(self.listes) }.split('\0').nth(i)?;
-        let code = p.as_bytes().first()?.wrapping_sub(b'0');
-        Some((TypeElement::de_code(code)?, &p[1..]))
+        let (code, nom) = p.split_once(':')?;
+        Some((TypeListe::de_code(code.parse().ok()?)?, nom))
     }
 
     /// Identité de la fonction (son adresse).
@@ -222,13 +254,13 @@ pub fn liste(elements: Vec<Valeur>) -> Valeur {
     liste_typee(elements, None)
 }
 
-/// Nouvelle liste (compte : 1) dont les éléments, déjà vérifiés, sont du
-/// type `t` (`None` : sans type).
-pub fn liste_typee(elements: Vec<Valeur>, t: Option<TypeElement>) -> Valeur {
+/// Nouvelle liste (compte : 1) de type `t` (`None` : sans type), dont les
+/// éléments sont déjà vérifiés.
+pub fn liste_typee(elements: Vec<Valeur>, t: Option<TypeListe>) -> Valeur {
     let o = Box::new(ObjListe {
         compte: AtomicUsize::new(1),
         elements: UnsafeCell::new(elements),
-        type_elements: Cell::new(t.map_or(0, TypeElement::code)),
+        code: Cell::new(t.map_or(0, TypeListe::code)),
     });
     Valeur { etiquette: etiquette::LISTE, charge: Box::into_raw(o) as u64 }
 }

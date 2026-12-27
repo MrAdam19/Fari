@@ -1,14 +1,19 @@
 //! Listes typées (`liste[entier]`, `liste[reel]`, `liste[bool]`,
-//! `liste[texte]`) : ce que l'interpréteur et la compilation partagent.
+//! `liste[texte]`, et imbriquées : `liste[liste[entier]]`…) : ce que
+//! l'interpréteur et la compilation partagent.
 //!
 //! Règle (voir Fari.md, « Listes typées ») : **une nouvelle liste naît
-//! typée ; une liste qui existe déjà ne change jamais de type.** Là où le
-//! programme écrit `liste[T]` (variable, paramètre, valeur par défaut,
-//! résultat), une expression qui *crée* une liste la crée de type `T`, en
-//! vérifiant chaque élément ; une liste qui existe déjà doit être une
-//! `liste[T]`.
+//! typée ; une liste qui existe déjà ne change jamais de type.** Les listes
+//! qu'une expression *crée* (littéral, compréhension, `+`, `*`, tranche,
+//! méthode ou prédéfinie créatrice), à chaque niveau, sont marquées ; quand
+//! la valeur arrive à une place typée (variable, paramètre, valeur par
+//! défaut ou résultat annotés, `ajouter`, `inserer`, `etendre`, `m[i] <- …`,
+//! tranche), elles prennent le type de leur niveau, chaque élément vérifié ;
+//! à une place sans type, elles redeviennent sans type. Une liste qui
+//! existait déjà doit déjà avoir le bon type.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::LazyLock;
 
 use crate::ast::{BinOp, Expr};
 
@@ -17,14 +22,29 @@ use crate::ast::{BinOp, Expr};
 /// programmes sans listes typées).
 static VUES: AtomicBool = AtomicBool::new(false);
 
-/// Note qu'une annotation `liste[T]` a été lue (par l'analyseur).
-pub fn noter() {
+/// Une annotation de liste imbriquée (`liste[liste[T]]`…) a-t-elle été lue ?
+/// Tant que non, aucune liste typée imbriquée ne peut exister : les
+/// affectations indexées et les ajouts ne marquent rien.
+static IMBRIQUEES: AtomicBool = AtomicBool::new(false);
+
+/// Note qu'une annotation `liste[T]` a été lue (par l'analyseur), de
+/// profondeur `profondeur`.
+pub fn noter(profondeur: u8) {
     VUES.store(true, Ordering::Relaxed);
+    if profondeur > 1 {
+        IMBRIQUEES.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Une annotation `liste[T]` a-t-elle été lue ?
 pub fn vues() -> bool {
     VUES.load(Ordering::Relaxed)
+}
+
+/// Une annotation de liste imbriquée a-t-elle été lue ?
+#[inline]
+pub fn imbriquees_vues() -> bool {
+    IMBRIQUEES.load(Ordering::Relaxed)
 }
 
 /// Fonctions prédéfinies qui rendent toujours une liste neuve.
@@ -46,6 +66,13 @@ pub fn methode_creatrice(nom: &str) -> bool {
     )
 }
 
+/// `copie_profonde(u)` : toutes les listes de la copie sont neuves ; à une
+/// place typée, elles naissent typées à tous les niveaux (c'est la façon de
+/// convertir une liste sans type, voir Fari.md).
+pub fn copie_profonde(nom: &str, args: &[Expr]) -> bool {
+    matches!(nom, "copie_profonde" | "clone_profond") && args.len() == 1
+}
+
 /// L'expression crée-t-elle une liste neuve (qui naît typée dans un
 /// contexte `liste[T]`) ? `predefinie(nom)` : le nom désigne-t-il la
 /// fonction prédéfinie, et non une fonction ou une variable du programme ?
@@ -53,7 +80,7 @@ pub fn cree_une_liste(e: &Expr, predefinie: &impl Fn(&str) -> bool) -> bool {
     match e {
         Expr::List(_) | Expr::ListComp { .. } | Expr::Slice { .. } => true,
         Expr::BinOp { op: BinOp::Add | BinOp::Mul, .. } => true,
-        Expr::Call { name, .. } => fonction_creatrice(name) && predefinie(name),
+        Expr::Call { name, args, .. } => (fonction_creatrice(name) || copie_profonde(name, args)) && predefinie(name),
         Expr::MethodCall { method, .. } => methode_creatrice(method),
         Expr::Ternary { then_val, else_val, .. } => cree_une_liste(then_val, predefinie) || cree_une_liste(else_val, predefinie),
         _ => false,
@@ -63,5 +90,81 @@ pub fn cree_une_liste(e: &Expr, predefinie: &impl Fn(&str) -> bool) -> bool {
 /// Une variable ou un paramètre ainsi annoté garde-t-il son type (chaque
 /// affectation vérifiée) ? Les types statiques (`entier`…) et `liste[T]`.
 pub fn garde_son_type(annotation: &str) -> bool {
-    crate::typage::est_statique(annotation) || fari_commun::types_liste::TypeElement::de_annotation(annotation).is_some()
+    crate::typage::est_statique(annotation) || fari_commun::types_liste::TypeListe::de_annotation(annotation).is_some()
+}
+
+// ─── Contrôle des marques (réservé aux tests) ─────────────────────────────
+
+/// `FARI_CONTROLE_MARQUES=1` : après chaque instruction terminée et chaque
+/// erreur attrapée, l'interpréteur vérifie qu'aucune liste accessible par
+/// une variable ne porte la marque des listes en cours de naissance (voir
+/// `fari_commun::types_liste::CODE_MARQUE`) ; sinon il s'arrête (code 70).
+/// `FARI_CONTROLE_MARQUES=oubli` fait de même mais n'efface jamais les
+/// marques : pour éprouver le contrôle lui-même.
+static CONTROLE: LazyLock<u8> = LazyLock::new(|| match std::env::var("FARI_CONTROLE_MARQUES").as_deref() {
+    Ok("1") => 1,
+    Ok("oubli") => 2,
+    _ => 0,
+});
+
+/// Le contrôle des marques est-il demandé ?
+#[inline]
+pub fn controle() -> bool {
+    *CONTROLE != 0
+}
+
+/// Éprouver le contrôle : les marques ne sont jamais effacées.
+pub fn controle_oubli() -> bool {
+    *CONTROLE == 2
+}
+
+/// Première variable (parmi `racines`) d'où l'on atteint une liste marquée.
+pub fn variable_marquee<'a>(racines: impl IntoIterator<Item = (&'a str, &'a crate::value::Value)>) -> Option<String> {
+    use crate::value::Value;
+    let mut vus = std::collections::HashSet::new();
+    for (nom, v) in racines {
+        let mut pile = vec![v.clone()];
+        while let Some(v) = pile.pop() {
+            match v {
+                Value::List(l) => {
+                    if vus.insert(std::sync::Arc::as_ptr(&l.0) as usize) {
+                        if l.marquee() {
+                            return Some(nom.to_string());
+                        }
+                        pile.extend(l.elements());
+                    }
+                }
+                Value::Dict(crate::value::FariDict(d)) | Value::Set(crate::value::FariSet(d)) => {
+                    if vus.insert(std::sync::Arc::as_ptr(&d) as *const u8 as usize) {
+                        pile.extend(d.lock().map(|d| d.values().cloned().collect::<Vec<_>>()).unwrap_or_default());
+                    }
+                }
+                Value::Instance(i) => {
+                    if vus.insert(std::sync::Arc::as_ptr(&i.attrs) as *const u8 as usize) {
+                        pile.extend(i.attrs.lock().map(|a| a.values().cloned().collect::<Vec<_>>()).unwrap_or_default());
+                    }
+                }
+                Value::Func(f) => {
+                    if vus.insert(std::sync::Arc::as_ptr(&f) as *const u8 as usize) {
+                        pile.extend(f.captured.values().cloned());
+                    }
+                }
+                Value::Queue(q) => {
+                    if vus.insert(std::sync::Arc::as_ptr(&q.0) as *const u8 as usize) {
+                        pile.extend(q.0.lock().map(|q| q.iter().cloned().collect::<Vec<_>>()).unwrap_or_default());
+                    }
+                }
+                Value::Stack(p) => {
+                    if vus.insert(std::sync::Arc::as_ptr(&p.0) as *const u8 as usize) {
+                        pile.extend(p.0.lock().map(|p| p.clone()).unwrap_or_default());
+                    }
+                }
+                Value::Cellule(c) if vus.insert(std::sync::Arc::as_ptr(&c) as *const u8 as usize) => {
+                    pile.extend(c.lock().map(|v| v.clone()).ok());
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }

@@ -15,6 +15,7 @@
 //! programme compilé peut manipuler ; les tests différentiels du compilateur
 //! comparent les deux.
 
+pub mod controle;
 pub mod demarrage;
 pub mod dicts;
 pub mod entiers;

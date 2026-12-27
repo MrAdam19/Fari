@@ -318,7 +318,7 @@ pub fn multiplier(a: V, b: V) -> Resultat {
                     v.push(*e);
                 }
             }
-            Ok(objets::liste_typee(v, l.type_elements()))
+            Ok(objets::liste_typee(v, l.type_liste()))
         },
         _ => nombres(Op::Multiplier, a, b).unwrap_or_else(|| Err(invalide(Op::Multiplier, a, b))),
     }

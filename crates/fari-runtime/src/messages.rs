@@ -55,12 +55,14 @@ pub fn entier_trop_grand(lieu: Lieu, valeur: &str) -> String {
     }
 }
 
-/// Où une liste typée (`liste[entier]`…) refuse un élément.
+/// Où une liste typée (`liste[entier]`, `liste[liste[entier]]`…) refuse un
+/// élément.
 #[derive(Clone, Copy, Debug)]
 pub enum OuElement<'a> {
-    /// Élément numéro `n` (à partir de 1) d'une liste née à cet endroit
-    /// (`quet l: liste[entier] <- [1, "a"]`).
-    Lieu(Lieu<'a>, usize),
+    /// Dans une liste neuve arrivée à cet endroit
+    /// (`quet l: liste[entier] <- [1, "a"]`) : le chemin commence par le
+    /// numéro de l'élément dans cette liste.
+    Lieu(Lieu<'a>),
     /// Ajout par une méthode (« ajouter », « inserer », « etendre »).
     Methode(&'a str),
     /// `l[i] <- v` ; l'indice tel qu'affiché.
@@ -71,29 +73,59 @@ pub enum OuElement<'a> {
     Operation(&'a str),
 }
 
-fn debut_element(ou: OuElement, type_liste: &str) -> String {
-    match ou {
-        OuElement::Lieu(Lieu::Variable { nom }, n) => format!("Variable '{nom}' : élément {n}"),
-        OuElement::Lieu(Lieu::Parametre { fonction, parametre }, n) => format!("'{fonction}' : argument '{parametre}', élément {n}"),
-        OuElement::Lieu(Lieu::Retour { fonction }, n) => format!("'{fonction}' doit rendre 'liste[{type_liste}]' : élément {n}"),
-        OuElement::Lieu(Lieu::Defaut { fonction, parametre }, n) => format!("'{fonction}' : valeur par défaut de '{parametre}', élément {n}"),
-        OuElement::Methode(m) => format!("{m}(): élément de liste[{type_liste}]"),
-        OuElement::Index(i) => format!("Index {i} : élément de liste[{type_liste}]"),
-        OuElement::Tranche => format!("Tranche : élément de liste[{type_liste}]"),
-        OuElement::Operation(op) => format!("Opération '{op}' : élément de liste[{type_liste}]"),
+/// Numéros (à partir de 1) qui mènent, de liste en liste, à l'élément
+/// refusé : du plus extérieur au plus intérieur. Chaîné sur la pile pendant
+/// le parcours d'une valeur, il ne coûte rien tant qu'aucun élément n'est
+/// refusé.
+#[derive(Clone, Copy, Debug)]
+pub enum Chemin<'a> {
+    Racine,
+    Dans(&'a Chemin<'a>, usize),
+}
+
+impl Chemin<'_> {
+    /// Numéros, du plus extérieur au plus intérieur.
+    pub fn numeros(&self) -> Vec<usize> {
+        let mut n = Vec::new();
+        let mut c = self;
+        while let Chemin::Dans(parent, i) = c {
+            n.push(*i);
+            c = parent;
+        }
+        n.reverse();
+        n
     }
 }
 
-/// Élément d'un autre type que celui d'une liste typée. `type_liste` : le
-/// type des éléments (`entier`…), `recu` : nom du type reçu, `valeur` : son
-/// affichage.
-pub fn element_mauvais_type(ou: OuElement, type_liste: &str, recu: &str, valeur: &str) -> String {
-    format!("{} — type '{type_liste}' attendu, reçu '{recu}' (valeur : {valeur}).", debut_element(ou, type_liste))
+/// Début d'un message d'élément refusé. `liste` : annotation de la liste
+/// qui reçoit à cet endroit (`liste[liste[entier]]`).
+fn debut_element(ou: OuElement, liste: &str, chemin: &Chemin) -> String {
+    let numeros = chemin.numeros();
+    let suite = |n: &[usize]| n.iter().map(|i| format!("élément {i}")).collect::<Vec<_>>().join(", ");
+    let puis = |n: &[usize]| n.iter().map(|i| format!(", élément {i}")).collect::<String>();
+    match ou {
+        OuElement::Lieu(Lieu::Variable { nom }) => format!("Variable '{nom}' : {}", suite(&numeros)),
+        OuElement::Lieu(Lieu::Parametre { fonction, parametre }) => format!("'{fonction}' : argument '{parametre}', {}", suite(&numeros)),
+        OuElement::Lieu(Lieu::Retour { fonction }) => format!("'{fonction}' doit rendre '{liste}' : {}", suite(&numeros)),
+        OuElement::Lieu(Lieu::Defaut { fonction, parametre }) => format!("'{fonction}' : valeur par défaut de '{parametre}', {}", suite(&numeros)),
+        OuElement::Methode(m) => format!("{m}(): élément de {liste}{}", puis(&numeros)),
+        OuElement::Index(i) => format!("Index {i} : élément de {liste}{}", puis(&numeros)),
+        OuElement::Tranche => format!("Tranche : élément de {liste}{}", puis(&numeros)),
+        OuElement::Operation(op) => format!("Opération '{op}' : élément de {liste}{}", puis(&numeros)),
+    }
 }
 
-/// Entier sans limite proposé à une `liste[entier]` (64 bits).
-pub fn element_trop_grand(ou: OuElement, valeur: &str) -> String {
-    format!("{} — entier de 64 bits attendu, reçu un entier trop grand (valeur : {valeur}).", debut_element(ou, "entier"))
+/// Élément d'un autre type que celui attendu par une liste typée. `liste` :
+/// annotation de la liste qui reçoit à l'endroit `ou` ; `chemin` : où est
+/// l'élément, à partir de là ; `attendu` : son type (`entier`,
+/// `liste[entier]`…) ; `recu` : nom du type reçu ; `valeur` : son affichage.
+pub fn element_mauvais_type(ou: OuElement, liste: &str, chemin: &Chemin, attendu: &str, recu: &str, valeur: &str) -> String {
+    format!("{} — type '{attendu}' attendu, reçu '{recu}' (valeur : {valeur}).", debut_element(ou, liste, chemin))
+}
+
+/// Entier sans limite proposé à une liste d'entiers (64 bits).
+pub fn element_trop_grand(ou: OuElement, liste: &str, chemin: &Chemin, valeur: &str) -> String {
+    format!("{} — entier de 64 bits attendu, reçu un entier trop grand (valeur : {valeur}).", debut_element(ou, liste, chemin))
 }
 
 /// `+` entre deux listes typées de types différents (`a`, `b` : leurs

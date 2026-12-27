@@ -142,7 +142,7 @@ fn types_parametres_refuses() {
     for (source, t, base) in [
         ("quet l: liste[nombre] <- [1]\n", "liste[nombre]", "liste"),
         ("savir f(d: dict[texte, entier]):\n    rendre d\nci fine\n", "dict[texte, entier]", "dict"),
-        ("savir f() rend liste[liste[entier]]:\n    rendre []\nci fine\n", "liste[liste[entier]]", "liste"),
+        ("savir f() rend liste[liste[nombre]]:\n    rendre []\nci fine\n", "liste[liste[nombre]]", "liste"),
         ("quet f <- savir(x: liste[fraction]) rend liste: x\n", "liste[fraction]", "liste"),
     ] {
         erreur(source, "", 1, &format!(

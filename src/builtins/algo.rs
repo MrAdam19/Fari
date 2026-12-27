@@ -493,8 +493,8 @@ pub fn graphe_ajouter_noeud(args: Vec<Value>, line: usize) -> FariResult<Value> 
         let gd = g.0.verrou();
         if let Some(Value::List(noeuds)) = gd.get("noeuds") {
             // Une liste typée mise là par le programme garde son type.
-            if let Some(t) = noeuds.type_elements() {
-                crate::value::verifier_element(t, &node, OuElement::Methode("graphe_ajouter_noeud")).map_err(|e| e.with_line(line))?;
+            if let Some(t) = noeuds.type_liste() {
+                crate::value::verifier_element(t, &node, crate::value::Endroit::new(OuElement::Methode("graphe_ajouter_noeud"), t), &fari_runtime::messages::Chemin::Racine).map_err(|e| e.with_line(line))?;
             }
             noeuds.0.verrou().push(node.clone());
         }
@@ -522,8 +522,8 @@ pub fn graphe_ajouter_arete(args: Vec<Value>, line: usize) -> FariResult<Value> 
                     pair.insert("poids".to_string(), w);
                     let arete = Value::Dict(FariDict(Arc::new(Mutex::new(pair))));
                     // Une liste typée mise là par le programme garde son type.
-                    if let Some(t) = neighbors.type_elements() {
-                        crate::value::verifier_element(t, &arete, OuElement::Methode("graphe_ajouter_arete")).map_err(|e| e.with_line(line))?;
+                    if let Some(t) = neighbors.type_liste() {
+                        crate::value::verifier_element(t, &arete, crate::value::Endroit::new(OuElement::Methode("graphe_ajouter_arete"), t), &fari_runtime::messages::Chemin::Racine).map_err(|e| e.with_line(line))?;
                     }
                     neighbors.0.verrou().push(arete);
                 }

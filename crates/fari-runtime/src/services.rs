@@ -6,13 +6,13 @@ use std::io::Write;
 use std::sync::OnceLock;
 
 use fari_abi::{erreur as code_erreur, verification, Contexte, Valeur};
-use fari_commun::types_liste::TypeElement;
+use fari_commun::types_liste::TypeListe;
 
 use crate::dicts;
 use crate::entiers;
 use crate::fonctionnelles;
-use crate::listes;
-use crate::messages::{self, Lieu, OuElement};
+use crate::listes::{self, Endroit};
+use crate::messages::{self, Chemin, Lieu, OuElement};
 use crate::objets;
 use crate::operations;
 use crate::predefinies;
@@ -257,8 +257,8 @@ fn correspond(annotation: &str, v: V) -> bool {
     match annotation {
         "quelconque" | "any" => true,
         "nombre" => matches!(v, V::Entier(_) | V::Reel(_) | V::Grand(_)),
-        _ => match TypeElement::de_annotation(annotation) {
-            Some(t) => matches!(v, V::Liste(l) if l.type_elements() == Some(t)),
+        _ => match TypeListe::de_annotation(annotation) {
+            Some(t) => matches!(v, V::Liste(l) if l.type_liste() == Some(t)),
             None => v.type_nom() == annotation,
         },
     }
@@ -271,37 +271,74 @@ unsafe extern "C" fn verifier(ctx: *mut Contexte, code: u64, noms: u64, annotati
         // Une liste est nommée avec le type de ses éléments.
         let recu = match v {
             V::Liste(l) => l.annotation(),
-            _ => v.type_nom(),
+            _ => std::borrow::Cow::Borrowed(v.type_nom()),
         };
-        lever(ctx, messages::mauvais_type(lieu(code, noms), annotation, recu, &v.afficher()));
+        lever(ctx, messages::mauvais_type(lieu(code, noms), annotation, &recu, &v.afficher()));
     }
 }
 
-/// Liste neuve à un endroit annoté `liste[T]` (code et noms comme pour
-/// [`verifier`], `element` : le code du type des éléments) : elle naît
+/// Valeur à un endroit annoté `liste[T]` (code et noms comme pour
+/// [`verifier`], `type_liste` : le code du type) : une liste marquée y naît
 /// typée ; toute autre valeur ne change pas (`Verifier` la juge ensuite).
-unsafe extern "C" fn naitre_liste(ctx: *mut Contexte, code: u64, noms: u64, element: u64, e: u64, c: u64) {
-    let (V::Liste(l), Some(t)) = (vue(val(e, c)), TypeElement::de_code(element as u8)) else {
+unsafe extern "C" fn naitre_liste(ctx: *mut Contexte, code: u64, noms: u64, type_liste: u64, e: u64, c: u64) {
+    let (V::Liste(l), Some(t)) = (vue(val(e, c)), TypeListe::de_code(type_liste as u8)) else {
         return;
     };
+    if !l.marquee() {
+        return;
+    }
     let lieu = lieu(code, noms);
-    if let Err(m) = listes::naitre(l, t, |n| OuElement::Lieu(lieu, n)) {
+    if let Err(m) = listes::naitre(l, t, Endroit::new(OuElement::Lieu(lieu), t), &Chemin::Racine) {
         lever(ctx, m);
     }
 }
 
 /// Argument numéro `indice` d'une fonction appelée comme valeur : si son
-/// paramètre est annoté `liste[T]`, une liste neuve naît typée.
+/// paramètre est annoté `liste[T]`, une liste marquée y naît typée ; sinon
+/// ses listes marquées redeviennent sans type.
 unsafe extern "C" fn naitre_argument(ctx: *mut Contexte, fe: u64, fc: u64, indice: u64, e: u64, c: u64) {
-    let (V::Fonction(f), V::Liste(l)) = (vue(val(fe, fc)), vue(val(e, c))) else {
+    let v = val(e, c);
+    let parametre = match vue(val(fe, fc)) {
+        V::Fonction(f) => f.parametre_liste(indice as usize).map(|(t, p)| (t, p, f.nom())),
+        _ => None,
+    };
+    let (V::Liste(l), Some((t, parametre, fonction))) = (vue(v), parametre) else {
+        listes::effacer(v);
         return;
     };
-    let Some((t, parametre)) = f.parametre_liste(indice as usize) else {
+    if !l.marquee() {
         return;
-    };
-    let lieu = Lieu::Parametre { fonction: f.nom(), parametre };
-    if let Err(m) = listes::naitre(l, t, |n| OuElement::Lieu(lieu, n)) {
+    }
+    let lieu = Lieu::Parametre { fonction, parametre };
+    if let Err(m) = listes::naitre(l, t, Endroit::new(OuElement::Lieu(lieu), t), &Chemin::Racine) {
         lever(ctx, m);
+    }
+}
+
+/// Marque une liste que l'expression vient de créer (voir
+/// `Service::MarquerListe`).
+unsafe extern "C" fn marquer_liste(e: u64, c: u64, profonde: u64) {
+    let v = val(e, c);
+    if profonde != 0 {
+        listes::marquer_copie(v);
+    } else if let V::Liste(l) = vue(v) {
+        l.marquer();
+    }
+}
+
+/// Les listes marquées d'une valeur qui ne va pas à une place typée
+/// redeviennent sans type.
+unsafe extern "C" fn effacer_marques(e: u64, c: u64) {
+    listes::effacer(val(e, c));
+}
+
+/// Contrôle des marques (réservé aux tests, voir `crate::controle`).
+unsafe extern "C" fn controler_marques(ctx: *mut Contexte, adresse: u64, nb: u64, ligne: u64) {
+    let racines: &[Valeur] = if nb == 0 { &[] } else { std::slice::from_raw_parts(adresse as *const Valeur, nb as usize) };
+    if let Some(i) = crate::controle::valeur_marquee(racines, (*ctx).globales) {
+        let quoi = if i < racines.len() { format!("la variable n° {}", i + 1) } else { "une variable globale".to_string() };
+        eprintln!("Contrôle des marques : une liste marquée est accessible par {quoi} (ligne {ligne}).");
+        std::process::exit(70);
     }
 }
 
@@ -367,6 +404,7 @@ unsafe extern "C" fn borne_boucle(ctx: *mut Contexte, quelle: u64, e: u64, c: u6
 
 unsafe extern "C" fn initialiser(ctx: *mut Contexte, fichier: u64, nb_globales: u64) {
     let _ = FICHIER.set(texte_constant(fichier).to_string());
+    crate::controle::NB_GLOBALES.store(nb_globales as usize, std::sync::atomic::Ordering::Relaxed);
     if nb_globales > 0 {
         let globales = vec![valeur::NUL; nb_globales as usize].into_boxed_slice();
         (*ctx).globales = Box::leak(globales).as_mut_ptr();
@@ -516,6 +554,9 @@ pub struct Table {
     pub appel_valeur: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64),
     pub naitre_liste: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64),
     pub naitre_argument: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64),
+    pub marquer_liste: unsafe extern "C" fn(u64, u64, u64),
+    pub effacer_marques: unsafe extern "C" fn(u64, u64),
+    pub controler_marques: unsafe extern "C" fn(*mut Contexte, u64, u64, u64),
 }
 
 pub static TABLE: Table = Table {
@@ -557,6 +598,9 @@ pub static TABLE: Table = Table {
     appel_valeur,
     naitre_liste,
     naitre_argument,
+    marquer_liste,
+    effacer_marques,
+    controler_marques,
 };
 
 /// Contexte neuf pour lancer un programme.
@@ -612,6 +656,9 @@ mod tests {
             (Service::AppelValeur, offset_of!(Table, appel_valeur)),
             (Service::NaitreListe, offset_of!(Table, naitre_liste)),
             (Service::NaitreArgument, offset_of!(Table, naitre_argument)),
+            (Service::MarquerListe, offset_of!(Table, marquer_liste)),
+            (Service::EffacerMarques, offset_of!(Table, effacer_marques)),
+            (Service::ControlerMarques, offset_of!(Table, controler_marques)),
         ];
         assert_eq!(decalages.len(), Service::TOUS.len());
         assert_eq!(std::mem::size_of::<Table>(), Service::TOUS.len() * 8);

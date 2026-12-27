@@ -24,6 +24,7 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 #[path = "compilation/autonome.rs"]
@@ -133,13 +134,33 @@ fn texte(o: &[u8]) -> String {
     String::from_utf8_lossy(o).into_owned()
 }
 
+thread_local! {
+    /// Contrôle des marques des listes (`FARI_CONTROLE_MARQUES=1`) pour les
+    /// programmes du test en cours (voir [`controle_des_marques`]).
+    static CONTROLE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Les programmes de ce test (interprétés, compilés et lancés) tournent avec
+/// le contrôle des marques : après chaque instruction et chaque erreur
+/// attrapée, aucune liste accessible n'attend encore le type de sa place.
+fn controle_des_marques() {
+    CONTROLE.set(true);
+}
+
+fn avec_controle(c: &mut Command) -> &mut Command {
+    if CONTROLE.get() {
+        c.env("FARI_CONTROLE_MARQUES", "1");
+    }
+    c
+}
+
 /// Compile `prog.fari` dans `d` ; rend la sortie de `fari compiler`.
 fn compiler(d: &Path) -> Output {
-    Command::new(FARI)
+    avec_controle(Command::new(FARI)
         .args(["compiler", "prog.fari", "-o", &exe("prog")])
         .args(option_cible())
         .env("FARI_SOCLE", socle())
-        .current_dir(d)
+        .current_dir(d))
         .output()
         .unwrap()
 }
@@ -162,7 +183,7 @@ fn executer(commande: &mut Command) -> Execution {
 fn deux_fois(nom: &str, source: &str) -> Execution {
     let d = dossier(nom);
     std::fs::write(d.join("prog.fari"), source).unwrap();
-    let interprete = executer(Command::new(FARI).arg("prog.fari").current_dir(&d));
+    let interprete = executer(avec_controle(Command::new(FARI).arg("prog.fari").current_dir(&d)));
     let c = compiler(&d);
     assert!(c.status.success(), "[{nom}] compilation refusée :\n{}", texte(&c.stderr));
     exporter(nom, &d, "egal", &interprete);
@@ -177,7 +198,7 @@ fn deux_fois(nom: &str, source: &str) -> Execution {
         return interprete;
     }
     for x in executables {
-        let natif = executer(natif(d.join(&x)).current_dir(&d));
+        let natif = executer(avec_controle(natif(d.join(&x)).current_dir(&d)));
         assert_eq!(natif, interprete, "[{nom}] le programme compilé ({x}) diffère de l'interpréteur");
     }
     interprete
@@ -185,12 +206,12 @@ fn deux_fois(nom: &str, source: &str) -> Execution {
 
 /// Compile `prog.fari` dans `d` avec `options`, vers `sortie`.
 fn compiler_avec(d: &Path, options: &[&str], sortie: &str) -> Output {
-    Command::new(FARI)
+    avec_controle(Command::new(FARI)
         .args(["compiler", "prog.fari", "-o", &exe(sortie)])
         .args(options)
         .args(option_cible())
         .env("FARI_SOCLE", socle())
-        .current_dir(d)
+        .current_dir(d))
         .output()
         .unwrap()
 }
@@ -626,6 +647,7 @@ fn sortie_fermee() {
 
 #[test]
 fn listes_litterales_et_lecture() {
+    controle_des_marques();
     // Littéraux, affichage, lecture par index (conversions de l'index comprises).
     identique("listes_litterales",
         "dist []\ndist [1, -2, 3.5, \"a\\\"b\", nul, vrai, faux, [], [[1], [2, [3]]]]\ndist [2 ** 70, -(2 ** 70), 0.1 + 0.2, 1e20, 1 / 3]\nquet n: entier <- 7\nquet x: reel <- 2.5\nquet b: bool <- vrai\ndist [n, x, b, n * 2, \"t{n}\"]\nquet l: liste <- [1, \"a\"]\ndist \"l = {l}\"\ndist(\"a\" + [1, \"b\"], [1, \"b\"] + \"a\")\n",
@@ -637,6 +659,7 @@ fn listes_litterales_et_lecture() {
 
 #[test]
 fn listes_index_invalides() {
+    controle_des_marques();
     erreur("index_trop_grand",
         "quet l <- [1, 2, 3]\ndist l[1]\ndist l[4]\ndist 0\n",
         "1\n",
@@ -685,6 +708,7 @@ fn listes_index_invalides() {
 
 #[test]
 fn listes_ecriture() {
+    controle_des_marques();
     // `l[i] <- v` et `l[i] op<- v`.
     identique("indexation_ecriture",
         "quet l <- [1, 2, 3]\nl[1] <- \"a\"\nl[-1] <- [4]\nl[\"2\"] <- 2.5\nl[3][1] <- 9\ndist l\nl[2] +<- 1\nl[1] *<- 3\ndist l\nquet m <- [[0, 0], [0, 0]]\nm[2][1] <- 5\nm[-1][-1] <- m[2][1] * 2\ndist m\n",
@@ -717,6 +741,7 @@ fn listes_ecriture() {
 
 #[test]
 fn listes_ordre_d_evaluation() {
+    controle_des_marques();
     // `l[i] <- v` : la valeur, puis l'index, puis l'objet (comme l'interpréteur).
     identique("ordre_d_evaluation",
         "savir suivre(n, v):\n    dist \"eval {n}\"\n    rendre v\nci fine\nquet l <- [1, 2, 3]\nsuivre(\"objet\", l)[suivre(\"index\", 2)] <- suivre(\"valeur\", 9)\ndist l\ndist suivre(\"lu\", l)[suivre(\"i\", 1)]\ndist [suivre(\"a\", 1), suivre(\"b\", 2)]\ndist suivre(\"o\", l).joindre(suivre(\"sep\", \"-\"))\nsuivre(\"o2\", l)[suivre(\"d\", 1)..suivre(\"f\", 2)] <- suivre(\"v\", [7])\ndist l\ndist suivre(\"t\", l)[suivre(\"d\", 1)..suivre(\"f\", 2) pas suivre(\"p\", 1)]\nsuivre(\"o3\", l)[suivre(\"i3\", 1)] +<- suivre(\"v3\", 100)\ndist l\n",
@@ -733,6 +758,7 @@ fn listes_ordre_d_evaluation() {
 
 #[test]
 fn listes_tranches() {
+    controle_des_marques();
     // Tranches lues et affectées (pas positif, négatif, bornes hors de la liste).
     identique("tranches_lecture",
         "quet l <- [1, 2, 3, 4, 5, 6]\ndist(l[2..4], l[..3], l[4..], l[..], l[-2..], l[..-2], l[0..2], l[4..99], l[5..2])\ndist(l[1..6 pas 2], l[2..6 pas 3], l[1..6 pas -1], l[2..5 pas -2], l[1..6 pas 99], l[nul..2], l[2..nul])\ndist(l[\"2\"..\"4\"], l[1..6 pas \"2\"], l[1..6 pas nul], l[-99..-5], l[2.7..3.9])\nquet v <- []\ndist(v[1..2], v[.. 3], [[1], [2]][1..1])\nquet c <- l[2..3]\nc[1] <- \"copie\"\ndist(c, l)\n",
@@ -772,6 +798,7 @@ fn listes_tranches() {
 
 #[test]
 fn listes_methodes() {
+    controle_des_marques();
     // Toutes les méthodes de liste, puis leurs erreurs.
     identique("methodes_de_liste",
         "quet l <- [3, 1, 2]\nl.ajouter(4)\nl.append([5])\nl.ajouter()\ndist l\nl.inserer(1, 0)\nl.inserer(99, \"fin\")\nl.inserer(-5, \"debut\")\nl.insert(3, \"x\")\nl.inserer()\ndist l\nl.retirer(\"x\")\nl.remove(99)\nl.retirer()\ndist l\ndist(l.pop(), l.depiler(1), l.pop(\"2\"), l)\nl.inverser()\ndist l\ndist(l.longueur(), l.len(), l.contient(3), l.contains([5]), l.index(3), l.trouver(42), l.compter(1))\nquet c <- l.copier()\nc.ajouter(\"c\")\ndist(l, c, l.copy() == l)\nl.etendre([7, 8])\nl.extend(\"non\")\nl.etendre(l)\ndist l\ndist(l.premier(), l.dernier(), l.head(), l.last())\ndist(l.sous_liste(2, 3), l.slice(2), l.sous_liste(), l.sous_liste(-1), l.sous_liste(3, 1), l.sous_liste(2, -1))\ndist(l.joindre(\", \"), l.join(), [1, [2], \"a\", nul, 2.5].joindre(\"|\"), [].joindre(\"-\"), [1, 2].joindre(0))\nquet t <- [3, 1.5, -2, 2 ** 70, 0]\nt.trier()\ndist t\nquet s <- [\"b\", \"a\", \"c\", \"B\"]\ns.sort()\ndist s\nquet n <- [[2, 1], [1, 9], [1, 2], []]\nn.trier()\ndist n\nquet e <- [2, 1.0, 1, 2.0]\ne.trier()\ndist e\ndist([1].ajouter(2), [2, 1].trier(), [1].inverser())\nl.vider()\nl.clear()\ndist(l, l.longueur())\n",
@@ -832,6 +859,7 @@ fn listes_methodes() {
 
 #[test]
 fn listes_operations() {
+    controle_des_marques();
     // +, *, égalité, ordre, vérité ; opérations invalides.
     identique("operations_de_listes",
         "dist([1, 2] + [3], [] + [], [1] * 3, [1, 2] * 0, [1] * -1, [[0]] * 2)\nquet a <- [0] * 3\na[1] <- 5\ndist a\nquet b <- [[0]] * 2\nb[1][1] <- 5\ndist b\ndist([1] == [1], [1] == [1.0], [1] == [vrai], [1] != [2], [] == [], [[1, [2]]] == [[1, [2]]], [1, 2] == [2, 1])\ndist([1] == 1, [1] == \"1\", nul == [], [2 ** 70] == [2 ** 70], [0.1 + 0.2] == [0.3])\ndist([1, 2] < [1, 3], [1] < [1, 0], [2] > [1, 9], [1, 2] <= [1, 2], [1, 2] >= [1, 3], [] < [0], [\"a\"] < [\"b\"], [2 ** 70] > [1.5])\ndist([1, \"a\"] == [1, 2], [1, \"a\"] != [1, 2], [[1], 2] < [[1], 3])\nsi []:\n    dist \"vide vrai\"\naltresi:\n    dist \"vide faux\"\nci fine\nsi [0]:\n    dist \"non vide vrai\"\nci fine\ndist(non [], non [0], [] et 1, [1] ou 2, [] ou [])\n",
@@ -892,6 +920,7 @@ fn listes_operations() {
 
 #[test]
 fn listes_partagees_et_annotees() {
+    controle_des_marques();
     // Une liste est partagée (variables, paramètres, copies du niveau principal) ;
     // annotation « liste ».
     identique("listes_partagees",
@@ -927,6 +956,7 @@ fn listes_partagees_et_annotees() {
 
 #[test]
 fn listes_programmes() {
+    controle_des_marques();
     // Programmes complets : boucles, tri fusion récursif.
     identique("listes_et_boucles",
         "quet carres <- []\nde i <- 1 jusques a 5:\n    carres.ajouter(i * i)\nci fine\ndist carres\nquet k <- 1\nquet somme <- 0\nin quant k <= carres.longueur():\n    somme <- somme + carres[k]\n    k <- k + 1\nci fine\ndist somme\nquet grille <- []\nde y <- 1 jusques a 3:\n    quet ligne <- []\n    de x <- 1 jusques a 3:\n        ligne.ajouter(x * y)\n    ci fine\n    grille.ajouter(ligne)\nci fine\ndist(grille, grille[2][3])\nquet grande <- [0] * 20000\nde i <- 1 jusques a 20000:\n    grande[i] <- i\nci fine\nquet s <- 0\nde i <- 1 jusques a 20000:\n    s <- s + grande[i]\nci fine\ndist(s, grande[-1], grande.longueur())\n",
@@ -938,6 +968,7 @@ fn listes_programmes() {
 
 #[test]
 fn listes_et_types() {
+    controle_des_marques();
     // Listes avec des variables typées, dans des conditions, boucles et fonctions.
     erreur("entier_type_indexe",
         "quet n: entier <- 5\ndist 0\ndist n[1]\n",
@@ -1145,6 +1176,7 @@ fn sous_assaier(instruction: &str) -> String {
 
 #[test]
 fn listes_typees_naissance() {
+    controle_des_marques();
     // Une nouvelle liste naît typée à l'endroit annoté ; une liste qui
     // existe déjà ne change pas.
     identique("listes_typees_naissance",
@@ -1180,7 +1212,7 @@ fn listes_typees_naissance() {
          refus : Variable 'r' : élément 2 — type 'reel' attendu, reçu 'entier' (valeur : 2).\n\
          refus : Variable 'n' : élément 2 — entier de 64 bits attendu, reçu un entier trop grand (valeur : 1180591620717411303424).\n\
          refus : Variable 'u' : élément 2 — type 'bool' attendu, reçu 'entier' (valeur : 1).\n\
-         refus : Variable 'w' : élément 1 — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
+         refus : Variable 'w' : élément 2 — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
          refus : Variable 'b' : type 'liste[entier]' attendu, reçu 'liste' (valeur : [1, 2]).\n\
          refus : Variable 'b' : type 'liste[entier]' attendu, reçu 'liste[texte]' (valeur : [\"a\"]).\n\
          refus : Variable 'c' : élément 1 — type 'texte' attendu, reçu 'entier' (valeur : 1).\n\
@@ -1192,6 +1224,7 @@ fn listes_typees_naissance() {
 
 #[test]
 fn listes_typees_modifications() {
+    controle_des_marques();
     // Tout ajout est vérifié, par n'importe quel nom ; un ajout refusé
     // laisse la liste intacte.
     let mut source = String::from("quet l: liste[entier] <- [1, 2, 3]\nquet x: liste <- l\n");
@@ -1218,7 +1251,7 @@ fn listes_typees_modifications() {
         "etendre(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).",
         "Tranche : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : y).",
         "Tranche : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : y).",
-        "Variable 'l' : élément 2 — type 'entier' attendu, reçu 'texte' (valeur : z).",
+        "Opération '+' : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : z).",
         "Opération '+' : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : w).",
         "ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'reel' (valeur : 1.5).",
         "inserer(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : a).",
@@ -1236,6 +1269,7 @@ fn listes_typees_modifications() {
 
 #[test]
 fn listes_typees_operations() {
+    controle_des_marques();
     // +, *, tranche, copier(), sous_liste() d'une liste[T] : une liste[T] ;
     // liste typée + liste sans type, dans les deux ordres : une liste[T].
     let mut source = String::from("quet l: liste[entier] <- [1, 2]\nquet u <- [3, 4]\n");
@@ -1265,6 +1299,7 @@ fn listes_typees_operations() {
 
 #[test]
 fn listes_typees_fonctions() {
+    controle_des_marques();
     // Paramètres, valeurs par défaut, résultats ; fonctions nommées,
     // anonymes, employées comme valeurs (variable, élément de liste).
     identique("listes_typees_fonctions",
@@ -1293,7 +1328,7 @@ fn listes_typees_fonctions() {
          refus : '<lambda>' : argument 'l', élément 1 — type 'reel' attendu, reçu 'entier' (valeur : 1).\n\
          refus : '<lambda>' : argument 'l', élément 2 — type 'reel' attendu, reçu 'entier' (valeur : 2).\n\
          refus : 'f' : argument 'l', élément 1 — type 'texte' attendu, reçu 'noient' (valeur : nul).\n\
-         refus : '<lambda>' : argument 'l', élément 1 — type 'reel' attendu, reçu 'entier' (valeur : 2).\n\
+         refus : '<lambda>' : argument 'l', élément 2 — type 'reel' attendu, reçu 'entier' (valeur : 2).\n\
          refus : 'f' : argument 'l' — type 'liste[texte]' attendu, reçu 'liste' (valeur : [1]).\n\
          refus : 'f' : argument 'l', élément 2 — type 'texte' attendu, reçu 'entier' (valeur : 2).\n");
     // Variable qui porte le nom d'une prédéfinie créatrice : sa fonction
@@ -1302,6 +1337,246 @@ fn listes_typees_fonctions() {
         "quet mots <- savir(t): [t]\nquet b: liste[texte] <- mots(\"a\")\n");
     erreur("listes_typees_fonction_ligne", "savir f(l: liste[entier]):\n    rendre l\nci fine\ndist 0\ndist f([\"a\"])\n", "0\n",
         "✦ Sagrament rompu — [prog.fari] Ligne 5 — 'f' : argument 'l', élément 1 — type 'entier' attendu, reçu 'texte' (valeur : a).");
+}
+
+// ─── Listes typées imbriquées ─────────────────────────────────────────────
+
+#[test]
+fn listes_imbriquees_naissance() {
+    controle_des_marques();
+    // Chaque place typée : les listes créées par l'expression, à chaque
+    // niveau, naissent du type de leur niveau.
+    let ligne_typee = |l: &str| sous_assaier(&format!("{l}.ajouter(\"x\")"));
+    let mut source = String::from(
+        "quet m: liste[liste[entier]] <- [[1], [2] + [3], [4] * 2, [x por cadhuna x in [5]], [6, 7][1..1]]\ndist m\n");
+    for i in 1..=5 {
+        source.push_str(&ligne_typee(&format!("m[{i}]")));
+    }
+    source.push_str(
+        "m <- [[8]]\nsavir f(p: liste[liste[entier]]) rend liste[liste[entier]]:\n    p[1].ajouter(9)\n    rendre p + [[10]]\nci fine\n\
+         quet r <- f([[1]])\ndist r\n");
+    source.push_str(&ligne_typee("r[1]"));
+    source.push_str(&ligne_typee("r[2]"));
+    source.push_str(
+        "savir d(p: liste[liste[entier]] <- [[0]]):\n    rendre p\nci fine\nquet q <- d()\ndist q\n\
+         quet g <- savir(p: liste[liste[entier]]) rend liste[liste[entier]]: p\nquet s <- g([[1], [2]])\ndist s\n");
+    source.push_str(&ligne_typee("q[1]"));
+    source.push_str(&ligne_typee("s[1]"));
+    source.push_str("m.ajouter([1])\nm.inserer(1, [2])\nm.etendre([[3], [4]])\nm[1] <- [5]\nm[2..2] <- [[6]]\ndist m\n");
+    for i in 1..=5 {
+        source.push_str(&ligne_typee(&format!("m[{i}]")));
+    }
+    source.push_str("quet c: liste[liste[liste[texte]]] <- [[[\"a\"]], []]\nc[2] <- [[\"b\"] * 2]\ndist(c, type(c), type(c[1]))\n");
+    source.push_str(&sous_assaier("c[2][1].ajouter(1)"));
+    let refus_x = "refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n";
+    let attendu = format!(
+        "[[1], [2, 3], [4, 4], [5], [6]]\n{}[[1, 9], [10]]\n{refus_x}{refus_x}[[0]]\n[[1], [2]]\n{refus_x}{refus_x}\
+         [[5], [6], [1], [3], [4]]\n{}[[[\"a\"]], [[\"b\", \"b\"]]] liste liste\n\
+         refus : ajouter(): élément de liste[texte] — type 'texte' attendu, reçu 'entier' (valeur : 1).\n",
+        refus_x.repeat(5),
+        refus_x.repeat(5),
+    );
+    identique("listes_imbriquees_naissance", &source, &attendu);
+}
+
+#[test]
+fn listes_imbriquees_refus() {
+    controle_des_marques();
+    // Messages à chemin, ligne existante sans type refusée (et jamais
+    // modifiée), modification refusée sans effet à tous les niveaux.
+    let mut source = String::from(
+        "quet m: liste[liste[entier]] <- [[1, 2], [3]]\nquet x: liste <- m\nquet r: liste[reel] <- [1.5]\nquet u <- [1]\n\
+         quet rr: liste[liste[reel]] <- [[1.5]]\nsavir f(p: liste[liste[entier]]):\n    rendre p\nci fine\n");
+    for i in [
+        "quet n: liste[liste[entier]] <- [[1], [2.5]]",
+        "quet c: liste[liste[liste[entier]]] <- [[[1]], [[2], [3, \"a\"]]]",
+        "quet n: liste[liste[entier]] <- [[1], [2 ** 70]]",
+        "quet n: liste[liste[entier]] <- [u, [1]]",
+        "m.ajouter(r)",
+        "m.ajouter(u)",
+        "m.ajouter([4, \"x\"])",
+        "m.inserer(1, [[1]])",
+        "m[1] <- 3",
+        "m[1] <- [1, 2.5]",
+        "m[1] <- u",
+        "m[1..1] <- [[7], [\"y\"]]",
+        "m[1..2 pas 2] <- [[7.5]]",
+        "m.etendre([[5], [6.5]])",
+        "m.etendre([[2], u])",
+        "m +<- [[8], [vrai]]",
+        "m +<- [u]",
+        "x.ajouter([9, \"w\"])",
+        "m[1].ajouter(\"z\")",
+        "m[1][1] <- \"w\"",
+        "m <- [[1], [2], 3]",
+        "f(rr)",
+        "f([[1], [\"a\"]])",
+        "dist m + rr",
+        "dist m + [[3.5]]",
+        "dist [[\"a\"]] + m",
+        "m.ajouter(m)",
+        "m[9] <- [[\"a\"]]",
+    ] {
+        source.push_str(&sous_assaier(i));
+        source.push_str("dist(m, u)\n");
+    }
+    let lignes = [
+        "Variable 'n' : élément 2, élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 2.5).",
+        "Variable 'c' : élément 2, élément 2, élément 2 — type 'entier' attendu, reçu 'texte' (valeur : a).",
+        "Variable 'n' : élément 2, élément 1 — entier de 64 bits attendu, reçu un entier trop grand (valeur : 1180591620717411303424).",
+        "Variable 'n' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).",
+        "ajouter(): élément de liste[liste[entier]] — type 'liste[entier]' attendu, reçu 'liste[reel]' (valeur : [1.5]).",
+        "ajouter(): élément de liste[liste[entier]] — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).",
+        "ajouter(): élément de liste[liste[entier]], élément 2 — type 'entier' attendu, reçu 'texte' (valeur : x).",
+        "inserer(): élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'liste' (valeur : [1]).",
+        "Index 1 : élément de liste[liste[entier]] — type 'liste[entier]' attendu, reçu 'entier' (valeur : 3).",
+        "Index 1 : élément de liste[liste[entier]], élément 2 — type 'entier' attendu, reçu 'reel' (valeur : 2.5).",
+        "Index 1 : élément de liste[liste[entier]] — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).",
+        "Tranche : élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'texte' (valeur : y).",
+        "Tranche : élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 7.5).",
+        "etendre(): élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 6.5).",
+        "etendre(): élément de liste[liste[entier]] — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).",
+        "Opération '+' : élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'bool' (valeur : vrai).",
+        "Opération '+' : élément de liste[liste[entier]] — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).",
+        "ajouter(): élément de liste[liste[entier]], élément 2 — type 'entier' attendu, reçu 'texte' (valeur : w).",
+        "ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : z).",
+        "Index 1 : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : w).",
+        "Variable 'm' : élément 3 — type 'liste[entier]' attendu, reçu 'entier' (valeur : 3).",
+        "'f' : argument 'p' — type 'liste[liste[entier]]' attendu, reçu 'liste[liste[reel]]' (valeur : [[1.5]]).",
+        "'f' : argument 'p', élément 2, élément 1 — type 'entier' attendu, reçu 'texte' (valeur : a).",
+        "Opération '+' invalide entre liste[liste[entier]] et liste[liste[reel]]",
+        "Opération '+' : élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 3.5).",
+        "Opération '+' : élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'texte' (valeur : a).",
+        "ajouter(): élément de liste[liste[entier]] — type 'liste[entier]' attendu, reçu 'liste[liste[entier]]' (valeur : [[1, 2], [3]]).",
+        "Index 9 hors bornes (longueur 2).",
+    ];
+    let attendu: String = lignes.map(|m| format!("refus : {m}\n[[1, 2], [3]] [1]\n")).concat();
+    identique("listes_imbriquees_refus", &source, &attendu);
+}
+
+#[test]
+fn listes_imbriquees_partage_et_copie() {
+    controle_des_marques();
+    // Le littéral répété partage ses lignes ; copie_profonde les sépare, et
+    // convertit à une place typée (sans toucher à l'original) ; `+`,
+    // tranche, copier() et `*` partagent les lignes.
+    let mut source = String::from(
+        "quet m: liste[liste[entier]] <- [[0] * 2] * 2\nm[1][1] <- 5\nquet u <- [[0] * 2] * 2\nu[1][1] <- 5\ndist(m, u)\n\
+         quet v <- [[0] * 2] * 2\nquet c <- copie_profonde(v)\nc[1][1] <- 5\ndist(v, c)\n\
+         quet t: liste[liste[entier]] <- [[0] * 2] * 2\nquet d: liste[liste[entier]] <- copie_profonde(t)\nd[1][1] <- 5\ndist(t, d)\n\
+         quet w <- [[1, 2], [3]]\nquet k: liste[liste[entier]] <- copie_profonde(w)\nw[1].ajouter(\"w\")\ndist(w, k)\n\
+         quet a <- m + []\nquet b <- m[1..2]\nquet e <- m.copier()\nquet g <- m * 1\nm[2].ajouter(9)\ndist(a, b, e, g)\n\
+         quet s: liste[entier] <- copie_profonde([1, 2] + [3])\n\
+         quet c3: liste[liste[liste[entier]]] <- [[[0] * 2] * 2]\nc3[1][1][1] <- 7\nc3[1] <- [[0] * 2] * 2\nc3[1][2][2] <- 8\ndist(s, c3)\n");
+    for i in ["k[1].ajouter(\"x\")", "s.ajouter(1.5)", "quet r: liste[liste[entier]] <- copie_profonde([[1], [\"a\"]])",
+              "quet r: liste[liste[entier]] <- w + []", "quet r: liste[liste[entier]] <- w.copier()", "c3[1][1].ajouter(\"x\")"] {
+        source.push_str(&sous_assaier(i));
+    }
+    identique("listes_imbriquees_partage_et_copie", &source,
+        "[[5, 0], [5, 0]] [[5, 0], [5, 0]]\n[[0, 0], [0, 0]] [[5, 0], [0, 0]]\n[[0, 0], [0, 0]] [[5, 0], [0, 0]]\n\
+         [[1, 2, \"w\"], [3]] [[1, 2], [3]]\n[[5, 0, 9], [5, 0, 9]] [[5, 0, 9], [5, 0, 9]] [[5, 0, 9], [5, 0, 9]] [[5, 0, 9], [5, 0, 9]]\n\
+         [1, 2, 3] [[[0, 8], [0, 8]]]\n\
+         refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
+         refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'reel' (valeur : 1.5).\n\
+         refus : Variable 'r' : élément 2, élément 1 — type 'entier' attendu, reçu 'texte' (valeur : a).\n\
+         refus : Variable 'r' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1, 2, \"w\"]).\n\
+         refus : Variable 'r' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1, 2, \"w\"]).\n\
+         refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n");
+}
+
+#[test]
+fn listes_imbriquees_places_sans_type() {
+    controle_des_marques();
+    // Une liste reçue par un paramètre « liste » garde son type ; dans une
+    // liste sans type, un dictionnaire ou une fonction-valeur sans liste[T],
+    // les listes créées restent sans type.
+    let mut source = String::from(
+        "quet m: liste[liste[entier]] <- [[0]]\nsavir g(x: liste):\n    x[1] <- [7]\n    x.ajouter([8])\n    x[1..1] <- [[6]]\n    \
+         x.ajouter([8.5])\nci fine\n");
+    source.push_str(&sous_assaier("g(m)"));
+    source.push_str("dist m\n");
+    source.push_str(&sous_assaier("m[1].ajouter(\"x\")"));
+    source.push_str(&sous_assaier("m[2].ajouter(\"x\")"));
+    source.push_str(
+        "quet n <- [[1]]\nn[1] <- [2]\nn[1].ajouter(\"x\")\nn[1..1] <- [[3]]\nn[1].ajouter(\"y\")\nn.ajouter([4])\nn[2].ajouter(\"z\")\n\
+         quet d <- {\"a\": 1}\nd[\"a\"] <- [[4]]\nd[\"a\"][1].ajouter(\"z\")\n\
+         quet h <- savir(x): x\nquet p <- h([[5]])\np[1].ajouter(\"p\")\nquet q <- [[6]] + [[7]]\nq[2].ajouter(\"q\")\n\
+         dist(n, d, p, q)\n");
+    let refus_x = "refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n";
+    identique("listes_imbriquees_places_sans_type", &source, &format!(
+        "refus : ajouter(): élément de liste[liste[entier]], élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 8.5).\n\
+         [[6], [8]]\n{refus_x}{refus_x}[[3, \"y\"], [4, \"z\"]] {{a: [[4, \"z\"]]}} [[5, \"p\"]] [[6], [7, \"q\"]]\n"));
+}
+
+#[test]
+fn listes_imbriquees_interruptions() {
+    controle_des_marques();
+    // Erreur ou lever au milieu d'un littéral imbriqué, attrapés ; fonctions
+    // appelées pendant la construction qui gardent leur argument.
+    let mut source = String::from("quet m: liste[liste[entier]] <- [[0]]\nsavir boum():\n    lever \"boum\"\nci fine\n");
+    for i in ["m <- [[1], [2, 1 // 0]]", "m <- [[1], [boum()]]", "m.ajouter([[1], boum()][1])", "m[1] <- [3, boum()]"] {
+        source.push_str(&sous_assaier(i));
+    }
+    source.push_str(
+        "dist m\nquet garde <- []\nsavir garder(x):\n    garde.ajouter(x)\n    rendre x\nci fine\n\
+         savir garder_t(x: liste[entier]) rend liste[entier]:\n    garde.ajouter(x)\n    rendre x\nci fine\n\
+         quet h <- savir(x): garde.ajouter(x)\nquet k <- savir(x): x\n");
+    source.push_str(&sous_assaier("m <- [garder([1]), [2]]"));
+    source.push_str("m <- [garder_t([3]), [4]]\n");
+    source.push_str(&sous_assaier("m <- [h([5])]"));
+    source.push_str(&sous_assaier("m <- [k([6])]"));
+    source.push_str("dist(m, garde)\ngarde[1].ajouter(\"sans type\")\n");
+    source.push_str(&sous_assaier("garde[2].ajouter(\"x\")"));
+    source.push_str("garde[3].ajouter(\"sans type\")\ndist garde\n");
+    identique("listes_imbriquees_interruptions", &source,
+        "refus : Division entière par zéro.\nrefus : boum\nrefus : boum\nrefus : boum\n[[0]]\n\
+         refus : Variable 'm' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).\n\
+         refus : Variable 'm' : élément 1 — type 'liste[entier]' attendu, reçu 'noient' (valeur : nul).\n\
+         refus : Variable 'm' : élément 1 — type 'liste[entier]' attendu, reçu 'liste' (valeur : [6]).\n\
+         [[3], [4]] [[1], [3], [5]]\n\
+         refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).\n\
+         [[1, \"sans type\"], [3], [5, \"sans type\"]]\n");
+}
+
+#[test]
+fn listes_imbriquees_controle_eprouve() {
+    // Compilé avec le contrôle des marques et lancé sans effacer les marques
+    // (« oubli ») : le contrôle arrête le programme (code 70).
+    if !lancable() {
+        return;
+    }
+    let d = dossier("listes_imbriquees_controle_eprouve");
+    std::fs::write(d.join("prog.fari"), "quet m: liste[liste[entier]] <- [[1]]\nquet u <- [[0]]\nu[1] <- [5]\ndist u\n").unwrap();
+    controle_des_marques();
+    let c = compiler(&d);
+    assert!(c.status.success(), "{}", texte(&c.stderr));
+    let oubli = executer(natif(d.join(exe("prog"))).env("FARI_CONTROLE_MARQUES", "oubli").current_dir(&d));
+    assert_eq!(oubli.code, Some(70), "{oubli:?}");
+    assert!(oubli.erreurs.contains("Contrôle des marques : une liste marquée est accessible par la variable n° 2 (ligne 3)."), "{oubli:?}");
+    let normal = executer(natif(d.join(exe("prog"))).env("FARI_CONTROLE_MARQUES", "1").current_dir(&d));
+    assert_eq!((normal.sortie.as_str(), normal.code), ("[[5]]\n", Some(0)), "{normal:?}");
+}
+
+#[test]
+fn listes_imbriquees_sans_runtime() {
+    // Le niveau 4 refuse les listes imbriquées (le mode automatique prend
+    // alors le socle).
+    for (nom, source) in [
+        ("imbriquee_variable", "quet m: liste[liste[entier]] <- [[1]]\ndist m[1][1]\n"),
+        ("imbriquee_parametre", "savir f(m: liste[liste[entier]]) rend entier:\n    rendre 1\nci fine\ndist f([[1]])\n"),
+        ("imbriquee_defaut", "savir d(p: liste[liste[entier]] <- [[0]]):\n    rendre p\nci fine\nquet q <- d()\ndist q\n"),
+        ("imbriquee_lambda", "quet g <- savir(p: liste[liste[entier]]) rend liste[liste[entier]]: p\ndist g([[1], [2]])\n"),
+    ] {
+        let d = dossier(&format!("listes_{nom}"));
+        std::fs::write(d.join("prog.fari"), source).unwrap();
+        let c = compiler_avec(&d, &["--autonome"], "prog");
+        let e = texte(&c.stderr);
+        assert_eq!(c.status.code(), Some(1), "[{nom}] {e}");
+        assert!(e.contains("les listes imbriquées (« liste[liste[entier]] ») : "), "[{nom}] {e}");
+    }
+    identique("listes_imbriquees_mode_automatique", "quet m: liste[liste[entier]] <- [[1], [2]]\ndist m[2][1]\n", "2\n");
+    identique("listes_imbriquees_mode_automatique_defaut",
+        "savir d(p: liste[liste[entier]] <- [[0]]):\n    p[1].ajouter(1)\n    rendre p\nci fine\ndist(d(), d())\n", "[[0, 1]] [[0, 1]]\n");
 }
 
 // ─── por cadhuna et compréhensions ────────────────────────────────────────

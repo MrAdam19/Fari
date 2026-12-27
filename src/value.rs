@@ -4,8 +4,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use indexmap::IndexMap;
-pub use fari_commun::types_liste::TypeElement;
-use fari_runtime::messages::{self as msg, OuElement};
+pub use fari_commun::types_liste::{TypeElement, TypeListe, CODE_MARQUE};
+use fari_runtime::messages::{self as msg, Chemin, OuElement};
+use std::borrow::Cow;
 
 use crate::ast::{BinOp, Expr, Stmt};
 use crate::error::FariError;
@@ -108,14 +109,15 @@ fn adresse<T>(a: &Arc<T>) -> usize {
 }
 
 /// Contenu d'une liste : ses éléments et, pour une liste typée
-/// (`liste[entier]`…), le type de ses éléments.
+/// (`liste[entier]`, `liste[liste[entier]]`…), son type.
 #[derive(Debug)]
 pub struct Liste {
     elements: Mutex<Vec<Value>>,
-    /// 0 : liste sans type ; sinon le code du type ([`TypeElement::code`]).
-    /// Posé à la naissance de la liste (ou juste après, tant que rien
-    /// d'autre ne la tient), il ne change plus.
-    type_elements: AtomicU8,
+    /// 0 : liste sans type ; 1 à 252 : code du type ([`TypeListe::code`]) ;
+    /// [`CODE_MARQUE`] : liste que l'expression en cours vient de créer, qui
+    /// prendra son type en arrivant à sa place (ou redeviendra sans type).
+    /// Un type posé ne change plus.
+    code: AtomicU8,
 }
 
 impl Verrou<Vec<Value>> for Liste {
@@ -130,34 +132,40 @@ pub struct FariList(pub Arc<Liste>);
 impl FariList {
     /// Nouvelle liste sans type.
     pub fn nouvelle(elements: Vec<Value>) -> FariList {
-        FariList(Arc::new(Liste { elements: Mutex::new(elements), type_elements: AtomicU8::new(0) }))
+        FariList(Arc::new(Liste { elements: Mutex::new(elements), code: AtomicU8::new(0) }))
     }
 
     /// Nouvelle liste de type `t`, sans vérification (éléments déjà sûrs).
-    pub fn typee(elements: Vec<Value>, t: Option<TypeElement>) -> FariList {
-        let code = t.map_or(0, TypeElement::code);
-        FariList(Arc::new(Liste { elements: Mutex::new(elements), type_elements: AtomicU8::new(code) }))
+    pub fn typee(elements: Vec<Value>, t: Option<TypeListe>) -> FariList {
+        let code = t.map_or(0, TypeListe::code);
+        FariList(Arc::new(Liste { elements: Mutex::new(elements), code: AtomicU8::new(code) }))
     }
 
-    /// Type des éléments (`None` : liste sans type).
-    pub fn type_elements(&self) -> Option<TypeElement> {
-        TypeElement::de_code(self.0.type_elements.load(Ordering::Relaxed))
+    fn code(&self) -> u8 {
+        self.0.code.load(Ordering::Relaxed)
     }
 
-    /// Type des éléments d'une liste neuve (rien d'autre ne la tient) :
-    /// vérifie chaque élément, puis le pose. `ou` : où l'élément numéro n
-    /// (à partir de 1) est refusé.
-    pub fn naitre<'a>(&self, t: TypeElement, ou: impl Fn(usize) -> OuElement<'a>) -> Result<(), FariError> {
-        for (i, v) in self.0.verrou().iter().enumerate() {
-            verifier_element(t, v, ou(i + 1))?;
+    /// Type de la liste (`None` : liste sans type, ou marquée).
+    pub fn type_liste(&self) -> Option<TypeListe> {
+        TypeListe::de_code(self.code())
+    }
+
+    /// Liste créée par l'expression en cours, pas encore arrivée à sa place ?
+    pub fn marquee(&self) -> bool {
+        self.code() == CODE_MARQUE
+    }
+
+    /// Marque une liste que l'expression vient de créer, si rien d'autre ne
+    /// la tient et qu'elle n'a pas de type : elle prendra le type de sa place.
+    pub fn marquer(&self) {
+        if self.code() == 0 && Arc::strong_count(&self.0) == 1 {
+            self.0.code.store(CODE_MARQUE, Ordering::Relaxed);
         }
-        self.0.type_elements.store(t.code(), Ordering::Relaxed);
-        Ok(())
     }
 
-    /// Annotation de la liste : `liste` ou `liste[T]`.
-    pub fn annotation(&self) -> &'static str {
-        self.type_elements().map_or("liste", TypeElement::annotation)
+    /// Annotation de la liste : `liste` ou `liste[T]`, `liste[liste[T]]`…
+    pub fn annotation(&self) -> Cow<'static, str> {
+        self.type_liste().map_or(Cow::Borrowed("liste"), TypeListe::annotation)
     }
 
     /// Copie des éléments, prise sous le verrou puis relâchée : on peut
@@ -167,23 +175,133 @@ impl FariList {
     pub fn elements(&self) -> Vec<Value> {
         self.0.verrou().clone()
     }
+
+    /// Listes marquées parmi les éléments (prises sous le verrou, relâché
+    /// ensuite).
+    fn elements_marques(&self) -> Vec<FariList> {
+        self.0.verrou().iter().filter_map(|v| match v {
+            Value::List(l) if l.marquee() => Some(l.clone()),
+            _ => None,
+        }).collect()
+    }
 }
 
-/// Les éléments conviennent-ils à une liste de type `t` ? Mêmes règles que les
-/// annotations `entier`, `reel`, `bool` et `texte`, sans conversion (un
-/// entier n'entre pas dans une `liste[reel]`) ; un entier sans limite
-/// n'entre pas dans une `liste[entier]` (64 bits).
-pub fn verifier_elements(t: TypeElement, elements: &[Value], ou: OuElement) -> Result<(), FariError> {
-    elements.iter().try_for_each(|v| verifier_element(t, v, ou))
+/// Endroit où des éléments entrent dans une liste typée, pour les messages :
+/// `ou`, et le type de la liste qui reçoit là.
+#[derive(Clone, Copy, Debug)]
+pub struct Endroit<'a> {
+    pub ou: OuElement<'a>,
+    pub liste: TypeListe,
 }
 
-/// Un élément convient-il à une liste de type `t` ? Voir [`verifier_elements`].
-pub fn verifier_element(t: TypeElement, v: &Value, ou: OuElement) -> Result<(), FariError> {
-    match (t, v) {
-        (TypeElement::Entier, Value::Int(_)) | (TypeElement::Reel, Value::Float(_))
-        | (TypeElement::Bool, Value::Bool(_)) | (TypeElement::Texte, Value::Str(_)) => Ok(()),
-        (TypeElement::Entier, Value::Grand(_)) => Err(FariError::new(msg::element_trop_grand(ou, &v.to_display()))),
-        _ => Err(FariError::new(msg::element_mauvais_type(ou, t.nom(), v.type_name(), &v.to_display()))),
+impl<'a> Endroit<'a> {
+    pub fn new(ou: OuElement<'a>, liste: TypeListe) -> Self {
+        Endroit { ou, liste }
+    }
+}
+
+/// Une liste marquée prend le type `t`, chacun de ses éléments vérifié (les
+/// listes marquées qu'elle contient prennent à leur tour le type de leur
+/// niveau). `chemin` : où elle est, à partir de l'endroit ; ses éléments
+/// sont numérotés à partir de là. Seules des listes marquées (neuves) changent.
+pub fn naitre(l: &FariList, t: TypeListe, endroit: Endroit, chemin: &Chemin) -> Result<(), FariError> {
+    if t.interieur().is_none() {
+        // Un seul niveau : des valeurs simples, vérifiées sous le verrou ;
+        // le message d'un refus est écrit verrou relâché (l'élément refusé
+        // peut être la liste elle-même, dans une copie circulaire).
+        let refus = {
+            let elements = l.0.verrou();
+            elements.iter().position(|v| !convient(t.base(), v)).map(|i| (i, elements[i].clone()))
+        };
+        if let Some((i, v)) = refus {
+            return verifier_element(t, &v, endroit, &Chemin::Dans(chemin, i + 1));
+        }
+    } else {
+        // Les éléments peuvent naître à leur tour (et une copie circulaire
+        // peut se contenir) : le verrou n'est pas tenu pendant ce temps.
+        for (i, v) in l.elements().iter().enumerate() {
+            verifier_element(t, v, endroit, &Chemin::Dans(chemin, i + 1))?;
+        }
+    }
+    l.0.code.store(t.code(), Ordering::Relaxed);
+    Ok(())
+}
+
+/// Les éléments conviennent-ils à une liste de type `t` ? Voir
+/// [`verifier_element`] ; chaque élément est au chemin de départ.
+pub fn verifier_elements(t: TypeListe, elements: &[Value], endroit: Endroit) -> Result<(), FariError> {
+    elements.iter().try_for_each(|v| verifier_element(t, v, endroit, &Chemin::Racine))
+}
+
+/// Un élément convient-il à une liste de type `t` ? Au dernier niveau,
+/// mêmes règles que les annotations `entier`, `reel`, `bool` et `texte`, sans
+/// conversion (un entier n'entre pas dans une `liste[reel]`) ; un entier
+/// sans limite n'entre pas dans une `liste[entier]` (64 bits). Au-dessus,
+/// une liste du type des éléments ; une liste marquée (neuve) prend ce type,
+/// une liste existante sans type est refusée.
+pub fn verifier_element(t: TypeListe, v: &Value, endroit: Endroit, chemin: &Chemin) -> Result<(), FariError> {
+    let refus = |attendu: &str, recu: &str| {
+        FariError::new(msg::element_mauvais_type(endroit.ou, &endroit.liste.annotation(), chemin, attendu, recu, &v.to_display()))
+    };
+    match t.interieur() {
+        None => match (t.base(), v) {
+            (base, v) if convient(base, v) => Ok(()),
+            (TypeElement::Entier, Value::Grand(_)) => {
+                Err(FariError::new(msg::element_trop_grand(endroit.ou, &endroit.liste.annotation(), chemin, &v.to_display())))
+            }
+            (base, Value::List(l)) => Err(refus(base.nom(), &l.annotation())),
+            (base, _) => Err(refus(base.nom(), v.type_name())),
+        },
+        Some(interieur) => match v {
+            Value::List(l) if l.marquee() => naitre(l, interieur, endroit, chemin),
+            Value::List(l) if l.type_liste() == Some(interieur) => Ok(()),
+            Value::List(l) => Err(refus(&interieur.annotation(), &l.annotation())),
+            _ => Err(refus(&interieur.annotation(), v.type_name())),
+        },
+    }
+}
+
+/// Une valeur simple convient-elle au dernier niveau d'une liste typée ?
+fn convient(base: TypeElement, v: &Value) -> bool {
+    matches!((base, v), (TypeElement::Entier, Value::Int(_)) | (TypeElement::Reel, Value::Float(_))
+        | (TypeElement::Bool, Value::Bool(_)) | (TypeElement::Texte, Value::Str(_)))
+}
+
+/// Une valeur partie à une place sans type : ses listes marquées
+/// redeviennent sans type (une liste marquée n'est jamais tenue que par
+/// d'autres listes marquées de la même expression).
+pub fn effacer(v: &Value) {
+    if let Value::List(l) = v {
+        effacer_liste(l);
+    }
+}
+
+fn effacer_liste(l: &FariList) {
+    if l.marquee() {
+        l.0.code.store(0, Ordering::Relaxed);
+    }
+    for m in l.elements_marques() {
+        effacer_liste(&m);
+    }
+}
+
+/// Marque toutes les listes sans type d'une copie profonde neuve (elles sont
+/// toutes neuves) : `copie_profonde(u)` à une place typée crée des listes
+/// typées à tous les niveaux.
+pub fn marquer_copie(l: &FariList) {
+    if l.code() != 0 || Arc::strong_count(&l.0) != 1 {
+        return;
+    }
+    let mut pile = vec![l.clone()];
+    while let Some(l) = pile.pop() {
+        if l.code() != 0 {
+            continue;
+        }
+        l.0.code.store(CODE_MARQUE, Ordering::Relaxed);
+        pile.extend(l.0.verrou().iter().filter_map(|v| match v {
+            Value::List(m) if m.code() == 0 => Some(m.clone()),
+            _ => None,
+        }));
     }
 }
 
@@ -469,12 +587,14 @@ impl Value {
                 // type, sont vérifiés ; deux types différents : refus.
                 let mut result = a.0.verrou().clone();
                 let ajout = b.0.verrou().clone();
-                let t = match (a.type_elements(), b.type_elements()) {
+                // Une liste marquée de l'autre côté (créée par l'expression)
+                // prend ici le type de la liste typée.
+                let t = match (a.type_liste(), b.type_liste()) {
                     (Some(ta), Some(tb)) if ta != tb => {
-                        return Err(FariError::new(msg::listes_incompatibles("+", ta.annotation(), tb.annotation())));
+                        return Err(FariError::new(msg::listes_incompatibles("+", &ta.annotation(), &tb.annotation())));
                     }
-                    (Some(t), None) => { verifier_elements(t, &ajout, OuElement::Operation("+"))?; Some(t) }
-                    (None, Some(t)) => { verifier_elements(t, &result, OuElement::Operation("+"))?; Some(t) }
+                    (Some(t), None) => { verifier_elements(t, &ajout, Endroit::new(OuElement::Operation("+"), t))?; Some(t) }
+                    (None, Some(t)) => { verifier_elements(t, &result, Endroit::new(OuElement::Operation("+"), t))?; Some(t) }
                     (t, _) => t,
                 };
                 result.extend(ajout);
@@ -518,7 +638,7 @@ impl Value {
                 let orig = l.0.verrou().clone();
                 let mut result = Vec::new();
                 for _ in 0..*n { result.extend(orig.clone()); }
-                Ok(Value::List(FariList::typee(result, l.type_elements())))
+                Ok(Value::List(FariList::typee(result, l.type_liste())))
             }
             _ => crate::maths::operer(&BinOp::Mul, self, other).unwrap_or_else(|| Err(FariError::new(format!("Opération '*' invalide entre {} et {}", self.type_name(), other.type_name())))),
         }
@@ -772,16 +892,24 @@ impl Value {
     pub fn index_set(&self, idx: &Value, val: Value) -> Result<(), FariError> {
         match self {
             Value::List(l) => {
-                let mut list = l.0.verrou();
                 let raw = idx.to_int().ok_or_else(|| FariError::new("Index doit être un entier"))?;
-                let real_i = if raw < 0 { list.len() as i64 + raw } else { raw - 1 };
-                let len = list.len();
-                let place = list.get_mut(real_i as usize)
-                    .ok_or_else(|| FariError::new(format!("Index {} hors bornes (longueur {}).", idx.to_display(), len)))?;
-                if let Some(t) = l.type_elements() {
-                    verifier_element(t, &val, OuElement::Index(&idx.to_display()))?;
+                let hors_bornes = |len: usize| FariError::new(format!("Index {} hors bornes (longueur {}).", idx.to_display(), len));
+                let place = |len: usize| {
+                    let i = if raw < 0 { len as i64 + raw } else { raw - 1 };
+                    usize::try_from(i).ok().filter(|&i| i < len)
+                };
+                // L'indice d'abord, puis le type, verrou relâché : la valeur
+                // peut être la liste elle-même (`l[1] <- l`), affichée dans
+                // le message.
+                if let Some(t) = l.type_liste() {
+                    let len = l.0.verrou().len();
+                    place(len).ok_or_else(|| hors_bornes(len))?;
+                    verifier_element(t, &val, Endroit::new(OuElement::Index(&idx.to_display()), t), &Chemin::Racine)?;
                 }
-                *place = val;
+                let mut list = l.0.verrou();
+                let len = list.len();
+                let i = place(len).ok_or_else(|| hors_bornes(len))?;
+                list[i] = val;
                 Ok(())
             }
             Value::Dict(d) => {
@@ -811,7 +939,7 @@ impl Value {
             Value::List(l) => {
                 let id = adresse(&l.0);
                 if let Some(copie) = deja(id, ancetres) { return copie; }
-                let copie = FariList::typee(Vec::new(), l.type_elements());
+                let copie = FariList::typee(Vec::new(), l.type_liste());
                 ancetres.push((id, Value::List(copie.clone())));
                 let items: Vec<Value> = l.elements().iter().map(|v| v.copie_profonde(ancetres)).collect();
                 ancetres.pop();

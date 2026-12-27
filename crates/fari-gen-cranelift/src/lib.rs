@@ -879,11 +879,11 @@ impl<'f> Corps<'f> {
             I::NaitreListe { src, contexte, echec } => {
                 let (e, c) = self.dyn_(b, *src);
                 match contexte {
-                    fir::ContexteListe::Connu { element, lieu } => {
+                    fir::ContexteListe::Connu { type_liste, lieu } => {
                         let (categorie, adresse) = r.lieu(b, *lieu);
                         let code = b.ins().iconst(types::I64, categorie as i64);
-                        let element = b.ins().iconst(types::I64, i64::from(*element));
-                        self.service(b, Service::NaitreListe, &[code, adresse, element, e, c]);
+                        let type_liste = b.ins().iconst(types::I64, i64::from(*type_liste));
+                        self.service(b, Service::NaitreListe, &[code, adresse, type_liste, e, c]);
                     }
                     fir::ContexteListe::Argument { fonction, indice } => {
                         let (fe, fc) = self.dyn_(b, *fonction);
@@ -1207,6 +1207,21 @@ impl<'f> Corps<'f> {
             I::Ajouter { liste, valeur } => {
                 let args = self.dyns(b, &[*liste, *valeur]);
                 self.service(b, Service::ListeAjouter, &args);
+            }
+            I::MarquerListe { src, profonde } => {
+                let (e, c) = self.dyn_(b, *src);
+                let profonde = b.ins().iconst(types::I64, i64::from(*profonde));
+                self.service(b, Service::MarquerListe, &[e, c, profonde]);
+            }
+            I::EffacerMarques { src } => {
+                let (e, c) = self.dyn_(b, *src);
+                self.service(b, Service::EffacerMarques, &[e, c]);
+            }
+            I::ControlerMarques { valeurs, ligne } => {
+                let adresse = self.zone_arguments(b, valeurs);
+                let nb = b.ins().iconst(types::I64, valeurs.len() as i64);
+                let ligne = b.ins().iconst(types::I64, i64::from(*ligne));
+                self.service(b, Service::ControlerMarques, &[adresse, nb, ligne]);
             }
             I::Dict { dst, paires } => {
                 let place = b.ins().iconst(types::I64, paires.len() as i64);

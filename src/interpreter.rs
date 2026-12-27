@@ -13,9 +13,9 @@ use crate::ast::{Stmt, Expr, BinOp, UnOp, AssignTarget, MethodDef};
 use crate::error::{FariError, FariResult, Signal};
 use crate::value::{Value, FariList, FariDict, FariInstance, FariFunc, ModuleNs};
 use crate::builtins;
-use fari_runtime::messages::{self, Lieu, OuElement};
+use fari_runtime::messages::{self, Chemin, Lieu, OuElement};
 use crate::listes_typees::garde_son_type;
-use crate::value::TypeElement;
+use crate::value::{Endroit, TypeListe};
 
 // ─── Environment ──────────────────────────────────────────────────────────────
 
@@ -106,6 +106,20 @@ impl Env {
         if let Some(s) = self.scopes.last_mut() { s.clear(); }
         if let Some(t) = self.types.last_mut() { if !t.is_empty() { t.clear(); } }
         if let Some(m) = self.global_marks.last_mut() { m.clear(); }
+    }
+
+    /// Toutes les variables : cadres, globales et modules ouverts (pour le
+    /// contrôle des marques, voir `crate::listes_typees::controle`).
+    pub fn variables(&self) -> Vec<(String, Value)> {
+        let mut v: Vec<(String, Value)> = self.scopes.iter().chain(std::iter::once(&self.globals))
+            .flat_map(|s| s.iter().map(|(k, v)| (k.clone(), v.clone())))
+            .collect();
+        for m in self.modules.iter().flatten() {
+            if let Ok(valeurs) = m.valeurs.lock() {
+                v.extend(valeurs.iter().map(|(k, v)| (k.clone(), v.clone())));
+            }
+        }
+        v
     }
 
     pub fn mark_global(&mut self, name: &str) {
@@ -410,6 +424,28 @@ impl Interpreter {
     fn exec_stmt(&mut self, stmt: &Stmt) -> FariResult<Option<Signal>> {
         let line = stmt.line();
         crate::interruption::verifier().map_err(|e| FariError::at(e.message, line))?;
+        if crate::listes_typees::controle() {
+            let r = self.exec_stmt_brut(stmt, line);
+            if r.is_ok() {
+                self.controler_marques(line);
+            }
+            return r;
+        }
+        self.exec_stmt_brut(stmt, line)
+    }
+
+    /// Contrôle des marques (réservé aux tests) : aucune liste accessible
+    /// par une variable ne doit être en cours de naissance.
+    #[cold]
+    fn controler_marques(&self, line: usize) {
+        if let Some(nom) = crate::listes_typees::variable_marquee(self.env.variables().iter().map(|(k, v)| (k.as_str(), v))) {
+            eprintln!("Contrôle des marques : une liste marquée est accessible par « {nom} » (ligne {line}).");
+            std::process::exit(70);
+        }
+    }
+
+    #[inline(always)]
+    fn exec_stmt_brut(&mut self, stmt: &Stmt, line: usize) -> FariResult<Option<Signal>> {
         self.exec_stmt_inner(stmt).map_err(|mut e| {
             if e.line.is_none() {
                 e.line = Some(line);
@@ -435,7 +471,7 @@ impl Interpreter {
 
             Stmt::VarDecl { name, type_ann, value, .. } => {
                 let val = match value {
-                    Some(expr) => match type_ann.as_deref().and_then(TypeElement::de_annotation) {
+                    Some(expr) => match type_ann.as_deref().and_then(TypeListe::de_annotation) {
                         Some(t) => self.eval_attendu(expr, t, Lieu::Variable { nom: name })?,
                         None => self.eval_expr(expr)?,
                     },
@@ -455,15 +491,22 @@ impl Interpreter {
                 // Variable `liste[T]` : la liste créée à droite naît typée.
                 let attendu = match target {
                     AssignTarget::Variable(name) if crate::listes_typees::vues() => {
-                        self.env.type_de(name).and_then(|t| TypeElement::de_annotation(&t)).map(|t| (t, name))
+                        self.env.type_de(name).and_then(|t| TypeListe::de_annotation(&t)).map(|t| (t, name))
                     }
                     _ => None,
                 };
+                // `m[i] <- …`, `m[a..b] <- …` : les listes que la valeur crée
+                // sont marquées, et prennent leur type une fois `m` et
+                // l'indice connus (la valeur est évaluée avant eux).
+                let marquee = matches!(target, AssignTarget::Index { .. } | AssignTarget::Slice { .. })
+                    && crate::listes_typees::imbriquees_vues()
+                    && crate::listes_typees::cree_une_liste(value, &|n| self.predefinie(n));
                 let val = match attendu {
                     Some((t, name)) => self.eval_attendu(value, t, Lieu::Variable { nom: name })?,
+                    None if marquee => self.eval_marque(value)?,
                     None => self.eval_expr(value)?,
                 };
-                self.do_assign(target, val, *line)?;
+                self.affecter(target, val, *line, marquee)?;
                 Ok(None)
             }
 
@@ -608,7 +651,7 @@ impl Interpreter {
             Stmt::Return { value, .. } => {
                 // `rend liste[T]` : la liste créée par `rendre` naît typée.
                 let attendu = match self.retours.last() {
-                    Some(Some((f, t))) if crate::listes_typees::vues() => TypeElement::de_annotation(t).map(|t| (t, f.clone())),
+                    Some(Some((f, t))) if crate::listes_typees::vues() => TypeListe::de_annotation(t).map(|t| (t, f.clone())),
                     _ => None,
                 };
                 let val = match (value, &attendu) {
@@ -640,6 +683,9 @@ impl Interpreter {
                         // `si damno` ne filtre pas : le premier attrape tout.
                         match handlers.first() {
                             Some(handler) => {
+                                if crate::listes_typees::controle() {
+                                    self.controler_marques(err.line.unwrap_or(0));
+                                }
                                 self.env.push();
                                 if let Some(var) = &handler.err_var {
                                     self.env.set_local(var, Value::Str(err.message.clone()));
@@ -789,6 +835,13 @@ impl Interpreter {
     }
 
     fn do_assign(&mut self, target: &AssignTarget, val: Value, line: usize) -> FariResult<()> {
+        self.affecter(target, val, line, false)
+    }
+
+    /// Affecte `val` à la cible. `marquee` : la valeur peut contenir des
+    /// listes marquées (créées par l'expression) ; dans une liste typée,
+    /// elles y prennent leur type, sinon elles redeviennent sans type.
+    fn affecter(&mut self, target: &AssignTarget, val: Value, line: usize, marquee: bool) -> FariResult<()> {
         match target {
             AssignTarget::Variable(name) => {
                 if let Some(t) = self.env.type_de(name) {
@@ -802,6 +855,9 @@ impl Interpreter {
                 // donc `index_set` mute la donnée partagée et la mutation
                 // remonte jusqu'à la variable/attribut d'origine.
                 let container = self.eval_expr(obj)?;
+                if marquee && !matches!(&container, Value::List(l) if l.type_liste().is_some()) {
+                    self.effacer(&val);
+                }
                 if let Value::Str(s) = &container {
                     // Texte immuable : `t[i] <- "x"` reconstruit le texte (le
                     // caractère i remplacé par tout le texte donné) et le
@@ -852,12 +908,15 @@ impl Interpreter {
                 if st == 0 {
                     return Err(FariError::at("Tranche: le pas ne peut pas être zéro.", line));
                 }
+                if marquee && !matches!(&container, Value::List(l) if l.type_liste().is_some()) {
+                    repl.iter().for_each(|v| self.effacer(v));
+                }
                 match container {
                     Value::List(l) => {
                         // Liste typée : tout est vérifié avant de modifier (un
                         // refus laisse la liste intacte).
-                        if let Some(t) = l.type_elements() {
-                            crate::value::verifier_elements(t, &repl, OuElement::Tranche).map_err(|e| e.with_line(line))?;
+                        if let Some(t) = l.type_liste() {
+                            crate::value::verifier_elements(t, &repl, Endroit::new(OuElement::Tranche, t)).map_err(|e| e.with_line(line))?;
                         }
                         let mut list = l.0.verrou();
                         // Bornes identiques à la lecture (base-1 positif, fin
@@ -1003,6 +1062,9 @@ impl Interpreter {
             }
 
             Expr::BinOp { left, op, right } => {
+                if matches!(op, BinOp::Add | BinOp::Mul) && crate::listes_typees::imbriquees_vues() {
+                    return self.binop_entrante(expr, left, right);
+                }
                 self.eval_binop(left, op, right)
             }
 
@@ -1041,6 +1103,13 @@ impl Interpreter {
 
             Expr::MethodCall { obj, method, args, line } => {
                 let obj_val = self.eval_expr(obj)?;
+                if let Some(i) = Self::argument_entrant(&obj_val, method) {
+                    let mut arg_vals = Vec::with_capacity(args.len());
+                    for (j, a) in args.iter().enumerate() {
+                        arg_vals.push(if j == i { self.eval_marque(a)? } else { self.eval_expr(a)? });
+                    }
+                    return self.call_method(obj_val, method, arg_vals, *line);
+                }
                 let arg_vals = match self.listes_a_typer(args) {
                     true => self.args_types(Appele::Methode(&obj_val, method), args)?,
                     false => args.iter().map(|a| self.eval_expr(a)).collect::<FariResult<Vec<Value>>>()?,
@@ -1089,7 +1158,7 @@ impl Interpreter {
                     Value::List(l) => {
                         let list = l.0.verrou();
                         let result: Vec<Value> = bornes(list.len()).into_iter().map(|i| list[i].clone()).collect();
-                        Ok(Value::List(FariList::typee(result, l.type_elements())))
+                        Ok(Value::List(FariList::typee(result, l.type_liste())))
                     }
                     Value::Str(s) => {
                         let chars: Vec<char> = s.chars().collect();
@@ -1100,27 +1169,7 @@ impl Interpreter {
                 }
             }
 
-            Expr::ListComp { expr, var, iter, cond } => {
-                let iterable = self.eval_expr(iter)?;
-                let items = self.elements_iterables(iterable, 0)?;
-                let mut result = Vec::new();
-                for item in items {
-                    self.env.push();
-                    self.env.set_local(var, item);
-                    let keep = match cond {
-                        Some(c) => self.eval_expr(c).and_then(|v| Self::verite(&v)),
-                        None => Ok(true),
-                    };
-                    let r = match keep {
-                        Ok(true) => self.eval_expr(expr).map(Some),
-                        Ok(false) => Ok(None),
-                        Err(e) => Err(e),
-                    };
-                    self.env.pop();
-                    if let Some(v) = r? { result.push(v); }
-                }
-                Ok(Value::List(FariList::nouvelle(result)))
-            }
+            Expr::ListComp { expr, var, iter, cond } => self.comprehension(expr, var, iter, cond.as_deref(), false),
 
             Expr::DictComp { key, val, var, iter, cond } => {
                 let iterable = self.eval_expr(iter)?;
@@ -1202,6 +1251,32 @@ impl Interpreter {
         }
     }
 
+    /// `[expr pour var dans iter si cond]`. `marquer` : la liste va à une
+    /// place qui peut être typée (voir [`Interpreter::eval_marque`]) ; ses
+    /// éléments aussi.
+    fn comprehension(&mut self, expr: &Expr, var: &str, iter: &Expr, cond: Option<&Expr>, marquer: bool) -> FariResult<Value> {
+        let iterable = self.eval_expr(iter)?;
+        let items = self.elements_iterables(iterable, 0)?;
+        let mut result = Vec::new();
+        for item in items {
+            self.env.push();
+            self.env.set_local(var, item);
+            let keep = match cond {
+                Some(c) => self.eval_expr(c).and_then(|v| Self::verite(&v)),
+                None => Ok(true),
+            };
+            let r = match keep {
+                Ok(true) if marquer => self.eval_marque(expr).map(Some),
+                Ok(true) => self.eval_expr(expr).map(Some),
+                Ok(false) => Ok(None),
+                Err(e) => Err(e),
+            };
+            self.env.pop();
+            if let Some(v) = r? { result.push(v); }
+        }
+        Ok(Value::List(FariList::nouvelle(result)))
+    }
+
     fn eval_binop(&mut self, left: &Expr, op: &BinOp, right: &Expr) -> FariResult<Value> {
         // Short-circuit for logical ops
         if *op == BinOp::And {
@@ -1246,6 +1321,9 @@ impl Interpreter {
             };
             if let Some(m) = method_opt {
                 if self.find_method(&class_name, m).is_some() {
+                    // Le code du programme reçoit la valeur : elle n'est plus
+                    // marquée (voir `eval_marque`).
+                    self.effacer(&r);
                     return self.call_instance_method(l, m, vec![r], 0);
                 }
             }
@@ -1368,8 +1446,8 @@ impl Interpreter {
             "matrice" => matches!(val, Value::Matrice(_)),
             _ => {
                 if val.type_name() == expected { return true; }
-                if let Some(t) = TypeElement::de_annotation(expected) {
-                    return matches!(val, Value::List(l) if l.type_elements() == Some(t));
+                if let Some(t) = TypeListe::de_annotation(expected) {
+                    return matches!(val, Value::List(l) if l.type_liste() == Some(t));
                 }
                 if let Value::Instance(inst) = val {
                     let mut cur = inst.class_name.clone();
@@ -1401,40 +1479,109 @@ impl Interpreter {
             }
         }
         if self.type_matches(attendu, val) { return Ok(()); }
-        let recu = match val { Value::List(l) => l.annotation(), _ => val.type_name() };
-        Err(FariError::new(messages::mauvais_type(lieu, attendu, recu, &val.to_display())))
+        let recu = match val { Value::List(l) => l.annotation(), _ => std::borrow::Cow::Borrowed(val.type_name()) };
+        Err(FariError::new(messages::mauvais_type(lieu, attendu, &recu, &val.to_display())))
     }
 
     /// Évalue `expr` là où le programme attend une `liste[T]` (variable,
-    /// argument, valeur par défaut ou résultat annotés) : une expression qui
-    /// crée une liste la crée de type `T`, chaque élément vérifié (voir
-    /// `crate::listes_typees`) ; une liste qui existe déjà reste telle quelle
-    /// (l'annotation est vérifiée ensuite).
-    fn eval_attendu(&mut self, expr: &Expr, t: TypeElement, lieu: Lieu) -> FariResult<Value> {
+    /// argument, valeur par défaut ou résultat annotés) : les listes qu'elle
+    /// crée, à chaque niveau, y arrivent et prennent leur type, chaque
+    /// élément vérifié (voir `crate::listes_typees`) ; une liste qui existe
+    /// déjà reste telle quelle (l'annotation est vérifiée ensuite).
+    fn eval_attendu(&mut self, expr: &Expr, t: TypeListe, lieu: Lieu) -> FariResult<Value> {
+        let v = self.eval_marque(expr)?;
+        if let Value::List(l) = &v {
+            if l.marquee() {
+                crate::value::naitre(l, t, Endroit::new(OuElement::Lieu(lieu), t), &Chemin::Racine)?;
+            }
+        }
+        Ok(v)
+    }
+
+    /// Évalue une expression dont la valeur va à une place qui peut être
+    /// typée : chaque liste qu'elle crée (littéral, compréhension, `+`, `*`,
+    /// tranche, méthode ou prédéfinie créatrice), à chaque niveau, est
+    /// marquée si rien d'autre ne la tient ; elle prendra le type de sa
+    /// place en y arrivant (ou redeviendra sans type). `copie_profonde(u)`
+    /// marque toutes les listes de sa copie.
+    fn eval_marque(&mut self, expr: &Expr) -> FariResult<Value> {
         let v = match expr {
             Expr::Ternary { cond, then_val, else_val } => {
                 let c = self.eval_expr(cond)?;
                 let branche = if Self::verite(&c)? { then_val } else { else_val };
-                return self.eval_attendu(branche, t, lieu);
+                return self.eval_marque(branche);
             }
             Expr::BinOp { left, op: op @ (BinOp::Add | BinOp::Mul), right } => {
-                let l = self.eval_attendu(left, t, lieu)?;
-                let r = self.eval_attendu(right, t, lieu)?;
+                let l = self.eval_marque(left)?;
+                let r = self.eval_marque(right)?;
                 self.appliquer_binop(op, l, r)?
+            }
+            Expr::List(elems) => {
+                let vals: FariResult<Vec<Value>> = elems.iter().map(|e| self.eval_marque(e)).collect();
+                Value::List(FariList::nouvelle(vals?))
+            }
+            Expr::ListComp { expr: e, var, iter, cond } => self.comprehension(e, var, iter, cond.as_deref(), true)?,
+            Expr::Call { name, args, .. } if crate::listes_typees::copie_profonde(name, args) && self.predefinie(name) => {
+                let v = self.eval_expr(expr)?;
+                if let Value::List(l) = &v {
+                    crate::value::marquer_copie(l);
+                }
+                return Ok(v);
             }
             Expr::Call { name, .. } if crate::listes_typees::fonction_creatrice(name) && self.predefinie(name) => self.eval_expr(expr)?,
             Expr::MethodCall { method, .. } if crate::listes_typees::methode_creatrice(method) => self.eval_expr(expr)?,
-            Expr::List(_) | Expr::ListComp { .. } | Expr::Slice { .. } => self.eval_expr(expr)?,
+            Expr::Slice { .. } => self.eval_expr(expr)?,
             _ => return self.eval_expr(expr),
         };
         if let Value::List(l) = &v {
-            // Liste neuve : rien d'autre ne la tient (le compte le garantit
-            // même si une méthode d'archet porte le nom d'une créatrice).
-            if l.type_elements().is_none() && Arc::strong_count(&l.0) == 1 {
-                l.naitre(t, |n| OuElement::Lieu(lieu, n))?;
-            }
+            l.marquer();
         }
         Ok(v)
+    }
+
+    /// `a + b`, `a * b` hors d'une place typée, dans un programme qui écrit
+    /// une liste imbriquée : si un opérande crée des listes, elles sont
+    /// marquées, et naissent du type de l'autre opérande s'il est une liste
+    /// typée (`m + [[3]]`, comme `m.ajouter([3])`) ; celles qui restent
+    /// marquées redeviennent sans type.
+    #[cold]
+    #[inline(never)]
+    fn binop_entrante(&mut self, expr: &Expr, left: &Expr, right: &Expr) -> FariResult<Value> {
+        let predefinie = |n: &str| self.predefinie(n);
+        if !crate::listes_typees::cree_une_liste(left, &predefinie) && !crate::listes_typees::cree_une_liste(right, &predefinie) {
+            let Expr::BinOp { op, .. } = expr else { unreachable!() };
+            return self.eval_binop(left, op, right);
+        }
+        let v = self.eval_marque(expr)?;
+        self.effacer(&v);
+        Ok(v)
+    }
+
+    /// Une valeur partie à une place sans type : ses listes marquées
+    /// redeviennent sans type (sauf pour éprouver le contrôle des marques,
+    /// voir `crate::listes_typees::controle`).
+    fn effacer(&self, v: &Value) {
+        if !crate::listes_typees::controle_oubli() {
+            crate::value::effacer(v);
+        }
+    }
+
+    /// Numéro de l'argument d'un appel de méthode qui entre dans une liste
+    /// typée imbriquée (`m.ajouter(…)`, `m.inserer(i, …)`, `m.etendre(…)`) :
+    /// les listes qu'il crée y prennent leur type.
+    #[inline]
+    fn argument_entrant(obj: &Value, method: &str) -> Option<usize> {
+        if !crate::listes_typees::imbriquees_vues() {
+            return None;
+        }
+        match obj {
+            Value::List(l) if l.type_liste().is_some_and(|t| t.profondeur() > 1) => match method {
+                "ajouter" | "append" | "etendre" | "extend" => Some(0),
+                "inserer" | "insert" => Some(1),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// `nom(…)` appelle-t-il la fonction prédéfinie (et non une fonction du
@@ -1485,7 +1632,7 @@ impl Interpreter {
         let mut vals = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
             let attendu = params.get(i).and_then(|&j| {
-                Some((j, TypeElement::de_annotation(f.param_types.get(j)?.as_deref()?)?))
+                Some((j, TypeListe::de_annotation(f.param_types.get(j)?.as_deref()?)?))
             });
             vals.push(match attendu {
                 Some((j, t)) => self.eval_attendu(a, t, Lieu::Parametre { fonction: &f.name, parametre: &f.params[j] })?,
@@ -1499,7 +1646,7 @@ impl Interpreter {
     /// la fonction appelée, et vérifiée comme un argument si le paramètre
     /// est annoté (erreur à la ligne de l'appel).
     fn valeur_par_defaut(&mut self, func: &FariFunc, i: usize, expr: &Expr, line: usize) -> FariResult<Value> {
-        let v = match func.param_types.get(i).and_then(|t| t.as_deref()).and_then(TypeElement::de_annotation) {
+        let v = match func.param_types.get(i).and_then(|t| t.as_deref()).and_then(TypeListe::de_annotation) {
             Some(t) => {
                 let lieu = Lieu::Defaut { fonction: &func.name, parametre: &func.params[i] };
                 self.eval_attendu(expr, t, lieu).map_err(|e| e.with_line(line))?

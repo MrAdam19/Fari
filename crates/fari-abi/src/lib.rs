@@ -24,8 +24,9 @@ const _: () = assert!(core::mem::size_of::<usize>() == 8);
 /// Version du contrat : un socle ne reçoit que du code produit pour la même.
 /// (2 : les valeurs rendues passent par une adresse, voir [`Genre`] ;
 /// 3 : les listes ; 4 : `assaier`, erreurs avec suggestion, fonctions
-/// comme valeurs ; 5 : listes typées, `liste[entier]`…)
-pub const VERSION: u32 = 5;
+/// comme valeurs ; 5 : listes typées, `liste[entier]`… ; 6 : listes
+/// typées imbriquées, `liste[liste[entier]]`…)
+pub const VERSION: u32 = 6;
 
 // ─── Valeurs ──────────────────────────────────────────────────────────────
 
@@ -285,9 +286,8 @@ services! {
     /// nombre de paramètres, l'adresse de ses copies des variables
     /// ([`Valeur`] consécutives, empruntées : la fonction en prend une
     /// référence), leur nombre, et ses paramètres `liste[T]` (texte
-    /// constant : pour chacun, le code du type des éléments, un chiffre, 0
-    /// pour aucun, suivi de son nom, séparés par « \0 » ; 0 s'il n'y en a
-    /// pas).
+    /// constant : pour chacun, « code:nom », le code de son type de liste en
+    /// décimal, 0 pour aucun, séparés par « \0 » ; 0 s'il n'y en a pas).
     Fermeture(Mot, Mot, Mot, Mot, Mot, Mot) -> (Valeur);
     /// Copie numéro `i` (à partir de 0) des variables d'une fonction, avec
     /// une référence de plus. Arguments : la fonction, `i`.
@@ -298,17 +298,34 @@ services! {
     /// s'appelle pas, trop d'arguments, paramètre manquant ou de mauvais
     /// type ; 0 : aucune).
     AppelValeur(Contexte, Valeur, Mot, Mot, Mot) -> (Valeur);
-    /// Liste neuve à un endroit annoté `liste[T]` : elle naît typée (ses
-    /// éléments vérifiés) si rien d'autre ne la tient ; toute autre valeur
-    /// ne change pas. Arguments : code ([`verification`]) et noms de
-    /// l'endroit (comme [`Service::Verifier`]), code du type des éléments
-    /// (1 à 4 : entier, reel, bool, texte), valeur.
+    /// Valeur à un endroit annoté `liste[T]` : une liste marquée (créée par
+    /// l'expression, voir [`Service::MarquerListe`]) y naît typée, ses
+    /// éléments vérifiés, et ses listes marquées à chaque niveau ; toute
+    /// autre valeur ne change pas. Arguments : code ([`verification`]) et
+    /// noms de l'endroit (comme [`Service::Verifier`]), code du type de
+    /// liste (`fari_commun::types_liste::TypeListe`), valeur.
     NaitreListe(Contexte, Mot, Mot, Mot, Valeur) -> ();
     /// Argument d'une fonction appelée comme valeur, qui crée une liste :
-    /// si le paramètre est annoté `liste[T]`, la liste neuve naît typée.
-    /// Arguments : la fonction (toute autre valeur : rien), le numéro de
-    /// l'argument (à partir de 0), la valeur.
+    /// si le paramètre est annoté `liste[T]`, la liste marquée y naît
+    /// typée ; sinon ses listes marquées redeviennent sans type.
+    /// Arguments : la fonction, le numéro de l'argument (à partir de 0), la
+    /// valeur.
     NaitreArgument(Contexte, Valeur, Mot, Valeur) -> ();
+    /// Marque une liste que l'expression vient de créer (sans type, que rien
+    /// d'autre ne tient) : elle prendra le type de la place où elle arrive,
+    /// ou redeviendra sans type. Toute autre valeur ne change pas.
+    /// Arguments : la valeur, profonde (1 : `copie_profonde(u)`, toutes les
+    /// listes sans type de la copie).
+    MarquerListe(Valeur, Mot) -> ();
+    /// Les listes marquées d'une valeur qui ne va pas à une place typée
+    /// redeviennent sans type (`a + b` hors d'une place typée).
+    EffacerMarques(Valeur) -> ();
+    /// Contrôle des marques, réservé aux tests (`FARI_CONTROLE_MARQUES`) :
+    /// aucune liste accessible par les variables données, les variables
+    /// globales et ce qu'elles contiennent ne doit être marquée ; sinon, un
+    /// message et la fin du programme (code 70). Arguments : l'adresse des
+    /// variables ([`Valeur`] consécutives), leur nombre, la ligne.
+    ControlerMarques(Contexte, Mot, Mot, Mot) -> ();
 }
 
 /// Fonctions prédéfinies des programmes compilés ([`Service::Predefinie`]).

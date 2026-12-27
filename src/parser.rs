@@ -568,21 +568,29 @@ impl<'t> Parser<'t> {
         Ok(self.src[start..end].to_string())
     }
 
-    /// Annotation à crochets : `liste[entier]`, `liste[reel]`, `liste[bool]`
-    /// et `liste[texte]` sont rangées sans espaces ; les autres types
-    /// paramétrés (`liste[nombre]`, `liste[liste[entier]]`, `dict[texte,
-    /// entier]`) ne sont pas encore pris en charge : refus clair, au lieu
-    /// d'une annotation qu'aucune valeur ne pourrait satisfaire.
+    /// Annotation à crochets : `liste[T]` et les listes imbriquées
+    /// (`liste[liste[T]]`…, 63 niveaux au plus), T = `entier`, `reel`,
+    /// `bool` ou `texte`, sont rangées sans espaces ; les autres types
+    /// paramétrés (`liste[nombre]`, `liste[liste]`, `dict[texte, entier]`) ne
+    /// sont pas pris en charge : refus clair, au lieu d'une annotation
+    /// qu'aucune valeur ne pourrait satisfaire.
     fn type_parametre(&self, t: String) -> FariResult<String> {
+        use fari_commun::types_liste::{RefusType, TypeListe};
         let Some(i) = t.find('[') else { return Ok(t) };
         let range: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-        if fari_commun::types_liste::TypeElement::de_annotation(&range).is_some() {
-            crate::listes_typees::noter();
-            return Ok(range);
+        match TypeListe::lire(&range) {
+            Ok(Some(type_liste)) => {
+                crate::listes_typees::noter(type_liste.profondeur());
+                Ok(range)
+            }
+            Err(RefusType::SansElements) => Err(self.err(format!(
+                "Le type « {t} » n'est pas pris en charge : écrivez le type des éléments (liste[liste[entier]]…), ou « liste »."))),
+            Err(RefusType::TropDeNiveaux) => Err(self.err(format!(
+                "Le type « {t} » a trop de niveaux ({} au plus).", TypeListe::PROFONDEUR_MAX))),
+            _ => Err(self.err(format!(
+                "Le type « {t} » n'est pas encore pris en charge : annotez « {} », sans le type des éléments.",
+                t[..i].trim_end()))),
         }
-        Err(self.err(format!(
-            "Le type « {t} » n'est pas encore pris en charge : annotez « {} », sans le type des éléments.",
-            t[..i].trim_end())))
     }
 
     /// Seules les méthodes comptent dans le corps d'un archet.

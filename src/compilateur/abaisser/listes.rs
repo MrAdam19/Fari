@@ -88,7 +88,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let source = self.type_de(v.local);
         if self.sans_type.contains_key(&v.local) {
             self.refuser(format!(
-                "une liste sans type d'éléments là où « {} » est attendue : {SANS_RUNTIME}.", t.annotation()));
+                "une liste sans type d'éléments là où « {} » est attendue : {SANS_RUNTIME}.", TypeListe::simple(t).annotation()));
             return self.valeur_morte(attendu);
         }
         if source == attendu {
@@ -96,7 +96,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
         let article = if matches!(source, Type::Liste(_)) { "une" } else { "un" };
         self.refuser(format!(
-            "{article} « {} » là où « {} » est attendue : {SANS_RUNTIME}.", nom_type(source), t.annotation()));
+            "{article} « {} » là où « {} » est attendue : {SANS_RUNTIME}.", nom_type(source), TypeListe::simple(t).annotation()));
         self.valeur_morte(attendu)
     }
 
@@ -104,10 +104,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// `liste[T]` : une liste qu'elle crée y naît typée, comme
     /// `eval_attendu` dans l'interpréteur.
     pub(super) fn expr_liste_autonome(&mut self, e: &'p Expr, contexte: fir::ContexteListe) -> Result<Val, Erreur> {
-        let fir::ContexteListe::Connu { element, .. } = contexte else { return self.expr(e) };
-        let Some(t) = TypeElement::de_code(element) else { return self.expr(e) };
+        let fir::ContexteListe::Connu { type_liste, .. } = contexte else { return self.expr(e) };
+        // Une liste imbriquée est refusée sans runtime (voir `imbriquee`).
+        let Some(t) = TypeListe::de_code(type_liste).filter(|t| t.profondeur() == 1).map(TypeListe::base) else { return self.expr(e) };
         match e {
-            Expr::Ternary { cond, then_val, else_val } => self.ternaire(cond, then_val, else_val, Some(contexte)),
+            Expr::Ternary { cond, then_val, else_val } => self.ternaire(cond, then_val, else_val, Branches::Liste(contexte)),
             Expr::BinOp { left, op: op @ (BinOp::Add | BinOp::Mul), right } => {
                 let a = self.expr_liste(left, contexte)?;
                 let b = self.expr_liste(right, contexte)?;
@@ -145,7 +146,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let e = self.element_de(v.local).map_or("sans type", |e| nom_type(e.type_()));
                 self.refuser(format!(
                     "une liste d'éléments « {e} » là où « {} » est attendue (l'interpréteur refuse ses éléments) : \
-                     {SANS_RUNTIME}.", t.annotation()));
+                     {SANS_RUNTIME}.", TypeListe::simple(t).annotation()));
                 self.valeur_morte(attendu)
             }
         }
