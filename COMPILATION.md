@@ -1016,9 +1016,15 @@ segments du programme.
 > signal) et la sortie fermée (code 141). Les programmes y tournent sans
 > entrée : `entree` avec du texte sur l'entrée standard, et les erreurs
 > dont le message vient du système (fichier absent), n'y ont pas été
-> essayés. Pas encore essayé non plus : un vrai Mac Intel, une autre
-> version de macOS, un programme compilé sur le Mac même ou téléchargé
-> depuis Internet.
+> essayés. Pas encore essayé non plus : un vrai Mac Intel, un programme
+> compilé sur le Mac même.
+>
+> **Reçu par téléchargement : bloqué.** Un seul essai, le 27/12/2026, sur
+> un Mac Apple M5 (macOS 27.2.1, sans Rosetta), avec une archive zip reçue
+> par messagerie. Les 4 programmes ARM64 ont été arrêtés avant d'écrire
+> quoi que ce soit (voir plus bas) ; les 4 programmes x86-64 n'ont pas pu
+> être lancés, faute de Rosetta. Aucun résultat n'a donc été comparé sur ce
+> Mac, ni sur une version de macOS plus récente que celle de la CI.
 
 - `fari compiler --cible macos-aarch64` (Mac à puce Apple, macOS 11 ou
   plus récent) ou `--cible macos-x86_64` (Mac Intel, macOS 10.12 ou plus
@@ -1034,10 +1040,12 @@ segments du programme.
   celle que pose l'éditeur de liens d'Apple) : sans signature valide, un Mac
   à puce Apple refuse de lancer un programme. Sur un vrai Mac,
   `codesign --verify --strict` l'accepte (vérifié par la CI).
-- Il n'est pas notarié par Apple : un programme compilé sur le Mac même se
-  lance tel quel, mais un programme téléchargé depuis Internet est bloqué
-  par Gatekeeper la première fois (clic droit → Ouvrir, ou
-  `xattr -d com.apple.quarantine programme`).
+- **Limite : il n'est pas notarié par Apple.** Reçu par téléchargement,
+  il est bloqué par Gatekeeper, faute de notarisation. Constaté sur 4 programmes ARM64 sur 4 dans l'essai du 27/12/2026 :
+  quarantaine présente, signature ad hoc valide (`codesign`), avis de
+  Gatekeeper « rejected » (`spctl`), programme arrêté par le signal 9 avant
+  toute sortie. En dehors de la CI, aucune autre façon de le recevoir ou de
+  le lancer n'a été essayée.
 
 ## Tests
 
@@ -1161,8 +1169,9 @@ l'on compare deux structures circulaires distinctes.
 - Cinq cibles : Linux x86-64 et ARM64, Windows x86-64, macOS ARM64 et
   x86-64. Pas encore Windows ARM64 ni Linux sur d'autres processeurs.
 - macOS : essayé seulement sur un Mac à puce Apple sous macOS 15 (le
-  x86-64 par Rosetta 2, pas sur un vrai Mac Intel), et les programmes ne
-  sont pas notariés.
+  x86-64 par Rosetta 2, pas sur un vrai Mac Intel). Les programmes ne
+  sont pas notariés : reçus par téléchargement, ils sont bloqués par
+  Gatekeeper (voir [macOS](#macos)).
 - Le socle n'est téléchargé que pour une version publiée avec lui. Les
   releases le joignent à partir de la prochaine. Pour une version de
   développement, on le construit depuis les sources.
