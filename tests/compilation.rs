@@ -1560,19 +1560,23 @@ fn listes_imbriquees_controle_eprouve() {
 #[test]
 fn listes_imbriquees_sans_runtime() {
     // Le niveau 4 refuse les listes imbriquées (le mode automatique prend
-    // alors le socle).
-    for (nom, source) in [
-        ("imbriquee_variable", "quet m: liste[liste[entier]] <- [[1]]\ndist m[1][1]\n"),
-        ("imbriquee_parametre", "savir f(m: liste[liste[entier]]) rend entier:\n    rendre 1\nci fine\ndist f([[1]])\n"),
-        ("imbriquee_defaut", "savir d(p: liste[liste[entier]] <- [[0]]):\n    rendre p\nci fine\nquet q <- d()\ndist q\n"),
-        ("imbriquee_lambda", "quet g <- savir(p: liste[liste[entier]]) rend liste[liste[entier]]: p\ndist g([[1], [2]])\n"),
-    ] {
-        let d = dossier(&format!("listes_{nom}"));
-        std::fs::write(d.join("prog.fari"), source).unwrap();
-        let c = compiler_avec(&d, &["--autonome"], "prog");
-        let e = texte(&c.stderr);
-        assert_eq!(c.status.code(), Some(1), "[{nom}] {e}");
-        assert!(e.contains("les listes imbriquées (« liste[liste[entier]] ») : "), "[{nom}] {e}");
+    // alors le socle). Il ne vise pas encore macOS (« --autonome » y est
+    // refusé d'emblée) : seule cette partie est sautée ; la comparaison de
+    // l'interpréteur et du socle tourne partout.
+    if !macos() {
+        for (nom, source) in [
+            ("imbriquee_variable", "quet m: liste[liste[entier]] <- [[1]]\ndist m[1][1]\n"),
+            ("imbriquee_parametre", "savir f(m: liste[liste[entier]]) rend entier:\n    rendre 1\nci fine\ndist f([[1]])\n"),
+            ("imbriquee_defaut", "savir d(p: liste[liste[entier]] <- [[0]]):\n    rendre p\nci fine\nquet q <- d()\ndist q\n"),
+            ("imbriquee_lambda", "quet g <- savir(p: liste[liste[entier]]) rend liste[liste[entier]]: p\ndist g([[1], [2]])\n"),
+        ] {
+            let d = dossier(&format!("listes_{nom}"));
+            std::fs::write(d.join("prog.fari"), source).unwrap();
+            let c = compiler_avec(&d, &["--autonome"], "prog");
+            let e = texte(&c.stderr);
+            assert_eq!(c.status.code(), Some(1), "[{nom}] {e}");
+            assert!(e.contains("les listes imbriquées (« liste[liste[entier]] ») : "), "[{nom}] {e}");
+        }
     }
     identique("listes_imbriquees_mode_automatique", "quet m: liste[liste[entier]] <- [[1], [2]]\ndist m[2][1]\n", "2\n");
     identique("listes_imbriquees_mode_automatique_defaut",
