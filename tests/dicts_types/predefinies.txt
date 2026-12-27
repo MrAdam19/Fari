@@ -26,3 +26,6 @@ duree refus : monde_mettre_a_jour(): valeur de dict[texte, reel], clé 'mort' �
 {x: 1.0, duree: 0.0}
 animation refus : animation_relancer(): valeur de dict[texte, entier], clé 'debut' — type 'entier' attendu, reçu 'reel' (valeur : 0.0).
 {ips: 10}
+objet_ajouter mobile refus : objet_ajouter(): valeur de dict[texte, reel], clé 'sur_sol' — type 'reel' attendu, reçu 'bool' (valeur : faux).
+{x: 1.0, y: 2.0, vx: 3.0} 0
+{sur_sol: faux, mort: vrai} 0

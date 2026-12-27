@@ -790,6 +790,24 @@ mod tests {
     }
 
     #[test]
+    fn objet_type_que_la_physique_refuse_reste_intact() {
+        // Devant un solide, la physique écrit `sur_sol`…, des booléens : un
+        // `dict[texte, reel]` les refuse, et la position calculée avec eux
+        // n'est pas écrite non plus. Sans solide, l'objet avance.
+        use crate::value::{FariDict, TypeDict};
+        use fari_runtime::messages::OuElement;
+        let d = FariDict::nouveau([("x", f(1.0)), ("y", f(2.0)), ("vx", f(60.0)), ("r", f(5.0))].map(|(k, v)| (k.to_string(), v)).into());
+        d.naitre(TypeDict::lire("dict[texte, reel]").ok().flatten().unwrap(), OuElement::Methode("objet")).unwrap();
+        let mur = obj(vec![("x", f(100.0)), ("y", f(-50.0)), ("l", f(4.0)), ("h", f(100.0)), ("solide", Value::Bool(true))]);
+        let e = physique(&[Value::Dict(d.clone()), mur], 0.5, "monde_jouer", 7).unwrap_err();
+        assert_eq!(e.message, "monde_jouer(): valeur de dict[texte, reel], clé 'sur_sol' — type 'reel' attendu, reçu 'bool' (valeur : faux).");
+        assert_eq!(e.line, Some(7));
+        assert_eq!(Value::Dict(d.clone()).to_display(), "{x: 1.0, y: 2.0, vx: 60.0, r: 5.0}");
+        physique(&[Value::Dict(d.clone())], 0.5, "monde_jouer", 7).unwrap();
+        assert_eq!(Value::Dict(d).to_display(), "{x: 31.0, y: 2.0, vx: 60.0, r: 5.0, vy: 0.0}");
+    }
+
+    #[test]
     fn paires_par_grille() {
         let formes: Vec<(usize, Forme)> = (0..50).map(|i| (i, Forme::Rect(Rect::from_min_size(Pos2::new(i as f32 * 10.0, 0.0), Vec2::new(12.0, 12.0))))).collect();
         let p = paires(&formes);

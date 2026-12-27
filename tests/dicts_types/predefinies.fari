@@ -56,3 +56,10 @@ objets_vider()
 quet an: dict[texte, entier] <- {"ips": 10}
 essai("animation", savir(): animation_relancer(an))
 dist an
+quet am: dict[texte, reel] <- {"x": 1.0, "y": 2.0, "vx": 3.0}
+essai("objet_ajouter mobile", savir(): objet_ajouter(am))
+dist(am, longueur(objets()))
+quet drapeaux: dict[texte, bool] <- {"sur_sol": faux}
+objet_ajouter(drapeaux)
+objet_retirer(drapeaux)
+dist(drapeaux, longueur(objets()))
