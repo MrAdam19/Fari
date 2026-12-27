@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use indexmap::IndexMap;
-pub use fari_commun::types_liste::{TypeElement, TypeListe, CODE_MARQUE};
+pub use fari_commun::types_liste::{TypeConteneur, TypeDict, TypeElement, TypeListe, CODE_MARQUE};
 use fari_runtime::messages::{self as msg, Chemin, OuElement};
 use std::borrow::Cow;
 
@@ -186,17 +186,17 @@ impl FariList {
     }
 }
 
-/// Endroit où des éléments entrent dans une liste typée, pour les messages :
-/// `ou`, et le type de la liste qui reçoit là.
+/// Endroit où des éléments entrent dans un conteneur typé, pour les
+/// messages : `ou`, et le type de la liste ou du dictionnaire qui reçoit là.
 #[derive(Clone, Copy, Debug)]
 pub struct Endroit<'a> {
     pub ou: OuElement<'a>,
-    pub liste: TypeListe,
+    pub conteneur: TypeConteneur,
 }
 
 impl<'a> Endroit<'a> {
-    pub fn new(ou: OuElement<'a>, liste: TypeListe) -> Self {
-        Endroit { ou, liste }
+    pub fn new(ou: OuElement<'a>, conteneur: impl Into<TypeConteneur>) -> Self {
+        Endroit { ou, conteneur: conteneur.into() }
     }
 }
 
@@ -241,22 +241,20 @@ pub fn verifier_elements(t: TypeListe, elements: &[Value], endroit: Endroit) -> 
 /// une liste existante sans type est refusée.
 pub fn verifier_element(t: TypeListe, v: &Value, endroit: Endroit, chemin: &Chemin) -> Result<(), FariError> {
     let refus = |attendu: &str, recu: &str| {
-        FariError::new(msg::element_mauvais_type(endroit.ou, &endroit.liste.annotation(), chemin, attendu, recu, &v.to_display()))
+        FariError::new(msg::element_mauvais_type(endroit.ou, &endroit.conteneur.annotation(), chemin, attendu, recu, &v.to_display()))
     };
     match t.interieur() {
         None => match (t.base(), v) {
             (base, v) if convient(base, v) => Ok(()),
             (TypeElement::Entier, Value::Grand(_)) => {
-                Err(FariError::new(msg::element_trop_grand(endroit.ou, &endroit.liste.annotation(), chemin, &v.to_display())))
+                Err(FariError::new(msg::element_trop_grand(endroit.ou, &endroit.conteneur.annotation(), chemin, &v.to_display())))
             }
-            (base, Value::List(l)) => Err(refus(base.nom(), &l.annotation())),
-            (base, _) => Err(refus(base.nom(), v.type_name())),
+            (base, _) => Err(refus(base.nom(), &v.annotation())),
         },
         Some(interieur) => match v {
             Value::List(l) if l.marquee() => naitre(l, interieur, endroit, chemin),
             Value::List(l) if l.type_liste() == Some(interieur) => Ok(()),
-            Value::List(l) => Err(refus(&interieur.annotation(), &l.annotation())),
-            _ => Err(refus(&interieur.annotation(), v.type_name())),
+            _ => Err(refus(&interieur.annotation(), &v.annotation())),
         },
     }
 }
@@ -292,7 +290,10 @@ pub fn marquer_copie(l: &FariList) {
     if l.code() != 0 || Arc::strong_count(&l.0) != 1 {
         return;
     }
-    let mut pile = vec![l.clone()];
+    marquer_toutes(vec![l.clone()]);
+}
+
+fn marquer_toutes(mut pile: Vec<FariList>) {
     while let Some(l) = pile.pop() {
         if l.code() != 0 {
             continue;
@@ -305,15 +306,215 @@ pub fn marquer_copie(l: &FariList) {
     }
 }
 
+/// Contenu d'un dictionnaire : ses paires et, pour un dictionnaire typé
+/// (`dict[texte, entier]`…), son type.
+#[derive(Debug)]
+pub struct Dict {
+    paires: Mutex<IndexMap<String, Value>>,
+    /// 0 : dictionnaire sans type ; 1 à 252 : code du type
+    /// ([`TypeDict::code`]). Un type posé ne change plus.
+    code: AtomicU8,
+}
+
+/// Paires d'un dictionnaire, lues sous son verrou. En lecture seule : tout
+/// ce qui ajoute une valeur passe par une méthode de [`FariDict`], qui
+/// vérifie le type.
+pub struct LectureDict<'a>(std::sync::MutexGuard<'a, IndexMap<String, Value>>);
+
+impl std::ops::Deref for LectureDict<'_> {
+    type Target = IndexMap<String, Value>;
+
+    #[inline]
+    fn deref(&self) -> &IndexMap<String, Value> {
+        &self.0
+    }
+}
+
+impl Dict {
+    /// Verrouille les paires, pour les lire.
+    #[inline]
+    pub fn verrou(&self) -> LectureDict<'_> {
+        LectureDict(self.paires.verrou())
+    }
+}
+
 #[derive(Clone, Debug)]
-pub struct FariDict(pub Arc<Mutex<IndexMap<String, Value>>>);
+pub struct FariDict(pub Arc<Dict>);
 
 impl FariDict {
+    /// Nouveau dictionnaire sans type.
+    pub fn nouveau(paires: IndexMap<String, Value>) -> FariDict {
+        FariDict::type_sur(paires, None)
+    }
+
+    /// Nouveau dictionnaire de type `t`, sans vérification (paires déjà
+    /// sûres).
+    fn type_sur(paires: IndexMap<String, Value>, t: Option<TypeDict>) -> FariDict {
+        FariDict(Arc::new(Dict { paires: Mutex::new(paires), code: AtomicU8::new(t.map_or(0, TypeDict::code)) }))
+    }
+
+    /// Type du dictionnaire (`None` : sans type).
+    #[inline]
+    pub fn type_dict(&self) -> Option<TypeDict> {
+        match self.0.code.load(Ordering::Relaxed) {
+            0 => None,
+            code => TypeDict::de_code(code),
+        }
+    }
+
+    /// Annotation du dictionnaire : `dict` ou `dict[texte, entier]`…
+    pub fn annotation(&self) -> Cow<'static, str> {
+        self.type_dict().map_or(Cow::Borrowed("dict"), TypeDict::annotation)
+    }
+
     /// Copie des paires, prise sous le verrou puis relâchée (voir
     /// [`FariList::elements`]).
     pub fn paires(&self) -> IndexMap<String, Value> {
         self.0.verrou().clone()
     }
+
+    /// Copie (`copier()`) : du même type, elle partage les valeurs.
+    pub fn copie(&self) -> FariDict {
+        FariDict::type_sur(self.paires(), self.type_dict())
+    }
+
+    /// Un dictionnaire sans type que rien d'autre ne tient (il vient de
+    /// naître) prend le type `t`, chaque valeur vérifiée (une liste marquée
+    /// prend le type de sa place) ; refusé, il ne sert à rien d'autre. Un
+    /// dictionnaire qui existait déjà n'est pas touché.
+    pub fn naitre(&self, t: TypeDict, ou: OuElement) -> Result<(), FariError> {
+        if self.type_dict().is_some() || Arc::strong_count(&self.0) != 1 {
+            return Ok(());
+        }
+        verifier_paires(t, &self.paires(), ou)?;
+        self.0.code.store(t.code(), Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// `d[idx] <- v`. Dans un dictionnaire typé, la clé doit être un texte et
+    /// la valeur du bon type (une liste marquée prend ce type) ; un refus
+    /// laisse le dictionnaire intact.
+    fn poser_indice(&self, idx: &Value, v: Value) -> Result<(), FariError> {
+        self.poser_verifie(idx, v, None)
+    }
+
+    /// `d.definir(idx, v)` : comme `d[idx] <- v`.
+    pub fn definir(&self, idx: &Value, v: Value) -> Result<(), FariError> {
+        self.poser_verifie(idx, v, Some("definir"))
+    }
+
+    fn poser_verifie(&self, idx: &Value, v: Value, methode: Option<&str>) -> Result<(), FariError> {
+        let cle = idx.to_display();
+        if let Some(t) = self.type_dict() {
+            if !matches!(idx, Value::Str(_)) {
+                return Err(FariError::new(msg::cle_pas_texte(&t.annotation(), &idx.annotation(), &cle)));
+            }
+            let (ou, chemin) = match methode {
+                Some(m) => (OuElement::Methode(m), Chemin::Cle(&Chemin::Racine, &cle)),
+                None => (OuElement::Cle(&cle), Chemin::Racine),
+            };
+            verifier_element(t.valeurs(), &v, Endroit::new(ou, t), &chemin)?;
+        }
+        self.0.paires.verrou().insert(cle, v);
+        Ok(())
+    }
+
+    /// Une prédéfinie (`fonction`, citée par le message) pose `v` sous la
+    /// clé `cle`, vérifiée si le dictionnaire est typé.
+    pub fn poser(&self, fonction: &str, cle: impl Into<String>, v: Value) -> Result<(), FariError> {
+        let cle = cle.into();
+        self.verifier(fonction, &cle, &v)?;
+        self.0.paires.verrou().insert(cle, v);
+        Ok(())
+    }
+
+    /// `v` peut-elle entrer sous la clé `cle` ? (voir [`FariDict::poser`] ;
+    /// pour qui vérifie tout avant de modifier.)
+    pub fn verifier(&self, fonction: &str, cle: &str, v: &Value) -> Result<(), FariError> {
+        match self.type_dict() {
+            Some(t) => verifier_element(t.valeurs(), v, Endroit::new(OuElement::Methode(fonction), t), &Chemin::Cle(&Chemin::Racine, cle)),
+            None => Ok(()),
+        }
+    }
+
+    /// Comme [`FariDict::poser`], si la clé n'y est pas. `v` : une valeur
+    /// neuve (une liste y prend le type des valeurs).
+    pub fn poser_si_absente(&self, fonction: &str, cle: &str, v: Value) -> Result<(), FariError> {
+        if self.0.verrou().contains_key(cle) {
+            return Ok(());
+        }
+        if self.type_dict().is_some() {
+            if let Value::List(l) = &v {
+                l.marquer();
+            }
+            self.verifier(fonction, cle, &v)?;
+        }
+        self.0.paires.verrou().entry(cle.to_string()).or_insert(v);
+        Ok(())
+    }
+
+    /// Une prédéfinie pose plusieurs champs d'un coup, tous vérifiés avant
+    /// le premier.
+    pub fn poser_champs(&self, fonction: &str, champs: Vec<(&str, Value)>) -> Result<(), FariError> {
+        if self.type_dict().is_some() {
+            champs.iter().try_for_each(|(k, v)| self.verifier(fonction, k, v))?;
+        }
+        self.0.paires.verrou().extend(champs.into_iter().map(|(k, v)| (k.to_string(), v)));
+        Ok(())
+    }
+
+    /// Ajoute toutes les paires (`d.mettre_a_jour(autre)`), vérifiées avant
+    /// la première : un refus laisse le dictionnaire intact.
+    pub fn poser_toutes(&self, fonction: &str, paires: IndexMap<String, Value>) -> Result<(), FariError> {
+        if let Some(t) = self.type_dict() {
+            verifier_paires(t, &paires, OuElement::Methode(fonction))?;
+        }
+        self.0.paires.verrou().extend(paires);
+        Ok(())
+    }
+
+    /// Retire une clé (les autres gardent leur ordre) et rend sa valeur.
+    pub fn retirer(&self, cle: &str) -> Option<Value> {
+        self.0.paires.verrou().shift_remove(cle)
+    }
+
+    /// Retire toutes les clés.
+    pub fn vider(&self) {
+        self.0.paires.verrou().clear();
+    }
+}
+
+/// Les valeurs de `paires` conviennent-elles à un dictionnaire de type `t`
+/// (dans l'ordre ; les listes marquées y prennent leur type) ?
+fn verifier_paires(t: TypeDict, paires: &IndexMap<String, Value>, ou: OuElement) -> Result<(), FariError> {
+    let endroit = Endroit::new(ou, t);
+    paires.iter().try_for_each(|(k, v)| verifier_element(t.valeurs(), v, endroit, &Chemin::Cle(&Chemin::Racine, k)))
+}
+
+/// Nouveau dictionnaire de type `t`, fait des paires d'un littéral ou d'une
+/// compréhension arrivés à l'endroit `ou`, chaque valeur vérifiée.
+/// `cle_refusee` : la première clé qui n'était pas un texte (son type et son
+/// affichage).
+pub fn dict_neuf(
+    paires: IndexMap<String, Value>, cle_refusee: Option<(Cow<'static, str>, String)>, t: TypeDict, ou: OuElement,
+) -> Result<FariDict, FariError> {
+    if let Some((recu, cle)) = cle_refusee {
+        return Err(FariError::new(msg::cle_pas_texte(&t.annotation(), &recu, &cle)));
+    }
+    verifier_paires(t, &paires, ou)?;
+    Ok(FariDict::type_sur(paires, Some(t)))
+}
+
+/// Marque toutes les listes sans type de `copie`, copie profonde neuve d'un
+/// dictionnaire (comme [`marquer_copie`] pour une liste).
+pub fn marquer_copie_dict(copie: &FariDict) {
+    if copie.type_dict().is_some() || Arc::strong_count(&copie.0) != 1 {
+        return;
+    }
+    marquer_toutes(copie.0.verrou().values().filter_map(|v| match v {
+        Value::List(l) => Some(l.clone()),
+        _ => None,
+    }).collect());
 }
 
 #[derive(Clone, Debug)]
@@ -456,6 +657,17 @@ impl Value {
             Value::Intervalle(_) => "intervalle",
             Value::Musique(m) => crate::musique::valeur::type_nom(m),
             Value::Science(s) => crate::science::type_nom(s),
+        }
+    }
+
+    /// Type d'une valeur dans un message : celui d'une liste ou d'un
+    /// dictionnaire typés en entier (`liste[entier]`), sinon
+    /// [`Value::type_name`].
+    pub fn annotation(&self) -> Cow<'static, str> {
+        match self {
+            Value::List(l) => l.annotation(),
+            Value::Dict(d) => d.annotation(),
+            _ => Cow::Borrowed(self.type_name()),
         }
     }
 
@@ -912,10 +1124,7 @@ impl Value {
                 list[i] = val;
                 Ok(())
             }
-            Value::Dict(d) => {
-                d.0.verrou().insert(idx.to_display(), val);
-                Ok(())
-            }
+            Value::Dict(d) => d.poser_indice(idx, val),
             Value::Matrice(m) => crate::maths::matrice::index_set(m, idx, val),
             Value::Science(s) => crate::science::indexer_poser(s, idx, val),
             _ => Err(FariError::new(format!("'{}' n'est pas indexable.", self.type_name()))),
@@ -949,11 +1158,11 @@ impl Value {
             Value::Dict(d) => {
                 let id = adresse(&d.0);
                 if let Some(copie) = deja(id, ancetres) { return copie; }
-                let copie = FariDict(Arc::new(Mutex::new(IndexMap::new())));
+                let copie = FariDict::type_sur(IndexMap::new(), d.type_dict());
                 ancetres.push((id, Value::Dict(copie.clone())));
                 let paires: IndexMap<String, Value> = d.paires().iter().map(|(k, v)| (k.clone(), v.copie_profonde(ancetres))).collect();
                 ancetres.pop();
-                *copie.0.verrou() = paires;
+                *copie.0.paires.verrou() = paires;
                 Value::Dict(copie)
             }
             Value::Set(s) => {

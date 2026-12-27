@@ -25,8 +25,9 @@ const _: () = assert!(core::mem::size_of::<usize>() == 8);
 /// (2 : les valeurs rendues passent par une adresse, voir [`Genre`] ;
 /// 3 : les listes ; 4 : `assaier`, erreurs avec suggestion, fonctions
 /// comme valeurs ; 5 : listes typées, `liste[entier]`… ; 6 : listes
-/// typées imbriquées, `liste[liste[entier]]`…)
-pub const VERSION: u32 = 6;
+/// typées imbriquées, `liste[liste[entier]]`… ; 7 : dictionnaires typés,
+/// `dict[texte, entier]`…, et `de i: entier`)
+pub const VERSION: u32 = 7;
 
 // ─── Valeurs ──────────────────────────────────────────────────────────────
 
@@ -267,6 +268,11 @@ services! {
     /// `dict[cle] <- valeur` : la clé est le texte affiché de `cle` (le
     /// dictionnaire prend une référence de la valeur).
     DictPoser(Valeur, Valeur, Valeur) -> ();
+    /// Clé d'un dictionnaire en construction qui va à une place typée
+    /// (`dict[texte, V]`), avant sa valeur : si elle n'est pas un texte, le
+    /// dictionnaire la note, et sa naissance sera refusée. Arguments : le
+    /// dictionnaire, la clé (avant d'être changée en texte).
+    DictNoterCle(Valeur, Valeur) -> ();
     /// Fonction prédéfinie. Arguments : son numéro dans
     /// [`predefinie::NOMS`] (le nom appelé), l'adresse des arguments
     /// ([`Valeur`] consécutives, empruntées), leur nombre, la ligne de
@@ -285,9 +291,10 @@ services! {
     /// son nom (texte constant : « <lambda> » ou celui de la fonction), son
     /// nombre de paramètres, l'adresse de ses copies des variables
     /// ([`Valeur`] consécutives, empruntées : la fonction en prend une
-    /// référence), leur nombre, et ses paramètres `liste[T]` (texte
-    /// constant : pour chacun, « code:nom », le code de son type de liste en
-    /// décimal, 0 pour aucun, séparés par « \0 » ; 0 s'il n'y en a pas).
+    /// référence), leur nombre, et ses paramètres `liste[T]` ou
+    /// `dict[texte, V]` (texte constant : pour chacun, « code:nom », le code
+    /// de son type (`TypeConteneur`) en décimal, 0 pour aucun, séparés par
+    /// « \0 » ; 0 s'il n'y en a pas).
     Fermeture(Mot, Mot, Mot, Mot, Mot, Mot) -> (Valeur);
     /// Copie numéro `i` (à partir de 0) des variables d'une fonction, avec
     /// une référence de plus. Arguments : la fonction, `i`.
@@ -298,22 +305,26 @@ services! {
     /// s'appelle pas, trop d'arguments, paramètre manquant ou de mauvais
     /// type ; 0 : aucune).
     AppelValeur(Contexte, Valeur, Mot, Mot, Mot) -> (Valeur);
-    /// Valeur à un endroit annoté `liste[T]` : une liste marquée (créée par
-    /// l'expression, voir [`Service::MarquerListe`]) y naît typée, ses
-    /// éléments vérifiés, et ses listes marquées à chaque niveau ; toute
-    /// autre valeur ne change pas. Arguments : code ([`verification`]) et
-    /// noms de l'endroit (comme [`Service::Verifier`]), code du type de
-    /// liste (`fari_commun::types_liste::TypeListe`), valeur.
+    /// Valeur à un endroit annoté `liste[T]` ou `dict[texte, V]` : un
+    /// conteneur marqué (créé par l'expression, voir
+    /// [`Service::MarquerListe`]) y naît typé, ses éléments vérifiés, et ses
+    /// listes marquées à chaque niveau ; toute autre valeur ne change pas.
+    /// Arguments : code ([`verification`]) et noms de l'endroit (comme
+    /// [`Service::Verifier`]), code du type
+    /// (`fari_commun::types_liste::TypeConteneur` : 1 à 252 pour une liste,
+    /// 256 de plus pour un dictionnaire), valeur.
     NaitreListe(Contexte, Mot, Mot, Mot, Valeur) -> ();
-    /// Argument d'une fonction appelée comme valeur, qui crée une liste :
-    /// si le paramètre est annoté `liste[T]`, la liste marquée y naît
-    /// typée ; sinon ses listes marquées redeviennent sans type.
+    /// Argument d'une fonction appelée comme valeur, qui crée une liste ou
+    /// un dictionnaire : si le paramètre est annoté `liste[T]` ou
+    /// `dict[texte, V]`, le conteneur marqué y naît typé ; sinon ses marques
+    /// sont effacées.
     /// Arguments : la fonction, le numéro de l'argument (à partir de 0), la
     /// valeur.
     NaitreArgument(Contexte, Valeur, Mot, Valeur) -> ();
-    /// Marque une liste que l'expression vient de créer (sans type, que rien
-    /// d'autre ne tient) : elle prendra le type de la place où elle arrive,
-    /// ou redeviendra sans type. Toute autre valeur ne change pas.
+    /// Marque une liste ou un dictionnaire que l'expression vient de créer
+    /// (sans type, que rien d'autre ne tient) : il prendra le type de la
+    /// place où il arrive, ou redeviendra sans type. Toute autre valeur ne
+    /// change pas.
     /// Arguments : la valeur, profonde (1 : `copie_profonde(u)`, toutes les
     /// listes sans type de la copie).
     MarquerListe(Valeur, Mot) -> ();
@@ -578,6 +589,9 @@ pub mod borne {
     pub const DEBUT: u64 = 0;
     pub const FIN: u64 = 1;
     pub const PAS: u64 = 2;
+    /// À ajouter pour `de i: entier <- …` : un entier de 64 bits, sans
+    /// conversion.
+    pub const STRICTE: u64 = 1 << 8;
 }
 
 /// Codes d'opération de [`Service::Operation`].

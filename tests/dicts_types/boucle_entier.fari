@@ -1,0 +1,98 @@
+de i: entier <- 1 jusques a 3:
+    quet k: entier <- i * 2
+    i <- i + 10
+    dist(i, k)
+ci fine
+quet j <- "dehors"
+de j:entier <- 3 jusques a 1 pas -1:
+    dist j
+ci fine
+dist j
+de i: entier <- 1 jusques a 2:
+    assaier:
+        i <- "a"
+    si damno e:
+        dist "refus : " + e
+    ci fine
+    dist i
+ci fine
+de i: entier <- 9223372036854775806 jusques a 9223372036854775807:
+    dist i
+ci fine
+de i: entier <- -9223372036854775807 jusques a -9223372036854775808 pas -1:
+    dist i
+ci fine
+de i: entier <- 9223372036854775807 jusques a 9223372036854775807:
+    assaier:
+        dist i + 1
+    si damno e:
+        dist "refus : " + e
+    ci fine
+ci fine
+de i <- 9223372036854775807 jusques a 9223372036854775807:
+    dist i + 1
+ci fine
+assaier:
+    de i: entier <- 1.9 jusques a 3:
+        dist i
+    ci fine
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    de i: entier <- 1 jusques a "3":
+        dist i
+    ci fine
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    de i: entier <- 1 jusques a 3 pas vrai:
+        dist i
+    ci fine
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    de i: entier <- 1 jusques a 2 ** 64:
+        dist i
+    ci fine
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    de i: entier <- 1 jusques a 3 pas 0:
+        dist i
+    ci fine
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    de i: entier <- nul jusques a 3:
+        dist i
+    ci fine
+si damno e:
+    dist "refus : " + e
+ci fine
+de i <- 1.9 jusques a "2":
+    dist i
+ci fine
+quet fs <- []
+de i: entier <- 1 jusques a 3:
+    fs.ajouter(savir(): i * 10)
+ci fine
+dist(fs[1](), fs[3]())
+savir somme(n: entier) rend entier:
+    quet s: entier <- 0
+    de i: entier <- 1 jusques a n:
+        si i % 2 == 0:
+            avant
+        ci fine
+        si i > 7:
+            cessar
+        ci fine
+        s +<- i
+    ci fine
+    rendre s
+ci fine
+dist somme(100)

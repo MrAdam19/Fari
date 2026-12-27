@@ -1,0 +1,16 @@
+quet d <- {"nom": "Ada", 3: 4, "l": [1], vrai: nul}
+d[5] <- 2.5
+d.definir(6, [2])
+d.mettre_a_jour({"l": ["x"]})
+d["l"].ajouter(1.5)
+quet s: dict <- {"a": 1}
+s["b"] <- "texte"
+dist(d, s, type(s), d[3], d.obtenir("absente"))
+savir f(x: dict) rend dict:
+    x["ajout"] <- {}
+    rendre x
+ci fine
+dist f({"k": 1})
+de i <- 1 jusques a 2:
+    dist i
+ci fine

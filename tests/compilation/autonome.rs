@@ -89,7 +89,7 @@ fn autonome_ir_du_sous_ensemble() {
 fn autonome_refus() {
     let cas: &[(&str, &str, &str)] = &[
         ("entier_libre", "dist(1)\nquet t <- 3\ndist(t)\n", "Ligne 2 — « t » n'a pas de type : sans annotation, un entier est sans limite. Écrivez « quet t: entier <- … »"),
-        ("boucle", "quet s: entier <- 0\nde i <- 1 jusques a 3:\n    s <- s + i\nci fine\n", "Ligne 3 — calcul sur « i », variable de boucle : c'est un entier sans type (sans limite). Copiez-la dans une variable typée (« quet k: entier <- i »)"),
+        ("boucle", "quet s: entier <- 0\nde i <- 1 jusques a 3:\n    s <- s + i\nci fine\n", "Ligne 3 — calcul sur « i », variable de boucle : c'est un entier sans type (sans limite). Écrivez « de i: entier <- … »"),
         ("chiffres", "dist(7 // 2)\n", "Ligne 1 — calcul entre entiers écrits en chiffres"),
         ("parametre", "savir f(n):\n    rendre n\nci fine\ndist(f(2))\n", "Ligne 1 — le paramètre « n » de « f » n'a pas de type : écrivez « n: entier » (ou reel, bool, texte, ou une liste typée : liste[entier], liste[liste[texte]]…)."),
         ("sans_rend", "savir f(n: entier):\n    rendre n + 1\nci fine\ndist(f(2))\n", "Ligne 1 — « f » rend une valeur sans en déclarer le type : écrivez « rend entier » (ou reel, bool, texte, ou une liste typée : liste[entier], liste[liste[texte]]…)."),

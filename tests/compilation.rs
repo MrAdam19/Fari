@@ -1557,6 +1557,108 @@ fn listes_imbriquees_controle_eprouve() {
     assert_eq!((normal.sortie.as_str(), normal.code), ("[[5]]\n", Some(0)), "{normal:?}");
 }
 
+// ─── Dictionnaires typés ──────────────────────────────────────────────────
+
+/// Les programmes de `tests/dicts_types.rs` que le sous-ensemble compilé
+/// couvre : même source, même sortie attendue.
+macro_rules! dicts_types {
+    ($($test:ident $nom:literal),* $(,)?) => {
+        $(#[test]
+        fn $test() {
+            controle_des_marques();
+            identique(
+                concat!("dicts_types_", $nom),
+                include_str!(concat!("dicts_types/", $nom, ".fari")),
+                include_str!(concat!("dicts_types/", $nom, ".txt")),
+            );
+        })*
+    };
+}
+
+dicts_types!(
+    dicts_types_naissance "naissance",
+    dicts_types_fonctions "fonctions",
+    dicts_types_cles_et_messages "cles_et_messages",
+    dicts_types_refus_sans_effet "refus_sans_effet",
+    dicts_types_listes_ajoutees "listes_ajoutees",
+    dicts_types_partage_et_copies "partage_et_copies",
+    dicts_types_conversion "conversion",
+    dicts_types_lecture_et_ordre "lecture_et_ordre",
+    dicts_types_interruptions "interruptions",
+    dicts_types_arguments "arguments",
+    dicts_types_places_sans_type "places_sans_type",
+    dicts_types_cycles "cycles",
+    dicts_types_boucle_entier "boucle_entier",
+    dicts_types_sans_dict_type "sans_dict_type",
+);
+
+#[test]
+fn dicts_types_erreurs() {
+    // Une erreur que rien n'attrape : même message, même ligne, même code.
+    controle_des_marques();
+    for (i, (source, sortie, message)) in [
+        ("quet d: dict[texte, entier] <- {}\ndist 1\nd[\"a\"] <- \"x\"\n", "1\n",
+            "Ligne 3 — Clé 'a' : valeur de dict[texte, entier] — type 'entier' attendu, reçu 'texte' (valeur : x)."),
+        ("quet t: dict[texte, liste[entier]] <- {\"a\": [1, 2.5]}\n", "",
+            "Ligne 1 — Variable 't' : clé 'a', élément 2 — type 'entier' attendu, reçu 'reel' (valeur : 2.5)."),
+        ("quet d: dict[texte, reel] <- {}\nd[1] <- 2.5\n", "",
+            "Ligne 2 — Clé de dict[texte, reel] — type 'texte' attendu, reçu 'entier' (valeur : 1)."),
+        ("de i: entier <- 1 jusques a 2.5:\n    dist i\nci fine\n", "",
+            "Ligne 1 — Fin du 'de' — type 'entier' attendu, reçu 'reel' (valeur : 2.5)."),
+    ].into_iter().enumerate() {
+        erreur(&format!("dicts_types_erreur_{i}"), source, sortie, &format!("✦ Sagrament rompu — [prog.fari] {message}"));
+    }
+}
+
+#[test]
+fn dicts_types_controle_eprouve() {
+    // Comme `listes_imbriquees_controle_eprouve`, pour un dictionnaire créé
+    // par une expression et rangé dans une variable sans type.
+    if !lancable() {
+        return;
+    }
+    let d = dossier("dicts_types_controle_eprouve");
+    std::fs::write(d.join("prog.fari"), "quet d: dict[texte, liste[entier]] <- {\"a\": [1]}\nquet u <- {}\nu[\"a\"] <- [5]\ndist u\n").unwrap();
+    controle_des_marques();
+    let c = compiler(&d);
+    assert!(c.status.success(), "{}", texte(&c.stderr));
+    let oubli = executer(natif(d.join(exe("prog"))).env("FARI_CONTROLE_MARQUES", "oubli").current_dir(&d));
+    assert_eq!(oubli.code, Some(70), "{oubli:?}");
+    let normal = executer(natif(d.join(exe("prog"))).env("FARI_CONTROLE_MARQUES", "1").current_dir(&d));
+    assert_eq!((normal.sortie.as_str(), normal.code), ("{a: [5]}\n", Some(0)), "{normal:?}");
+}
+
+#[test]
+fn dicts_types_sans_runtime() {
+    // Le niveau 4 n'a pas encore les dictionnaires typés : refus précis avec
+    // « --autonome », socle en mode automatique. La variable de boucle typée,
+    // elle, s'y calcule directement.
+    if !macos() {
+        let d = dossier("dicts_types_autonome");
+        for (source, ligne) in [
+            ("quet d: dict[texte, entier] <- {\"a\": 1}\ndist d\n", 1),
+            ("dist 1\nsavir f(d: dict[texte, entier]):\n    dist d\nci fine\nf({})\n", 2),
+        ] {
+            std::fs::write(d.join("prog.fari"), source).unwrap();
+            let c = compiler_avec(&d, &["--autonome"], "prog");
+            let e = texte(&c.stderr);
+            assert_eq!(c.status.code(), Some(1), "{source}\n{e}");
+            assert!(e.contains(&format!("Ligne {ligne} — ")) && e.contains("dict"), "{source}\n{e}");
+            assert!(!e.contains("incohérence interne"), "{source}\n{e}");
+        }
+        let d = dossier("boucle_entier_autonome");
+        std::fs::write(d.join("prog.fari"),
+            "quet s: entier <- 0\nde i: entier <- 1 jusques a 10 pas 3:\n    s <- s + i * i\n    i <- i + 100\nci fine\ndist s\n").unwrap();
+        let c = compiler_avec(&d, &["--autonome"], "prog");
+        assert!(c.status.success(), "{}", texte(&c.stderr));
+        if lancable() {
+            let x = executer(natif(d.join(exe("prog"))).current_dir(&d));
+            assert_eq!((x.sortie.as_str(), x.erreurs.as_str(), x.code), ("166\n", "", Some(0)));
+        }
+    }
+    identique("dicts_types_mode_automatique", "quet d: dict[texte, entier] <- {\"a\": 1}\nd[\"b\"] <- 2\ndist d\n", "{a: 1, b: 2}\n");
+}
+
 #[test]
 fn listes_imbriquees_sans_runtime() {
     // Le niveau 4 compile les listes imbriquées, comme l'interpréteur (une

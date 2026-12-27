@@ -252,7 +252,7 @@ fn texte(v: Option<&Value>) -> String {
 
 fn dict(paires: Vec<(&str, Value)>) -> Value {
     let m: IndexMap<String, Value> = paires.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    Value::Dict(FariDict(std::sync::Arc::new(Mutex::new(m))))
+    Value::Dict(FariDict::nouveau(m))
 }
 
 fn liste(v: Vec<Value>) -> Value {
@@ -261,7 +261,7 @@ fn liste(v: Vec<Value>) -> Value {
 
 fn options(v: Option<&Value>) -> IndexMap<String, Value> {
     match v {
-        Some(Value::Dict(d)) => d.0.lock().map(|m| m.clone()).unwrap_or_default(),
+        Some(Value::Dict(d)) => d.paires(),
         _ => IndexMap::new(),
     }
 }
@@ -450,7 +450,7 @@ fn touche(delai: Option<Duration>, line: usize) -> FariResult<Option<String>> {
         if reste.is_some_and(|r| r.is_zero()) { return Ok(None); }
         let Some(ev) = attendre_evenement(reste, line)? else { return Ok(None) };
         let Value::Dict(d) = ev else { continue };
-        let d = d.0.lock().map(|m| m.clone()).unwrap_or_default();
+        let d = d.paires();
         match d.get("type") {
             Some(Value::Str(t)) if t == "touche" => return Ok(d.get("touche").map(|v| v.to_display())),
             Some(Value::Str(t)) if t == "redimension" => return Ok(Some("redimension".into())),

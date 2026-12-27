@@ -922,8 +922,8 @@ fn resp_dict(r: &CapturedResp) -> Value {
     m.insert("base64".to_string(), Value::Bool(*b64));
     let mut he = IndexMap::new();
     for (k, v) in entetes { he.insert(k.clone(), Value::Str(v.clone())); }
-    m.insert("entetes".to_string(), Value::Dict(FariDict(Arc::new(Mutex::new(he)))));
-    Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+    m.insert("entetes".to_string(), Value::Dict(FariDict::nouveau(he)));
+    Value::Dict(FariDict::nouveau(m))
 }
 
 /// `reponse_ecouter([motif])` — capture les **réponses** réseau (url, statut, type,
@@ -1179,7 +1179,7 @@ pub fn cookies(_args: Vec<Value>, line: usize) -> FariResult<Value> {
             m.insert("nom".to_string(), Value::Str(c.name));
             m.insert("valor".to_string(), Value::Str(c.value));
             m.insert("domeni".to_string(), Value::Str(c.domain));
-            Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+            Value::Dict(FariDict::nouveau(m))
         }).collect();
         Ok(Value::List(FariList::nouvelle(vals)))
     })
@@ -2024,7 +2024,7 @@ pub fn diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
     m.insert("total".to_string(), Value::Int(total as i64));
     m.insert("pourcentage".to_string(), Value::Float(pct));
     if let Some(s) = sortie { m.insert("sortie".to_string(), Value::Str(s)); }
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 /// Échappe le texte pour insertion dans du HTML.
@@ -2611,7 +2611,7 @@ pub fn dom_diff(args: Vec<Value>, line: usize) -> FariResult<Value> {
     m.insert("ajouts".to_string(), Value::List(FariList::nouvelle(ajouts)));
     m.insert("retraits".to_string(), Value::List(FariList::nouvelle(retraits)));
     m.insert("identique".to_string(), Value::Bool(identique));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 /// `dom_surligner(empreinte_avant[, couleur])` — compare la structure **actuelle** du

@@ -361,7 +361,7 @@ fn types_parametres_encore_refuses() {
         ("quet l: liste[nombre] <- [1]\n", "liste[nombre]", "liste"),
         ("quet l: liste[liste[nombre]] <- [[1]]\n", "liste[liste[nombre]]", "liste"),
         ("savir f() rend liste[quelconque]:\n    rendre []\nci fine\n", "liste[quelconque]", "liste"),
-        ("savir f(d: dict[texte, entier]):\n    rendre d\nci fine\n", "dict[texte, entier]", "dict"),
+        ("savir f(d: dict[texte, nombre]):\n    rendre d\nci fine\n", "dict[texte, nombre]", "dict"),
     ] {
         erreur(source, "", 1, &format!("Le type « {t} » n'est pas encore pris en charge : annotez « {base} », sans le type des éléments."));
     }

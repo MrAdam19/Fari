@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use indexmap::IndexMap;
 use crate::error::{FariError, FariResult};
-use crate::value::{verifier_element, verifier_elements, Endroit, Value, FariList, FariDict, FariSet};
+use crate::value::{verifier_element, verifier_elements, Endroit, Value, FariList, FariSet};
 use fari_runtime::messages::Chemin;
 use fari_runtime::messages::OuElement;
 
@@ -171,7 +171,7 @@ pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             }
             "retirer" | "supprimer" => {
                 let k = args.first().map(|v| v.to_display()).unwrap_or_default();
-                Ok(d.0.verrou().shift_remove(&k).unwrap_or(Value::Null))
+                Ok(d.retirer(&k).unwrap_or(Value::Null))
             }
             "obtenir" | "get" => {
                 let k = args.first().map(|v| v.to_display()).unwrap_or_default();
@@ -181,23 +181,18 @@ pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
             "mettre_a_jour" | "update" => {
                 if let Some(Value::Dict(other)) = args.into_iter().next() {
                     // Copie d'abord : `d.mettre_a_jour(d)` ne reprend pas le verrou.
-                    let paires = other.paires();
-                    let mut d = d.0.verrou();
-                    for (k, v) in paires {
-                        d.insert(k, v);
-                    }
+                    d.poser_toutes("mettre_a_jour", other.paires())?;
                 }
                 Ok(Value::Null)
             }
-            "vider" | "clear" => { d.0.verrou().clear(); Ok(Value::Null) }
-            "copier" | "copy" => {
-                Ok(Value::Dict(FariDict(Arc::new(Mutex::new(d.0.verrou().clone())))))
-            }
+            "vider" | "clear" => { d.vider(); Ok(Value::Null) }
+            "copier" | "copy" => Ok(Value::Dict(d.copie())),
             "longueur" | "len" => Ok(Value::Int(d.0.verrou().len() as i64)),
             "definir" | "set" => {
-                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
-                let v = args.into_iter().nth(1).unwrap_or(Value::Null);
-                d.0.verrou().insert(k, v);
+                // Sans argument : le texte vide.
+                let mut args = args.into_iter();
+                let k = args.next().unwrap_or_else(|| Value::Str(String::new()));
+                d.definir(&k, args.next().unwrap_or(Value::Null))?;
                 Ok(Value::Null)
             }
             _ => Err(FariError::new(format!("Méthode '{}' inconnue sur dict.", method))),

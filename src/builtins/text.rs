@@ -1,5 +1,4 @@
 use crate::value::Verrou as _;
-use std::sync::Arc;
 use std::sync::Mutex;
 use crate::error::{FariError, FariResult};
 use crate::value::{Value, FariList, FariDict};
@@ -728,7 +727,7 @@ pub fn email_analyser(args: Vec<Value>, line: usize) -> FariResult<Value> {
         m.insert("domaine".to_string(), Value::Str(d.to_string()));
     }
     m.insert("valide".to_string(), Value::Bool(motif("email_analyser", ADRESSE_VALIDE, line)?.is_match(s)));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 pub fn email_extraire_adresses(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -877,7 +876,7 @@ pub fn regex_groupes_nommes(args: Vec<Value>, line: usize) -> FariResult<Value> 
             }
         }
     }
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
+    Ok(Value::Dict(FariDict::nouveau(map)))
 }
 
 // ─── Conversions octets ───────────────────────────────────────────────────────

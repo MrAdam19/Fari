@@ -122,7 +122,7 @@ fn texte(v: &Value) -> Option<String> {
 }
 
 fn dict(paires: Vec<(&str, Value)>) -> Value {
-    Value::Dict(FariDict(std::sync::Arc::new(std::sync::Mutex::new(paires.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))))
+    Value::Dict(FariDict::nouveau(paires.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
 }
 
 fn liste(v: Vec<Value>) -> Value {
@@ -309,7 +309,7 @@ fn valeurs_ligne(champs: &[(Option<String>, Champ)], noms: &[String]) -> Value {
         };
         d.insert(n, valeur_champ(c));
     }
-    Value::Dict(FariDict(std::sync::Arc::new(std::sync::Mutex::new(d))))
+    Value::Dict(FariDict::nouveau(d))
 }
 
 const OPTIONS_VALEURS: Noms = &[&["delai", "attente"], &["noms"]];

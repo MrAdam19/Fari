@@ -1,0 +1,49 @@
+archet Stock:
+    savir __init__(soi, prix: dict[texte, reel] <- {"a": 1.5}):
+        soi.prix <- prix
+        soi.listes <- {}
+    ci fine
+    savir ajoute(soi, k: texte, v):
+        soi.prix[k] <- v
+    ci fine
+    savir met(soi, d: dict[texte, liste[entier]] <- {"x": [1]}):
+        soi.listes <- d
+        rendre d
+    ci fine
+    savir mal(soi, d: dict[texte, entier] <- {"x": "y"}):
+        rendre d
+    ci fine
+    savir liste_mal(soi, l: liste[entier] <- [1, "z"]):
+        rendre l
+    ci fine
+    savir liste_bien(soi, l: liste[entier] <- [1]):
+        rendre l
+    ci fine
+    savir libre(soi, n: entier <- nul):
+        rendre n
+    ci fine
+ci fine
+savir essai(nom, f):
+    assaier:
+        f()
+        dist(nom, "accepté")
+    si damno e:
+        dist(nom, "refus :", e)
+    ci fine
+ci fine
+quet s <- nouveau Stock()
+essai("a", savir(): s.ajoute("b", 2.5))
+essai("b", savir(): s.ajoute("c", 2))
+dist s.prix
+quet t <- nouveau Stock({"z": 3.5})
+essai("c", savir(): t.ajoute("c", "x"))
+essai("d", savir(): nouveau Stock({"z": 3}))
+quet d <- t.met()
+essai("e", savir(): d["x"].ajouter("w"))
+essai("f", savir(): t.met({"y": [2.5]}))
+quet g <- t.met({"y": [2]})
+essai("g", savir(): t.listes["y"].ajouter("w"))
+essai("h", savir(): t.mal())
+essai("i", savir(): t.liste_mal())
+essai("j", savir(): t.liste_bien().ajouter("w"))
+dist(t.prix, t.listes, t.libre())

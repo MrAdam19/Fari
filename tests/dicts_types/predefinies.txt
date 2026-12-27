@@ -1,0 +1,28 @@
+config 2 accepté
+config x refus : config_definir(): valeur de dict[texte, entier], clé 'a' — type 'entier' attendu, reçu 'texte' (valeur : x).
+{a: 1, b: 2}
+config liste refus : config_definir(): valeur de dict[texte, liste[entier]], clé 'a' — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).
+{}
+{noeuds: ["z"], aretes: {a: [{a: "b", poids: 2}, {a: "a", poids: 3}, {a: "a", poids: 3}], b: [{a: "a", poids: 2}], z: []}, oriente: faux}
+arete a-b refus : graphe_ajouter_arete(): élément de liste[texte] — type 'texte' attendu, reçu 'dict' (valeur : {a: "b", poids: 1}).
+arete n-a refus : graphe_ajouter_arete(): valeur de dict[texte, liste[texte]], clé 'n', élément 1 — type 'texte' attendu, reçu 'dict' (valeur : {a: "a", poids: 1}).
+noeud n accepté
+{noeuds: ["z", "n"], aretes: {a: ["x"], n: []}, oriente: faux}
+type du voisin refus : ajouter(): élément de liste[texte] — type 'texte' attendu, reçu 'entier' (valeur : 1).
+noeud m refus : graphe_ajouter_noeud(): valeur de dict[texte, entier], clé 'm' — type 'entier' attendu, reçu 'liste' (valeur : []).
+arete m refus : graphe_ajouter_arete(): valeur de dict[texte, entier], clé 'm' — type 'entier' attendu, reçu 'liste' (valeur : [{a: "k", poids: 1}]).
+{noeuds: ["z", "n"], aretes: {}, oriente: faux}
+2e arete refus : graphe_ajouter_arete(): élément de liste[texte] — type 'texte' attendu, reçu 'dict' (valeur : {a: "u", poids: 1}).
+{noeuds: ["u"], aretes: {u: [], v: ["t"]}, oriente: faux}
+composant y accepté
+composant mort refus : composant_ajouter(): valeur de dict[texte, reel], clé 'mort' — type 'reel' attendu, reçu 'bool' (valeur : vrai).
+retirer accepté
+{x: 1.0}
+objet mobile refus : objet(): valeur de dict[texte, reel], clé 'sur_sol' — type 'reel' attendu, reçu 'bool' (valeur : faux).
+objet fixe accepté
+objet_retirer refus : objet_retirer(): valeur de dict[texte, reel], clé 'mort' — type 'reel' attendu, reçu 'bool' (valeur : vrai).
+{x: 1.0, y: 1.0, vx: 10.0} {x: 1.0, y: 1.0} 1
+duree refus : monde_mettre_a_jour(): valeur de dict[texte, reel], clé 'mort' — type 'reel' attendu, reçu 'bool' (valeur : vrai).
+{x: 1.0, duree: 0.0}
+animation refus : animation_relancer(): valeur de dict[texte, entier], clé 'debut' — type 'entier' attendu, reçu 'reel' (valeur : 0.0).
+{ips: 10}

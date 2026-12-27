@@ -477,7 +477,7 @@ unsafe fn copie_profonde(v: Valeur, ancetres: &mut Vec<(usize, Valeur)>) -> Vale
                 objets::retenir(c);
                 return c;
             }
-            let copie = objets::dict(IndexMap::new());
+            let copie = objets::dict_type(IndexMap::new(), d.type_dict());
             ancetres.push((d.adresse(), copie));
             let entrees: IndexMap<String, Valeur> =
                 d.entrees().clone().into_iter().map(|(k, e)| (k, copie_profonde(e, ancetres))).collect();

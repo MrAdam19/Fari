@@ -1,0 +1,89 @@
+savir f(d: dict[texte, liste[entier]], cle: texte) rend dict[texte, liste[entier]]:
+    d[cle] <- [9]
+    rendre d
+ci fine
+quet r <- f({"a": [1]}, "b")
+dist r
+assaier:
+    r["a"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    r["b"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    r["c"] <- 5
+si damno e:
+    dist "refus : " + e
+ci fine
+savir demi(p: dict[texte, reel] <- {"x": 0.5}) rend dict[texte, reel]:
+    rendre p
+ci fine
+quet q <- demi()
+dist q
+assaier:
+    q["x"] <- 1
+si damno e:
+    dist "refus : " + e
+ci fine
+savir g() rend dict[texte, entier]:
+    rendre {"n": 1}
+ci fine
+quet s <- g()
+assaier:
+    s["n"] <- "deux"
+si damno e:
+    dist "refus : " + e
+ci fine
+quet h <- savir(p: dict[texte, liste[entier]]) rend dict[texte, liste[entier]]: p
+quet w <- h({"k": [1]})
+dist w
+assaier:
+    w["k"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    h({"k": ["x"]})
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    h({"k": 1})
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    h([1])
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    f({"a": [1.5]}, "b")
+si damno e:
+    dist "refus : " + e
+ci fine
+quet i <- savir(p): p
+quet u <- i({"k": [1]})
+u["k"].ajouter("sans type")
+u["n"] <- vrai
+dist u
+savir mal() rend dict[texte, entier]:
+    rendre {"n": 1.5}
+ci fine
+savir defaut(p: dict[texte, entier] <- {"n": "x"}):
+    rendre p
+ci fine
+assaier:
+    mal()
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    defaut()
+si damno e:
+    dist "refus : " + e
+ci fine

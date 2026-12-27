@@ -1,0 +1,30 @@
+refus : Clé 'c' : valeur de dict[texte, liste[entier]], élément 2 — type 'entier' attendu, reçu 'texte' (valeur : x).
+{a: [1], b: [2, 3]} {a: 1}
+refus : Clé 'a' : valeur de dict[texte, liste[entier]], élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 1.5).
+{a: [1], b: [2, 3]} {a: 1}
+refus : Clé 'a' : valeur de dict[texte, liste[entier]] — type 'liste[entier]' attendu, reçu 'texte' (valeur : texte).
+{a: [1], b: [2, 3]} {a: 1}
+refus : definir(): valeur de dict[texte, liste[entier]], clé 'c', élément 1 — type 'entier' attendu, reçu 'bool' (valeur : vrai).
+{a: [1], b: [2, 3]} {a: 1}
+refus : mettre_a_jour(): valeur de dict[texte, liste[entier]], clé 'z', élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 9.5).
+{a: [1], b: [2, 3]} {a: 1}
+refus : mettre_a_jour(): valeur de dict[texte, liste[entier]], clé 'b' — type 'liste[entier]' attendu, reçu 'entier' (valeur : 3).
+{a: [1], b: [2, 3]} {a: 1}
+refus : Index 1 : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : w).
+{a: [1], b: [2, 3]} {a: 1}
+refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'reel' (valeur : 1.5).
+{a: [1], b: [2, 3]} {a: 1}
+refus : etendre(): élément de liste[entier] — type 'entier' attendu, reçu 'reel' (valeur : 4.5).
+{a: [1], b: [2, 3]} {a: 1}
+refus : Opération '+' : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+{a: [1], b: [2, 3]} {a: 1}
+refus : Variable 'd' : clé 'a', élément 1 — type 'entier' attendu, reçu 'texte' (valeur : x).
+{a: [1], b: [2, 3]} {a: 1}
+refus : Clé 'a' : valeur de dict[texte, entier] — type 'entier' attendu, reçu 'reel' (valeur : 1.5).
+{a: [1], b: [2, 3]} {a: 1}
+refus : Clé 'a' : valeur de dict[texte, entier] — entier de 64 bits attendu, reçu un entier trop grand (valeur : 1180591620717411303424).
+{a: [1], b: [2, 3]} {a: 1}
+refus : mettre_a_jour(): valeur de dict[texte, entier], clé 'a' — type 'entier' attendu, reçu 'reel' (valeur : 2.5).
+{a: [1], b: [2, 3]} {a: 1}
+refus : Clé 'zz' introuvable.
+{a: [1], b: [2, 3]} {a: 1}

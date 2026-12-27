@@ -464,6 +464,15 @@ impl<'t> Parser<'t> {
         let line = self.line;
         self.pos += 1;
         let var = self.name(SYNTAX)?;
+        // `de i: entier <- …` : un entier typé, seule annotation permise.
+        let typee = self.eat(&Tok::Colon);
+        if typee {
+            let t = self.type_text()?;
+            if t != "entier" {
+                return Err(self.err(format!(
+                    "La variable d'une boucle « de » ne s'annote que « entier » : de {var}: entier <- <debut> jusques a <fin> (reçu « {t} »).")));
+            }
+        }
         if !self.eat(&Tok::Arrow) { return Err(self.err(SYNTAX)); }
         let start = self.expr()?.0;
         if !self.words(&["jusques", "a"]) { return Err(self.err(SYNTAX)); }
@@ -475,7 +484,7 @@ impl<'t> Parser<'t> {
         } else {
             None
         };
-        Ok(Stmt::ForRange { var, start, end, step, body: self.closed_body()?, line })
+        Ok(Stmt::ForRange { var, typee, start, end, step, body: self.closed_body()?, line })
     }
 
     /// `savir nom(params):` et son corps. Un corps sur une ligne qui n'est
@@ -570,27 +579,37 @@ impl<'t> Parser<'t> {
 
     /// Annotation à crochets : `liste[T]` et les listes imbriquées
     /// (`liste[liste[T]]`…, 63 niveaux au plus), T = `entier`, `reel`,
-    /// `bool` ou `texte`, sont rangées sans espaces ; les autres types
-    /// paramétrés (`liste[nombre]`, `liste[liste]`, `dict[texte, entier]`) ne
-    /// sont pas pris en charge : refus clair, au lieu d'une annotation
-    /// qu'aucune valeur ne pourrait satisfaire.
+    /// `bool` ou `texte`, et `dict[texte, V]`, V = T ou une liste typée,
+    /// sont rangées sous une forme fixe ; les autres types paramétrés
+    /// (`liste[nombre]`, `liste[liste]`, `dict[entier, texte]`) ne sont pas
+    /// pris en charge : refus clair, au lieu d'une annotation qu'aucune
+    /// valeur ne pourrait satisfaire.
     fn type_parametre(&self, t: String) -> FariResult<String> {
-        use fari_commun::types_liste::{RefusType, TypeListe};
+        use fari_commun::types_liste::{RefusType, TypeConteneur, TypeListe};
         let Some(i) = t.find('[') else { return Ok(t) };
         let range: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-        match TypeListe::lire(&range) {
-            Ok(Some(type_liste)) => {
-                crate::listes_typees::noter(type_liste.profondeur());
-                Ok(range)
+        let quoi = t[..i].trim_end();
+        Err(self.err(match TypeConteneur::lire(&range) {
+            Ok(Some(type_conteneur)) => {
+                crate::listes_typees::noter(type_conteneur);
+                return Ok(type_conteneur.annotation().into_owned());
             }
-            Err(RefusType::SansElements) => Err(self.err(format!(
-                "Le type « {t} » n'est pas pris en charge : écrivez le type des éléments (liste[liste[entier]]…), ou « liste »."))),
-            Err(RefusType::TropDeNiveaux) => Err(self.err(format!(
-                "Le type « {t} » a trop de niveaux ({} au plus).", TypeListe::PROFONDEUR_MAX))),
-            _ => Err(self.err(format!(
-                "Le type « {t} » n'est pas encore pris en charge : annotez « {} », sans le type des éléments.",
-                t[..i].trim_end()))),
-        }
+            Err(RefusType::SansElements) if quoi == "dict" => format!(
+                "Le type « {t} » n'est pas pris en charge : écrivez le type des éléments (dict[texte, liste[entier]]…), ou « dict »."),
+            Err(RefusType::SansElements) => format!(
+                "Le type « {t} » n'est pas pris en charge : écrivez le type des éléments (liste[liste[entier]]…), ou « liste »."),
+            Err(RefusType::TropDeNiveaux) => format!(
+                "Le type « {t} » a trop de niveaux ({} au plus).", TypeListe::PROFONDEUR_MAX),
+            Err(RefusType::SansValeurs) => format!(
+                "Le type « {t} » n'est pas pris en charge : écrivez le type des clés et celui des valeurs (dict[texte, entier]…), ou « dict »."),
+            Err(RefusType::ClesPasTextes) => format!(
+                "Le type « {t} » n'est pas pris en charge : les clés sont des textes, écrivez « dict[texte, {} ».",
+                t.split_once(',').map_or("", |(_, v)| v.trim_start())),
+            Err(RefusType::DictDansDict) => format!(
+                "Le type « {t} » n'est pas pris en charge : un dictionnaire typé ne contient pas de dictionnaire ; annotez « dict »."),
+            Err(RefusType::NonPrisEnCharge) | Ok(None) => format!(
+                "Le type « {t} » n'est pas encore pris en charge : annotez « {quoi} », sans le type des éléments."),
+        }))
     }
 
     /// Seules les méthodes comptent dans le corps d'un archet.

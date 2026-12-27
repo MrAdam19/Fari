@@ -1,0 +1,50 @@
+quet d: dict[texte, liste[entier]] <- {"a": [1]}
+quet z <- d.obtenir("zz", [1])
+z.ajouter("x")
+quet y <- d.obtenir("a", [1])
+dist(z, y, "zz" in d)
+assaier:
+    d.definir([1], [2])
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d.definir("b", {"x": [1]})
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d["b"] <- {"x": [1]}
+si damno e:
+    dist "refus : " + e
+ci fine
+quet m: liste[liste[entier]] <- [[1]]
+assaier:
+    m.ajouter({"x": [1]})
+si damno e:
+    dist "refus : " + e
+ci fine
+quet u <- {"dedans": d, "l": m}
+u["dedans"]["n"] <- [7]
+assaier:
+    u["dedans"]["n"] <- ["w"]
+si damno e:
+    dist "refus : " + e
+ci fine
+d["n"].ajouter(8)
+savir f(p: dict[texte, liste[entier]], q):
+    q["p"] <- p
+    p["f"] <- [1]
+    rendre q
+ci fine
+quet q <- f(d, {"k": [1]})
+q["k"].ajouter("x")
+dist(q, longueur(d))
+savir g(x: dict[texte, entier], n: entier) rend dict[texte, entier]:
+    si n == 0:
+        rendre x
+    ci fine
+    x[texte(n)] <- n
+    rendre g(x, n - 1)
+ci fine
+dist g({}, 4)

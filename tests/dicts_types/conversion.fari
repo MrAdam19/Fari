@@ -1,0 +1,56 @@
+quet u <- {"a": 1, "b": 2}
+assaier:
+    quet t: dict[texte, entier] <- u
+si damno e:
+    dist "refus : " + e
+ci fine
+quet t: dict[texte, entier] <- u.copier()
+t["c"] <- 3
+u["x"] <- "u reste sans type"
+u[5] <- 1.5
+dist(t, u)
+assaier:
+    t["d"] <- "x"
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet w: dict[texte, entier] <- u.copier()
+si damno e:
+    dist "refus : " + e
+ci fine
+quet l <- {"a": [1]}
+assaier:
+    quet w: dict[texte, liste[entier]] <- l.copier()
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet w: dict[texte, liste[entier]] <- l
+si damno e:
+    dist "refus : " + e
+ci fine
+quet w: dict[texte, liste[entier]] <- copie_profonde(l)
+w["a"].ajouter(2)
+l["a"].ajouter("x")
+dist(w, l)
+assaier:
+    w["a"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet z: dict[texte, liste[entier]] <- copie_profonde(l)
+si damno e:
+    dist "refus : " + e
+ci fine
+savir f(d: dict[texte, entier]):
+    rendre longueur(d)
+ci fine
+dist f(t)
+assaier:
+    dist f(u)
+si damno e:
+    dist "refus : " + e
+ci fine
+dist f({"a": 1}.copier())

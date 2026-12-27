@@ -5,7 +5,6 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use indexmap::IndexMap;
 
@@ -140,7 +139,7 @@ pub fn accepter_tcp(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> 
     map.insert("id".to_string(), Value::Int(cid));
     map.insert("hote".to_string(), Value::Str(peer.ip().to_string()));
     map.insert("port".to_string(), Value::Int(peer.port() as i64));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
+    Ok(Value::Dict(FariDict::nouveau(map)))
 }
 
 pub fn fermer_ecoute_tcp(interp: &mut Interpreter, args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -196,7 +195,7 @@ pub fn recevoir_udp(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> 
     map.insert("donnees".to_string(), Value::Bytes(buf));
     map.insert("hote".to_string(), Value::Str(from.ip().to_string()));
     map.insert("port".to_string(), Value::Int(from.port() as i64));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
+    Ok(Value::Dict(FariDict::nouveau(map)))
 }
 
 pub fn fermer_udp(interp: &mut Interpreter, args: Vec<Value>, _line: usize) -> FariResult<Value> {

@@ -6,9 +6,11 @@
 //! rendue appartient à l'appelant.
 
 use fari_abi::Valeur;
+use fari_commun::types_liste::TypeDict;
 use indexmap::IndexMap;
 
-use crate::listes::{comparer_conteneurs, Resultat};
+use crate::listes::{comparer_conteneurs, verifier_element, Endroit, Resultat};
+use crate::messages::{self, Chemin, OuElement};
 use crate::objets::{self, ObjDict};
 use crate::operations;
 use crate::valeur::{self, vue, NUL};
@@ -57,13 +59,71 @@ pub unsafe fn lire(d: &ObjDict, i: Valeur) -> Resultat {
     }
 }
 
-/// `d[cle] <- valeur`.
+/// Pose une paire d'un littéral ou d'une compréhension, sans vérification
+/// (le dictionnaire, en construction, n'a pas encore de type).
 ///
 /// # Safety
 /// Des valeurs valides.
 pub unsafe fn poser(d: &ObjDict, i: Valeur, valeur: Valeur) {
     objets::retenir(valeur);
     d.poser(cle(i), valeur);
+}
+
+/// `d[cle] <- valeur` (`methode` : `None`) ou `d.definir(cle, valeur)`. Dans
+/// un dictionnaire typé, la clé doit être un texte et la valeur du bon type
+/// (une liste marquée prend ce type) ; un refus laisse le dictionnaire
+/// intact.
+///
+/// # Safety
+/// Des valeurs valides.
+pub unsafe fn poser_verifie(d: &ObjDict, i: Valeur, valeur: Valeur, methode: Option<&str>) -> Result<(), String> {
+    let texte = cle(i);
+    if let Some(t) = d.type_dict() {
+        if !matches!(vue(i), valeur::V::Texte(_)) {
+            return Err(messages::cle_pas_texte(&t.annotation(), &vue(i).annotation(), &texte));
+        }
+        let (ou, chemin) = match methode {
+            Some(m) => (OuElement::Methode(m), Chemin::Cle(&Chemin::Racine, &texte)),
+            None => (OuElement::Cle(&texte), Chemin::Racine),
+        };
+        verifier_element(t.valeurs(), valeur, Endroit::new(ou, t), &chemin)?;
+    }
+    objets::retenir(valeur);
+    d.poser(texte, valeur);
+    Ok(())
+}
+
+/// Les valeurs de `d` conviennent-elles à un dictionnaire de type `t` (dans
+/// l'ordre ; les listes marquées y prennent leur type) ?
+unsafe fn verifier(d: &ObjDict, t: TypeDict, ou: OuElement) -> Result<(), String> {
+    let endroit = Endroit::new(ou, t);
+    d.entrees().iter().try_for_each(|(k, v)| verifier_element(t.valeurs(), *v, endroit, &Chemin::Cle(&Chemin::Racine, k)))
+}
+
+/// Un dictionnaire marqué prend le type `t` à l'endroit `ou` : d'abord ses
+/// clés (des textes), puis ses valeurs.
+///
+/// # Safety
+/// Un dictionnaire valide.
+pub unsafe fn naitre(d: &ObjDict, t: TypeDict, ou: OuElement) -> Result<(), String> {
+    if let Some(refus) = d.cle_refusee() {
+        return Err(messages::cle_pas_texte(&t.annotation(), &refus.0, &refus.1));
+    }
+    verifier(d, t, ou)?;
+    d.typer(t);
+    Ok(())
+}
+
+/// Clé d'un littéral ou d'une compréhension qui va à une place typée, avant
+/// sa valeur : si elle n'est pas un texte, le dictionnaire la note.
+///
+/// # Safety
+/// Une valeur valide.
+pub unsafe fn noter_cle(d: &ObjDict, i: Valeur) {
+    let v = vue(i);
+    if !matches!(v, valeur::V::Texte(_)) {
+        d.refuser_cle(v.annotation().into_owned(), v.afficher());
+    }
 }
 
 /// Les clés, en textes.
@@ -118,6 +178,10 @@ pub unsafe fn methode(d: &ObjDict, nom: &str, args: &[Valeur]) -> Resultat {
         }
         "mettre_a_jour" | "update" => {
             if let Some(valeur::V::Dict(autre)) = args.first().map(|a| vue(*a)) {
+                // Tout est vérifié avant le premier ajout.
+                if let Some(t) = d.type_dict() {
+                    verifier(autre, t, OuElement::Methode("mettre_a_jour"))?;
+                }
                 // Copie d'abord : `d.mettre_a_jour(d)`.
                 for (k, v) in copie(autre) {
                     d.poser(k, v);
@@ -131,12 +195,19 @@ pub unsafe fn methode(d: &ObjDict, nom: &str, args: &[Valeur]) -> Resultat {
             }
             Ok(NUL)
         }
-        "copier" | "copy" => Ok(objets::dict(copie(d))),
+        "copier" | "copy" => Ok(objets::dict_type(copie(d), d.type_dict())),
         "longueur" | "len" => Ok(valeur::entier(d.entrees().len() as i64)),
         "definir" | "set" => {
             let v = args.get(1).copied().unwrap_or(NUL);
-            objets::retenir(v);
-            d.poser(cle0(), v);
+            match args.first() {
+                Some(k) => poser_verifie(d, *k, v, Some("definir"))?,
+                None => {
+                    let k = objets::texte("");
+                    let r = poser_verifie(d, k, v, Some("definir"));
+                    objets::relacher(k);
+                    r?;
+                }
+            }
             Ok(NUL)
         }
         _ => Err(format!("Méthode '{nom}' inconnue sur dict.")),

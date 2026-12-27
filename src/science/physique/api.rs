@@ -153,7 +153,7 @@ fn liste(v: Vec<Value>) -> Value {
 }
 
 fn dict(paires: Vec<(String, Value)>) -> Value {
-    Value::Dict(FariDict(Arc::new(Mutex::new(paires.into_iter().collect()))))
+    Value::Dict(FariDict::nouveau(paires.into_iter().collect()))
 }
 
 fn texte(s: impl Into<String>) -> Value {

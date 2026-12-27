@@ -6,7 +6,7 @@ use std::io::Write;
 use std::sync::OnceLock;
 
 use fari_abi::{erreur as code_erreur, verification, Contexte, Valeur};
-use fari_commun::types_liste::TypeListe;
+use fari_commun::types_liste::TypeConteneur;
 
 use crate::dicts;
 use crate::entiers;
@@ -257,8 +257,9 @@ fn correspond(annotation: &str, v: V) -> bool {
     match annotation {
         "quelconque" | "any" => true,
         "nombre" => matches!(v, V::Entier(_) | V::Reel(_) | V::Grand(_)),
-        _ => match TypeListe::de_annotation(annotation) {
-            Some(t) => matches!(v, V::Liste(l) if l.type_liste() == Some(t)),
+        _ => match TypeConteneur::de_annotation(annotation) {
+            Some(TypeConteneur::Liste(t)) => matches!(v, V::Liste(l) if l.type_liste() == Some(t)),
+            Some(TypeConteneur::Dict(t)) => matches!(v, V::Dict(d) if d.type_dict() == Some(t)),
             None => v.type_nom() == annotation,
         },
     }
@@ -268,61 +269,63 @@ unsafe extern "C" fn verifier(ctx: *mut Contexte, code: u64, noms: u64, annotati
     let annotation = texte_constant(annotation);
     let v = vue(val(e, c));
     if !correspond(annotation, v) {
-        // Une liste est nommée avec le type de ses éléments.
-        let recu = match v {
-            V::Liste(l) => l.annotation(),
-            _ => std::borrow::Cow::Borrowed(v.type_nom()),
-        };
-        lever(ctx, messages::mauvais_type(lieu(code, noms), annotation, &recu, &v.afficher()));
+        // Un conteneur typé est nommé avec son type.
+        lever(ctx, messages::mauvais_type(lieu(code, noms), annotation, &v.annotation(), &v.afficher()));
     }
 }
 
-/// Valeur à un endroit annoté `liste[T]` (code et noms comme pour
-/// [`verifier`], `type_liste` : le code du type) : une liste marquée y naît
-/// typée ; toute autre valeur ne change pas (`Verifier` la juge ensuite).
-unsafe extern "C" fn naitre_liste(ctx: *mut Contexte, code: u64, noms: u64, type_liste: u64, e: u64, c: u64) {
-    let (V::Liste(l), Some(t)) = (vue(val(e, c)), TypeListe::de_code(type_liste as u8)) else {
-        return;
-    };
-    if !l.marquee() {
-        return;
+/// Un conteneur marqué, du genre de `t`, y naît typé à l'endroit `lieu` ;
+/// `None` : `v` n'en est pas un, elle ne change pas.
+unsafe fn naitre(v: Valeur, t: TypeConteneur, lieu: Lieu) -> Option<Result<(), String>> {
+    let ou = OuElement::Lieu(lieu);
+    match (vue(v), t) {
+        (V::Liste(l), TypeConteneur::Liste(t)) if l.marquee() => Some(listes::naitre(l, t, Endroit::new(ou, t), &Chemin::Racine)),
+        (V::Dict(d), TypeConteneur::Dict(t)) if d.marque() => Some(dicts::naitre(d, t, ou)),
+        _ => None,
     }
-    let lieu = lieu(code, noms);
-    if let Err(m) = listes::naitre(l, t, Endroit::new(OuElement::Lieu(lieu), t), &Chemin::Racine) {
+}
+
+/// Valeur à un endroit annoté `liste[T]` ou `dict[texte, V]` (code et noms
+/// comme pour [`verifier`], `type_conteneur` : le code du type) : un
+/// conteneur marqué y naît typé ; toute autre valeur ne change pas
+/// (`Verifier` la juge ensuite).
+unsafe extern "C" fn naitre_liste(ctx: *mut Contexte, code: u64, noms: u64, type_conteneur: u64, e: u64, c: u64) {
+    let Some(t) = TypeConteneur::de_code(type_conteneur as u16) else { return };
+    if let Some(Err(m)) = naitre(val(e, c), t, lieu(code, noms)) {
         lever(ctx, m);
     }
 }
 
 /// Argument numéro `indice` d'une fonction appelée comme valeur : si son
-/// paramètre est annoté `liste[T]`, une liste marquée y naît typée ; sinon
-/// ses listes marquées redeviennent sans type.
+/// paramètre est annoté `liste[T]` ou `dict[texte, V]`, un conteneur marqué
+/// y naît typé ; sinon ses marques sont effacées.
 unsafe extern "C" fn naitre_argument(ctx: *mut Contexte, fe: u64, fc: u64, indice: u64, e: u64, c: u64) {
     let v = val(e, c);
     let parametre = match vue(val(fe, fc)) {
-        V::Fonction(f) => f.parametre_liste(indice as usize).map(|(t, p)| (t, p, f.nom())),
+        V::Fonction(f) => f.parametre_type(indice as usize).map(|(t, p)| (t, p, f.nom())),
         _ => None,
     };
-    let (V::Liste(l), Some((t, parametre, fonction))) = (vue(v), parametre) else {
-        listes::effacer(v);
-        return;
-    };
-    if !l.marquee() {
-        return;
-    }
-    let lieu = Lieu::Parametre { fonction, parametre };
-    if let Err(m) = listes::naitre(l, t, Endroit::new(OuElement::Lieu(lieu), t), &Chemin::Racine) {
-        lever(ctx, m);
+    match parametre.and_then(|(t, parametre, fonction)| naitre(v, t, Lieu::Parametre { fonction, parametre })) {
+        Some(Err(m)) => lever(ctx, m),
+        Some(Ok(())) => {}
+        None => listes::effacer(v),
     }
 }
 
-/// Marque une liste que l'expression vient de créer (voir
+/// Marque un conteneur que l'expression vient de créer (voir
 /// `Service::MarquerListe`).
 unsafe extern "C" fn marquer_liste(e: u64, c: u64, profonde: u64) {
     let v = val(e, c);
     if profonde != 0 {
         listes::marquer_copie(v);
-    } else if let V::Liste(l) = vue(v) {
-        l.marquer();
+        return;
+    }
+    match vue(v) {
+        V::Liste(l) => l.marquer(),
+        V::Dict(d) => {
+            d.marquer();
+        }
+        _ => {}
     }
 }
 
@@ -389,17 +392,28 @@ unsafe extern "C" fn puissance_entiere(ctx: *mut Contexte, a: u64, b: u64) -> u6
 }
 
 unsafe extern "C" fn borne_boucle(ctx: *mut Contexte, quelle: u64, e: u64, c: u64) -> u64 {
-    match vue(val(e, c)).en_entier() {
-        Some(n) => n as u64,
-        None => {
-            lever(ctx, match quelle {
-                fari_abi::borne::DEBUT => "Début du 'de' doit être un entier.",
-                fari_abi::borne::FIN => "Fin du 'de' doit être un entier.",
-                _ => "Le pas doit être un entier.",
-            }.to_string());
-            0
-        }
+    use fari_abi::borne;
+    let v = vue(val(e, c));
+    let stricte = quelle & borne::STRICTE != 0;
+    let n = match v {
+        V::Entier(n) => Some(n),
+        _ if stricte => None,
+        _ => v.en_entier(),
+    };
+    if let Some(n) = n {
+        return n as u64;
     }
+    let quelle = match quelle & !borne::STRICTE {
+        borne::DEBUT => messages::Borne::Debut,
+        borne::FIN => messages::Borne::Fin,
+        _ => messages::Borne::Pas,
+    };
+    lever(ctx, match v {
+        _ if !stricte => quelle.pas_un_entier().to_string(),
+        V::Grand(_) => messages::borne_trop_grande(quelle, &v.afficher()),
+        _ => messages::borne_mauvais_type(quelle, &v.annotation(), &v.afficher()),
+    });
+    0
 }
 
 unsafe extern "C" fn initialiser(ctx: *mut Contexte, fichier: u64, nb_globales: u64) {
@@ -470,6 +484,10 @@ unsafe extern "C" fn dict_nouveau(sortie: *mut Valeur, place: u64) {
 
 unsafe extern "C" fn dict_poser(de: u64, dc: u64, ke: u64, kc: u64, ve: u64, vc: u64) {
     dicts::poser(objets::lire_dict(val(de, dc).charge), val(ke, kc), val(ve, vc));
+}
+
+unsafe extern "C" fn dict_noter_cle(de: u64, dc: u64, ke: u64, kc: u64) {
+    dicts::noter_cle(objets::lire_dict(val(de, dc).charge), val(ke, kc));
 }
 
 unsafe extern "C" fn longueur(e: u64, c: u64) -> u64 {
@@ -545,6 +563,7 @@ pub struct Table {
     pub methode: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64, u64, u64),
     pub dict_nouveau: unsafe extern "C" fn(*mut Valeur, u64),
     pub dict_poser: unsafe extern "C" fn(u64, u64, u64, u64, u64, u64),
+    pub dict_noter_cle: unsafe extern "C" fn(u64, u64, u64, u64),
     pub predefinie: unsafe extern "C" fn(*mut Valeur, *mut Contexte, u64, u64, u64, u64),
     pub contient: unsafe extern "C" fn(*mut Contexte, u64, u64, u64, u64, u64) -> u64,
     pub prendre_erreur: unsafe extern "C" fn(*mut Valeur, *mut Contexte),
@@ -589,6 +608,7 @@ pub static TABLE: Table = Table {
     methode,
     dict_nouveau,
     dict_poser,
+    dict_noter_cle,
     predefinie,
     contient,
     prendre_erreur: prendre_erreur_service,
@@ -647,6 +667,7 @@ mod tests {
             (Service::Methode, offset_of!(Table, methode)),
             (Service::DictNouveau, offset_of!(Table, dict_nouveau)),
             (Service::DictPoser, offset_of!(Table, dict_poser)),
+            (Service::DictNoterCle, offset_of!(Table, dict_noter_cle)),
             (Service::Predefinie, offset_of!(Table, predefinie)),
             (Service::Contient, offset_of!(Table, contient)),
             (Service::PrendreErreur, offset_of!(Table, prendre_erreur)),

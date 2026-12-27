@@ -68,6 +68,16 @@ impl V<'_> {
         }
     }
 
+    /// Type dans un message : celui d'une liste ou d'un dictionnaire typés en
+    /// entier (« liste[entier] »), sinon [`V::type_nom`].
+    pub fn annotation(&self) -> std::borrow::Cow<'static, str> {
+        match self {
+            V::Liste(l) => l.annotation(),
+            V::Dict(d) => d.annotation(),
+            _ => std::borrow::Cow::Borrowed(self.type_nom()),
+        }
+    }
+
     /// Texte affiché (`Value::to_display`).
     pub fn afficher(&self) -> String {
         match self {

@@ -477,9 +477,9 @@ pub fn tri_par_comptage(args: Vec<Value>, line: usize) -> FariResult<Value> {
 fn make_graph(oriented: bool) -> Value {
     let mut m = IndexMap::new();
     m.insert("noeuds".to_string(), Value::List(FariList::nouvelle(vec![])));
-    m.insert("aretes".to_string(), Value::Dict(FariDict(Arc::new(Mutex::new(IndexMap::new())))));
+    m.insert("aretes".to_string(), Value::Dict(FariDict::nouveau(IndexMap::new())));
     m.insert("oriente".to_string(), Value::Bool(oriented));
-    Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+    Value::Dict(FariDict::nouveau(m))
 }
 
 pub fn graphe_creer(args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -487,19 +487,33 @@ pub fn graphe_creer(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     Ok(make_graph(oriented))
 }
 
+/// `v` peut-il entrer dans `liste` ? Une liste typée mise dans un graphe par
+/// le programme garde son type.
+fn verifier_ajout(liste: &FariList, v: &Value, fonction: &str, line: usize) -> FariResult<()> {
+    use crate::value::{verifier_element, Endroit};
+    match liste.type_liste() {
+        Some(t) => verifier_element(t, v, Endroit::new(OuElement::Methode(fonction), t), &fari_runtime::messages::Chemin::Racine).map_err(|e| e.with_line(line)),
+        None => Ok(()),
+    }
+}
+
 pub fn graphe_ajouter_noeud(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Dict(g)) = args.first() {
+        const NOM: &str = "graphe_ajouter_noeud";
         let node = args.get(1).cloned().ok_or_else(|| FariError::at("graphe_ajouter_noeud(): nœud requis.", line))?;
-        let gd = g.0.verrou();
-        if let Some(Value::List(noeuds)) = gd.get("noeuds") {
-            // Une liste typée mise là par le programme garde son type.
-            if let Some(t) = noeuds.type_liste() {
-                crate::value::verifier_element(t, &node, crate::value::Endroit::new(OuElement::Methode("graphe_ajouter_noeud"), t), &fari_runtime::messages::Chemin::Racine).map_err(|e| e.with_line(line))?;
-            }
-            noeuds.0.verrou().push(node.clone());
+        // Verrou relâché : un message affiche la valeur refusée.
+        let champ = |k: &str| g.0.verrou().get(k).cloned();
+        let noeuds = champ("noeuds");
+        if let Some(Value::List(noeuds)) = &noeuds {
+            verifier_ajout(noeuds, &node, NOM, line)?;
         }
-        if let Some(Value::Dict(aretes)) = gd.get("aretes") {
-            aretes.0.verrou().entry(node.to_display()).or_insert_with(|| Value::List(FariList::nouvelle(vec![])));
+        // Un dictionnaire d'arêtes typé mis là par le programme garde son
+        // type : s'il refuse, le graphe reste intact.
+        if let Some(Value::Dict(aretes)) = champ("aretes") {
+            aretes.poser_si_absente(NOM, &node.to_display(), Value::List(FariList::nouvelle(vec![]))).map_err(|e| e.with_line(line))?;
+        }
+        if let Some(Value::List(noeuds)) = noeuds {
+            noeuds.0.verrou().push(node);
         }
         Ok(Value::Null)
     } else { Err(FariError::at("graphe_ajouter_noeud(): graphe requis.", line)) }
@@ -510,27 +524,42 @@ pub fn graphe_ajouter_arete(args: Vec<Value>, line: usize) -> FariResult<Value> 
         let u = args.get(1).map(|v| v.to_display()).ok_or_else(|| FariError::at("graphe_ajouter_arete(): nœuds requis.", line))?;
         let v = args.get(2).map(|v| v.to_display()).ok_or_else(|| FariError::at("graphe_ajouter_arete(): nœuds requis.", line))?;
         let poids = args.get(3).cloned().unwrap_or(Value::Int(1));
-        let gd = g.0.verrou();
-        let oriented = gd.get("oriente").map(|v| v.is_truthy()).unwrap_or(false);
-        if let Some(Value::Dict(aretes)) = gd.get("aretes") {
-            let mut ad = aretes.0.verrou();
-            let add_edge = |ad: &mut IndexMap<String, Value>, from: &str, to: &str, w: Value| -> FariResult<()> {
-                let entry = ad.entry(from.to_string()).or_insert_with(|| Value::List(FariList::nouvelle(vec![])));
-                if let Value::List(neighbors) = entry {
-                    let mut pair = IndexMap::new();
-                    pair.insert("a".to_string(), Value::Str(to.to_string()));
-                    pair.insert("poids".to_string(), w);
-                    let arete = Value::Dict(FariDict(Arc::new(Mutex::new(pair))));
-                    // Une liste typée mise là par le programme garde son type.
-                    if let Some(t) = neighbors.type_liste() {
-                        crate::value::verifier_element(t, &arete, crate::value::Endroit::new(OuElement::Methode("graphe_ajouter_arete"), t), &fari_runtime::messages::Chemin::Racine).map_err(|e| e.with_line(line))?;
-                    }
-                    neighbors.0.verrou().push(arete);
-                }
-                Ok(())
+        const NOM: &str = "graphe_ajouter_arete";
+        // Verrou relâché : un message affiche la valeur refusée.
+        let champ = |k: &str| g.0.verrou().get(k).cloned();
+        let oriented = champ("oriente").map(|v| v.is_truthy()).unwrap_or(false);
+        if let Some(Value::Dict(aretes)) = champ("aretes") {
+            let arete = |vers: &str| {
+                let mut pair = IndexMap::new();
+                pair.insert("a".to_string(), Value::Str(vers.to_string()));
+                pair.insert("poids".to_string(), poids.clone());
+                Value::Dict(FariDict::nouveau(pair))
             };
-            add_edge(&mut ad, &u, &v, poids.clone())?;
-            if !oriented { add_edge(&mut ad, &v, &u, poids)?; }
+            let mut ajouts = vec![(&u, arete(&v))];
+            if !oriented { ajouts.push((&v, arete(&u))); }
+            // Un dictionnaire d'arêtes ou une liste typés mis là par le
+            // programme gardent leur type : tout est vérifié avant le
+            // premier ajout, un refus laisse le graphe intact.
+            for (de, arete) in &ajouts {
+                let voisins = aretes.0.verrou().get(*de).cloned();
+                match (voisins, aretes.type_dict()) {
+                    (Some(Value::List(voisins)), _) => verifier_ajout(&voisins, arete, NOM, line)?,
+                    (None, Some(_)) => {
+                        // La liste neuve de ce nœud, avec sa première arête.
+                        let voisins = FariList::nouvelle(vec![arete.clone()]);
+                        voisins.marquer();
+                        aretes.verifier(NOM, de, &Value::List(voisins)).map_err(|e| e.with_line(line))?;
+                    }
+                    _ => {}
+                }
+            }
+            for (de, arete) in ajouts {
+                aretes.poser_si_absente(NOM, de, Value::List(FariList::nouvelle(vec![]))).map_err(|e| e.with_line(line))?;
+                let voisins = aretes.0.verrou().get(de).cloned();
+                if let Some(Value::List(voisins)) = voisins {
+                    voisins.0.verrou().push(arete);
+                }
+            }
         }
         Ok(Value::Null)
     } else { Err(FariError::at("graphe_ajouter_arete(): graphe requis.", line)) }
@@ -639,10 +668,10 @@ pub fn graphe_dijkstra(args: Vec<Value>, _line: usize) -> FariResult<Value> {
         let mut m = IndexMap::new();
         m.insert("distance".to_string(), Value::Float(d));
         m.insert("chemin".to_string(), Value::List(FariList::nouvelle(path)));
-        Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+        Ok(Value::Dict(FariDict::nouveau(m)))
     } else {
         let m: IndexMap<String, Value> = dist.into_iter().map(|(k, v)| (k, Value::Float(v))).collect();
-        Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+        Ok(Value::Dict(FariDict::nouveau(m)))
     }
 }
 
@@ -699,7 +728,7 @@ pub fn graphe_colorer(args: Vec<Value>, _line: usize) -> FariResult<Value> {
         colors.insert(node.clone(), c);
     }
     let m: IndexMap<String, Value> = colors.into_iter().map(|(k, v)| (k, Value::Int(v))).collect();
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 pub fn graphe_nb_couleurs(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -902,7 +931,7 @@ pub fn grouper_par(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> F
     let result: IndexMap<String, Value> = groups.into_iter()
         .map(|(k, v)| (k, Value::List(FariList::nouvelle(v))))
         .collect();
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(result)))))
+    Ok(Value::Dict(FariDict::nouveau(result)))
 }
 
 pub fn frequences(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -916,7 +945,7 @@ pub fn frequences(args: Vec<Value>, line: usize) -> FariResult<Value> {
         let entry = counts.entry(key).or_insert(Value::Int(0));
         if let Value::Int(n) = entry { *n += 1; }
     }
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(counts)))))
+    Ok(Value::Dict(FariDict::nouveau(counts)))
 }
 
 pub fn zip_dict(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -933,7 +962,7 @@ pub fn zip_dict(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let map: IndexMap<String, Value> = kb.iter().zip(vb.iter())
         .map(|(k, v)| (k.to_display(), v.clone()))
         .collect();
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
+    Ok(Value::Dict(FariDict::nouveau(map)))
 }
 
 pub fn decouper(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -956,7 +985,7 @@ pub fn pivoter_dict(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let result: IndexMap<String, Value> = d.0.verrou().iter()
         .map(|(k, v)| (v.to_display(), Value::Str(k.clone())))
         .collect();
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(result)))))
+    Ok(Value::Dict(FariDict::nouveau(result)))
 }
 
 pub fn compter_si(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> FariResult<Value> {

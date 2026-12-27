@@ -1,5 +1,5 @@
 //! Contrôle des marques, réservé aux tests (`FARI_CONTROLE_MARQUES`) : une
-//! liste marquée (créée par une expression, en attente du type de sa place,
+//! liste marquée ou un dictionnaire marqué (créés par une expression, en attente du type de sa place,
 //! voir `fari_commun::types_liste::CODE_MARQUE`) ne doit jamais rester
 //! accessible par une variable une fois l'instruction finie. Le code
 //! compilé en mode contrôle appelle [`controler`] après chaque instruction
@@ -24,7 +24,7 @@ pub fn oubli() -> bool {
 pub static NB_GLOBALES: AtomicUsize = AtomicUsize::new(0);
 
 /// Première valeur (parmi `racines`, puis les variables globales `globales`)
-/// d'où l'on atteint une liste marquée : son numéro (les globales après les
+/// d'où l'on atteint un conteneur marqué : son numéro (les globales après les
 /// racines).
 ///
 /// # Safety
@@ -48,6 +48,9 @@ pub unsafe fn valeur_marquee(racines: &[Valeur], globales: *const Valeur) -> Opt
                 }
                 V::Dict(d) => {
                     if vus.insert(d.adresse()) {
+                        if d.marque() {
+                            return Some(i);
+                        }
                         pile.extend(d.entrees().values().copied());
                     }
                 }

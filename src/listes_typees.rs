@@ -11,37 +11,46 @@
 //! tranche), elles prennent le type de leur niveau, chaque élément vérifié ;
 //! à une place sans type, elles redeviennent sans type. Une liste qui
 //! existait déjà doit déjà avoir le bon type.
+//!
+//! Les dictionnaires typés (`dict[texte, entier]`,
+//! `dict[texte, liste[reel]]`…) suivent la même règle. Un dictionnaire typé
+//! ne va dans aucun conteneur typé : il ne naît qu'à une place annotée, dont
+//! le type est connu avant l'expression, et n'a pas besoin de marque ; les
+//! listes que ses valeurs créent, si (aussi avec `d[cle] <- …`,
+//! `d.definir(…)` et `d.mettre_a_jour({…})`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 
 use crate::ast::{BinOp, Expr};
+use fari_commun::types_liste::TypeConteneur;
 
-/// Une annotation `liste[T]` a-t-elle été lue dans ce processus ? Tant que
-/// non, l'interpréteur ne cherche pas de contexte typé (aucun coût pour les
-/// programmes sans listes typées).
+/// Une annotation `liste[T]` ou `dict[texte, V]` a-t-elle été lue dans ce
+/// processus ? Tant que non, l'interpréteur ne cherche pas de contexte typé
+/// (aucun coût pour les programmes sans conteneurs typés).
 static VUES: AtomicBool = AtomicBool::new(false);
 
-/// Une annotation de liste imbriquée (`liste[liste[T]]`…) a-t-elle été lue ?
-/// Tant que non, aucune liste typée imbriquée ne peut exister : les
-/// affectations indexées et les ajouts ne marquent rien.
+/// Une annotation dont les éléments sont des listes (`liste[liste[T]]`…,
+/// `dict[texte, liste[T]]`) a-t-elle été lue ? Tant que non, aucune liste
+/// typée ne peut être dans un conteneur typé : les affectations indexées et
+/// les ajouts ne marquent rien.
 static IMBRIQUEES: AtomicBool = AtomicBool::new(false);
 
-/// Note qu'une annotation `liste[T]` a été lue (par l'analyseur), de
-/// profondeur `profondeur`.
-pub fn noter(profondeur: u8) {
+/// Note que l'annotation d'un conteneur de type `t` a été lue (par
+/// l'analyseur).
+pub fn noter(t: TypeConteneur) {
     VUES.store(true, Ordering::Relaxed);
-    if profondeur > 1 {
+    if t.elements().profondeur() > 1 {
         IMBRIQUEES.store(true, Ordering::Relaxed);
     }
 }
 
-/// Une annotation `liste[T]` a-t-elle été lue ?
+/// Une annotation `liste[T]` ou `dict[texte, V]` a-t-elle été lue ?
 pub fn vues() -> bool {
     VUES.load(Ordering::Relaxed)
 }
 
-/// Une annotation de liste imbriquée a-t-elle été lue ?
+/// Une annotation dont les éléments sont des listes a-t-elle été lue ?
 #[inline]
 pub fn imbriquees_vues() -> bool {
     IMBRIQUEES.load(Ordering::Relaxed)
@@ -66,6 +75,15 @@ pub fn methode_creatrice(nom: &str) -> bool {
     )
 }
 
+/// Fonctions prédéfinies qui rendent toujours un dictionnaire neuf.
+pub fn fonction_creatrice_de_dict(nom: &str) -> bool {
+    matches!(
+        nom,
+        "dict" | "dictionnaire" | "frequences" | "compter_occurrences" | "zip_dict" | "dict_de" | "listes_vers_dict"
+            | "pivoter_dict" | "inverser_dict"
+    )
+}
+
 /// `copie_profonde(u)` : toutes les listes de la copie sont neuves ; à une
 /// place typée, elles naissent typées à tous les niveaux (c'est la façon de
 /// convertir une liste sans type, voir Fari.md).
@@ -87,10 +105,44 @@ pub fn cree_une_liste(e: &Expr, predefinie: &impl Fn(&str) -> bool) -> bool {
     }
 }
 
+/// L'expression crée-t-elle un dictionnaire neuf (qui naît typé à une place
+/// `dict[texte, V]`) ? `predefinie` : comme pour [`cree_une_liste`].
+pub fn cree_un_dict(e: &Expr, predefinie: &impl Fn(&str) -> bool) -> bool {
+    match e {
+        Expr::Dict(_) | Expr::DictComp { .. } => true,
+        Expr::Call { name, args, .. } => (fonction_creatrice_de_dict(name) || copie_profonde(name, args)) && predefinie(name),
+        Expr::MethodCall { method, .. } => methode_copie(method),
+        Expr::Ternary { then_val, else_val, .. } => cree_un_dict(then_val, predefinie) || cree_un_dict(else_val, predefinie),
+        _ => false,
+    }
+}
+
+/// L'expression crée-t-elle un conteneur neuf ?
+pub fn cree_un_conteneur(e: &Expr, predefinie: &impl Fn(&str) -> bool) -> bool {
+    cree_une_liste(e, predefinie) || cree_un_dict(e, predefinie)
+}
+
+/// `u.copier()` : une copie neuve (d'une liste ou d'un dictionnaire).
+pub fn methode_copie(nom: &str) -> bool {
+    matches!(nom, "copier" | "copy")
+}
+
+/// Numéro de l'argument de `d.nom(…)` dont les listes entrent dans le
+/// dictionnaire `d` : la valeur de `definir`, le dictionnaire de
+/// `mettre_a_jour`.
+pub fn argument_entrant_dict(methode: &str) -> Option<usize> {
+    match methode {
+        "definir" | "set" => Some(1),
+        "mettre_a_jour" | "update" => Some(0),
+        _ => None,
+    }
+}
+
 /// Une variable ou un paramètre ainsi annoté garde-t-il son type (chaque
-/// affectation vérifiée) ? Les types statiques (`entier`…) et `liste[T]`.
+/// affectation vérifiée) ? Les types statiques (`entier`…), `liste[T]` et
+/// `dict[texte, V]`.
 pub fn garde_son_type(annotation: &str) -> bool {
-    crate::typage::est_statique(annotation) || fari_commun::types_liste::TypeListe::de_annotation(annotation).is_some()
+    crate::typage::est_statique(annotation) || TypeConteneur::de_annotation(annotation).is_some()
 }
 
 // ─── Contrôle des marques (réservé aux tests) ─────────────────────────────
@@ -134,7 +186,12 @@ pub fn variable_marquee<'a>(racines: impl IntoIterator<Item = (&'a str, &'a crat
                         pile.extend(l.elements());
                     }
                 }
-                Value::Dict(crate::value::FariDict(d)) | Value::Set(crate::value::FariSet(d)) => {
+                Value::Dict(d) => {
+                    if vus.insert(std::sync::Arc::as_ptr(&d.0) as usize) {
+                        pile.extend(d.0.verrou().values().cloned());
+                    }
+                }
+                Value::Set(crate::value::FariSet(d)) => {
                     if vus.insert(std::sync::Arc::as_ptr(&d) as *const u8 as usize) {
                         pile.extend(d.lock().map(|d| d.values().cloned().collect::<Vec<_>>()).unwrap_or_default());
                     }

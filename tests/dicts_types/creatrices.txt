@@ -1,0 +1,14 @@
+dict refus : definir(): valeur de dict[texte, entier], clé 'a' — type 'entier' attendu, reçu 'texte' (valeur : x).
+{a: 2, b: 1}
+frequences refus : definir(): valeur de dict[texte, entier], clé 'a' — type 'entier' attendu, reçu 'reel' (valeur : 1.5).
+{x: 1.5, y: 2.5}
+zip_dict refus : definir(): valeur de dict[texte, reel], clé 'a' — type 'reel' attendu, reçu 'entier' (valeur : 1).
+{1: "un", 2: "deux"}
+pivoter_dict refus : definir(): valeur de dict[texte, texte], clé 'a' — type 'texte' attendu, reçu 'entier' (valeur : 1).
+zip_dict mal refus : 'mal' doit rendre 'dict[texte, entier]' : clé 'y' — type 'entier' attendu, reçu 'reel' (valeur : 2.5).
+zip_dict listes refus : 'listes' doit rendre 'dict[texte, liste[entier]]' : clé 'x' — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).
+copie_profonde {x: [1]}
+grouper_par refus : 'groupes' doit rendre 'dict[texte, liste[texte]]', a rendu 'dict' (valeur : {u: ["un", "une"], d: ["deux"]}).
+grouper_par copié {u: ["un", "une"], d: ["deux"]}
+{a: 1, b: "sans type"}
+{b: 2, a: 1} {v: "k"} {k: 1} {}

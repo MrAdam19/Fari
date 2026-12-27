@@ -1,0 +1,52 @@
+quet e: dict[texte, entier] <- {"b": 2, "a": 1}
+quet r: dict[texte,reel] <- {"x": 1.5}
+quet b: dict[ texte , bool ] <- {"ok": vrai}
+quet t: dict[texte, texte] <- {"n": "Ada"}
+quet algos: dict[texte, liste[entier]] <- {"tri rapide": [1, 2]}
+quet p: dict[texte, liste[liste[reel]]] <- {"m": [[1.5], []]}
+quet v: dict[texte, entier] <- {}
+dist(e, r, b, t)
+dist(algos, p, v)
+dist(type(e), type(algos["tri rapide"]))
+assaier:
+    algos["tri rapide"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    p["m"].ajouter(["x"])
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    p["m"][1].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    v["a"] <- 1.5
+si damno e:
+    dist "refus : " + e
+ci fine
+algos <- {"tri fusion": [3] + [4], "vide": []}
+dist algos
+assaier:
+    algos["vide"].ajouter(2.5)
+si damno e:
+    dist "refus : " + e
+ci fine
+quet noms <- ["un", "deux"]
+quet lc: dict[texte, liste[entier]] <- {n: [longueur(n)] * 2 por cadhuna n in noms si n != "trois"}
+dist lc
+assaier:
+    lc["un"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+quet choix: dict[texte, entier] <- {"a": 1} si 1 > 2 autrement {"b": 2}
+dist choix
+assaier:
+    choix["b"] <- vrai
+si damno e:
+    dist "refus : " + e
+ci fine

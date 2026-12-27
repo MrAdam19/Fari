@@ -1,6 +1,4 @@
 use crate::value::Verrou as _;
-use std::sync::Arc;
-use std::sync::Mutex;
 use std::io::{self, Write as IoWrite, Read};
 use std::path::Path;
 use indexmap::IndexMap;
@@ -234,7 +232,7 @@ pub fn builtin_lire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
             for (h, v) in headers.iter().zip(rec.iter()) {
                 m.insert(h.clone(), Value::Str(v.to_string()));
             }
-            rows.push(Value::Dict(FariDict(Arc::new(Mutex::new(m)))));
+            rows.push(Value::Dict(FariDict::nouveau(m)));
         } else {
             let row: Vec<Value> = rec.iter().map(|v| Value::Str(v.to_string())).collect();
             rows.push(Value::List(FariList::nouvelle(row)));
@@ -325,7 +323,7 @@ pub fn json_to_value(jv: serde_json::Value) -> Value {
         serde_json::Value::Object(obj) => {
             let mut map = IndexMap::new();
             for (k, v) in obj { map.insert(k, json_to_value(v)); }
-            Value::Dict(FariDict(Arc::new(Mutex::new(map))))
+            Value::Dict(FariDict::nouveau(map))
         }
     }
 }
@@ -414,7 +412,7 @@ fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
                         attrs.insert("#text".to_string(), Value::Str(current_text.trim().to_string()));
                     }
                     current_text.clear();
-                    let node = Value::Dict(FariDict(Arc::new(Mutex::new(attrs))));
+                    let node = Value::Dict(FariDict::nouveau(attrs));
                     if let Some((_, parent_attrs)) = stack.last_mut() {
                         match parent_attrs.get_mut(&name) {
                             Some(Value::List(l)) => { l.0.verrou().push(node); }
@@ -427,7 +425,7 @@ fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
                     } else {
                         let mut root = IndexMap::new();
                         root.insert("raison".to_string(), node);
-                        return Ok(Value::Dict(FariDict(Arc::new(Mutex::new(root)))));
+                        return Ok(Value::Dict(FariDict::nouveau(root)));
                     }
                 }
             }
@@ -439,7 +437,7 @@ fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
                     let v = String::from_utf8_lossy(&attr.value).to_string();
                     attrs.insert(format!("@{}", k), Value::Str(v));
                 }
-                let node = Value::Dict(FariDict(Arc::new(Mutex::new(attrs))));
+                let node = Value::Dict(FariDict::nouveau(attrs));
                 if let Some((_, parent_attrs)) = stack.last_mut() {
                     parent_attrs.insert(name, node);
                 }
@@ -449,7 +447,7 @@ fn parse_xml_simple(s: &str, _line: usize) -> FariResult<Value> {
             _ => {}
         }
     }
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(IndexMap::new())))))
+    Ok(Value::Dict(FariDict::nouveau(IndexMap::new())))
 }
 
 pub fn builtin_creer_xml(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -687,7 +685,7 @@ pub fn builtin_requete_sql(interp: &mut Interpreter, args: Vec<Value>, line: usi
             Valeur::Text(s) => Value::Str(s),
             Valeur::Blob(b) => Value::Bytes(b),
         })).collect();
-        Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+        Value::Dict(FariDict::nouveau(m))
     }).collect();
     Ok(Value::List(FariList::nouvelle(rows)))
 }
@@ -703,7 +701,7 @@ pub fn builtin_requete_une_sql(interp: &mut Interpreter, args: Vec<Value>, line:
 // ─── Config (TOML/JSON) ───────────────────────────────────────────────────────
 
 pub fn builtin_config_creer(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(IndexMap::new())))))
+    Ok(Value::Dict(FariDict::nouveau(IndexMap::new())))
 }
 pub fn builtin_config_charger(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = chemin_lu(&args, 0, "config_charger", line)?;
@@ -731,7 +729,7 @@ pub fn builtin_config_definir(args: Vec<Value>, line: usize) -> FariResult<Value
     };
     let key = str_arg(&args, 1, "config_definir", line)?;
     let val = args.into_iter().nth(2).unwrap_or(Value::Null);
-    d.0.verrou().insert(key, val);
+    d.poser("config_definir", key, val).map_err(|e| e.with_line(line))?;
     Ok(Value::Null)
 }
 pub fn builtin_config_obtenir(args: Vec<Value>, line: usize) -> FariResult<Value> {

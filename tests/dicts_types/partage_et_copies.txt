@@ -1,0 +1,9 @@
+{a: [1, 10], b: [2], c: [3]}
+{a: [1, 10], b: [2], c: [3], d: [4]}
+{a: [1, 10, 20], b: [2], c: [3], e: [5]}
+refus : Clé 'z' : valeur de dict[texte, liste[entier]] — type 'liste[entier]' attendu, reçu 'entier' (valeur : 1).
+refus : Clé 'z' : valeur de dict[texte, liste[entier]], élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 1.5).
+refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : Clé de dict[texte, liste[entier]] — type 'texte' attendu, reçu 'entier' (valeur : 1).
+vrai faux vrai
+vrai vrai vrai

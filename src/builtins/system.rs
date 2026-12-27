@@ -1,5 +1,3 @@
-use std::sync::Arc;
-use std::sync::Mutex;
 use indexmap::IndexMap;
 
 use crate::error::{FariError, FariResult};
@@ -144,7 +142,7 @@ pub fn maintenant(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
     m.insert("texte".to_string(), Value::Str(now.format("%Y-%m-%d %H:%M:%S").to_string()));
     m.insert("date".to_string(), Value::Str(now.format("%Y-%m-%d").to_string()));
     m.insert("heure_texte".to_string(), Value::Str(now.format("%H:%M:%S").to_string()));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 pub fn timestamp(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -259,7 +257,7 @@ pub fn terminal_info_systeme(_line: usize) -> FariResult<Value> {
     let mut m = IndexMap::new();
     m.insert("os".to_string(), Value::Str(std::env::consts::OS.to_string()));
     m.insert("arch".to_string(), Value::Str(std::env::consts::ARCH.to_string()));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 // ─── Système ──────────────────────────────────────────────────────────────────
@@ -278,7 +276,7 @@ pub fn executer_commande(args: Vec<Value>, line: usize) -> FariResult<Value> {
     m.insert("erreur".to_string(), Value::Str(stderr.trim_end().to_string()));
     m.insert("code".to_string(), Value::Int(output.status.code().unwrap_or(-1) as i64));
     m.insert("succes".to_string(), Value::Bool(output.status.success()));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 pub fn lancer_processus(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -301,7 +299,7 @@ pub fn env_tout(_line: usize) -> FariResult<Value> {
     let m: IndexMap<String, Value> = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, Value::Str(v.into_string().ok()?))))
         .collect();
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 pub fn env_definir(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -374,7 +372,7 @@ pub fn mesurer_temps(interp: &mut Interpreter, args: Vec<Value>, line: usize) ->
     m.insert("resultat".to_string(), result);
     m.insert("duree".to_string(), Value::Float(elapsed));
     m.insert("ms".to_string(), Value::Float(elapsed * 1000.0));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 pub fn ouvrir_navigateur(args: Vec<Value>, _line: usize) -> FariResult<Value> {
@@ -461,7 +459,7 @@ pub fn rapport_tests(name: &str, _line: usize) -> FariResult<Value> {
     m.insert("reussis".to_string(), Value::Int(ok as i64));
     m.insert("echoues".to_string(), Value::Int(echec as i64));
     m.insert("total".to_string(), Value::Int((ok + echec) as i64));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 // ─── Héritage / Introspection ──────────────────────────────────────────────────
@@ -510,7 +508,7 @@ pub fn inspecter(interp: &mut Interpreter, args: Vec<Value>, _line: usize) -> Fa
             let mut m = IndexMap::new();
             m.insert("variables".to_string(), Value::Int(interp.env.scope_len() as i64));
             m.insert("archets".to_string(), Value::Int(interp.env.classes.len() as i64));
-            Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+            Ok(Value::Dict(FariDict::nouveau(m)))
         }
     }
 }
@@ -523,7 +521,7 @@ pub fn inspecter_archet(interp: &mut Interpreter, args: Vec<Value>, line: usize)
         map.insert("nom".to_string(), Value::Str(name));
         map.insert("methodes".to_string(), Value::List(FariList::nouvelle(methods)));
         if let Some(p) = &def.parent { map.insert("parent".to_string(), Value::Str(p.clone())); }
-        Ok(Value::Dict(FariDict(Arc::new(Mutex::new(map)))))
+        Ok(Value::Dict(FariDict::nouveau(map)))
     } else { Err(FariError::at(format!("inspecter_archet(): '{}' inconnu.", name), line)) }
 }
 
@@ -534,7 +532,7 @@ pub fn inspecter_savir(interp: &mut Interpreter, args: Vec<Value>, line: usize) 
         let mut m = IndexMap::new();
         m.insert("nom".to_string(), Value::Str(name));
         m.insert("params".to_string(), Value::List(FariList::nouvelle(params)));
-        Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+        Ok(Value::Dict(FariDict::nouveau(m)))
     } else { Err(FariError::at(format!("inspecter_savir(): '{}' inconnu.", name), line)) }
 }
 
@@ -553,7 +551,7 @@ pub fn lister_savirs(interp: &mut Interpreter, _line: usize) -> FariResult<Value
 pub fn variables_disponibles(interp: &mut Interpreter, _line: usize) -> FariResult<Value> {
     let vars: IndexMap<String, Value> = interp.env.all_vars();
     let m: IndexMap<String, Value> = vars.into_iter().map(|(k, v)| (k, Value::Str(v.type_name().to_string()))).collect();
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 // ─── Variables globales ───────────────────────────────────────────────────────

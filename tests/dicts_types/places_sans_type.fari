@@ -1,0 +1,29 @@
+quet d: dict[texte, liste[entier]] <- {"a": [1]}
+quet u <- {}
+quet l <- [0]
+u["a"] <- [1]
+u.definir("b", [2])
+u.mettre_a_jour({"c": [3], "d": copie_profonde([[4]])})
+l[1] <- [5]
+l.ajouter({"x": [6]})
+quet s <- {"x": [7]}
+savir f(p):
+    rendre p
+ci fine
+quet g <- savir(p): p
+quet a <- f({"x": [8]})
+quet b <- g({"x": [9]})
+quet c <- g(s.copier())
+u["a"].ajouter("x")
+u["b"].ajouter("x")
+u["c"].ajouter("x")
+u["d"][1].ajouter("x")
+l[1].ajouter("x")
+l[2]["x"].ajouter("x")
+a["x"].ajouter("x")
+b["x"].ajouter("x")
+b["y"] <- vrai
+c["x"].ajouter("x")
+c[3] <- 4
+dist(u, l)
+dist(s, a, b, c)

@@ -1,0 +1,12 @@
+refus : Variable 't' : type 'dict[texte, entier]' attendu, reçu 'dict' (valeur : {a: 1, b: 2}).
+{a: 1, b: 2, c: 3} {a: 1, b: 2, x: "u reste sans type", 5: 1.5}
+refus : Clé 'd' : valeur de dict[texte, entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : Variable 'w' : clé 'x' — type 'entier' attendu, reçu 'texte' (valeur : u reste sans type).
+refus : Variable 'w' : clé 'a' — type 'liste[entier]' attendu, reçu 'liste' (valeur : [1]).
+refus : Variable 'w' : type 'dict[texte, liste[entier]]' attendu, reçu 'dict' (valeur : {a: [1]}).
+{a: [1, 2]} {a: [1, "x"]}
+refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : Variable 'z' : clé 'a', élément 2 — type 'entier' attendu, reçu 'texte' (valeur : x).
+3
+refus : 'f' : argument 'd' — type 'dict[texte, entier]' attendu, reçu 'dict' (valeur : {a: 1, b: 2, x: "u reste sans type", 5: 1.5}).
+1

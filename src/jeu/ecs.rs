@@ -19,7 +19,6 @@
 //! ci fine
 //! ```
 
-use crate::value::Verrou as _;
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -147,7 +146,7 @@ pub fn appeler(interp: &mut Interpreter, nom: &str, args: &[Value], line: usize)
             let c = args.get(1).map(Value::to_display).ok_or_else(|| FariError::at(format!("{nom}(entite, nom, valeur) : nom attendu."), line))?;
             let v = args.get(2).cloned().unwrap_or(Value::Bool(true));
             if let Value::Dict(d) = &e {
-                d.0.verrou().insert(c, v);
+                d.poser(nom, c, v).map_err(|e| e.with_line(line))?;
             }
             Ok(e)
         }
@@ -155,7 +154,7 @@ pub fn appeler(interp: &mut Interpreter, nom: &str, args: &[Value], line: usize)
             let e = entite_arg(args, nom, line)?;
             let c = args.get(1).map(Value::to_display).unwrap_or_default();
             if let Value::Dict(d) = &e {
-                d.0.verrou().shift_remove(&c);
+                d.retirer(&c);
             }
             Ok(e)
         }

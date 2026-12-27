@@ -382,7 +382,7 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
         }
         "animation_relancer" => {
             let Value::Dict(d) = arg(0)? else { return Err(FariError::at(format!("{nom} : animation attendue."), line)) };
-            d.0.verrou().insert("debut".into(), Value::Float(super::temps()));
+            d.poser(nom, "debut", Value::Float(super::temps())).map_err(|e| e.with_line(line))?;
             Ok(Value::Null)
         }
         "police_charger" => {

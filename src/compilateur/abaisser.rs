@@ -13,7 +13,7 @@ use fir::{Constante, Fin, Instr, Lieu, SiEchec, Type};
 use super::analyse::{non_pris, Analyse, Erreur, Ou};
 use crate::ast::{AssignTarget, BinOp, CatchHandler, Expr, Param, Stmt, UnOp};
 use crate::typage::{est_statique, statique_de, Statique};
-use fari_commun::types_liste::{TypeElement, TypeListe};
+use fari_commun::types_liste::{TypeConteneur, TypeElement, TypeListe};
 
 mod listes;
 use listes::SansType;
@@ -71,18 +71,24 @@ struct Var {
     local: fir::Local,
     /// Type statique déclaré : chaque affectation est vérifiée.
     typee: Option<Statique>,
-    /// Liste typée déclarée (`liste[entier]`, `liste[liste[entier]]`…) :
-    /// chaque affectation est vérifiée, une liste neuve y naît typée.
-    liste: Option<TypeListe>,
+    /// Conteneur typé déclaré (`liste[entier]`, `liste[liste[entier]]`,
+    /// `dict[texte, entier]`…) : chaque affectation est vérifiée, un
+    /// conteneur neuf y naît typé.
+    conteneur: Option<TypeConteneur>,
 }
 
-/// Type d'une annotation `liste[T]` (ou `liste[liste[T]]`…).
-fn liste_de(annotation: Option<&str>) -> Option<TypeListe> {
-    annotation.and_then(TypeListe::de_annotation)
+/// Type d'une annotation `liste[T]`, `liste[liste[T]]`, `dict[texte, V]`…
+fn conteneur_de(annotation: Option<&str>) -> Option<TypeConteneur> {
+    annotation.and_then(TypeConteneur::de_annotation)
 }
 
-/// Ce qui crée une liste neuve, à l'endroit où l'interpréteur la ferait
-/// naître typée (`eval_attendu`).
+/// Endroit `lieu` annoté du type `t`.
+fn a_l_endroit(t: TypeConteneur, lieu: Lieu) -> fir::ContexteListe {
+    fir::ContexteListe::Connu { type_conteneur: t.code(), lieu }
+}
+
+/// Ce qui crée une liste ou un dictionnaire neuf, à l'endroit où
+/// l'interpréteur le ferait naître typé (`eval_attendu`).
 #[derive(Clone, Copy)]
 enum Creatrice {
     Non,
@@ -102,6 +108,9 @@ enum Branches {
     /// Avec runtime : en route vers une place qui peut être typée (voir
     /// [`Corps::expr_marquee`]).
     Marquees,
+    /// Avec runtime : comme [`Branches::Marquees`], la place pouvant être un
+    /// `dict[texte, V]` (voir [`Corps::expr_conteneur`]).
+    Conteneurs,
 }
 
 /// Ce que produit une compréhension.
@@ -112,6 +121,9 @@ enum Produit<'e> {
     /// sont marqués (voir [`Corps::expr_marquee`]).
     ListeMarquee(&'e Expr),
     Dict(&'e Expr, &'e Expr),
+    /// Dictionnaire en route vers une place qui peut être typée (voir
+    /// [`Corps::expr_conteneur`]).
+    DictMarque(&'e Expr, &'e Expr),
 }
 
 /// Parcours des éléments d'une valeur (`por cadhuna`, compréhension).
@@ -235,7 +247,7 @@ fn refus_generique(i: &Instr) -> Option<String> {
         Constante { val: fir::Constante::Nul, .. } => "la valeur nul",
         Constante { .. } | EnTexte { .. } => "les textes (hors de ceux écrits dans « dist »)",
         GrandLitteral { .. } => "les entiers sans limite",
-        Liste { .. } | Dict { .. } | DictPoser { .. } | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. }
+        Liste { .. } | Dict { .. } | DictPoser { .. } | DictNoterCle { .. } | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. }
         | TrancheEcrire { .. } | Elements { .. } | Longueur { .. } | Element { .. } | Ajouter { .. } | Contient { .. } => {
             "les listes, les dictionnaires et les parcours"
         }
@@ -476,8 +488,10 @@ struct Corps<'s, 'a, 'p> {
 /// Origine d'un entier sans type, sans runtime.
 #[derive(Clone, Debug)]
 enum Libre {
-    /// Variable d'une boucle `de`.
+    /// Variable d'une boucle `de` sans annotation.
     Boucle(String),
+    /// Variable d'un parcours (`por cadhuna`).
+    Parcours(String),
     /// Copie d'une variable du niveau principal dans une fonction.
     Copie { nom: String, fonction: String },
     /// Résultat d'une fonction prédéfinie.
@@ -505,7 +519,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let mut params = HashMap::new();
         for (n, p) in info.params.iter().enumerate() {
             let typee = p.type_ann.as_deref().filter(|t| est_statique(t)).map(|t| statique_de(Some(t)));
-            params.insert(p.name.clone(), Var { local: fir::Local(n as u32), typee, liste: liste_de(p.type_ann.as_deref()) });
+            params.insert(p.name.clone(), Var { local: fir::Local(n as u32), typee, conteneur: conteneur_de(p.type_ann.as_deref()) });
         }
         let corps_ast = info.corps;
         let info_ligne = info.ligne;
@@ -538,7 +552,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let mut params = HashMap::new();
         for (n, p) in info.params.iter().enumerate() {
             let typee = p.type_ann.as_deref().filter(|t| est_statique(t)).map(|t| statique_de(Some(t)));
-            params.insert(p.name.clone(), Var { local: fir::Local(n as u32 + 1), typee, liste: liste_de(p.type_ann.as_deref()) });
+            params.insert(p.name.clone(), Var { local: fir::Local(n as u32 + 1), typee, conteneur: conteneur_de(p.type_ann.as_deref()) });
         }
         let (corps_ast, ligne) = (info.corps, info.ligne);
         let c = Corps {
@@ -1021,7 +1035,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         };
         let local = self.f.local(Type::Dyn);
         self.prologue.push(Instr::Capture { dst: local, fonction: fir::Local(0), indice });
-        let var = Var { local, typee: None, liste: None };
+        let var = Var { local, typee: None, conteneur: None };
         self.portees[0].insert(nom.to_string(), var);
         Some(var)
     }
@@ -1054,7 +1068,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             let fonction = super::modules::sans_marques(self.s.analyse.fonctions[f].nom);
             self.libres.insert(local, Libre::Copie { nom: super::modules::sans_marques(nom), fonction });
         }
-        let var = Var { local, typee: None, liste: None };
+        let var = Var { local, typee: None, conteneur: None };
         self.portees[0].insert(nom.to_string(), var);
         var
     }
@@ -1097,11 +1111,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             // une fermeture, d'une variable visible à sa création).
             let caches: Vec<(String, Var)> =
                 params[i..].iter().filter_map(|q| self.portees[0].remove(&q.name).map(|v| (q.name.clone(), v))).collect();
-            let r = match liste_de(p.type_ann.as_deref()) {
+            let r = match conteneur_de(p.type_ann.as_deref()) {
                 Some(t) => {
                     let a = self.s.analyse;
                     let lieu = Lieu::Defaut { fonction: self.texte(a.nom_de(self.ou)), parametre: self.texte(nom) };
-                    self.expr_liste(defaut, fir::ContexteListe::Connu { type_liste: t.code(), lieu })
+                    self.expr_place(defaut, a_l_endroit(t, lieu))
                 }
                 None => self.expr(defaut),
             };
@@ -1165,7 +1179,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.cible_erreur = apres_erreur;
                 self.portees.push(HashMap::new());
                 if let Some(nom) = &t.err_var {
-                    self.lier(nom, Var { local: message, typee: None, liste: None });
+                    self.lier(nom, Var { local: message, typee: None, conteneur: None });
                 }
                 let r = self.bloc_ast(&t.body);
                 self.portees.pop();
@@ -1327,13 +1341,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             Stmt::VarDecl { name, type_ann, value, .. } => {
                 let cible = cible_de(type_ann.as_deref());
-                let liste = liste_de(type_ann.as_deref());
+                let conteneur = conteneur_de(type_ann.as_deref());
                 let v = match value {
                     Some(e) if matches!(cible, Cible::Statique(Statique::Entier)) => self.expr_vers_entier(e)?,
-                    Some(e) => match liste {
+                    Some(e) => match conteneur {
                         Some(t) => {
                             let lieu = Lieu::Variable { nom: self.texte(name) };
-                            self.expr_liste(e, fir::ContexteListe::Connu { type_liste: t.code(), lieu })?
+                            self.expr_place(e, a_l_endroit(t, lieu))?
                         }
                         None => self.expr(e)?,
                     },
@@ -1341,7 +1355,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 };
                 if self.s.autonome {
                     if let Some(local) = self.variable_deduite(name, v, cible, value.is_none()) {
-                        self.lier(name, Var { local, typee: None, liste: None });
+                        self.lier(name, Var { local, typee: None, conteneur: None });
                         return Ok(());
                     }
                 }
@@ -1353,15 +1367,15 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     Cible::Statique(t) => Some(t),
                     _ => None,
                 };
-                self.lier(name, Var { local, typee, liste });
+                self.lier(name, Var { local, typee, conteneur });
             }
             Stmt::Assign { target: AssignTarget::Variable(name), value, .. } => {
                 let var = self.lexical(name);
                 let v = if var.is_some_and(|v| matches!(v.typee, Some(Statique::Entier))) {
                     self.expr_vers_entier(value)?
-                } else if let Some(t) = var.and_then(|v| v.liste) {
+                } else if let Some(t) = var.and_then(|v| v.conteneur) {
                     let lieu = Lieu::Variable { nom: self.texte(name) };
-                    self.expr_liste(value, fir::ContexteListe::Connu { type_liste: t.code(), lieu })?
+                    self.expr_place(value, a_l_endroit(t, lieu))?
                 } else {
                     self.expr(value)?
                 };
@@ -1434,7 +1448,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.terminer(Fin::Saut(test));
                 self.aller(sortie);
             }
-            Stmt::ForRange { var, start, end, step, body, line } => self.de(var, start, end, step.as_ref(), body, *line)?,
+            Stmt::ForRange { var, typee, start, end, step, body, line } => {
+                self.de((var, *typee), start, end, step.as_ref(), body, *line)?
+            }
             Stmt::Try { body, handlers, finally_body, line } => {
                 self.assaier(body, handlers.first(), finally_body.as_deref(), *line)?
             }
@@ -1447,11 +1463,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 };
                 let v = match value {
                     Some(e) if matches!(cible_de(ret), Cible::Statique(Statique::Entier)) => Some(self.expr_vers_entier(e)?),
-                    Some(e) => match liste_de(ret) {
+                    Some(e) => match conteneur_de(ret) {
                         Some(t) if self.ou != Ou::Principal => {
                             let nom = self.s.analyse.nom_de(self.ou).to_string();
                             let lieu = Lieu::Retour { fonction: self.texte(&nom) };
-                            Some(self.expr_liste(e, fir::ContexteListe::Connu { type_liste: t.code(), lieu })?)
+                            Some(self.expr_place(e, a_l_endroit(t, lieu))?)
                         }
                         _ => Some(self.expr(e)?),
                     },
@@ -1509,11 +1525,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             // traitées par `principale`) : une fermeture, liée à son nom dans
             // la portée en cours, comme `set_local` dans l'interpréteur.
             Stmt::FuncDef { name, .. } => {
-                if self.portees.last().and_then(|p| p.get(name.as_str())).is_some_and(|v| v.typee.is_some() || v.liste.is_some()) {
+                if self.portees.last().and_then(|p| p.get(name.as_str())).is_some_and(|v| v.typee.is_some() || v.conteneur.is_some()) {
                     return Err(non_pris(self.ligne, &format!("la fonction « {name} » qui remplace une variable typée")));
                 }
                 let v = self.creer_fermeture(s as *const Stmt as usize)?;
-                self.lier(name, Var { local: v.local, typee: None, liste: None });
+                self.lier(name, Var { local: v.local, typee: None, conteneur: None });
             }
             autre => {
                 return Err(Erreur::nouvelle(autre.line(), "incohérence interne : instruction non vérifiée par l'analyse"));
@@ -1526,20 +1542,19 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     fn affecter(&mut self, nom: &str, v: Val) -> Result<(), Erreur> {
         match self.chercher(nom) {
             Some(var) => {
-                let v = match var.typee {
-                    Some(t) => {
+                let v = match (var.typee, var.conteneur) {
+                    (Some(t), _) => {
                         let lieu = Lieu::Variable { nom: self.texte(nom) };
                         let echec = self.echec();
                         self.convertir(v, Cible::Statique(t), lieu, echec)
                     }
-                    None if var.liste.is_some() => {
-                        let annotation = var.liste.map_or(std::borrow::Cow::Borrowed("liste"), TypeListe::annotation);
+                    (None, Some(t)) => {
                         let lieu = Lieu::Variable { nom: self.texte(nom) };
                         let echec = self.echec();
-                        self.convertir(v, Cible::Annotation(&annotation), lieu, echec)
+                        self.convertir(v, Cible::Annotation(&t.annotation()), lieu, echec)
                     }
-                    None if self.type_de(var.local) == Type::Dyn => self.en_dyn(v),
-                    None => {
+                    (None, None) if self.type_de(var.local) == Type::Dyn => self.en_dyn(v),
+                    (None, None) => {
                         // Sans runtime : variable au type déduit, ou de boucle.
                         let (avant, apres) = (self.type_de(var.local), self.type_de(v.local));
                         if avant != apres {
@@ -1573,13 +1588,13 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 }
                 if self.s.autonome {
                     if let Some(local) = self.variable_deduite(nom, v, Cible::Libre, false) {
-                        self.lier(nom, Var { local, typee: None, liste: None });
+                        self.lier(nom, Var { local, typee: None, conteneur: None });
                         return Ok(());
                     }
                 }
                 let d = self.en_dyn(v);
                 let local = self.local_variable(d);
-                self.lier(nom, Var { local, typee: None, liste: None });
+                self.lier(nom, Var { local, typee: None, conteneur: None });
             }
         }
         Ok(())
@@ -1691,12 +1706,14 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         Ok(())
     }
 
-    /// `de var <- debut jusques a fin [pas p]`.
-    fn de(&mut self, var: &str, debut: &'p Expr, fin: &'p Expr, pas: Option<&'p Expr>, corps: &'p [Stmt], ligne: usize) -> Result<(), Erreur> {
-        let d = self.borne(debut, fir::Borne::Debut, ligne)?;
-        let f = self.borne(fin, fir::Borne::Fin, ligne)?;
+    /// `de var <- debut jusques a fin [pas p]` ; `typee` : `de var: entier`.
+    fn de(
+        &mut self, (var, typee): (&str, bool), debut: &'p Expr, fin: &'p Expr, pas: Option<&'p Expr>, corps: &'p [Stmt], ligne: usize,
+    ) -> Result<(), Erreur> {
+        let d = self.borne(debut, fir::Borne::Debut, typee, ligne)?;
+        let f = self.borne(fin, fir::Borne::Fin, typee, ligne)?;
         let p = match pas {
-            Some(e) => self.borne(e, fir::Borne::Pas, ligne)?,
+            Some(e) => self.borne(e, fir::Borne::Pas, typee, ligne)?,
             None => self.constante(Constante::Entier(1), Type::Entier),
         };
         self.ligne = ligne;
@@ -1726,20 +1743,25 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             self.emettre(Instr::Comparer { dst: fini, op, a: i, b: f.local });
             self.terminer(Fin::Si { cond: fini, alors: sortie, sinon: corps_b });
         }
-        // Corps : la variable est un entier ordinaire (sans type), neuve à chaque tour.
+        // Corps : la variable, neuve à chaque tour, est un entier de 64 bits
+        // si elle est annotée, sinon un entier ordinaire (sans type).
         self.aller(corps_b);
         self.portees.push(HashMap::new());
-        if self.s.autonome {
+        if typee {
+            let v = self.f.local(Type::Entier);
+            self.emettre(Instr::Copier { dst: v, src: i });
+            self.lier(var, Var { local: v, typee: Some(Statique::Entier), conteneur: None });
+        } else if self.s.autonome {
             // Sans runtime : un entier de 64 bits, mais sans type (aucun
             // calcul ne peut le prendre : il serait sans limite).
             let v = self.f.local(Type::Entier);
             self.emettre(Instr::Copier { dst: v, src: i });
             self.libres.insert(v, Libre::Boucle(super::modules::sans_marques(var)));
-            self.lier(var, Var { local: v, typee: None, liste: None });
+            self.lier(var, Var { local: v, typee: None, conteneur: None });
         } else {
             let v = self.f.local(Type::Dyn);
             self.emettre(Instr::Emballer { dst: v, src: i });
-            self.lier(var, Var { local: v, typee: None, liste: None });
+            self.lier(var, Var { local: v, typee: None, conteneur: None });
         }
         self.boucles.push(Boucle { continuer: suivant, sortie, finaux: self.finaux.len() });
         let r = self.bloc_ast(corps);
@@ -1777,7 +1799,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         self.portees.push(HashMap::new());
         let mut a_vider = vec![p.element];
         if let [var] = vars {
-            self.lier(var, Var { local: p.element, typee: None, liste: None });
+            self.lier(var, Var { local: p.element, typee: None, conteneur: None });
         } else {
             // Plusieurs variables : les éléments de chaque élément (nul pour
             // celles qui n'en ont pas).
@@ -1789,7 +1811,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let indice = self.constante(Constante::Entier(i as i64), Type::Entier);
                 let v = self.f.local(Type::Dyn);
                 self.emettre(Instr::Element { dst: v, liste: parties, indice: indice.local });
-                self.lier(var, Var { local: v, typee: None, liste: None });
+                self.lier(var, Var { local: v, typee: None, conteneur: None });
                 a_vider.push(v);
             }
         }
@@ -1812,11 +1834,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let resultat = self.f.local(Type::Dyn);
         match produit {
             Produit::Liste(_) | Produit::ListeMarquee(_) => self.emettre(Instr::Liste { dst: resultat, elements: Vec::new() }),
-            Produit::Dict(..) => self.emettre(Instr::Dict { dst: resultat, paires: Vec::new() }),
+            Produit::Dict(..) | Produit::DictMarque(..) => self.emettre(Instr::Dict { dst: resultat, paires: Vec::new() }),
         }
         let p = self.parcours_ouvrir(iterable, fir::Iteration::Simple)?;
         self.portees.push(HashMap::new());
-        self.lier(var, Var { local: p.element, typee: None, liste: None });
+        self.lier(var, Var { local: p.element, typee: None, conteneur: None });
         let r = self.comprehension_tour(produit, cond, resultat, p.suivant);
         self.portees.pop();
         r?;
@@ -1847,6 +1869,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let (k, v) = self.paire(cle, valeur)?;
                 self.emettre(Instr::DictPoser { dict: resultat, cle: k, valeur: v });
             }
+            Produit::DictMarque(cle, valeur) => self.poser_paire_marquee(resultat, cle, valeur)?,
         }
         Ok(())
     }
@@ -1856,15 +1879,34 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     fn paire(&mut self, cle: &'p Expr, valeur: &'p Expr) -> Result<(fir::Local, fir::Local), Erreur> {
         let k = self.expr(cle)?;
         let k = self.en_dyn(k);
-        let k = if matches!(cle, Expr::Str(_)) {
-            k.local
-        } else {
-            let t = self.f.local(Type::Dyn);
-            self.emettre(Instr::EnTexte { dst: t, src: k.local });
-            t
-        };
+        let k = self.cle_en_texte(cle, k);
         let v = self.expr(valeur)?;
         Ok((k, self.en_dyn(v).local))
+    }
+
+    fn cle_en_texte(&mut self, cle: &Expr, k: Val) -> fir::Local {
+        if matches!(cle, Expr::Str(_)) {
+            return k.local;
+        }
+        let t = self.f.local(Type::Dyn);
+        self.emettre(Instr::EnTexte { dst: t, src: k.local });
+        t
+    }
+
+    /// Une paire d'un dictionnaire en route vers une place qui peut être
+    /// typée : une clé qui n'est pas un texte est notée (sa naissance sera
+    /// refusée), les listes que crée la valeur sont marquées.
+    fn poser_paire_marquee(&mut self, dict: fir::Local, cle: &'p Expr, valeur: &'p Expr) -> Result<(), Erreur> {
+        let k = self.expr(cle)?;
+        let k = self.en_dyn(k);
+        if !matches!(cle, Expr::Str(_)) {
+            self.emettre(Instr::DictNoterCle { dict, cle: k.local });
+        }
+        let k = self.cle_en_texte(cle, k);
+        let v = self.expr_marquee(valeur)?;
+        let v = self.en_dyn(v);
+        self.emettre(Instr::DictPoser { dict, cle: k, valeur: v.local });
+        Ok(())
     }
 
     /// Début d'un parcours : la valeur, ses éléments (une liste neuve, comme
@@ -1915,8 +1957,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
     }
 
-    /// Borne de boucle en entier.
-    fn borne(&mut self, e: &'p Expr, borne: fir::Borne, ligne: usize) -> Result<Val, Erreur> {
+    /// Borne de boucle en entier ; `stricte` (variable annotée) : sans
+    /// conversion.
+    fn borne(&mut self, e: &'p Expr, borne: fir::Borne, stricte: bool, ligne: usize) -> Result<Val, Erreur> {
         self.ligne = ligne;
         let v = self.expr(e)?;
         if self.type_de(v.local) == Type::Entier {
@@ -1925,7 +1968,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let d = self.en_dyn(v);
         let dst = self.f.local(Type::Entier);
         let echec = self.echec_a(ligne);
-        self.emettre(Instr::BorneDe { dst, src: d.local, borne, echec });
+        self.emettre(Instr::BorneDe { dst, src: d.local, borne, stricte, echec });
         Ok(Val::temp(dst))
     }
 
@@ -2024,25 +2067,22 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Expr::BinOp { left, op: BinOp::Add, right } if self.s.autonome && crate::listes_typees::imbriquees_vues() => {
                 // Comme `binop_entrante` : une liste créée naît du type de
                 // l'autre opérande s'il est typé (`m + [[]]`, `[[1]] + m`).
-                let contexte = |c: &mut Self, t: TypeListe| fir::ContexteListe::Connu {
-                    type_liste: t.code(),
-                    lieu: Lieu::Variable { nom: c.texte("+") },
-                };
+                let contexte = |c: &mut Self, t: TypeListe| a_l_endroit(t.into(), Lieu::Variable { nom: c.texte("+") });
                 let droite = match &**right {
-                    Expr::Ident(n) if self.cree_une_liste(left) => self.chercher(n).and_then(|v| v.liste),
+                    Expr::Ident(n) if self.cree_une_liste(left) => self.chercher(n).and_then(|v| v.conteneur).and_then(TypeConteneur::liste),
                     _ => None,
                 };
                 let a = match droite {
                     Some(t) => {
                         let c = contexte(self, t);
-                        self.expr_liste(left, c)?
+                        self.expr_place(left, c)?
                     }
                     None => self.expr(left)?,
                 };
                 let b = match self.type_de(a.local) {
                     Type::Liste(e) if !self.sans_type.contains_key(&a.local) && self.cree_une_liste(right) => {
                         let c = contexte(self, listes::type_liste_de(e));
-                        self.expr_liste(right, c)?
+                        self.expr_place(right, c)?
                     }
                     _ => self.expr(right)?,
                 };
@@ -2167,15 +2207,20 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         // L'argument qui entre dans la liste (`m.ajouter(…)`, `m.inserer(i,
         // …)`, `m.etendre(…)`) : marqué s'il crée des listes, qui naissent
         // du type des éléments si `m` est une liste typée (voir
-        // `Corps::expr_entrante`).
+        // `Corps::expr_entrante`) ; de même pour un dictionnaire
+        // (`d.definir(cle, …)`, `d.mettre_a_jour(…)`).
         let entrant = match method {
             "ajouter" | "append" | "etendre" | "extend" => Some(0),
             "inserer" | "insert" => Some(1),
-            _ => None,
+            _ => crate::listes_typees::argument_entrant_dict(method),
         };
         let mut valeurs = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
-            let v = if entrant == Some(i) { self.expr_entrante(a)? } else { self.expr(a)? };
+            let v = match entrant == Some(i) {
+                true if matches!(method, "mettre_a_jour" | "update") => self.expr_entrante_dict(a)?,
+                true => self.expr_entrante(a)?,
+                false => self.expr(a)?,
+            };
             valeurs.push(self.en_dyn(v).local);
         }
         let nom = self.texte(method);
@@ -2328,7 +2373,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let c = self.f.local(Type::Texte);
         self.emettre(Instr::CaractereA { dst: c, suite: pos, texte: source, position: pos });
         self.portees.push(HashMap::new());
-        self.lier(var, Var { local: c, typee: None, liste: None });
+        self.lier(var, Var { local: c, typee: None, conteneur: None });
         self.boucles.push(Boucle { continuer: suivant, sortie, finaux: self.finaux.len() });
         let r = self.bloc_ast(corps);
         self.boucles.pop();
@@ -2350,9 +2395,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// de boucle, entiers écrits en chiffres), qui seraient sans limite.
     fn refuser_calcul_libre(&mut self, operandes: &[fir::Local]) {
         let message = match operandes.iter().find_map(|l| self.libres.get(l)) {
-            Some(Libre::Boucle(n)) => format!(
+            Some(Libre::Parcours(n)) => format!(
                 "calcul sur « {n} », variable de boucle : c'est un entier sans type (sans limite). Copiez-la dans une \
                  variable typée (« quet k: entier <- {n} ») et calculez avec elle."),
+            Some(Libre::Boucle(n)) => format!(
+                "calcul sur « {n} », variable de boucle : c'est un entier sans type (sans limite). Écrivez \
+                 « de {n}: entier <- … » et calculez avec elle."),
             Some(Libre::Copie { nom: n, fonction }) => format!(
                 "calcul sur « {n} », variable du niveau principal lue par « {fonction} » : dans la fonction, sa copie est \
                  un entier sans type (sans limite). Copiez-la dans une variable typée (« quet k: entier <- {n} ») et \
@@ -2726,27 +2774,61 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     fn branche(&mut self, e: &'p Expr, branches: Branches) -> Result<Val, Erreur> {
         match branches {
             Branches::Simples => self.expr(e),
-            Branches::Liste(ctx) => self.expr_liste(e, ctx),
+            Branches::Liste(ctx) => self.expr_place(e, ctx),
             Branches::Marquees => self.expr_marquee(e),
+            Branches::Conteneurs => self.expr_conteneur(e),
         }
     }
 
-    // ─── Listes typées ────────────────────────────────────────────────────
+    // ─── Conteneurs typés ─────────────────────────────────────────────────
 
-    /// Valeur d'une expression à un endroit annoté `liste[T]` : les listes
-    /// qu'elle crée (littéral, compréhension, tranche, `+`, `*`, méthode ou
-    /// prédéfinie créatrice, `copie_profonde`), à chaque niveau, sont
-    /// marquées, puis y naissent typées, comme `eval_attendu` dans
-    /// l'interpréteur. Sans runtime, voir [`Corps::expr_liste_autonome`].
-    fn expr_liste(&mut self, e: &'p Expr, contexte: fir::ContexteListe) -> Result<Val, Erreur> {
+    /// Valeur d'une expression à un endroit annoté `liste[T]` ou
+    /// `dict[texte, V]` : les conteneurs qu'elle crée (littéral,
+    /// compréhension, tranche, `+`, `*`, méthode ou prédéfinie créatrice,
+    /// `copie_profonde`), à chaque niveau, sont marqués, puis y naissent
+    /// typés, comme `eval_attendu` dans l'interpréteur. Sans runtime, voir
+    /// [`Corps::expr_liste_autonome`].
+    fn expr_place(&mut self, e: &'p Expr, contexte: fir::ContexteListe) -> Result<Val, Erreur> {
         if self.s.autonome {
             return self.expr_liste_autonome(e, contexte);
         }
-        if !self.cree_une_liste(e) {
-            return self.expr(e);
-        }
-        let v = self.expr_marquee(e)?;
+        let genre = match contexte {
+            fir::ContexteListe::Connu { type_conteneur, .. } => TypeConteneur::de_code(type_conteneur),
+            fir::ContexteListe::Argument { .. } => None,
+        };
+        let index = &self.s.analyse.index;
+        let predefinie = |n: &str| !index.contains_key(n);
+        let v = match genre {
+            Some(TypeConteneur::Liste(_)) if crate::listes_typees::cree_une_liste(e, &predefinie) => self.expr_marquee(e)?,
+            Some(TypeConteneur::Dict(_)) if crate::listes_typees::cree_un_dict(e, &predefinie) => self.expr_conteneur(e)?,
+            // Le paramètre dira, à l'exécution, s'il attend l'un ou l'autre.
+            None if crate::listes_typees::cree_un_conteneur(e, &predefinie) => self.expr_conteneur(e)?,
+            _ => return self.expr(e),
+        };
         Ok(self.naitre(v, contexte))
+    }
+
+    /// Comme [`Corps::expr_marquee`], là où un `dict[texte, V]` peut être
+    /// attendu : un dictionnaire que l'expression crée est marqué, lui et
+    /// les listes de ses valeurs. (Ailleurs, un dictionnaire ne prend pas de
+    /// type : il n'en existe pas dans un autre conteneur typé.)
+    fn expr_conteneur(&mut self, e: &'p Expr) -> Result<Val, Erreur> {
+        match e {
+            Expr::Ternary { cond, then_val, else_val } => self.ternaire(cond, then_val, else_val, Branches::Conteneurs),
+            Expr::Dict(paires) => {
+                let dst = self.f.local(Type::Dyn);
+                self.emettre(Instr::Dict { dst, paires: Vec::new() });
+                for (k, v) in paires {
+                    self.poser_paire_marquee(dst, k, v)?;
+                }
+                Ok(self.marquer(Val::temp(dst), false))
+            }
+            Expr::DictComp { key, val, var, iter, cond } => {
+                let v = self.comprehension(Produit::DictMarque(key, val), var, iter, cond.as_deref())?;
+                Ok(self.marquer(v, false))
+            }
+            _ => self.expr_marquee(e),
+        }
     }
 
     /// L'expression crée-t-elle une liste neuve (voir
@@ -2833,7 +2915,21 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
     }
 
-    /// Une expression crée-t-elle une liste neuve ? `nom(…)` d'une
+    /// Comme [`Corps::expr_entrante`], pour `d.mettre_a_jour(e)` : ce sont
+    /// les listes du dictionnaire donné qui entrent dans `d`.
+    fn expr_entrante_dict(&mut self, e: &'p Expr) -> Result<Val, Erreur> {
+        let index = &self.s.analyse.index;
+        if !self.s.autonome
+            && crate::listes_typees::imbriquees_vues()
+            && crate::listes_typees::cree_un_conteneur(e, &|n| !index.contains_key(n))
+        {
+            self.expr_conteneur(e)
+        } else {
+            self.expr(e)
+        }
+    }
+
+    /// Une expression crée-t-elle un conteneur neuf ? `nom(…)` d'une
     /// prédéfinie créatrice seulement si aucune fonction du programme ne
     /// porte ce nom (et, pour une variable de ce nom, selon sa valeur).
     fn creatrice(&mut self, e: &'p Expr) -> Creatrice {
@@ -2841,7 +2937,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Expr::List(_) | Expr::ListComp { .. } | Expr::Slice { .. } => Creatrice::Oui { profonde: false },
             Expr::MethodCall { method, .. } if crate::listes_typees::methode_creatrice(method) => Creatrice::Oui { profonde: false },
             Expr::Call { name, args, .. }
-                if crate::listes_typees::fonction_creatrice(name) || crate::listes_typees::copie_profonde(name, args) =>
+                if crate::listes_typees::fonction_creatrice(name)
+                    || crate::listes_typees::fonction_creatrice_de_dict(name)
+                    || crate::listes_typees::copie_profonde(name, args) =>
             {
                 let profonde = crate::listes_typees::copie_profonde(name, args);
                 if self.s.analyse.index.contains_key(name.as_str()) {
@@ -2856,7 +2954,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
     }
 
-    /// Fait naître typée, à l'endroit `contexte`, la liste marquée `v`.
+    /// Fait naître typé, à l'endroit `contexte`, le conteneur marqué `v`.
     fn naitre(&mut self, v: Val, contexte: fir::ContexteListe) -> Val {
         let d = self.en_dyn(v);
         let echec = self.echec();
@@ -2866,39 +2964,41 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// Faut-il, pour un appel de valeur, lire la fonction avant ses
     /// arguments (les types de ses paramètres) ? Seulement si le programme
-    /// écrit `liste[T]` et qu'un argument crée une liste.
+    /// écrit `liste[T]` ou `dict[texte, V]` et qu'un argument crée une liste
+    /// ou un dictionnaire.
     fn listes_a_typer(&self, args: &'p [Expr]) -> bool {
         let index = &self.s.analyse.index;
         !self.s.autonome
             && crate::listes_typees::vues()
-            && args.iter().any(|a| crate::listes_typees::cree_une_liste(a, &|n| !index.contains_key(n)))
+            && args.iter().any(|a| crate::listes_typees::cree_un_conteneur(a, &|n| !index.contains_key(n)))
     }
 
-    /// Texte des paramètres `liste[T]` d'une fonction employée comme valeur
-    /// (voir `Service::Fermeture`) ; `None` s'il n'y en a pas.
+    /// Texte des paramètres `liste[T]` et `dict[texte, V]` d'une fonction
+    /// employée comme valeur (voir `Service::Fermeture`) ; `None` s'il n'y
+    /// en a pas.
     fn texte_listes(&mut self, params: &[Param]) -> Option<fir::Texte> {
-        let types: Vec<Option<TypeListe>> = params.iter().map(|p| liste_de(p.type_ann.as_deref())).collect();
+        let types: Vec<Option<TypeConteneur>> = params.iter().map(|p| conteneur_de(p.type_ann.as_deref())).collect();
         if types.iter().all(Option::is_none) {
             return None;
         }
         let texte: Vec<String> =
-            params.iter().zip(types).map(|(p, t)| format!("{}:{}", t.map_or(0, TypeListe::code), p.name)).collect();
+            params.iter().zip(types).map(|(p, t)| format!("{}:{}", t.map_or(0, TypeConteneur::code), p.name)).collect();
         Some(self.texte(&texte.join("\0")))
     }
 
     /// Arguments d'un appel de valeur ; `fonction` : la valeur appelée, lue
-    /// avant eux, si une liste créée par un argument doit naître typée
+    /// avant eux, si un conteneur créé par un argument doit naître typé
     /// selon le paramètre (voir [`Corps::listes_a_typer`]).
     fn arguments_de(&mut self, args: &'p [Expr], fonction: Option<fir::Local>) -> Result<Vec<fir::Local>, Erreur> {
         let Some(fonction) = fonction else {
             return self.arguments(args);
         };
         let index = &self.s.analyse.index;
-        let creent: Vec<bool> = args.iter().map(|a| crate::listes_typees::cree_une_liste(a, &|n| !index.contains_key(n))).collect();
+        let creent: Vec<bool> = args.iter().map(|a| crate::listes_typees::cree_un_conteneur(a, &|n| !index.contains_key(n))).collect();
         let mut valeurs = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
             let v = match creent[i] {
-                true => self.expr_liste(a, fir::ContexteListe::Argument { fonction, indice: i as u32 })?,
+                true => self.expr_place(a, fir::ContexteListe::Argument { fonction, indice: i as u32 })?,
                 false => self.expr(a)?,
             };
             valeurs.push(self.en_dyn(v).local);
@@ -3470,18 +3570,18 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             .iter()
             .map(|p| matches!(cible_de(p.type_ann.as_deref()), Cible::Statique(Statique::Entier)))
             .collect();
-        let listes: Vec<Option<(TypeListe, &'p str)>> = self.s.analyse.fonctions[f]
+        let conteneurs: Vec<Option<(TypeConteneur, &'p str)>> = self.s.analyse.fonctions[f]
             .params
             .iter()
-            .map(|p| liste_de(p.type_ann.as_deref()).map(|t| (t, p.name.as_str())))
+            .map(|p| conteneur_de(p.type_ann.as_deref()).map(|t| (t, p.name.as_str())))
             .collect();
         let mut valeurs = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
-            valeurs.push(match (entiers.get(i), listes.get(i).copied().flatten()) {
+            valeurs.push(match (entiers.get(i), conteneurs.get(i).copied().flatten()) {
                 (Some(true), _) => self.expr_vers_entier(a)?,
                 (_, Some((t, parametre))) => {
                     let lieu = Lieu::Parametre { fonction: self.texte(nom), parametre: self.texte(parametre) };
-                    self.expr_liste(a, fir::ContexteListe::Connu { type_liste: t.code(), lieu })?
+                    self.expr_place(a, a_l_endroit(t, lieu))?
                 }
                 _ => self.expr(a)?,
             });

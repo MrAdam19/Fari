@@ -1,0 +1,36 @@
+quet d: dict[texte, entier] <- {"b": 1, "a": 2, "c": 3, "b": 4}
+dist d
+assaier:
+    dist d["zz"]
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d.obtenir("zz"), d.obtenir("zz", 0), d.obtenir("zz", "défaut non vérifié"), d.obtenir("a"))
+d["a"] <- 20
+d.retirer("b")
+d["b"] <- 5
+dist(d, d.cles(), d.valeurs(), longueur(d))
+por cadhuna k in d:
+    dist(k, d[k])
+    si k == "a":
+        d["neuf"] <- 6
+    ci fine
+ci fine
+por cadhuna k, v in d:
+    dist(k, v)
+ci fine
+dist("a" in d, 1 in d, d.retirer("absente"))
+quet n: dict[texte, entier] <- {"1": 10}
+dist(n[1], 1 in n, n.obtenir(1), n.contient(1), n.retirer(1), n)
+d.mettre_a_jour(5)
+d.mettre_a_jour({1: 7})
+dist d
+d.vider()
+dist d
+assaier:
+    d["a"] <- "x"
+si damno e:
+    dist "refus : " + e
+ci fine
+d["a"] <- 1
+dist d

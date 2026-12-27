@@ -106,15 +106,17 @@ fn vrai(o: &Value, k: &str) -> bool {
     lire(o, k).is_some_and(|v| v.is_truthy())
 }
 
-pub fn ecrire(o: &Value, k: &str, v: Value) {
+/// Écrit des champs d'un objet, tous ensemble : si l'objet est un
+/// dictionnaire typé (`dict[texte, reel]`) qui en refuse un, il reste
+/// intact. `fonction` : la prédéfinie que cite le message.
+fn ecrire(o: &Value, fonction: &str, champs: Vec<(&str, Value)>, line: usize) -> FariResult<()> {
     match o {
-        Value::Dict(d) => {
-            d.0.verrou().insert(k.to_string(), v);
-        }
+        Value::Dict(d) => d.poser_champs(fonction, champs).map_err(|e| e.with_line(line)),
         Value::Instance(i) => {
-            i.attrs.verrou().insert(k.to_string(), v);
+            i.attrs.verrou().extend(champs.into_iter().map(|(k, v)| (k.to_string(), v)));
+            Ok(())
         }
-        _ => {}
+        _ => Ok(()),
     }
 }
 
@@ -212,9 +214,9 @@ fn englobant(f: &Forme) -> Rect {
 // ─── Physique arcade ──────────────────────────────────────────────────────
 
 /// Fait avancer les objets mobiles et les arrête contre les solides.
-fn physique(objets: &[Value], dt: f32) {
+fn physique(objets: &[Value], dt: f32, fonction: &str, line: usize) -> FariResult<()> {
     if dt <= 0.0 {
-        return;
+        return Ok(());
     }
     let solides: Vec<(usize, Forme)> = objets.iter().filter(|o| vrai(o, "solide")).filter_map(|o| Some((ident(o), forme_de(o)?))).collect();
     for o in objets {
@@ -284,16 +286,14 @@ fn physique(objets: &[Value], dt: f32) {
             x += vx * dt;
             y += vy * dt;
         }
-        ecrire(o, "x", Value::Float(x as f64));
-        ecrire(o, "y", Value::Float(y as f64));
-        ecrire(o, "vx", Value::Float(vx as f64));
-        ecrire(o, "vy", Value::Float(vy as f64));
+        let reel = |v: f32| Value::Float(v as f64);
+        let mut champs = vec![("x", reel(x)), ("y", reel(y)), ("vx", reel(vx)), ("vy", reel(vy))];
         if bloque {
-            ecrire(o, "sur_sol", Value::Bool(sol));
-            ecrire(o, "contre_mur", Value::Bool(mur));
-            ecrire(o, "contre_plafond", Value::Bool(plafond));
+            champs.extend([("sur_sol", Value::Bool(sol)), ("contre_mur", Value::Bool(mur)), ("contre_plafond", Value::Bool(plafond))]);
         }
+        ecrire(o, fonction, champs, line)?;
     }
+    Ok(())
 }
 
 /// Point de référence d'une forme (x, y de l'objet).
@@ -355,6 +355,17 @@ fn objets_du_haut() -> Vec<Value> {
     })
 }
 
+/// Prépare un objet qui va entrer dans la scène : `sur_sol`… existent dès
+/// l'ajout, `o["sur_sol"]` marche avant la 1re image.
+fn preparer(o: &Value, fonction: &str, line: usize) -> FariResult<()> {
+    let mobile = ["vx", "vy", "ax", "ay", "gravite"].iter().any(|k| lire(o, k).is_some());
+    if !mobile || vrai(o, "solide") || vrai(o, "traversable") {
+        return Ok(());
+    }
+    let champs = ["sur_sol", "contre_mur", "contre_plafond"].into_iter().filter(|k| lire(o, k).is_none());
+    ecrire(o, fonction, champs.map(|k| (k, Value::Bool(false))).collect(), line)
+}
+
 fn appliquer_attente(interp: &mut Interpreter, line: usize) -> FariResult<()> {
     loop {
         let (ajouts, retraits) = avec(|m| (std::mem::take(&mut m.a_ajouter), std::mem::take(&mut m.a_retirer)));
@@ -372,21 +383,13 @@ fn appliquer_attente(interp: &mut Interpreter, line: usize) -> FariResult<()> {
             }
         });
         for o in &ajouts {
-            // `sur_sol`… existent dès l'ajout : o["sur_sol"] marche avant la 1re image.
-            let mobile = ["vx", "vy", "ax", "ay", "gravite"].iter().any(|k| lire(o, k).is_some());
-            if mobile && !vrai(o, "solide") && !vrai(o, "traversable") {
-                for k in ["sur_sol", "contre_mur", "contre_plafond"] {
-                    if lire(o, k).is_none() {
-                        ecrire(o, k, Value::Bool(false));
-                    }
-                }
-            }
             crochet(interp, o, "demarrer", vec![], line)?;
         }
     }
 }
 
-pub fn mettre_a_jour(interp: &mut Interpreter, line: usize) -> FariResult<()> {
+/// `fonction` : la prédéfinie appelée, pour les messages.
+fn mettre_a_jour(interp: &mut Interpreter, fonction: &str, line: usize) -> FariResult<()> {
     let dt = super::avec(|e| e.horloge.dt) as f32;
     let gen = avec(|m| m.generation);
     // La scène a changé pendant un rappel : le reste de cette image concerne l'ancienne.
@@ -455,16 +458,17 @@ pub fn mettre_a_jour(interp: &mut Interpreter, line: usize) -> FariResult<()> {
         }
     }
     let objets = { appliquer_attente(interp, line)?; objets_du_haut() };
-    physique(&objets, dt);
+    physique(&objets, dt, fonction, line)?;
 
     // Durée de vie.
     for o in &objets {
         if let Some(d) = lire_n(o, &["duree"]) {
             let d = d - dt as f64;
-            ecrire(o, "duree", Value::Float(d));
+            let mut champs = vec![("duree", Value::Float(d))];
             if d <= 0.0 {
-                ecrire(o, "mort", Value::Bool(true));
+                champs.push(("mort", Value::Bool(true)));
             }
+            ecrire(o, fonction, champs, line)?;
         }
     }
 
@@ -628,6 +632,7 @@ pub fn appeler(interp: &mut Interpreter, nom: &str, args: &[Value], line: usize)
                 Some(Value::Dict(d)) => Value::Dict(d.clone()),
                 Some(v) => return Err(FariError::at(format!("{nom}(proprietes) : dict attendu, reçu {}.", v.type_name()), line)),
             };
+            preparer(&o, nom, line)?;
             avec(|m| m.a_ajouter.push(o.clone()));
             appliquer_attente(interp, line)?;
             Ok(o)
@@ -635,6 +640,7 @@ pub fn appeler(interp: &mut Interpreter, nom: &str, args: &[Value], line: usize)
         "objet_ajouter" => {
             let o = arg0();
             objet_valide(&o, nom, line)?;
+            preparer(&o, nom, line)?;
             avec(|m| m.a_ajouter.push(o.clone()));
             appliquer_attente(interp, line)?;
             Ok(o)
@@ -642,7 +648,7 @@ pub fn appeler(interp: &mut Interpreter, nom: &str, args: &[Value], line: usize)
         "objet_retirer" => {
             let o = arg0();
             objet_valide(&o, nom, line)?;
-            ecrire(&o, "mort", Value::Bool(true));
+            ecrire(&o, nom, vec![("mort", Value::Bool(true))], line)?;
             avec(|m| m.a_retirer.push(ident(&o)));
             appliquer_attente(interp, line)?;
             Ok(Value::Null)
@@ -674,11 +680,11 @@ pub fn appeler(interp: &mut Interpreter, nom: &str, args: &[Value], line: usize)
                 .unwrap_or(Value::Null))
         }
         "monde_jouer" | "scene_jouer" => {
-            mettre_a_jour(interp, line)?;
+            mettre_a_jour(interp, nom, line)?;
             dessiner(interp, line)?;
             Ok(Value::Null)
         }
-        "monde_mettre_a_jour" => mettre_a_jour(interp, line).map(|_| Value::Null),
+        "monde_mettre_a_jour" => mettre_a_jour(interp, nom, line).map(|_| Value::Null),
         "monde_dessiner" => dessiner(interp, line).map(|_| Value::Null),
         "scene_changer" | "scene_empiler" => {
             let s = arg0();
@@ -761,7 +767,7 @@ mod tests {
         let sol = obj(vec![("x", f(0.0)), ("y", f(100.0)), ("l", f(200.0)), ("h", f(20.0)), ("solide", Value::Bool(true))]);
         let objets = vec![balle.clone(), sol.clone()];
         for _ in 0..120 {
-            physique(&objets, 1.0 / 60.0);
+            physique(&objets, 1.0 / 60.0, "monde_jouer", 1).unwrap();
         }
         let y = lire_n(&balle, &["y"]).unwrap();
         assert!((y - 90.0).abs() < 0.01, "posée sur le sol : y = {y}");
@@ -776,7 +782,7 @@ mod tests {
         let balle = obj(vec![("x", f(0.0)), ("y", f(0.0)), ("r", f(5.0)), ("vx", f(3000.0)), ("rebond", f(1.0))]);
         let mur = obj(vec![("x", f(100.0)), ("y", f(-50.0)), ("l", f(4.0)), ("h", f(100.0)), ("solide", Value::Bool(true))]);
         let objets = vec![balle.clone(), mur];
-        physique(&objets, 1.0 / 20.0);
+        physique(&objets, 1.0 / 20.0, "monde_jouer", 1).unwrap();
         let x = lire_n(&balle, &["x"]).unwrap();
         assert!(x <= 95.0 + 1e-3, "reste devant le mur : x = {x}");
         assert!(lire_n(&balle, &["vx"]).unwrap() < 0.0, "rebondit");

@@ -1,0 +1,12 @@
+a accepté
+b refus : Clé 'c' : valeur de dict[texte, reel] — type 'reel' attendu, reçu 'entier' (valeur : 2).
+{a: 1.5, b: 2.5}
+c refus : Clé 'c' : valeur de dict[texte, reel] — type 'reel' attendu, reçu 'texte' (valeur : x).
+d refus : '__init__' : argument 'prix', clé 'z' — type 'reel' attendu, reçu 'entier' (valeur : 3).
+e refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : w).
+f refus : 'met' : argument 'd', clé 'y', élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 2.5).
+g refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : w).
+h refus : 'mal' : valeur par défaut de 'd', clé 'x' — type 'entier' attendu, reçu 'texte' (valeur : y).
+i refus : 'liste_mal' : valeur par défaut de 'l', élément 2 — type 'entier' attendu, reçu 'texte' (valeur : z).
+j refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : w).
+{z: 3.5} {y: [2]} nul

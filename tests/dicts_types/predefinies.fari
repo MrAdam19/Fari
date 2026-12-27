@@ -1,0 +1,58 @@
+savir essai(nom, f):
+    assaier:
+        f()
+        dist(nom, "accepté")
+    si damno e:
+        dist(nom, "refus :", e)
+    ci fine
+ci fine
+quet c: dict[texte, entier] <- {"a": 1}
+essai("config 2", savir(): config_definir(c, "b", 2))
+essai("config x", savir(): config_definir(c, "a", "x"))
+dist c
+quet cl: dict[texte, liste[entier]] <- {}
+essai("config liste", savir(): config_definir(cl, "a", [1]))
+dist cl
+quet g <- graphe_creer()
+graphe_ajouter_arete(g, "a", "b", 2)
+graphe_ajouter_arete(g, "a", "a", 3)
+graphe_ajouter_noeud(g, "z")
+dist g
+quet ar: dict[texte, liste[texte]] <- {"a": ["x"]}
+g["aretes"] <- ar
+essai("arete a-b", savir(): graphe_ajouter_arete(g, "a", "b"))
+essai("arete n-a", savir(): graphe_ajouter_arete(g, "n", "a"))
+essai("noeud n", savir(): graphe_ajouter_noeud(g, "n"))
+dist g
+essai("type du voisin", savir(): ar["n"].ajouter(1))
+quet ae: dict[texte, entier] <- {}
+g["aretes"] <- ae
+essai("noeud m", savir(): graphe_ajouter_noeud(g, "m"))
+essai("arete m", savir(): graphe_ajouter_arete(g, "m", "k"))
+dist g
+quet h <- graphe_creer()
+graphe_ajouter_noeud(h, "u")
+quet lt: liste[texte] <- ["t"]
+h["aretes"]["v"] <- lt
+essai("2e arete", savir(): graphe_ajouter_arete(h, "u", "v"))
+dist h
+quet pos: dict[texte, reel] <- {"x": 1.0}
+quet e <- entite(pos)
+essai("composant y", savir(): composant_ajouter(e, "y", 2.5))
+essai("composant mort", savir(): composant_ajouter(e, "mort", vrai))
+essai("retirer", savir(): composant_retirer(e, "y"))
+dist pos
+quet o: dict[texte, reel] <- {"x": 1.0, "y": 1.0, "vx": 10.0}
+essai("objet mobile", savir(): objet(o))
+quet fixe: dict[texte, reel] <- {"x": 1.0, "y": 1.0}
+essai("objet fixe", savir(): objet(fixe))
+essai("objet_retirer", savir(): objet_retirer(fixe))
+dist(o, fixe, longueur(objets()))
+quet duree: dict[texte, reel] <- {"x": 1.0, "duree": 0.0}
+objet(duree)
+essai("duree", savir(): monde_mettre_a_jour())
+dist duree
+objets_vider()
+quet an: dict[texte, entier] <- {"ips": 10}
+essai("animation", savir(): animation_relancer(an))
+dist an

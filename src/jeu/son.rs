@@ -1025,7 +1025,7 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
                     d.entry("frequence".into()).or_insert(Value::Float(f));
                     d.entry("duree".into()).or_insert(Value::Float(duree));
                     d.entry("onde".into()).or_insert(Value::Str("triangle".into()));
-                    a.push(Value::Dict(crate::value::FariDict(Arc::new(Mutex::new(d)))));
+                    a.push(Value::Dict(crate::value::FariDict::nouveau(d)));
                     let (s2, g) = synthe_depuis(&a, nom, line)?;
                     return Ok(ranger(synthetiser(&s2, g)));
                 }

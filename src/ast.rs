@@ -10,7 +10,8 @@ pub enum Stmt {
     If { branches: Vec<(Expr, Vec<Stmt>)>, else_body: Option<Vec<Stmt>>, line: usize },
     While { cond: Expr, body: Vec<Stmt>, line: usize },
     ForEach { vars: Vec<String>, iter_expr: Expr, body: Vec<Stmt>, line: usize },
-    ForRange { var: String, start: Expr, end: Expr, step: Option<Expr>, body: Vec<Stmt>, line: usize },
+    /// `typee` : `de i: entier <- …`, la variable est un entier typé.
+    ForRange { var: String, typee: bool, start: Expr, end: Expr, step: Option<Expr>, body: Vec<Stmt>, line: usize },
     /// `savir nom(params) [rend type]:` — `ret_type` : type du résultat,
     /// vérifié à chaque `rendre` (et à la fin du corps).
     FuncDef { name: String, params: Vec<Param>, ret_type: Option<String>, body: Vec<Stmt>, line: usize },

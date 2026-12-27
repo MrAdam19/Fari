@@ -1,0 +1,8 @@
+{d: {a: [1]}, u: {...}}
+refus : Clé 'b' : valeur de dict[texte, liste[entier]] — type 'liste[entier]' attendu, reçu 'dict' (valeur : {d: {a: [1]}, u: {...}}).
+refus : Variable 'x' : type 'dict[texte, entier]' attendu, reçu 'dict' (valeur : {d: {a: [1]}, u: {...}}).
+refus : Variable 'x' : type 'dict[texte, liste[entier]]' attendu, reçu 'dict' (valeur : {d: {a: [1]}, u: {...}}).
+refus : Clé 'b' : valeur de dict[texte, liste[entier]] — type 'liste[entier]' attendu, reçu 'liste' (valeur : [[...]]).
+refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : Clé 'b' : valeur de dict[texte, liste[entier]] — type 'liste[entier]' attendu, reçu 'entier' (valeur : 5).
+{a: [1]} {a: [1, 2]}

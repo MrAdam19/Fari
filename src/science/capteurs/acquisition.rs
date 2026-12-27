@@ -224,7 +224,7 @@ impl Collecte {
             };
             d.insert(c.nom.clone(), v);
         }
-        Value::Dict(FariDict(std::sync::Arc::new(std::sync::Mutex::new(d))))
+        Value::Dict(FariDict::nouveau(d))
     }
 }
 

@@ -10,7 +10,7 @@ use std::cell::{Cell, UnsafeCell};
 use std::sync::atomic::{fence, AtomicUsize, Ordering};
 
 use fari_abi::{etiquette, EnTeteTexte, Valeur, IMMORTEL};
-use fari_commun::types_liste::{TypeListe, CODE_MARQUE};
+use fari_commun::types_liste::{TypeConteneur, TypeDict, TypeListe, CODE_MARQUE};
 use std::borrow::Cow;
 use indexmap::IndexMap;
 use num_bigint::BigInt;
@@ -128,9 +128,66 @@ impl std::fmt::Debug for ObjListe {
 pub struct ObjDict {
     compte: AtomicUsize,
     entrees: UnsafeCell<IndexMap<String, Valeur>>,
+    /// Type du dictionnaire (`dict[texte, entier]`…) : 0 sans type, sinon le
+    /// code de [`TypeDict`] ; [`CODE_MARQUE`] : dictionnaire que
+    /// l'expression en cours vient de créer, comme pour une liste.
+    code: Cell<u8>,
+    /// Pendant la construction d'un littéral ou d'une compréhension qui va à
+    /// une place typée : la première clé qui n'était pas un texte (son type
+    /// et son affichage).
+    cle_refusee: Cell<Option<Box<(String, String)>>>,
 }
 
 impl ObjDict {
+    /// Type du dictionnaire (`None` : sans type, ou marqué).
+    pub fn type_dict(&self) -> Option<TypeDict> {
+        TypeDict::de_code(self.code.get())
+    }
+
+    /// Annotation du dictionnaire : « dict » ou « dict[texte, entier] »…
+    pub fn annotation(&self) -> Cow<'static, str> {
+        self.type_dict().map_or(Cow::Borrowed("dict"), TypeDict::annotation)
+    }
+
+    /// Dictionnaire que l'expression en cours vient de créer, pas encore
+    /// arrivé à sa place ?
+    pub fn marque(&self) -> bool {
+        self.code.get() == CODE_MARQUE
+    }
+
+    /// Marque un dictionnaire sans type que rien d'autre ne tient (il vient
+    /// de naître) ; vrai s'il l'est.
+    pub fn marquer(&self) -> bool {
+        let neuf = self.code.get() == 0 && self.compte.load(Ordering::Relaxed) == 1;
+        if neuf {
+            self.code.set(CODE_MARQUE);
+        }
+        neuf
+    }
+
+    /// Enlève la marque : le dictionnaire est arrivé à une place sans type.
+    pub(crate) fn effacer(&self) {
+        self.code.set(0);
+        self.cle_refusee.set(None);
+    }
+
+    /// Fixe le type d'un dictionnaire marqué qui arrive à sa place.
+    pub(crate) fn typer(&self, t: TypeDict) {
+        self.code.set(t.code());
+    }
+
+    /// Note la première clé qui n'est pas un texte.
+    pub(crate) fn refuser_cle(&self, recu: String, cle: String) {
+        let deja = self.cle_refusee.take();
+        self.cle_refusee.set(deja.or_else(|| Some(Box::new((recu, cle)))));
+    }
+
+    /// Première clé refusée (oubliée ensuite : le dictionnaire ne sert à
+    /// rien d'autre).
+    pub(crate) fn cle_refusee(&self) -> Option<Box<(String, String)>> {
+        self.cle_refusee.take()
+    }
+
     /// Entrées (empruntées).
     ///
     /// # Safety
@@ -185,9 +242,10 @@ pub struct ObjFonction {
     nom: u64,
     pub nb_params: usize,
     pub captures: Vec<Valeur>,
-    /// Paramètres annotés `liste[T]` (texte constant du code généré), 0 s'il
-    /// n'y en a pas : pour chaque paramètre, « code:nom » (le code de son
-    /// [`TypeListe`] en décimal, 0 : aucun), séparés par « \0 ».
+    /// Paramètres annotés `liste[T]` ou `dict[texte, V]` (texte constant du
+    /// code généré), 0 s'il n'y en a pas : pour chaque paramètre,
+    /// « code:nom » (le code de son [`TypeConteneur`] en décimal, 0 :
+    /// aucun), séparés par « \0 ».
     listes: u64,
 }
 
@@ -199,15 +257,15 @@ impl ObjFonction {
     }
 
     /// Type et nom du paramètre numéro `i` (à partir de 0) s'il est annoté
-    /// `liste[T]`.
-    pub fn parametre_liste(&self, i: usize) -> Option<(TypeListe, &str)> {
+    /// `liste[T]` ou `dict[texte, V]`.
+    pub fn parametre_type(&self, i: usize) -> Option<(TypeConteneur, &str)> {
         if self.listes == 0 {
             return None;
         }
         // SAFETY : un texte constant du code généré, jamais libéré.
         let p = unsafe { lire_texte(self.listes) }.split('\0').nth(i)?;
         let (code, nom) = p.split_once(':')?;
-        Some((TypeListe::de_code(code.parse().ok()?)?, nom))
+        Some((TypeConteneur::de_code(code.parse().ok()?)?, nom))
     }
 
     /// Identité de la fonction (son adresse).
@@ -224,7 +282,7 @@ impl std::fmt::Debug for ObjFonction {
 
 /// Nouvelle fonction (compte : 1), qui prend les références de `captures`.
 /// `nom` : adresse d'un texte constant ; `listes` : celle du texte des
-/// paramètres `liste[T]` (voir [`ObjFonction::parametre_liste`]), ou 0.
+/// paramètres typés (voir [`ObjFonction::parametre_type`]), ou 0.
 pub fn fonction(code: usize, nom: u64, nb_params: usize, captures: Vec<Valeur>, listes: u64) -> Valeur {
     let o = Box::new(ObjFonction { compte: AtomicUsize::new(1), code, nom, nb_params, captures, listes });
     Valeur { etiquette: etiquette::FONCTION, charge: Box::into_raw(o) as u64 }
@@ -236,9 +294,21 @@ pub unsafe fn lire_fonction<'a>(charge: u64) -> &'a ObjFonction {
     &*(charge as *const ObjFonction)
 }
 
-/// Nouveau dictionnaire (compte : 1), qui prend les références des valeurs.
+/// Nouveau dictionnaire sans type (compte : 1), qui prend les références des
+/// valeurs.
 pub fn dict(entrees: IndexMap<String, Valeur>) -> Valeur {
-    let o = Box::new(ObjDict { compte: AtomicUsize::new(1), entrees: UnsafeCell::new(entrees) });
+    dict_type(entrees, None)
+}
+
+/// Nouveau dictionnaire (compte : 1) de type `t` (`None` : sans type), dont
+/// les valeurs sont déjà vérifiées.
+pub fn dict_type(entrees: IndexMap<String, Valeur>, t: Option<TypeDict>) -> Valeur {
+    let o = Box::new(ObjDict {
+        compte: AtomicUsize::new(1),
+        entrees: UnsafeCell::new(entrees),
+        code: Cell::new(t.map_or(0, TypeDict::code)),
+        cle_refusee: Cell::new(None),
+    });
     Valeur { etiquette: etiquette::DICT, charge: Box::into_raw(o) as u64 }
 }
 

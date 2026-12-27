@@ -1,0 +1,36 @@
+quet d: dict[texte, liste[entier]] <- {"a": [1], "b": [2]}
+quet memes <- d
+memes["c"] <- [3]
+quet c <- d.copier()
+c["d"] <- [4]
+c["a"].ajouter(10)
+quet p <- copie_profonde(d)
+p["a"].ajouter(20)
+p["e"] <- [5]
+dist d
+dist c
+dist p
+assaier:
+    c["z"] <- 1
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    p["z"] <- [1.5]
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    p["b"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    c[1] <- [1]
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d == memes, d == c, d == copie_profonde(d))
+quet e: dict[texte, liste[entier]] <- d.copier()
+quet f: dict[texte, liste[entier]] <- copie_profonde(d)
+dist(e == d, f == d, {"b": [2], "c": [3], "a": [1, 10]} == d)

@@ -1,0 +1,16 @@
+{a: [1], b: [9]}
+refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : Clé 'c' : valeur de dict[texte, liste[entier]] — type 'liste[entier]' attendu, reçu 'entier' (valeur : 5).
+{x: 0.5}
+refus : Clé 'x' : valeur de dict[texte, reel] — type 'reel' attendu, reçu 'entier' (valeur : 1).
+refus : Clé 'n' : valeur de dict[texte, entier] — type 'entier' attendu, reçu 'texte' (valeur : deux).
+{k: [1]}
+refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : '<lambda>' : argument 'p', clé 'k', élément 1 — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : '<lambda>' : argument 'p', clé 'k' — type 'liste[entier]' attendu, reçu 'entier' (valeur : 1).
+refus : '<lambda>' : argument 'p' — type 'dict[texte, liste[entier]]' attendu, reçu 'liste' (valeur : [1]).
+refus : 'f' : argument 'd', clé 'a', élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 1.5).
+{k: [1, "sans type"], n: vrai}
+refus : 'mal' doit rendre 'dict[texte, entier]' : clé 'n' — type 'entier' attendu, reçu 'reel' (valeur : 1.5).
+refus : 'defaut' : valeur par défaut de 'p', clé 'n' — type 'entier' attendu, reçu 'texte' (valeur : x).

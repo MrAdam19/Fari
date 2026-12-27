@@ -43,7 +43,7 @@ pub mod ui;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Pos2, Rect, Vec2, ViewportCommand};
@@ -62,7 +62,7 @@ pub fn liste(v: Vec<Value>) -> Value {
 }
 
 pub fn dict(paires: Vec<(&str, Value)>) -> Value {
-    Value::Dict(FariDict(Arc::new(Mutex::new(paires.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))))
+    Value::Dict(FariDict::nouveau(paires.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
 }
 
 pub fn reel(v: &Value) -> f32 {

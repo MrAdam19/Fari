@@ -405,15 +405,15 @@ pub enum Lieu {
     Defaut { fonction: Texte, parametre: Texte },
 }
 
-/// Endroit annoté `liste[T]` où une liste marquée naît typée
-/// ([`Instr::NaitreListe`]).
+/// Endroit annoté `liste[T]` ou `dict[texte, V]` où un conteneur marqué
+/// naît typé ([`Instr::NaitreListe`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ContexteListe {
-    /// Type de la liste (code de `TypeListe`, 1 à 252) et endroit connus à
-    /// la compilation.
-    Connu { type_liste: u8, lieu: Lieu },
+    /// Type du conteneur (code de `TypeConteneur` : 1 à 252 pour une liste,
+    /// 257 à 508 pour un dictionnaire) et endroit connus à la compilation.
+    Connu { type_conteneur: u16, lieu: Lieu },
     /// Argument numéro `indice` (à partir de 0) d'une fonction appelée comme
-    /// valeur : son paramètre dira, à l'exécution, s'il est `liste[T]`.
+    /// valeur : son paramètre dira, à l'exécution, s'il est typé.
     Argument { fonction: Local, indice: u32 },
 }
 
@@ -443,14 +443,16 @@ pub enum Instr {
     Deballer { dst: Local, src: Local, attendu: Attendu, lieu: Lieu, echec: SiEchec },
     /// Vérifie qu'un `Dyn` correspond à une annotation.
     Verifier { src: Local, attendu: Attendu, lieu: Lieu, echec: SiEchec },
-    /// Une liste marquée ([`Instr::MarquerListe`]) à un endroit annoté
-    /// `liste[T]` y naît typée, ses éléments vérifiés (et ses listes
-    /// marquées à chaque niveau) ; toute autre valeur ne change pas.
+    /// Un conteneur marqué ([`Instr::MarquerListe`]) à un endroit annoté
+    /// `liste[T]` ou `dict[texte, V]` y naît typé, ses éléments vérifiés (et
+    /// ses listes marquées à chaque niveau) ; toute autre valeur ne change
+    /// pas.
     NaitreListe { src: Local, contexte: ContexteListe, echec: SiEchec },
-    /// Une liste que l'expression vient de créer, en route vers une place
-    /// qui peut être typée, est marquée si rien d'autre ne la tient : elle
-    /// prendra le type de sa place, ou redeviendra sans type. `profonde` :
-    /// `copie_profonde(u)`, toutes les listes sans type de la copie.
+    /// Une liste ou un dictionnaire que l'expression vient de créer, en
+    /// route vers une place qui peut être typée, est marqué si rien d'autre
+    /// ne le tient : il prendra le type de sa place, ou redeviendra sans
+    /// type. `profonde` : `copie_profonde(u)`, toutes les listes sans type
+    /// de la copie.
     MarquerListe { src: Local, profonde: bool },
     /// Les listes marquées d'une valeur qui ne va pas à une place typée
     /// redeviennent sans type.
@@ -512,7 +514,9 @@ pub enum Instr {
     /// Borne d'une boucle `de … jusques a` en entier (`Value::to_int` de
     /// l'interpréteur : réel tronqué, texte lu, booléen 0 ou 1) ; une valeur
     /// qui ne s'y prête pas est une erreur propre à la borne.
-    BorneDe { dst: Local, src: Local, borne: Borne, echec: SiEchec },
+    /// `stricte` (`de i: entier <- …`) : un entier de 64 bits, sans
+    /// conversion.
+    BorneDe { dst: Local, src: Local, borne: Borne, stricte: bool, echec: SiEchec },
     /// Liste neuve des valeurs (`Dyn`) données, dans l'ordre.
     Liste { dst: Local, elements: Vec<Local> },
     /// `objet[index]`.
@@ -540,6 +544,10 @@ pub enum Instr {
     Dict { dst: Local, paires: Vec<(Local, Local)> },
     /// `dict[cle] <- valeur` sur un dictionnaire (compréhension).
     DictPoser { dict: Local, cle: Local, valeur: Local },
+    /// Clé (`Dyn`, avant d'être changée en texte) d'un dictionnaire en
+    /// construction qui va à une place typée : il note la première qui n'est
+    /// pas un texte (voir `fari_abi::Service::DictNoterCle`).
+    DictNoterCle { dict: Local, cle: Local },
     /// `objet.nom(args…)` ; `ligne` : celle de l'appel (pour l'erreur d'une
     /// méthode indisponible).
     Methode { dst: Local, objet: Local, nom: Texte, args: Vec<Local>, ligne: u32, echec: SiEchec },
@@ -732,7 +740,7 @@ impl Instr {
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | NaitreListe { .. } | MarquerListe { .. } | EffacerMarques { .. } | ControlerMarques { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
-            | DictPoser { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } | EcrireResultat { .. }
+            | DictPoser { .. } | DictNoterCle { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } | EcrireResultat { .. }
             | NoterLigne { .. } | Ecrire { .. } | LeverAvecValeur { .. } | EcrireListe { .. } | AjouterListe { .. }
             | InsererListe { .. } | ViderListe { .. } => None,
         }
@@ -768,7 +776,7 @@ impl Instr {
             | LeverValeur { .. } | BorneDe { .. } | Liste { .. }
             | Indexer { .. } | IndexerEcrire { .. } | Tranche { .. } | TrancheEcrire { .. } | Elements { .. }
             | Methode { .. } | EstNul { .. } | Contient { .. } | Longueur { .. } | Element { .. } | Ajouter { .. }
-            | Dict { .. } | DictPoser { .. } | Predefinie { .. } | PrendreErreur { .. } | Fermeture { .. }
+            | Dict { .. } | DictPoser { .. } | DictNoterCle { .. } | Predefinie { .. } | PrendreErreur { .. } | Fermeture { .. }
             | Capture { .. } | AppelValeur { .. } | LireArgument { .. } | EcrireResultat { .. } => true,
             // Copier un Dyn compte une référence ; les erreurs passent par la
             // runtime. Une variable globale `Dyn` demande la runtime : son
@@ -881,9 +889,10 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                     Instr::NaitreListe { src, contexte, .. } => {
                         est(*src, Dyn, "naître")?;
                         match contexte {
-                            ContexteListe::Connu { type_liste, lieu: l } => {
-                                if !(1..=252).contains(type_liste) {
-                                    return Err(format!("type de liste inconnu : {type_liste}"));
+                            ContexteListe::Connu { type_conteneur, lieu: l } => {
+                                // 256 de plus : un dictionnaire.
+                                if !(1..=u16::from(CODE_MAX)).contains(&(type_conteneur & !0x100)) {
+                                    return Err(format!("type de conteneur inconnu : {type_conteneur}"));
                                 }
                                 lieu(*l)
                             }
@@ -995,6 +1004,7 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         }
                         est(*dst, Dyn, "dict")
                     }
+                    Instr::DictNoterCle { dict, cle } => { est(*dict, Dyn, "dict")?; est(*cle, Dyn, "dict") }
                     Instr::DictPoser { dict, cle, valeur } => {
                         est(*dict, Dyn, "dict")?;
                         est(*cle, Dyn, "dict")?;
@@ -1239,7 +1249,7 @@ impl fmt::Display for AffInstr<'_> {
             Instr::Deballer { dst, src, attendu, lieu, echec } => write!(f, "{} = déballer {} {attendu:?} {lieu:?}{}", v(dst), v(src), e(echec)),
             Instr::Verifier { src, attendu, lieu, echec } => write!(f, "vérifier {} {attendu:?} {lieu:?}{}", v(src), e(echec)),
             Instr::NaitreListe { src, contexte, echec } => match contexte {
-                ContexteListe::Connu { type_liste, lieu } => write!(f, "naître {} liste#{type_liste} {lieu:?}{}", v(src), e(echec)),
+                ContexteListe::Connu { type_conteneur, lieu } => write!(f, "naître {} type#{type_conteneur} {lieu:?}{}", v(src), e(echec)),
                 ContexteListe::Argument { fonction, indice } => {
                     write!(f, "naître {} argument#{indice} de {}{}", v(src), v(fonction), e(echec))
                 }
@@ -1275,7 +1285,9 @@ impl fmt::Display for AffInstr<'_> {
             Instr::Oublier { src } => write!(f, "oublier l'erreur {}", v(src)),
             Instr::Echouer { echec } => write!(f, "échouer{}", e(echec)),
             Instr::AjouterVerifie { dst, deborde, a, b } => write!(f, "{}, {} = {} +? {}", v(dst), v(deborde), v(a), v(b)),
-            Instr::BorneDe { dst, src, borne, echec } => write!(f, "{} = borne {borne:?} {}{}", v(dst), v(src), e(echec)),
+            Instr::BorneDe { dst, src, borne, stricte, echec } => {
+                write!(f, "{} = borne {borne:?}{} {}{}", v(dst), if *stricte { " stricte" } else { "" }, v(src), e(echec))
+            }
             Instr::Liste { dst, elements } => {
                 let el: Vec<String> = elements.iter().map(v).collect();
                 write!(f, "{} = [{}]", v(dst), el.join(", "))
@@ -1308,6 +1320,7 @@ impl fmt::Display for AffInstr<'_> {
                 let p: Vec<String> = paires.iter().map(|(k, x)| format!("{}: {}", v(k), v(x))).collect();
                 write!(f, "{} = {{{}}}", v(dst), p.join(", "))
             }
+            Instr::DictNoterCle { dict, cle } => write!(f, "noter {}[{}]", v(dict), v(cle)),
             Instr::DictPoser { dict, cle, valeur } => write!(f, "{}[{}] <- {}", v(dict), v(cle), v(valeur)),
             Instr::Methode { dst, objet, nom, args, ligne, echec } => {
                 let args: Vec<String> = args.iter().map(v).collect();

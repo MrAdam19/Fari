@@ -879,11 +879,11 @@ impl<'f> Corps<'f> {
             I::NaitreListe { src, contexte, echec } => {
                 let (e, c) = self.dyn_(b, *src);
                 match contexte {
-                    fir::ContexteListe::Connu { type_liste, lieu } => {
+                    fir::ContexteListe::Connu { type_conteneur, lieu } => {
                         let (categorie, adresse) = r.lieu(b, *lieu);
                         let code = b.ins().iconst(types::I64, categorie as i64);
-                        let type_liste = b.ins().iconst(types::I64, i64::from(*type_liste));
-                        self.service(b, Service::NaitreListe, &[code, adresse, type_liste, e, c]);
+                        let type_conteneur = b.ins().iconst(types::I64, i64::from(*type_conteneur));
+                        self.service(b, Service::NaitreListe, &[code, adresse, type_conteneur, e, c]);
                     }
                     fir::ContexteListe::Argument { fonction, indice } => {
                         let (fe, fc) = self.dyn_(b, *fonction);
@@ -1128,13 +1128,14 @@ impl<'f> Corps<'f> {
                 self.ecrire(b, *dst, somme);
                 self.ecrire(b, *deborde, d);
             }
-            I::BorneDe { dst, src, borne, echec } => {
+            I::BorneDe { dst, src, borne, stricte, echec } => {
                 let (e, c) = self.dyn_(b, *src);
                 let quelle = match borne {
                     fir::Borne::Debut => fari_abi::borne::DEBUT,
                     fir::Borne::Fin => fari_abi::borne::FIN,
                     fir::Borne::Pas => fari_abi::borne::PAS,
                 };
+                let quelle = quelle | if *stricte { fari_abi::borne::STRICTE } else { 0 };
                 let quelle = b.ins().iconst(types::I64, quelle as i64);
                 let res = self.service(b, Service::BorneBoucle, &[quelle, e, c]);
                 self.verifier_erreur(b, *echec);
@@ -1232,6 +1233,10 @@ impl<'f> Corps<'f> {
                     self.service(b, Service::DictPoser, &args);
                 }
                 self.ecrire_dyn(b, *dst, d[0], d[1]);
+            }
+            I::DictNoterCle { dict, cle } => {
+                let args = self.dyns(b, &[*dict, *cle]);
+                self.service(b, Service::DictNoterCle, &args);
             }
             I::DictPoser { dict, cle, valeur } => {
                 let args = self.dyns(b, &[*dict, *cle, *valeur]);

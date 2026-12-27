@@ -1,6 +1,4 @@
 use crate::value::Verrou as _;
-use std::sync::Arc;
-use std::sync::Mutex;
 use indexmap::IndexMap;
 
 use crate::error::{FariError, FariResult};
@@ -357,7 +355,7 @@ pub fn complexe_creer(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let mut m = IndexMap::new();
     m.insert("re".to_string(), Value::Float(re));
     m.insert("im".to_string(), Value::Float(im));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 pub fn complexe_module(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let (re, im) = get_complex(&args, line)?;
@@ -372,7 +370,7 @@ pub fn complexe_conjugue(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let mut m = IndexMap::new();
     m.insert("re".to_string(), Value::Float(re));
     m.insert("im".to_string(), Value::Float(-im));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 pub fn complexe_reel(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let (re, _) = get_complex(&args, line)?;
@@ -388,7 +386,7 @@ pub fn complexe_depuis_polaire(args: Vec<Value>, line: usize) -> FariResult<Valu
     let mut m = IndexMap::new();
     m.insert("re".to_string(), Value::Float(r * theta.cos()));
     m.insert("im".to_string(), Value::Float(r * theta.sin()));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 pub fn complexe_polaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let (re, im) = get_complex(&args, line)?;
@@ -397,7 +395,7 @@ pub fn complexe_polaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let mut m = IndexMap::new();
     m.insert("module".to_string(), Value::Float(r));
     m.insert("argument".to_string(), Value::Float(theta));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 fn get_complex(args: &[Value], line: usize) -> FariResult<(f64, f64)> {
     match args.first() {
@@ -647,7 +645,7 @@ pub fn quartiles(args: Vec<Value>, line: usize) -> FariResult<Value> {
     m.insert("q2".to_string(), Value::Float(q2));
     m.insert("q3".to_string(), Value::Float(q3));
     m.insert("iqr".to_string(), Value::Float(q3 - q1));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 pub fn mode_stat(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -714,7 +712,7 @@ pub fn regression_lineaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let mut m = IndexMap::new();
     m.insert("pente".to_string(), Value::Float(slope));
     m.insert("intercept".to_string(), Value::Float(intercept));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 pub fn stat_fmean(args: Vec<Value>, line: usize) -> FariResult<Value> { moyenne(args, line) }
@@ -745,7 +743,7 @@ pub fn test_hypothese(args: Vec<Value>, line: usize) -> FariResult<Value> {
     m.insert("t".to_string(), Value::Float(t));
     m.insert("moyenne".to_string(), Value::Float(mean));
     m.insert("n".to_string(), Value::Float(n));
-    Ok(Value::Dict(FariDict(Arc::new(Mutex::new(m)))))
+    Ok(Value::Dict(FariDict::nouveau(m)))
 }
 
 pub fn softmax(args: Vec<Value>, line: usize) -> FariResult<Value> {

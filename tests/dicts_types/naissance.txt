@@ -1,0 +1,13 @@
+{b: 2, a: 1} {x: 1.5} {ok: vrai} {n: "Ada"}
+{tri rapide: [1, 2]} {m: [[1.5], []]} {}
+dict liste
+refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : ajouter(): élément de liste[liste[reel]], élément 1 — type 'reel' attendu, reçu 'texte' (valeur : x).
+refus : ajouter(): élément de liste[reel] — type 'reel' attendu, reçu 'texte' (valeur : x).
+refus : Clé 'a' : valeur de dict[texte, entier] — type 'entier' attendu, reçu 'reel' (valeur : 1.5).
+{tri fusion: [3, 4], vide: []}
+refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'reel' (valeur : 2.5).
+{un: [2, 2], deux: [4, 4]}
+refus : ajouter(): élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+{b: 2}
+refus : Clé 'b' : valeur de dict[texte, entier] — type 'entier' attendu, reçu 'bool' (valeur : vrai).

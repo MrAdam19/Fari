@@ -1,0 +1,17 @@
+{b: 4, a: 2, c: 3}
+refus : Clé 'zz' introuvable.
+nul 0 défaut non vérifié 2
+{a: 20, c: 3, b: 5} ["a", "c", "b"] [20, 3, 5] 3
+a 20
+c 3
+b 5
+a 20
+c 3
+b 5
+neuf 6
+vrai faux nul
+10 vrai 10 vrai 10 {}
+{a: 20, c: 3, b: 5, neuf: 6, 1: 7}
+{}
+refus : Clé 'a' : valeur de dict[texte, entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+{a: 1}

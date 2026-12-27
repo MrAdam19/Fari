@@ -1,0 +1,4 @@
+{nom: "Ada", 3: 4, l: ["x", 1.5], vrai: nul, 5: 2.5, 6: [2]} {a: 1, b: "texte"} dict 4 nul
+{k: 1, ajout: {}}
+1
+2

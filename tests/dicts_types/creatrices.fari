@@ -1,0 +1,49 @@
+savir essai(nom, f):
+    assaier:
+        dist(nom, f())
+    si damno e:
+        dist(nom, "refus :", e)
+    ci fine
+ci fine
+savir vide() rend dict[texte, entier]:
+    rendre dict()
+ci fine
+quet v <- vide()
+essai("dict", savir(): v.definir("a", "x"))
+quet f: dict[texte, entier] <- frequences(["a", "b", "a"])
+dist f
+essai("frequences", savir(): f.definir("a", 1.5))
+quet z: dict[texte, reel] <- zip_dict(["x", "y"], [1.5, 2.5])
+dist z
+essai("zip_dict", savir(): z.definir("a", 1))
+quet p: dict[texte, texte] <- pivoter_dict({"un": 1, "deux": 2})
+dist p
+essai("pivoter_dict", savir(): p.definir("a", 1))
+savir mal() rend dict[texte, entier]:
+    rendre zip_dict(["x", "y"], [1, 2.5])
+ci fine
+essai("zip_dict mal", mal)
+savir listes() rend dict[texte, liste[entier]]:
+    rendre zip_dict(["x"], [[1]])
+ci fine
+essai("zip_dict listes", listes)
+savir listes2() rend dict[texte, liste[entier]]:
+    rendre copie_profonde(zip_dict(["x"], [[1]]))
+ci fine
+essai("copie_profonde", listes2)
+savir groupes() rend dict[texte, liste[texte]]:
+    rendre grouper_par(["un", "deux", "une"], savir(m): m[1])
+ci fine
+essai("grouper_par", groupes)
+savir groupes2() rend dict[texte, liste[texte]]:
+    rendre copie_profonde(grouper_par(["un", "deux", "une"], savir(m): m[1]))
+ci fine
+essai("grouper_par copié", groupes2)
+quet u <- frequences(["a"])
+u["b"] <- "sans type"
+dist u
+quet ordre: dict[texte, entier] <- compter_occurrences(["b", "a", "b"])
+quet i: dict[texte, texte] <- inverser_dict({"k": "v"})
+quet l: dict[texte, entier] <- dict_de(["k"], [1])
+quet d2: dict[texte, entier] <- dictionnaire()
+dist(ordre, i, l, d2)

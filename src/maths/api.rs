@@ -1,7 +1,7 @@
 //! Fonctions mathématiques exposées aux scripts : nombres, arithmétique,
 //! fonctions usuelles et spéciales, analyse numérique, probabilités.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use num_bigint::BigInt;
@@ -234,7 +234,7 @@ pub(super) fn options(a: &[Value], i: usize) -> IndexMap<String, Value> {
 
 pub(super) fn dict(paires: Vec<(&str, Value)>) -> Value {
     let m: IndexMap<String, Value> = paires.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+    Value::Dict(FariDict::nouveau(m))
 }
 
 fn vg(n: BigInt) -> Value { nombre::entier(n) }

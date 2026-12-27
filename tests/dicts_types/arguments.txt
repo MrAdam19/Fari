@@ -1,0 +1,8 @@
+[1, "x"] [1] faux
+refus : Clé de dict[texte, liste[entier]] — type 'texte' attendu, reçu 'liste' (valeur : [1]).
+refus : definir(): valeur de dict[texte, liste[entier]], clé 'b' — type 'liste[entier]' attendu, reçu 'dict' (valeur : {x: [1]}).
+refus : Clé 'b' : valeur de dict[texte, liste[entier]] — type 'liste[entier]' attendu, reçu 'dict' (valeur : {x: [1]}).
+refus : ajouter(): élément de liste[liste[entier]] — type 'liste[entier]' attendu, reçu 'dict' (valeur : {x: [1]}).
+refus : Clé 'n' : valeur de dict[texte, liste[entier]], élément 1 — type 'entier' attendu, reçu 'texte' (valeur : w).
+{k: [1, "x"], p: {a: [1], n: [7, 8], f: [1]}} 3
+{4: 4, 3: 3, 2: 2, 1: 1}

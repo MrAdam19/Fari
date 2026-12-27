@@ -162,13 +162,14 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// `liste[T]` : une liste qu'elle crée y naît typée, comme
     /// `eval_attendu` dans l'interpréteur.
     pub(super) fn expr_liste_autonome(&mut self, e: &'p Expr, contexte: fir::ContexteListe) -> Result<Val, Erreur> {
-        let fir::ContexteListe::Connu { type_liste, lieu } = contexte else { return self.expr(e) };
-        let Some(t) = TypeListe::de_code(type_liste) else { return self.expr(e) };
+        let fir::ContexteListe::Connu { type_conteneur, lieu } = contexte else { return self.expr(e) };
+        // Un `dict[texte, V]` est refusé là où il est écrit.
+        let Some(TypeConteneur::Liste(t)) = TypeConteneur::de_code(type_conteneur) else { return self.expr(e) };
         match e {
             Expr::Ternary { cond, then_val, else_val } => self.ternaire(cond, then_val, else_val, Branches::Liste(contexte)),
             Expr::BinOp { left, op: op @ (BinOp::Add | BinOp::Mul), right } => {
-                let a = self.expr_liste(left, contexte)?;
-                let b = self.expr_liste(right, contexte)?;
+                let a = self.expr_place(left, contexte)?;
+                let b = self.expr_place(right, contexte)?;
                 let v = self.binop(op, a, b)?;
                 Ok(self.naitre_autonome(v, t))
             }
@@ -196,10 +197,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// y naît typé, comme `eval_marque` marque chaque niveau d'un littéral).
     fn liste_de_lignes(&mut self, elements: &'p [Expr], t: TypeListe, lieu: Lieu) -> Result<Val, Erreur> {
         let ligne = t.interieur().expect("une liste de listes");
-        let contexte = fir::ContexteListe::Connu { type_liste: ligne.code(), lieu };
+        let contexte = a_l_endroit(ligne.into(), lieu);
         let mut locaux = Vec::with_capacity(elements.len());
         for e in elements {
-            let v = self.expr_liste(e, contexte)?;
+            let v = self.expr_place(e, contexte)?;
             locaux.push(self.convertir_liste(v, ligne).local);
         }
         let dst = self.f.local(type_de(t));
@@ -660,7 +661,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 (Some(i), fir::Element::Liste(ligne)) if i == k => {
                     let lieu = Lieu::Variable { nom: self.texte(methode) };
                     let t = type_liste_de(ligne.element());
-                    self.expr_liste(a, fir::ContexteListe::Connu { type_liste: t.code(), lieu })?
+                    self.expr_place(a, a_l_endroit(t.into(), lieu))?
                 }
                 _ => self.expr(a)?,
             };
@@ -746,10 +747,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let x = self.f.local(e.type_());
         self.emettre(Instr::ElementListe { dst: x, liste: source, position: pos });
         if e == fir::Element::Entier {
-            self.libres.insert(x, Libre::Boucle(super::super::modules::sans_marques(var)));
+            self.libres.insert(x, Libre::Parcours(super::super::modules::sans_marques(var)));
         }
         self.portees.push(HashMap::new());
-        self.lier(var, Var { local: x, typee: None, liste: None });
+        self.lier(var, Var { local: x, typee: None, conteneur: None });
         self.boucles.push(Boucle { continuer: suivant, sortie, finaux: self.finaux.len() });
         let r = self.bloc_ast(corps);
         self.boucles.pop();

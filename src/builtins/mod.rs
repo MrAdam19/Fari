@@ -248,9 +248,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "octets" | "vers_octets" => text::vers_octets(args, line),
         "octets_vers_texte" => text::octets_vers_texte(args, line),
         "liste" => math::conv_liste(args, line),
-        "dict" | "dictionnaire" => Ok(Value::Dict(crate::value::FariDict(
-            std::sync::Arc::new(std::sync::Mutex::new(indexmap::IndexMap::new()))
-        ))),
+        "dict" | "dictionnaire" => Ok(Value::Dict(crate::value::FariDict::nouveau(indexmap::IndexMap::new()))),
         "en_binaire" | "bits_vers_binaire" => text::en_binaire(args, line),
         "en_hexadecimal" => text::en_hexadecimal(args, line),
         "en_octal" => text::en_octal(args, line),

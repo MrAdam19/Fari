@@ -141,7 +141,7 @@ fn trier_reste_stable() {
 fn types_parametres_refuses() {
     for (source, t, base) in [
         ("quet l: liste[nombre] <- [1]\n", "liste[nombre]", "liste"),
-        ("savir f(d: dict[texte, entier]):\n    rendre d\nci fine\n", "dict[texte, entier]", "dict"),
+        ("savir f(d: dict[texte, nombre]):\n    rendre d\nci fine\n", "dict[texte, nombre]", "dict"),
         ("savir f() rend liste[liste[nombre]]:\n    rendre []\nci fine\n", "liste[liste[nombre]]", "liste"),
         ("quet f <- savir(x: liste[fraction]) rend liste: x\n", "liste[fraction]", "liste"),
     ] {

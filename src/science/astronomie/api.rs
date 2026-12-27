@@ -3,7 +3,6 @@
 //! du ciel, astrophysique.
 
 use std::f64::consts::PI;
-use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 
@@ -106,7 +105,7 @@ fn liste(v: Vec<Value>) -> Value {
 }
 
 fn dict(paires: Vec<(&str, Value)>) -> Value {
-    Value::Dict(FariDict(Arc::new(Mutex::new(paires.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))))
+    Value::Dict(FariDict::nouveau(paires.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
 }
 
 fn texte(s: impl Into<String>) -> Value {
@@ -1339,7 +1338,7 @@ fn eclipse_locale(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         let n = ((fin - debut) * 720.0).ceil().max(1.0) as usize;
         let visible = (0..=n).any(|k| hauteur(debut + (fin - debut) * k as f64 / n as f64) > 0.0);
         d.insert("visible".into(), Value::Bool(visible));
-        return Ok(Value::Dict(FariDict(Arc::new(Mutex::new(d)))));
+        return Ok(Value::Dict(FariDict::nouveau(d)));
     }
     let loc = match evenements::eclipse_locale(e.maximum, &lieu) {
         Some(l) => l,

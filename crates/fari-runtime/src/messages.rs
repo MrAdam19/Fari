@@ -55,77 +55,139 @@ pub fn entier_trop_grand(lieu: Lieu, valeur: &str) -> String {
     }
 }
 
-/// Où une liste typée (`liste[entier]`, `liste[liste[entier]]`…) refuse un
-/// élément.
+/// Où un conteneur typé (`liste[entier]`, `liste[liste[entier]]`,
+/// `dict[texte, reel]`…) refuse un élément ou une valeur.
 #[derive(Clone, Copy, Debug)]
 pub enum OuElement<'a> {
-    /// Dans une liste neuve arrivée à cet endroit
+    /// Dans un conteneur neuf arrivé à cet endroit
     /// (`quet l: liste[entier] <- [1, "a"]`) : le chemin commence par le
-    /// numéro de l'élément dans cette liste.
+    /// numéro de l'élément dans cette liste (ou la clé de la valeur).
     Lieu(Lieu<'a>),
-    /// Ajout par une méthode (« ajouter », « inserer », « etendre »).
+    /// Ajout par une méthode (« ajouter », « inserer », « etendre »,
+    /// « definir »…) ou une prédéfinie.
     Methode(&'a str),
     /// `l[i] <- v` ; l'indice tel qu'affiché.
     Index(&'a str),
+    /// `d[cle] <- v` ; la clé.
+    Cle(&'a str),
     /// Affectation de tranche (`l[a..b] <- …`).
     Tranche,
     /// Opération entre listes (`+`).
     Operation(&'a str),
 }
 
-/// Numéros (à partir de 1) qui mènent, de liste en liste, à l'élément
-/// refusé : du plus extérieur au plus intérieur. Chaîné sur la pile pendant
-/// le parcours d'une valeur, il ne coûte rien tant qu'aucun élément n'est
-/// refusé.
+/// Ce qui mène, de conteneur en conteneur, à l'élément refusé : du plus
+/// extérieur au plus intérieur. Chaîné sur la pile pendant le parcours
+/// d'une valeur, il ne coûte rien tant qu'aucun élément n'est refusé.
 #[derive(Clone, Copy, Debug)]
 pub enum Chemin<'a> {
     Racine,
+    /// Élément d'une liste : son numéro (à partir de 1).
     Dans(&'a Chemin<'a>, usize),
+    /// Valeur d'un dictionnaire : sa clé.
+    Cle(&'a Chemin<'a>, &'a str),
 }
 
 impl Chemin<'_> {
-    /// Numéros, du plus extérieur au plus intérieur.
-    pub fn numeros(&self) -> Vec<usize> {
-        let mut n = Vec::new();
+    /// Les pas (« élément 2 », « clé 'a' »), du plus extérieur au plus
+    /// intérieur.
+    fn pas(&self) -> Vec<String> {
+        let mut pas = Vec::new();
         let mut c = self;
-        while let Chemin::Dans(parent, i) = c {
-            n.push(*i);
-            c = parent;
+        loop {
+            c = match c {
+                Chemin::Racine => break,
+                Chemin::Dans(parent, i) => {
+                    pas.push(format!("élément {i}"));
+                    parent
+                }
+                Chemin::Cle(parent, cle) => {
+                    pas.push(format!("clé '{cle}'"));
+                    parent
+                }
+            };
         }
-        n.reverse();
-        n
+        pas.reverse();
+        pas
     }
 }
 
-/// Début d'un message d'élément refusé. `liste` : annotation de la liste
-/// qui reçoit à cet endroit (`liste[liste[entier]]`).
-fn debut_element(ou: OuElement, liste: &str, chemin: &Chemin) -> String {
-    let numeros = chemin.numeros();
-    let suite = |n: &[usize]| n.iter().map(|i| format!("élément {i}")).collect::<Vec<_>>().join(", ");
-    let puis = |n: &[usize]| n.iter().map(|i| format!(", élément {i}")).collect::<String>();
+/// Début d'un message d'élément refusé. `conteneur` : annotation de la
+/// liste ou du dictionnaire qui reçoit à cet endroit
+/// (`liste[liste[entier]]`, `dict[texte, reel]`).
+fn debut_element(ou: OuElement, conteneur: &str, chemin: &Chemin) -> String {
+    let pas = chemin.pas();
+    let suite = pas.join(", ");
+    let puis: String = pas.iter().map(|p| format!(", {p}")).collect();
+    let quoi = if conteneur.starts_with("dict") { "valeur" } else { "élément" };
     match ou {
-        OuElement::Lieu(Lieu::Variable { nom }) => format!("Variable '{nom}' : {}", suite(&numeros)),
-        OuElement::Lieu(Lieu::Parametre { fonction, parametre }) => format!("'{fonction}' : argument '{parametre}', {}", suite(&numeros)),
-        OuElement::Lieu(Lieu::Retour { fonction }) => format!("'{fonction}' doit rendre '{liste}' : {}", suite(&numeros)),
-        OuElement::Lieu(Lieu::Defaut { fonction, parametre }) => format!("'{fonction}' : valeur par défaut de '{parametre}', {}", suite(&numeros)),
-        OuElement::Methode(m) => format!("{m}(): élément de {liste}{}", puis(&numeros)),
-        OuElement::Index(i) => format!("Index {i} : élément de {liste}{}", puis(&numeros)),
-        OuElement::Tranche => format!("Tranche : élément de {liste}{}", puis(&numeros)),
-        OuElement::Operation(op) => format!("Opération '{op}' : élément de {liste}{}", puis(&numeros)),
+        OuElement::Lieu(Lieu::Variable { nom }) => format!("Variable '{nom}' : {suite}"),
+        OuElement::Lieu(Lieu::Parametre { fonction, parametre }) => format!("'{fonction}' : argument '{parametre}', {suite}"),
+        OuElement::Lieu(Lieu::Retour { fonction }) => format!("'{fonction}' doit rendre '{conteneur}' : {suite}"),
+        OuElement::Lieu(Lieu::Defaut { fonction, parametre }) => format!("'{fonction}' : valeur par défaut de '{parametre}', {suite}"),
+        OuElement::Methode(m) => format!("{m}(): {quoi} de {conteneur}{puis}"),
+        OuElement::Index(i) => format!("Index {i} : {quoi} de {conteneur}{puis}"),
+        OuElement::Cle(c) => format!("Clé '{c}' : {quoi} de {conteneur}{puis}"),
+        OuElement::Tranche => format!("Tranche : {quoi} de {conteneur}{puis}"),
+        OuElement::Operation(op) => format!("Opération '{op}' : {quoi} de {conteneur}{puis}"),
     }
 }
 
-/// Élément d'un autre type que celui attendu par une liste typée. `liste` :
-/// annotation de la liste qui reçoit à l'endroit `ou` ; `chemin` : où est
+/// Élément (ou valeur) d'un autre type que celui attendu par un conteneur
+/// typé. `conteneur` : annotation de celui qui reçoit à l'endroit `ou` ; `chemin` : où est
 /// l'élément, à partir de là ; `attendu` : son type (`entier`,
 /// `liste[entier]`…) ; `recu` : nom du type reçu ; `valeur` : son affichage.
-pub fn element_mauvais_type(ou: OuElement, liste: &str, chemin: &Chemin, attendu: &str, recu: &str, valeur: &str) -> String {
-    format!("{} — type '{attendu}' attendu, reçu '{recu}' (valeur : {valeur}).", debut_element(ou, liste, chemin))
+pub fn element_mauvais_type(ou: OuElement, conteneur: &str, chemin: &Chemin, attendu: &str, recu: &str, valeur: &str) -> String {
+    format!("{} — type '{attendu}' attendu, reçu '{recu}' (valeur : {valeur}).", debut_element(ou, conteneur, chemin))
 }
 
-/// Entier sans limite proposé à une liste d'entiers (64 bits).
-pub fn element_trop_grand(ou: OuElement, liste: &str, chemin: &Chemin, valeur: &str) -> String {
-    format!("{} — entier de 64 bits attendu, reçu un entier trop grand (valeur : {valeur}).", debut_element(ou, liste, chemin))
+/// Clé qui n'est pas un texte, donnée à un dictionnaire typé (`dict` : son
+/// annotation). `recu` : nom du type de la clé ; `valeur` : son affichage.
+pub fn cle_pas_texte(dict: &str, recu: &str, valeur: &str) -> String {
+    format!("Clé de {dict} — type 'texte' attendu, reçu '{recu}' (valeur : {valeur}).")
+}
+
+/// Borne ou pas d'une boucle typée (`de i: entier <- …`) qui n'est pas un
+/// entier : là, aucune conversion (`1.9`, `"3"`).
+pub fn borne_mauvais_type(borne: Borne, recu: &str, valeur: &str) -> String {
+    format!("{} — type 'entier' attendu, reçu '{recu}' (valeur : {valeur}).", borne.nom())
+}
+
+/// Borne ou pas d'une boucle typée au-delà de 64 bits.
+pub fn borne_trop_grande(borne: Borne, valeur: &str) -> String {
+    format!("{} — entier de 64 bits attendu, reçu un entier trop grand (valeur : {valeur}).", borne.nom())
+}
+
+/// Ce qui règle une boucle `de … jusques a …`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Borne {
+    Debut,
+    Fin,
+    Pas,
+}
+
+impl Borne {
+    fn nom(self) -> &'static str {
+        match self {
+            Borne::Debut => "Début du 'de'",
+            Borne::Fin => "Fin du 'de'",
+            Borne::Pas => "Pas du 'de'",
+        }
+    }
+
+    /// Sans annotation : la borne ne se convertit pas en entier.
+    pub fn pas_un_entier(self) -> &'static str {
+        match self {
+            Borne::Debut => "Début du 'de' doit être un entier.",
+            Borne::Fin => "Fin du 'de' doit être un entier.",
+            Borne::Pas => "Le pas doit être un entier.",
+        }
+    }
+}
+
+/// Entier sans limite proposé à un conteneur d'entiers (64 bits).
+pub fn element_trop_grand(ou: OuElement, conteneur: &str, chemin: &Chemin, valeur: &str) -> String {
+    format!("{} — entier de 64 bits attendu, reçu un entier trop grand (valeur : {valeur}).", debut_element(ou, conteneur, chemin))
 }
 
 /// `+` entre deux listes typées de types différents (`a`, `b` : leurs

@@ -602,14 +602,14 @@ impl Annotateur<'_> {
                 self.bloc(body);
                 self.portees.fermer_bloc();
             }
-            Stmt::ForRange { var, start, end, step, body, .. } => {
+            Stmt::ForRange { var, typee, start, end, step, body, .. } => {
                 self.expr(start);
                 self.expr(end);
                 if let Some(p) = step {
                     self.expr(p);
                 }
                 self.portees.ouvrir_bloc();
-                self.portees.lier(var, Statique::Dyn);
+                self.portees.lier(var, if *typee { Statique::Entier } else { Statique::Dyn });
                 self.bloc(body);
                 self.portees.fermer_bloc();
             }
@@ -884,6 +884,9 @@ mod tests {
         // Variable de boucle : sans type.
         assert_eq!(dists("quet i: entier <- 1\nde i <- 1 jusques a 3:\n dist i * 2\nci fine\ndist i * 2"),
                    ["(Mul i 2)", "(entier Mul i 2)"]);
+        // Annotée : un entier typé, dans la boucle seulement.
+        assert_eq!(dists("quet i <- 1\nde i: entier <- 1 jusques a 3:\n dist i * 2\nci fine\ndist i * 2"),
+                   ["(entier Mul i 2)", "(Mul i 2)"]);
         // Condition de boucle : un nom redéclaré dans le corps n'est pas sûr.
         let p = annote("quet x: entier <- 1\nin quant x * 2 < 10:\n quet x <- 3\nci fine");
         let Stmt::While { cond, .. } = &p[1] else { panic!() };

@@ -278,7 +278,7 @@ fn build_result_dict(field_kinds: &[(String, FieldKind)], raw: &IndexMap<String,
         };
         map.insert(nom.clone(), v);
     }
-    Value::Dict(FariDict(Arc::new(Mutex::new(map))))
+    Value::Dict(FariDict::nouveau(map))
 }
 
 pub fn gui_formulaire(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -427,16 +427,21 @@ fn default_for(w: &WidgetKind) -> Option<(String, Value)> {
 /// N'écrase jamais une valeur déjà présente dans `etat` (le script a pu la
 /// préremplir avant d'ouvrir la fenêtre). Traverse récursivement les
 /// conteneurs (`ligne`/`colonne`/`groupe`).
-fn seed_defaults(etat: &FariDict, widgets: &[WidgetKind]) {
-    let mut map = etat.0.verrou();
-    seed_defaults_recursif(&mut map, widgets);
+///
+/// Un `etat` typé (`dict[texte, bool]`…) vérifie tous les défauts avant le
+/// premier : un refus le laisse intact.
+fn seed_defaults(etat: &FariDict, widgets: &[WidgetKind]) -> FariResult<()> {
+    let mut defauts = IndexMap::new();
+    defauts_recursif(&mut defauts, widgets);
+    defauts.retain(|cle, _| !etat.0.verrou().contains_key(cle));
+    etat.poser_toutes("gui_fenetre", defauts)
 }
 
-fn seed_defaults_recursif(map: &mut IndexMap<String, Value>, widgets: &[WidgetKind]) {
+fn defauts_recursif(map: &mut IndexMap<String, Value>, widgets: &[WidgetKind]) {
     for w in widgets {
         match w {
-            WidgetKind::Ligne(enfants) | WidgetKind::Colonne(enfants) => seed_defaults_recursif(map, enfants),
-            WidgetKind::Groupe { enfants, .. } => seed_defaults_recursif(map, enfants),
+            WidgetKind::Ligne(enfants) | WidgetKind::Colonne(enfants) => defauts_recursif(map, enfants),
+            WidgetKind::Groupe { enfants, .. } => defauts_recursif(map, enfants),
             _ => {
                 if let Some((cle, defaut)) = default_for(w) {
                     map.entry(cle).or_insert(defaut);
@@ -485,6 +490,20 @@ struct FenetreApp<'a> {
 }
 
 impl FenetreApp<'_> {
+    /// Range la nouvelle valeur d'un widget, puis appelle `on_change`. Un
+    /// `etat` typé peut la refuser : l'erreur ferme la fenêtre, comme celle
+    /// d'un rappel.
+    fn changer(&mut self, cle: &str, v: Value, on_change: &Option<Arc<FariFunc>>) {
+        if let Err(e) = self.etat.poser("gui_fenetre", cle, v.clone()) {
+            *self.error.verrou() = Some(e.with_line(self.line));
+            self.close_requested = true;
+            return;
+        }
+        if let Some(f) = on_change {
+            self.appeler(f, vec![v]);
+        }
+    }
+
     fn appeler(&mut self, f: &Arc<FariFunc>, args: Vec<Value>) -> Option<Value> {
         match self.interp.call_user_func(f, args, self.line) {
             Ok(v) => Some(v),
@@ -533,10 +552,7 @@ impl FenetreApp<'_> {
                 let mut val = matches!(self.etat.0.verrou().get(cle), Some(v) if v.is_truthy());
                 let response = ui.checkbox(&mut val, label.as_str());
                 if response.changed() {
-                    self.etat.0.verrou().insert(cle.clone(), Value::Bool(val));
-                    if let Some(f) = on_change {
-                        self.appeler(f, vec![Value::Bool(val)]);
-                    }
+                    self.changer(cle, Value::Bool(val), on_change);
                 }
             }
             WidgetKind::ChampTexte { cle, label, on_change } => {
@@ -549,10 +565,7 @@ impl FenetreApp<'_> {
                 let response = ui.add(egui::TextEdit::singleline(buf).desired_width(150.0));
                 if response.changed() {
                     let nouveau = buf.clone();
-                    self.etat.0.verrou().insert(cle.clone(), Value::Str(nouveau.clone()));
-                    if let Some(f) = on_change {
-                        self.appeler(f, vec![Value::Str(nouveau)]);
-                    }
+                    self.changer(cle, Value::Str(nouveau), on_change);
                 }
             }
             WidgetKind::Curseur { cle, label, min, max, entier, on_change } => {
@@ -565,10 +578,7 @@ impl FenetreApp<'_> {
                 let response = ui.add(egui::Slider::new(&mut val, *min..=*max).text(label.as_str()));
                 if response.changed() {
                     let nouveau = if *entier { Value::Int(val.round() as i64) } else { Value::Float(val) };
-                    self.etat.0.verrou().insert(cle.clone(), nouveau.clone());
-                    if let Some(f) = on_change {
-                        self.appeler(f, vec![nouveau]);
-                    }
+                    self.changer(cle, nouveau, on_change);
                 }
             }
             WidgetKind::Liste { cle, label, options, on_change } => {
@@ -586,10 +596,7 @@ impl FenetreApp<'_> {
                         });
                 });
                 if selection != courant {
-                    self.etat.0.verrou().insert(cle.clone(), Value::Str(selection.clone()));
-                    if let Some(f) = on_change {
-                        self.appeler(f, vec![Value::Str(selection)]);
-                    }
+                    self.changer(cle, Value::Str(selection), on_change);
                 }
             }
             WidgetKind::Ligne(enfants) => {
@@ -673,10 +680,10 @@ pub fn gui_fenetre(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> F
     let widgets = parse_widget_specs(widgets_val, line)?;
     let etat = match args.get(2) {
         Some(Value::Dict(d)) => d.clone(),
-        None => FariDict(Arc::new(Mutex::new(IndexMap::new()))),
+        None => FariDict::nouveau(IndexMap::new()),
         _ => return Err(FariError::at("gui_fenetre(): 'etat' doit être un dict.", line)),
     };
-    seed_defaults(&etat, &widgets);
+    seed_defaults(&etat, &widgets).map_err(|e| e.with_line(line))?;
 
     let mut text_buffers = HashMap::new();
     collecter_champs_texte(&widgets, &etat, &mut text_buffers);
@@ -708,7 +715,7 @@ mod tests {
     fn dict_field(pairs: &[(&str, Value)]) -> Value {
         let mut m = IndexMap::new();
         for (k, v) in pairs { m.insert(k.to_string(), v.clone()); }
-        Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+        Value::Dict(FariDict::nouveau(m))
     }
 
     #[test]
@@ -896,16 +903,61 @@ mod tests {
 
     #[test]
     fn seed_defaults_ne_ecrase_pas_valeur_existante() {
-        let etat = FariDict(Arc::new(Mutex::new(IndexMap::new())));
-        etat.0.verrou().insert("actif".to_string(), Value::Bool(true));
+        let etat = FariDict::nouveau(IndexMap::new());
+        etat.poser("gui_fenetre", "actif", Value::Bool(true)).unwrap();
         let widgets = vec![
             WidgetKind::Case { cle: "actif".to_string(), label: "Actif".to_string(), on_change: None },
             WidgetKind::ChampTexte { cle: "nom".to_string(), label: "Nom".to_string(), on_change: None },
         ];
-        seed_defaults(&etat, &widgets);
+        seed_defaults(&etat, &widgets).unwrap();
         let map = etat.0.verrou();
         assert!(matches!(map.get("actif"), Some(Value::Bool(true))), "valeur préexistante non écrasée");
         assert!(matches!(map.get("nom"), Some(Value::Str(s)) if s.is_empty()), "défaut inséré pour la clé absente");
+    }
+
+    /// Un `etat` typé (`dict[texte, bool]`).
+    fn etat_de_cases() -> FariDict {
+        let etat = FariDict::nouveau(IndexMap::from([("actif".to_string(), Value::Bool(true))]));
+        let t = crate::value::TypeDict::lire("dict[texte, bool]").ok().flatten().unwrap();
+        etat.naitre(t, fari_runtime::messages::OuElement::Methode("gui_fenetre")).unwrap();
+        etat
+    }
+
+    #[test]
+    fn etat_type_refuse_un_defaut_sans_rien_changer() {
+        let etat = etat_de_cases();
+        let widgets = vec![
+            WidgetKind::Case { cle: "nouvelle".to_string(), label: "Nouvelle".to_string(), on_change: None },
+            WidgetKind::ChampTexte { cle: "nom".to_string(), label: "Nom".to_string(), on_change: None },
+        ];
+        let e = seed_defaults(&etat, &widgets).unwrap_err();
+        assert_eq!(e.message, "gui_fenetre(): valeur de dict[texte, bool], clé 'nom' — type 'bool' attendu, reçu 'texte' (valeur : ).");
+        assert_eq!(Value::Dict(etat.clone()).to_display(), "{actif: vrai}");
+        seed_defaults(&etat, &widgets[..1]).unwrap();
+        assert_eq!(Value::Dict(etat).to_display(), "{actif: vrai, nouvelle: faux}");
+    }
+
+    #[test]
+    fn etat_type_refuse_le_changement_d_un_widget() {
+        let mut interp = Interpreter::new();
+        let etat = etat_de_cases();
+        let error = Arc::new(Mutex::new(None));
+        let mut app = FenetreApp {
+            interp: &mut interp,
+            widgets: vec![],
+            etat: etat.clone(),
+            text_buffers: HashMap::new(),
+            close_requested: false,
+            error: error.clone(),
+            line: 7,
+        };
+        app.changer("actif", Value::Bool(false), &None);
+        assert!(!app.close_requested);
+        app.changer("actif", Value::Str("oui".into()), &None);
+        assert!(app.close_requested);
+        let e = error.verrou().take().unwrap();
+        assert_eq!((e.message.as_str(), e.line), ("gui_fenetre(): valeur de dict[texte, bool], clé 'actif' — type 'bool' attendu, reçu 'texte' (valeur : oui).", Some(7)));
+        assert_eq!(Value::Dict(etat).to_display(), "{actif: faux}");
     }
 
     // ── Layout imbriqué : ligne/colonne/groupe ──────────────────────────
@@ -961,7 +1013,7 @@ mod tests {
 
     #[test]
     fn seed_defaults_traverse_les_conteneurs() {
-        let etat = FariDict(Arc::new(Mutex::new(IndexMap::new())));
+        let etat = FariDict::nouveau(IndexMap::new());
         let widgets = vec![
             WidgetKind::Groupe {
                 titre: None,
@@ -973,7 +1025,7 @@ mod tests {
                 ],
             },
         ];
-        seed_defaults(&etat, &widgets);
+        seed_defaults(&etat, &widgets).unwrap();
         let map = etat.0.verrou();
         assert!(matches!(map.get("actif"), Some(Value::Bool(false))), "défaut inséré malgré l'imbrication ligne/groupe");
         assert!(matches!(map.get("nom"), Some(Value::Str(s)) if s.is_empty()));
@@ -981,8 +1033,8 @@ mod tests {
 
     #[test]
     fn collecter_champs_texte_traverse_les_conteneurs() {
-        let etat = FariDict(Arc::new(Mutex::new(IndexMap::new())));
-        etat.0.verrou().insert("nom".to_string(), Value::Str("Alice".to_string()));
+        let etat = FariDict::nouveau(IndexMap::new());
+        etat.poser("gui_fenetre", "nom", Value::Str("Alice".to_string())).unwrap();
         let widgets = vec![
             WidgetKind::Colonne(vec![
                 WidgetKind::ChampTexte { cle: "nom".to_string(), label: "Nom".to_string(), on_change: None },

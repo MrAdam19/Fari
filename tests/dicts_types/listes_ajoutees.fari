@@ -1,0 +1,95 @@
+quet d: dict[texte, liste[entier]] <- {}
+d["a"] <- [1]
+d.definir("b", [2] * 2)
+d.mettre_a_jour({"c": [3], "e": []})
+d.mettre_a_jour({n: [longueur(n)] por cadhuna n in ["long"]})
+d["a"] +<- [5]
+quet cond <- vrai
+d["f"] <- [6] si cond autrement [7]
+d.mettre_a_jour({"g": [8]} si cond autrement {})
+quet m: dict[texte, liste[liste[entier]]] <- {}
+m["x"] <- [[1], []]
+m["x"].ajouter([2])
+dist d
+dist m
+assaier:
+    d["a"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d["b"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d["c"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d["e"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d["long"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d["f"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d["g"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    m["x"][2].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+quet u <- [1]
+assaier:
+    d["u"] <- u
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d.definir("u", u)
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d.mettre_a_jour({"u": u})
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d.mettre_a_jour({"u": u.copier()})
+si damno e:
+    dist "refus : " + e
+ci fine
+quet du <- {"u": u}
+assaier:
+    d.mettre_a_jour(du)
+si damno e:
+    dist "refus : " + e
+ci fine
+d.mettre_a_jour(copie_profonde(du))
+d["v"] <- copie_profonde(u)
+u.ajouter("sans type")
+dist(d["u"], d["v"], du)
+assaier:
+    d["u"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    d["v"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine

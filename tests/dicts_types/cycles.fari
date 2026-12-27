@@ -1,0 +1,39 @@
+quet d: dict[texte, liste[entier]] <- {"a": [1]}
+quet u <- {"d": d}
+u["u"] <- u
+dist u
+assaier:
+    d["b"] <- u
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet x: dict[texte, entier] <- u
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet x: dict[texte, liste[entier]] <- copie_profonde(u)
+si damno e:
+    dist "refus : " + e
+ci fine
+quet l <- []
+l.ajouter(l)
+assaier:
+    d["b"] <- copie_profonde(l)
+si damno e:
+    dist "refus : " + e
+ci fine
+quet c <- copie_profonde(u)
+c["d"]["a"].ajouter(2)
+assaier:
+    c["d"]["a"].ajouter("x")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    c["d"]["b"] <- 5
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, c["d"])

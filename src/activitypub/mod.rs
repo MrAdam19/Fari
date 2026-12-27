@@ -16,7 +16,6 @@ pub mod storage;
 
 use indexmap::IndexMap;
 use serde_json::json;
-use std::sync::{Arc, Mutex};
 
 use crate::error::{FariError, FariResult};
 use crate::value::{FariDict, FariList, Value};
@@ -60,7 +59,7 @@ fn actor_info_value(nom: &str, domaine: &str, public_pem: &str) -> Value {
     map.insert("inbox".to_string(), Value::Str(actor::inbox_uri(nom, domaine)));
     map.insert("outbox".to_string(), Value::Str(actor::outbox_uri(nom, domaine)));
     map.insert("cle_publique_pem".to_string(), Value::Str(public_pem.to_string()));
-    Value::Dict(FariDict(Arc::new(Mutex::new(map))))
+    Value::Dict(FariDict::nouveau(map))
 }
 
 /// Publie une Note (statut public) et la livre à tous les abonnés connus.
@@ -160,7 +159,7 @@ pub fn ap_suivis(args: Vec<Value>, line: usize) -> FariResult<Value> {
         let mut m = IndexMap::new();
         m.insert("uri".to_string(), Value::Str(uri));
         m.insert("statut".to_string(), Value::Str(statut));
-        Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+        Value::Dict(FariDict::nouveau(m))
     }).collect();
     Ok(Value::List(FariList::nouvelle(list)))
 }
@@ -179,7 +178,7 @@ pub fn ap_boite_reception(args: Vec<Value>, line: usize) -> FariResult<Value> {
         m.insert("expediteur".to_string(), it.sender.map(Value::Str).unwrap_or(Value::Null));
         m.insert("contenu".to_string(), it.content.map(Value::Str).unwrap_or(Value::Null));
         m.insert("recu_le".to_string(), Value::Str(it.received_at));
-        Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+        Value::Dict(FariDict::nouveau(m))
     }).collect();
     Ok(Value::List(FariList::nouvelle(list)))
 }
@@ -197,7 +196,7 @@ pub fn ap_boite_envoi(args: Vec<Value>, line: usize) -> FariResult<Value> {
         m.insert("type".to_string(), Value::Str(it.activity_type));
         m.insert("contenu".to_string(), it.content.map(Value::Str).unwrap_or(Value::Null));
         m.insert("publie_le".to_string(), Value::Str(it.published_at));
-        Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+        Value::Dict(FariDict::nouveau(m))
     }).collect();
     Ok(Value::List(FariList::nouvelle(list)))
 }

@@ -1,0 +1,38 @@
+refus : Variable 'p' : clé 'age' — type 'texte' attendu, reçu 'entier' (valeur : 30).
+refus : Variable 'algos' : clé 'tri rapide', élément 2 — type 'entier' attendu, reçu 'texte' (valeur : a).
+refus : Variable 'm' : clé 'b', élément 2, élément 2 — type 'entier' attendu, reçu 'reel' (valeur : 4.5).
+refus : Variable 'g' : clé 'a' — entier de 64 bits attendu, reçu un entier trop grand (valeur : 1180591620717411303424).
+refus : Clé de dict[texte, reel] — type 'texte' attendu, reçu 'entier' (valeur : 1).
+refus : Clé de dict[texte, reel] — type 'texte' attendu, reçu 'bool' (valeur : vrai).
+refus : Clé de dict[texte, entier] — type 'texte' attendu, reçu 'liste' (valeur : [1, 2]).
+refus : Clé de dict[texte, reel] — type 'texte' attendu, reçu 'entier' (valeur : 1).
+refus : Variable 'k' : type 'dict[texte, entier]' attendu, reçu 'entier' (valeur : 5).
+refus : Variable 'k' : type 'dict[texte, entier]' attendu, reçu 'liste' (valeur : [1]).
+refus : Variable 'k' : clé 'a' — type 'entier' attendu, reçu 'dict' (valeur : {b: 1}).
+refus : Variable 'k' : clé 'a' — type 'liste[entier]' attendu, reçu 'entier' (valeur : 1).
+refus : Clé 'b' : valeur de dict[texte, reel] — type 'reel' attendu, reçu 'entier' (valeur : 2).
+refus : Clé de dict[texte, reel] — type 'texte' attendu, reçu 'entier' (valeur : 1).
+refus : Clé de dict[texte, reel] — type 'texte' attendu, reçu 'noient' (valeur : nul).
+refus : definir(): valeur de dict[texte, reel], clé 'b' — type 'reel' attendu, reçu 'entier' (valeur : 2).
+refus : Clé de dict[texte, reel] — type 'texte' attendu, reçu 'entier' (valeur : 1).
+refus : definir(): valeur de dict[texte, reel], clé 'b' — type 'reel' attendu, reçu 'noient' (valeur : nul).
+refus : definir(): valeur de dict[texte, reel], clé '' — type 'reel' attendu, reçu 'noient' (valeur : nul).
+refus : mettre_a_jour(): valeur de dict[texte, reel], clé 'd' — type 'reel' attendu, reçu 'texte' (valeur : x).
+refus : Clé 'b' introuvable.
+refus : Clé 'a' : valeur de dict[texte, reel] — type 'reel' attendu, reçu 'texte' (valeur : 1.5x).
+refus : Variable 'prix' : type 'dict[texte, reel]' attendu, reçu 'dict' (valeur : {a: 1}).
+refus : Variable 'prix' : clé 'a' — type 'reel' attendu, reçu 'entier' (valeur : 2).
+refus : Variable 'prix' : type 'dict[texte, reel]' attendu, reçu 'dict[texte, liste[entier]]' (valeur : {a: [1]}).
+refus : Variable 'prix' : type 'dict[texte, reel]' attendu, reçu 'noient' (valeur : nul).
+refus : Clé 'b' : valeur de dict[texte, liste[entier]], élément 1 — type 'entier' attendu, reçu 'reel' (valeur : 1.5).
+refus : Clé 'b' : valeur de dict[texte, liste[entier]] — type 'liste[entier]' attendu, reçu 'liste' (valeur : [2]).
+refus : Clé 'b' : valeur de dict[texte, liste[entier]] — type 'liste[entier]' attendu, reçu 'entier' (valeur : 5).
+refus : definir(): valeur de dict[texte, liste[entier]], clé 'b', élément 2 — type 'entier' attendu, reçu 'liste' (valeur : [2]).
+refus : definir(): valeur de dict[texte, liste[entier]], clé 'b' — type 'liste[entier]' attendu, reçu 'liste' (valeur : [2]).
+refus : mettre_a_jour(): valeur de dict[texte, liste[entier]], clé 'd', élément 1 — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : mettre_a_jour(): valeur de dict[texte, liste[entier]], clé 'c' — type 'liste[entier]' attendu, reçu 'liste' (valeur : [2]).
+refus : Opération '+' : élément de liste[entier] — type 'entier' attendu, reçu 'texte' (valeur : x).
+refus : Opération '+' invalide entre liste et entier
+refus : Variable 'n' : type 'dict[texte, entier]' attendu, reçu 'dict' (valeur : {a: 1}).
+refus : Variable 'n' : type 'dict[texte, reel]' attendu, reçu 'dict[texte, liste[entier]]' (valeur : {a: [1]}).
+{a: 1.5} {a: [1]} {a: 1} [2]

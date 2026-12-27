@@ -1,0 +1,190 @@
+assaier:
+    quet p: dict[texte, texte] <- {"nom": "Ada", "age": 30}
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet algos: dict[texte, liste[entier]] <- {"tri rapide": [1, "a"]}
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet m: dict[texte, liste[liste[entier]]] <- {"a": [[1]], "b": [[2], [3, 4.5]]}
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet g: dict[texte, entier] <- {"a": 2 ** 70}
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet k: dict[texte, reel] <- {1: 2.5}
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet k: dict[texte, reel] <- {"a": 1, vrai: 2.5, 3: 1.5}
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet k: dict[texte, entier] <- {[1, 2]: 1}
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet k: dict[texte, reel] <- {n: 1.5 por cadhuna n in [1, 2]}
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet k: dict[texte, entier] <- 5
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet k: dict[texte, entier] <- [1]
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet k: dict[texte, entier] <- {"a": {"b": 1}}
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet k: dict[texte, liste[entier]] <- {"a": 1}
+si damno e:
+    dist "refus : " + e
+ci fine
+quet prix: dict[texte, reel] <- {"a": 1.5}
+quet algos: dict[texte, liste[entier]] <- {"a": [1]}
+quet u <- {"a": 1}
+quet l <- [2]
+assaier:
+    prix["b"] <- 2
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix[1] <- 2.5
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix[nul] <- 2
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix.definir("b", 2)
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix.definir(1, 2.5)
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix.definir("b")
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix.definir()
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix.mettre_a_jour({"c": 2.5, "d": "x"})
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix["b"] +<- 1
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix["a"] +<- "x"
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix <- u
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix <- {"a": 2}
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix <- algos
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    prix <- nul
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    algos["b"] <- [1.5]
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    algos["b"] <- l
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    algos["b"] <- 5
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    algos.definir("b", [1, [2]])
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    algos.definir("b", l)
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    algos.mettre_a_jour({"c": [1], "d": ["x"]})
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    algos.mettre_a_jour({"c": l})
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    algos["a"] +<- ["x"]
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    algos["a"] +<- 1
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet n: dict[texte, entier] <- u
+si damno e:
+    dist "refus : " + e
+ci fine
+assaier:
+    quet n: dict[texte, reel] <- algos
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(prix, algos, u, l)

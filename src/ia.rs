@@ -415,12 +415,11 @@ mod tests {
     use super::*;
     use crate::value::{FariDict, FariList};
     use indexmap::IndexMap;
-    use std::sync::Mutex;
 
     fn dict_field(pairs: &[(&str, Value)]) -> Value {
         let mut m = IndexMap::new();
         for (k, v) in pairs { m.insert(k.to_string(), v.clone()); }
-        Value::Dict(FariDict(Arc::new(Mutex::new(m))))
+        Value::Dict(FariDict::nouveau(m))
     }
 
     /// Fonction Fari factice à un paramètre (corps vide → retourne `nul`),

@@ -1,0 +1,93 @@
+quet d: dict[texte, liste[entier]] <- {"a": [1], "b": [2, 3]}
+quet x <- d
+quet n: dict[texte, entier] <- {"a": 1}
+assaier:
+    d["c"] <- [1, "x"]
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    d["a"] <- [1.5]
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    x["a"] <- "texte"
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    d.definir("c", [vrai])
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    d.mettre_a_jour({"a": [7], "c": [8], "z": [9.5]})
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    x.mettre_a_jour({"b": 3})
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    d["b"][1] <- "w"
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    d["b"].ajouter(1.5)
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    d["b"].etendre([4, 4.5])
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    d["a"] +<- [2, "x"]
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    d <- {"a": ["x"]}
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    n["a"] +<- 0.5
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    n["a"] <- 2 ** 70
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    n.mettre_a_jour({"b": 2, "a": 2.5})
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)
+assaier:
+    n["zz"] +<- 1
+si damno e:
+    dist "refus : " + e
+ci fine
+dist(d, n)

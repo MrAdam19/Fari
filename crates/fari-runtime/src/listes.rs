@@ -12,7 +12,7 @@ use std::collections::HashSet;
 
 use fari_abi::Valeur;
 use fari_commun::tranche;
-use fari_commun::types_liste::{TypeElement, TypeListe};
+use fari_commun::types_liste::{TypeConteneur, TypeElement, TypeListe};
 
 use crate::dicts;
 use crate::messages::{self, Chemin, OuElement};
@@ -28,17 +28,17 @@ pub const STRUCTURE_CIRCULAIRE: &str = "Comparaison impossible : structure circu
 
 // ─── Listes typées ────────────────────────────────────────────────────────
 
-/// Endroit où des éléments entrent dans une liste typée, pour les messages :
-/// `ou`, et le type de la liste qui reçoit là.
+/// Endroit où des éléments entrent dans un conteneur typé, pour les
+/// messages : `ou`, et le type de la liste ou du dictionnaire qui reçoit là.
 #[derive(Clone, Copy, Debug)]
 pub struct Endroit<'a> {
     pub ou: OuElement<'a>,
-    pub liste: TypeListe,
+    pub conteneur: TypeConteneur,
 }
 
 impl<'a> Endroit<'a> {
-    pub fn new(ou: OuElement<'a>, liste: TypeListe) -> Self {
-        Endroit { ou, liste }
+    pub fn new(ou: OuElement<'a>, conteneur: impl Into<TypeConteneur>) -> Self {
+        Endroit { ou, conteneur: conteneur.into() }
     }
 }
 
@@ -59,22 +59,20 @@ fn convient(base: TypeElement, v: V) -> bool {
 pub unsafe fn verifier_element(t: TypeListe, v: Valeur, endroit: Endroit, chemin: &Chemin) -> Result<(), String> {
     let v = vue(v);
     let refus = |attendu: &str, recu: &str| {
-        messages::element_mauvais_type(endroit.ou, &endroit.liste.annotation(), chemin, attendu, recu, &v.afficher())
+        messages::element_mauvais_type(endroit.ou, &endroit.conteneur.annotation(), chemin, attendu, recu, &v.afficher())
     };
     match t.interieur() {
         None => match (t.base(), v) {
             (base, v) if convient(base, v) => Ok(()),
             (TypeElement::Entier, V::Grand(_)) => {
-                Err(messages::element_trop_grand(endroit.ou, &endroit.liste.annotation(), chemin, &v.afficher()))
+                Err(messages::element_trop_grand(endroit.ou, &endroit.conteneur.annotation(), chemin, &v.afficher()))
             }
-            (base, V::Liste(l)) => Err(refus(base.nom(), &l.annotation())),
-            (base, _) => Err(refus(base.nom(), v.type_nom())),
+            (base, _) => Err(refus(base.nom(), &v.annotation())),
         },
         Some(interieur) => match v {
             V::Liste(l) if l.marquee() => naitre(l, interieur, endroit, chemin),
             V::Liste(l) if l.type_liste() == Some(interieur) => Ok(()),
-            V::Liste(l) => Err(refus(&interieur.annotation(), &l.annotation())),
-            _ => Err(refus(&interieur.annotation(), v.type_nom())),
+            _ => Err(refus(&interieur.annotation(), &v.annotation())),
         },
     }
 }
@@ -105,43 +103,55 @@ pub unsafe fn naitre(l: &ObjListe, t: TypeListe, endroit: Endroit, chemin: &Chem
     Ok(())
 }
 
-/// Valeur partie à une place sans type : ses listes marquées redeviennent
-/// sans type (une liste marquée n'est tenue que par d'autres listes
-/// marquées de la même expression).
+/// Valeur partie à une place sans type : ses listes marquées (et elle-même,
+/// si c'est un dictionnaire marqué) redeviennent sans type. Un conteneur
+/// marqué n'est tenu que par d'autres conteneurs marqués de la même
+/// expression.
 ///
 /// # Safety
 /// Une valeur valide.
 pub unsafe fn effacer(v: Valeur) {
-    if let V::Liste(l) = vue(v) {
-        if l.marquee() && !crate::controle::oubli() {
-            effacer_liste(l);
-        }
+    let marque = |v: Valeur| match vue(v) {
+        V::Liste(l) => l.marquee(),
+        V::Dict(d) => d.marque(),
+        _ => false,
+    };
+    if !marque(v) || crate::controle::oubli() {
+        return;
     }
-}
-
-unsafe fn effacer_liste(l: &ObjListe) {
-    l.effacer();
-    for e in l.elements() {
-        if let V::Liste(m) = vue(*e) {
-            if m.marquee() {
-                effacer_liste(m);
+    let mut pile = vec![v];
+    while let Some(v) = pile.pop() {
+        match vue(v) {
+            V::Liste(l) => {
+                l.effacer();
+                pile.extend(l.elements().iter().copied().filter(|e| marque(*e)));
             }
+            V::Dict(d) => {
+                d.effacer();
+                pile.extend(d.entrees().values().copied().filter(|e| marque(*e)));
+            }
+            _ => {}
         }
     }
 }
 
-/// Marque toutes les listes sans type d'une copie profonde neuve :
-/// `copie_profonde(u)` à une place typée crée des listes typées à tous les
-/// niveaux.
+/// Marque toutes les listes sans type d'une copie profonde neuve (et la
+/// copie elle-même, si c'est un dictionnaire) : `copie_profonde(u)` à une
+/// place typée crée des conteneurs typés à tous les niveaux.
 ///
 /// # Safety
 /// Une valeur valide.
 pub unsafe fn marquer_copie(v: Valeur) {
-    let V::Liste(l) = vue(v) else { return };
-    if !l.sans_type() || !l.seule() {
-        return;
-    }
-    let mut pile = vec![l];
+    let mut pile = match vue(v) {
+        V::Liste(l) if l.sans_type() && l.seule() => vec![l],
+        V::Dict(d) if d.marquer() => {
+            d.entrees().values().filter_map(|e| match vue(*e) {
+                V::Liste(m) => Some(m),
+                _ => None,
+            }).collect()
+        }
+        _ => return,
+    };
     while let Some(l) = pile.pop() {
         if !l.sans_type() {
             continue;
@@ -334,8 +344,10 @@ pub unsafe fn indexer_ecrire(objet: Valeur, index: Valeur, valeur: Valeur) -> Re
             Ok(NUL)
         }
         V::Dict(d) => {
-            effacer(valeur);
-            dicts::poser(d, index, valeur);
+            if d.type_dict().is_none() {
+                effacer(valeur);
+            }
+            dicts::poser_verifie(d, index, valeur, None)?;
             Ok(NUL)
         }
         _ => Err(format!("'{}' n'est pas indexable.", o.type_nom())),
@@ -526,9 +538,15 @@ impl From<&str> for Echec {
 /// Des valeurs valides.
 pub unsafe fn methode(objet: Valeur, nom: &str, args: &[Valeur], ligne: usize) -> Result<Valeur, Echec> {
     let o = vue(objet);
-    // Un argument créé pour une liste typée (`m.ajouter([…])`) qui arrive
-    // ailleurs redevient sans type (les listes le décident elles-mêmes).
-    if !matches!(o, V::Liste(_)) {
+    // Un argument créé pour un conteneur typé (`m.ajouter([…])`,
+    // `d.definir(cle, […])`) qui arrive ailleurs redevient sans type (les
+    // listes le décident elles-mêmes).
+    let entre = match o {
+        V::Liste(_) => true,
+        V::Dict(d) => d.type_dict().is_some() && matches!(nom, "definir" | "set" | "mettre_a_jour" | "update"),
+        _ => false,
+    };
+    if !entre {
         args.iter().for_each(|a| effacer(*a));
     }
     match o {

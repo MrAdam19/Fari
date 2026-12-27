@@ -1,0 +1,27 @@
+11 2
+12 4
+13 6
+3
+2
+1
+dehors
+refus : Variable 'i' : type 'entier' attendu, reçu 'texte' (valeur : a).
+1
+refus : Variable 'i' : type 'entier' attendu, reçu 'texte' (valeur : a).
+2
+9223372036854775806
+9223372036854775807
+-9223372036854775807
+-9223372036854775808
+refus : Dépassement : 9223372036854775807 + 1 ne tient pas dans un entier de 64 bits (entier typé).
+9223372036854775808
+refus : Début du 'de' — type 'entier' attendu, reçu 'reel' (valeur : 1.9).
+refus : Fin du 'de' — type 'entier' attendu, reçu 'texte' (valeur : 3).
+refus : Pas du 'de' — type 'entier' attendu, reçu 'bool' (valeur : vrai).
+refus : Fin du 'de' — entier de 64 bits attendu, reçu un entier trop grand (valeur : 18446744073709551616).
+refus : Le pas ne peut pas être zéro.
+refus : Début du 'de' — type 'entier' attendu, reçu 'noient' (valeur : nul).
+1
+2
+10 30
+16
