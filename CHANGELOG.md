@@ -144,6 +144,25 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   0,148 s, 15,9 Mo), et les opérations mesurées une à une sont de 1,4 à
   7 fois plus rapides qu'avec le socle. Le programme de chaque opération fait 35 408 octets
   (le socle : 919 408).
+- **Listes de listes sans runtime** : `liste[liste[entier]]`,
+  `liste[liste[liste[texte]]]`… (63 niveaux au plus), avec les opérations
+  des listes à chaque niveau et `copie_profonde`, selon les règles de
+  l'interpréteur : naissance typée à chaque niveau neuf, lignes partagées
+  (`[[0] * 2] * 2`, `m[i]`, `+`, tranches, `copier()`), copiées par
+  `copie_profonde` ; mêmes messages. Une liste de listes dont les lignes ne sont pas neuves, à une
+  place typée (tranche ou `copier()` d'une liste sans type, ligne prise
+  dans une liste sans type), est refusée à la compilation, comme
+  l'interpréteur la refuse au lancement (le socle la prend). Comparées à
+  l'interpréteur et au socle (chaque opération sur deux et trois niveaux,
+  cas limites jusqu'à cinq niveaux, module, 15 erreurs pendant que des
+  matrices de textes sont vivantes, 9 refus, charge d'une matrice de
+  300 × 300 et de 50 000 petites matrices dans 64 Mo d'espace d'adresses,
+  mode instrumenté : aucune fuite, même après une erreur), sous Linux
+  x86-64, ARM64 (qemu) et Wine. Sous Linux x86-64, de 3 à 6,5 fois plus
+  rapides qu'avec le socle (produit de deux matrices de 200 × 200 :
+  0,130 s contre 0,719 s ; charge : 0,098 s et 2,0 Mo contre 0,518 s et
+  3,5 Mo) ; le programme des matrices fait 55 328 octets (le socle :
+  971 440).
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut
@@ -221,7 +240,7 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   avec les programmes compilés).
 - **Listes typées** : `liste[entier]`, `liste[reel]`, `liste[bool]`,
   `liste[texte]`, dans l'interpréteur et les programmes compilés (avec
-  runtime ; pas encore au niveau 4). Une nouvelle liste naît typée à un
+  ou sans runtime). Une nouvelle liste naît typée à un
   endroit annoté (littéral, `[]`, compréhension, `+`, `*`, tranche,
   `copier()`, `sous_liste()`, prédéfinies qui créent une liste neuve) ;
   une liste qui existe déjà ne change jamais de type (une liste sans type
@@ -231,8 +250,8 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   typée, dans les deux ordres. Voir [`Fari.md`](Fari.md).
 - **Listes typées imbriquées** : `liste[liste[entier]]`,
   `liste[liste[liste[texte]]]`… (63 niveaux au plus), dans l'interpréteur
-  et les programmes compilés avec runtime (le niveau 4 les refuse, le mode
-  automatique prend alors le socle). Chaque liste vérifie son niveau : les
+  et les programmes compilés, avec ou sans runtime (voir « Listes de
+  listes sans runtime » plus haut). Chaque liste vérifie son niveau : les
   lignes d'une `liste[liste[entier]]` sont des `liste[entier]`. Les listes
   qu'une expression crée, à chaque niveau, naissent du type de leur place :
   aux endroits annotés, et quand elles entrent dans une liste typée

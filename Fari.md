@@ -292,7 +292,8 @@ régression pour chaque fonctionnalité/correction (dans
   lignes typées (partagées avec `m`).
   Une liste typée ne se contient pas (`m.ajouter(m)` est refusé par le
   type) ; une liste sans type peut se contenir, et contenir une liste
-  typée. Compilé : avec le socle (le niveau 4 refuse les listes imbriquées)
+  typée. Compilé : avec le socle, et sans runtime (niveau 4) avec les
+  mêmes règles et les mêmes messages (voir [`COMPILATION.md`](COMPILATION.md))
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
 - Commandes : `$ ls -la | grep x` (instruction ; suite sur plusieurs lignes

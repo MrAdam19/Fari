@@ -107,9 +107,9 @@ fari compiler : mode socle (runtime incluse) — sans runtime impossible : [prog
   elles prennent leur type en arrivant à leur place (`NaitreListe`, ou le
   service qui écrit dans la liste : `ajouter`, `m[i] <-`, tranche…), ou
   perdent leur marque si la place n'est pas typée. Sans runtime
-  (niveau 4), les opérations de base sur `liste[T]` : voir
-  [Listes sans runtime](#listes-sans-runtime) ; les listes imbriquées y
-  sont refusées (le mode automatique prend le socle).
+  (niveau 4), les opérations de base sur `liste[T]` et sur les listes de
+  listes : voir [Listes sans runtime](#listes-sans-runtime) et
+  [Listes de listes](#listes-de-listes).
 - **Indexation des textes** : `t[i]`, `t[a..b pas p]` (par caractères, pas
   par octets), et `t[i] <- "x"`, `t[a..b] <- "xy"`, qui refont le texte et
   le réaffectent à la variable ou à l'élément de liste.
@@ -508,8 +508,8 @@ Le reste (`//` et `**` avec un réel, un texte mêlé à une valeur sans type
 comme `nul`, la valeur de vérité d'un texte, l'index ou les
 bornes d'une tranche d'un texte d'un autre type qu'entier, l'affectation
 d'une tranche d'un texte, le parcours d'un texte à plusieurs variables, les
-méthodes des textes, `entier(t)`, les listes sans type d'éléments, mêlées
-ou imbriquées, les dictionnaires, les autres fonctions prédéfinies comme
+méthodes des textes, `entier(t)`, les listes sans type d'éléments rangées
+dans une variable ou mêlées, les dictionnaires, les autres fonctions prédéfinies comme
 `sin`, `min` d'entiers et de réels mêlés,
 `assaier`…) est refusé avec la ligne et la raison, et le mode automatique
 prend alors le socle.
@@ -738,7 +738,7 @@ principal dans une fonction.
   grande possible si elle dépasse). Vérifié sous Linux x86-64 seulement.
 - Refusés pour l'instant, avec la ligne et la raison (le mode automatique
   prend alors le socle) : les listes sans annotation `liste[T]`, mêlées ou
-  contenant `nul`, les listes imbriquées, les autres méthodes (`trier`,
+  contenant `nul`, les autres méthodes (`trier`,
   `joindre`…), `<` et `>` entre listes, l'affectation d'une tranche, les
   compréhensions, `n * l` (écrire `l * n`), la valeur de vérité d'une
   liste (écrire `longueur(l) > 0`), les autres fonctions prédéfinies sur
@@ -780,11 +780,86 @@ principal dans une fonction.
   d'un million en 0,554 s (0,774 s), 200 000 réels et 200 000 textes mis
   en texte en 0,090 s (0,317 s). Le pic est environ deux fois plus petit
   qu'avec le socle quand les listes sont grandes.
-- Tailles : un programme qui affiche une `liste[entier]` fait 6 720 octets
-  (x86-64), une liste de textes avec `ajouter` 7 488 ; le programme des
-  tests qui emploie chaque opération, 35 408 octets (25 776 pour ARM64,
-  35 840 pour Windows), contre 919 408 avec le socle ; le programme de
-  charge, 9 040 (7 984, 9 728), contre 848 832.
+- Tailles : un programme qui affiche une `liste[entier]` fait 6 736 octets
+  (x86-64), une liste de textes avec `ajouter` 7 504 ; le programme des
+  tests qui emploie chaque opération, 35 424 octets (25 792 pour ARM64,
+  35 840 pour Windows), contre 931 904 avec le socle ; le programme de
+  charge, 9 120 (8 032, 9 728), contre 861 592.
+
+##### Listes de listes
+
+Les listes de listes typées (`liste[liste[entier]]`,
+`liste[liste[liste[texte]]]`…, jusqu'à 63 niveaux) se compilent aussi sans
+runtime, avec les règles et les messages de l'interpréteur (voir
+[`Fari.md`](Fari.md)).
+
+- Opérations : celles des listes, à chaque niveau (`m[i][j]`,
+  `m[i][j] <- x`, `m[i] <- ligne`, `m.ajouter([1, 2])`, `inserer`, `pop`,
+  `vider`, `copier`, tranches, `+`, `*`, `=`, `!=`, `in` d'une ligne,
+  mise en texte, `por cadhuna ligne in m`), en variables, paramètres,
+  résultats, valeurs par défaut (neuves à chaque appel) et copies du
+  niveau principal ; et `copie_profonde(m)` (pour toute liste typée).
+- Naissance, comme l'interpréteur : à une place typée, une liste neuve
+  naît typée à chaque niveau où elle est neuve (un littéral et ses lignes
+  littérales, `+` et `*` de telles listes, `copie_profonde`) ; une ligne
+  qui entre dans une matrice typée naît du type des lignes
+  (`m.ajouter([3])`, `m.inserer(1, [])`, `m[i] <- [7, 8]`, `m + [[10]]`,
+  `[[]] + m`). Chaque élément est vérifié à la compilation.
+- Partage, comme l'interpréteur : une ligne est une liste, partagée et non
+  copiée. `[[0] * 2] * 2` répète la même ligne ; `m[i]`, `m.pop()`, la
+  variable d'un parcours, `+`, les tranches, `copier()` et `*` gardent les
+  mêmes lignes ; `copie_profonde` copie chaque ligne (une ligne partagée,
+  à chaque place où elle est). Une liste typée ne peut pas se contenir
+  (son type l'interdit) : le comptage des références suffit.
+- Une matrice garde l'adresse de chaque ligne (8 octets) et une
+  référence sur elle ; libérer la matrice relâche ses lignes, y compris
+  quand une erreur arrête le programme. `=` et `in` comparent les valeurs
+  à toutes les profondeurs (`[[1]] = [[1.0]]` est vrai) ; la mise en
+  texte écrit chaque ligne une fois, puis assemble le tout en une seule
+  allocation.
+- Refusés, avec la ligne et la raison (le mode automatique prend alors le
+  socle) : à une place typée, une liste de listes dont seul le premier
+  niveau est neuf (une tranche ou `copier()` d'une liste sans type :
+  `[[1], [2]][1..2]`) ou une ligne prise dans une liste sans type
+  (`[[1], [2]][1]`), que l'interpréteur refuse au lancement
+  (`copie_profonde(…)` est la façon de faire) ; une liste de listes sans
+  type rangée dans une variable ou parcourue ; un littéral qui mêle des
+  lignes de types différents (`[[1], [1.5]]`) ; comme au premier niveau,
+  les compréhensions et les méthodes autres que celles ci-dessus (`trier`…).
+- Les tests (`tests/compilation/autonome/listes_imbriquees.rs`, et les
+  `listes_imbriquees_*` de `tests/compilation.rs`) comparent à
+  l'interpréteur et au socle, et vérifient instrumentés : un programme de
+  matrices de chaque type de base, sur deux et trois niveaux (chaque
+  opération, lignes partagées, copies profondes, égalité et `in` entre
+  profondeurs et types, matrice changée pendant son parcours, fonctions,
+  valeurs par défaut) ; des cas limites (ligne remise à sa place ou
+  rendue par une fonction, cinq niveaux, matrice du niveau principal
+  changée par une fonction, `cessar` et `rendre` au milieu d'un parcours,
+  `[[]]` devant une matrice de textes) ; 15 erreurs pendant que des matrices de textes
+  neufs sont vivantes (dans une fonction, un parcours, une copie) ;
+  9 refus, avec le socle qui fait alors comme l'interpréteur ; une
+  matrice venue d'un module ; une fuite et une double libération
+  injectées, que le mode instrumenté voit. Le programme de charge
+  construit une matrice de 300 × 300, multiplie un coin de 40 × 40 par
+  l'identité, puis crée et lâche 50 000 petites matrices (plus de 64 Mo en
+  tout) : sous Linux x86-64, il tourne dans 64 Mo d'espace d'adresses ;
+  le même programme, plus court, est vérifié instrumenté.
+- Mesuré sous Linux x86-64 contre le même programme compilé avec le
+  socle (meilleur de 5 lancements ; pic de mémoire lu dans `VmHWM` à la
+  sortie du programme) : le produit de deux matrices de 200 × 200
+  (8 millions de `a[i][k]` et de `b[k][j]`) prend 0,130 s avec un pic de
+  1,2 Mo (le socle : 0,719 s, 2,4 Mo) ; 300 000 petites matrices de textes
+  et d'entiers créées, copiées en profondeur et lâchées, 0,148 s
+  (0,947 s) ; une matrice de 1 000 × 1 000 copiée en profondeur et
+  comparée 10 fois, puis 100 `in` d'une ligne absente, 0,070 s et
+  23,6 Mo (0,456 s, 49,9 Mo) ; 2 000 × 100 réels et 50 000 lignes de
+  textes mis en texte, 0,066 s (0,201 s) ; le programme de charge des
+  tests, 0,098 s et 2,0 Mo (0,518 s, 3,5 Mo). Soit de 3 à 6,5 fois plus
+  vite qu'avec le socle.
+- Tailles : le programme des matrices des tests fait 55 328 octets
+  (39 728 pour ARM64, 51 200 pour Windows), contre 971 440 avec le
+  socle ; le programme de charge, 19 344 (15 872, 18 944), contre
+  881 552.
 
 #### Windows x86-64
 
