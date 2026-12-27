@@ -218,6 +218,12 @@ enum Precision {
 /// Fin des messages de refus du niveau 4.
 const SANS_RUNTIME: &str = "pas encore pris en charge sans runtime (niveau 4)";
 
+/// Types permis sans runtime, dans les indices des refus d'annotation.
+const TYPES_SANS_RUNTIME: &str = "entier, reel, bool, texte ou une liste typée (liste[entier], liste[liste[texte]]…)";
+
+/// Les autres types permis sans runtime, après « écrivez « x: entier » ».
+const AUTRES_TYPES: &str = "ou reel, bool, texte, ou une liste typée : liste[entier], liste[liste[texte]]…";
+
 /// Refus d'une instruction dynamique sans cas particulier. `None` pour les
 /// conversions entre valeurs typées et dynamiques : l'instruction qui
 /// produit ou emploie la valeur dynamique est refusée, plus précisément.
@@ -326,9 +332,9 @@ fn refuser_signature(s: &mut Partage, f: &super::analyse::Fonction) {
             (Cible::Statique(_), _) => continue,
             (_, Some(a)) if TypeListe::de_annotation(a).is_some() => continue,
             (_, Some(a)) => format!(
-                "le paramètre « {} » de « {nom} » est annoté « {a} » : sans runtime, écrivez entier, reel, bool, texte ou \
-                 liste[entier] (liste[reel], liste[bool], liste[texte]).", p.name),
-            (_, None) => format!("le paramètre « {} » de « {nom} » n'a pas de type : écrivez « {}: entier » (ou reel, bool, texte).", p.name, p.name),
+                "le paramètre « {} » de « {nom} » est annoté « {a} » : sans runtime, écrivez {TYPES_SANS_RUNTIME}.", p.name),
+            (_, None) => format!(
+                "le paramètre « {} » de « {nom} » n'a pas de type : écrivez « {}: entier » ({AUTRES_TYPES}).", p.name, p.name),
         };
         s.refuser(f.ligne, message);
     }
@@ -336,9 +342,9 @@ fn refuser_signature(s: &mut Partage, f: &super::analyse::Fonction) {
         Some("entier" | "reel" | "bool" | "texte") => {}
         Some(a) if TypeListe::de_annotation(a).is_some() => {}
         Some(a) => s.refuser(f.ligne, format!(
-            "« {nom} » rend « {a} » : sans runtime, écrivez « rend entier » (ou reel, bool, texte, liste[entier]…).")),
+            "« {nom} » rend « {a} » : sans runtime, écrivez « rend entier » ({AUTRES_TYPES}).")),
         None if rend_une_valeur(f.corps) => s.refuser(f.ligne, format!(
-            "« {nom} » rend une valeur sans en déclarer le type : écrivez « rend entier » (ou reel, bool, texte).")),
+            "« {nom} » rend une valeur sans en déclarer le type : écrivez « rend entier » ({AUTRES_TYPES}).")),
         None => {}
     }
     if f.valeur_prise {
@@ -1590,9 +1596,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             // `liste[T]` : vérifiée par la conversion.
             Cible::Annotation(a) if TypeListe::de_annotation(a).is_some() => return None,
             Cible::Annotation(a) => {
-                self.refuser(format!(
-                    "« {n} » est annotée « {a} » : sans runtime, écrivez entier, reel, bool, texte ou liste[entier] \
-                     (liste[reel], liste[bool], liste[texte])."));
+                self.refuser(format!("« {n} » est annotée « {a} » : sans runtime, écrivez {TYPES_SANS_RUNTIME}."));
                 return None;
             }
             Cible::Libre => {}

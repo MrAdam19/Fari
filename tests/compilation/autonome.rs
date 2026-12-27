@@ -91,8 +91,8 @@ fn autonome_refus() {
         ("entier_libre", "dist(1)\nquet t <- 3\ndist(t)\n", "Ligne 2 — « t » n'a pas de type : sans annotation, un entier est sans limite. Écrivez « quet t: entier <- … »"),
         ("boucle", "quet s: entier <- 0\nde i <- 1 jusques a 3:\n    s <- s + i\nci fine\n", "Ligne 3 — calcul sur « i », variable de boucle : c'est un entier sans type (sans limite). Copiez-la dans une variable typée (« quet k: entier <- i »)"),
         ("chiffres", "dist(7 // 2)\n", "Ligne 1 — calcul entre entiers écrits en chiffres"),
-        ("parametre", "savir f(n):\n    rendre n\nci fine\ndist(f(2))\n", "Ligne 1 — le paramètre « n » de « f » n'a pas de type : écrivez « n: entier »"),
-        ("sans_rend", "savir f(n: entier):\n    rendre n + 1\nci fine\ndist(f(2))\n", "Ligne 1 — « f » rend une valeur sans en déclarer le type : écrivez « rend entier »"),
+        ("parametre", "savir f(n):\n    rendre n\nci fine\ndist(f(2))\n", "Ligne 1 — le paramètre « n » de « f » n'a pas de type : écrivez « n: entier » (ou reel, bool, texte, ou une liste typée : liste[entier], liste[liste[texte]]…)."),
+        ("sans_rend", "savir f(n: entier):\n    rendre n + 1\nci fine\ndist(f(2))\n", "Ligne 1 — « f » rend une valeur sans en déclarer le type : écrivez « rend entier » (ou reel, bool, texte, ou une liste typée : liste[entier], liste[liste[texte]]…)."),
         ("capture", "quet limite: entier <- 10\nsavir f(n: entier) rend entier:\n    rendre n * limite\nci fine\ndist(f(2))\n", "Ligne 3 — calcul sur « limite », variable du niveau principal lue par « f » : dans la fonction, sa copie est un entier sans type (sans limite). Copiez-la dans une variable typée (« quet k: entier <- limite »)"),
         // Textes : comparés, mis bout à bout (entre eux ou avec un nombre ou
         // un booléen), répétés, mesurés, mis en texte, écrits, indexés,
@@ -152,9 +152,9 @@ fn autonome_refus() {
         // Listes : une liste sans type d'éléments (`liste`) est refusée (le
         // mode automatique prend le socle) ; les refus des listes typées
         // sont dans `autonome/listes.rs`.
-        ("liste_sans_type", "quet l: liste <- [1]\ndist(l)\n", "Ligne 1 — « l » est annotée « liste » : sans runtime, écrivez entier, reel, bool, texte ou liste[entier] (liste[reel], liste[bool], liste[texte])."),
-        ("parametre_liste_sans_type", "savir f(l: liste) rend reel:\n    rendre 1.5\nci fine\ndist(f([1.5]))\n", "Ligne 1 — le paramètre « l » de « f » est annoté « liste » : sans runtime, écrivez entier, reel, bool, texte ou liste[entier] (liste[reel], liste[bool], liste[texte])."),
-        ("resultat_liste_sans_type", "savir f() rend liste:\n    rendre [1.5]\nci fine\ndist(f())\n", "Ligne 1 — « f » rend « liste » : sans runtime, écrivez « rend entier » (ou reel, bool, texte, liste[entier]…)."),
+        ("liste_sans_type", "quet l: liste <- [1]\ndist(l)\n", "Ligne 1 — « l » est annotée « liste » : sans runtime, écrivez entier, reel, bool, texte ou une liste typée (liste[entier], liste[liste[texte]]…)."),
+        ("parametre_liste_sans_type", "savir f(l: liste) rend reel:\n    rendre 1.5\nci fine\ndist(f([1.5]))\n", "Ligne 1 — le paramètre « l » de « f » est annoté « liste » : sans runtime, écrivez entier, reel, bool, texte ou une liste typée (liste[entier], liste[liste[texte]]…)."),
+        ("resultat_liste_sans_type", "savir f() rend liste:\n    rendre [1.5]\nci fine\ndist(f())\n", "Ligne 1 — « f » rend « liste » : sans runtime, écrivez « rend entier » (ou reel, bool, texte, ou une liste typée : liste[entier], liste[liste[texte]]…)."),
         // La première construction fautive, dans l'ordre des lignes.
         ("premiere", "quet a: entier <- 1\nquet b <- 2\nsavir f(n):\n    rendre n\nci fine\n", "Ligne 2 — « b »"),
     ];

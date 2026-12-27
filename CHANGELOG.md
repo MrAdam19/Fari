@@ -166,7 +166,8 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut
-  écrire) ; `--socle` exige la runtime.
+  écrire ; pour un type manquant ou refusé : les types permis, listes
+  typées comprises) ; `--socle` exige la runtime.
 - **Windows x86-64** : `fari compiler --cible windows-x86_64` choisit le
   niveau 4 comme sous Linux, avec le même repli sur le socle. Un `.exe`
   sans runtime ni socle (fib(27) : 5 632 octets), tout entier généré par
