@@ -219,8 +219,7 @@ régression pour chaque fonctionnalité/correction (dans
   `trier` sur des éléments incomparables : l'erreur de `<` (tri par fusion
   stable de `crates/fari-commun`) ; annotation `liste` / `dict` sans type
   d'éléments, ou listes typées (ci-dessous) ; les autres types paramétrés
-  (`liste[nombre]`, listes imbriquées, `dict[texte, entier]`) : pas encore
-  pris en charge
+  (`liste[nombre]`, `dict[texte, entier]`) : pas encore pris en charge
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`) : un bloc que la fin du fichier atteint avant son
   `ci fine` est une erreur de syntaxe
@@ -241,9 +240,10 @@ régression pour chaque fonctionnalité/correction (dans
   entier au-delà de 64 bits pas dans une `liste[entier]`) : « Variable 'm' :
   élément 2 — type 'entier' attendu, reçu 'texte' (valeur : a). ». Une liste
   sans type qui existe déjà est refusée (« type 'liste[entier]' attendu,
-  reçu 'liste' ») : `a.copier()` en fait une copie typée. Le type vit sur la
-  liste : tout ajout est vérifié, par n'importe quel nom (`ajouter`,
-  `inserer`, `etendre`, `l[i] <-`, affectation de tranche) ; un ajout
+  reçu 'liste' ») : `a.copier()` ou `copie_profonde(a)` en fait une copie
+  typée. Le type vit sur la liste : tout ajout est vérifié, par n'importe
+  quel nom (`ajouter`, `inserer`, `etendre`, `l[i] <-`, affectation de
+  tranche) ; un ajout
   refusé laisse la liste intacte (rien n'est vérifié au retrait). Hors
   annotation, `+`, `*`, tranche, `copier()`, `sous_liste()` d'une
   `liste[T]` donnent une `liste[T]` ; liste typée + liste sans type (dans
@@ -253,7 +253,39 @@ régression pour chaque fonctionnalité/correction (dans
   est refusé ; `liste[entier] + liste[texte]` : « Opération '+' invalide
   entre liste[entier] et liste[texte] ». Une variable `liste[T]` garde son
   type (`l <- 5` refusé) ; une variable `liste` accepte toute liste.
-  Affichage, `=`, `!=`, `in` et `type(l)` (« liste ») ne voient pas le type
+  Affichage, `=`, `!=`, `in` et `type(l)` (« liste ») ne voient pas le type.
+  L'erreur d'un élément vient après le calcul de toute l'expression, et
+  les éléments sont numérotés dans la liste finale : `quet l: liste[entier]
+  <- [1] + [2.5]` donne « élément 2 » ; `l +<- [8, "z"]` donne
+  « Opération '+' : élément de liste[entier] — … ». Un programme qui
+  attrape l'erreur avec `assaier` voit donc les effets de bord de
+  l'expression (un appel de fonction dans `[1, "a"] + f()` a eu lieu)
+- Listes typées imbriquées : `liste[liste[entier]]`,
+  `liste[liste[liste[texte]]]`… (63 niveaux au plus ; `liste[liste]` est
+  refusé : écrire le type des éléments). Chaque liste vérifie son niveau :
+  les lignes d'une `liste[liste[entier]]` sont des `liste[entier]`, et une
+  ligne tirée de la matrice reste typée. Les listes que l'expression crée,
+  à chaque niveau, naissent du type de leur place : aux endroits annotés,
+  et quand elles entrent dans une liste typée (`m.ajouter([1, 2])`,
+  `m.inserer(i, …)`, `m.etendre(…)`, `m[i] <- [1, 2]`, affectation de
+  tranche, `m + [[3]]`), même si `m` est arrivée par un paramètre `liste`.
+  Une liste qui existe déjà sans type est refusée, même dans un littéral
+  neuf (`[u, [1]]`), et n'est jamais modifiée ; une modification refusée
+  ne change rien, à aucun niveau. Le message donne le chemin : « Variable
+  'm' : élément 2, élément 1 — type 'entier' attendu, reçu 'reel' (valeur :
+  2.5). », « ajouter(): élément de liste[liste[entier]] — type
+  'liste[entier]' attendu, reçu 'liste' (valeur : [1]). ». **Le littéral
+  répété partage ses lignes, `copie_profonde` les sépare** :
+  `m <- [[0] * 2] * 2` puis `m[1][1] <- 5` donne `[[5, 0], [5, 0]]` ;
+  `c <- copie_profonde([[0] * 2] * 2)` puis `c[1][1] <- 5` donne
+  `[[5, 0], [0, 0]]` (typée ou non, l'original intact) ; `+`, tranche,
+  `copier()` et `*` font une nouvelle liste extérieure aux mêmes lignes. **Pour convertir une liste sans type** :
+  `quet t: liste[liste[entier]] <- copie_profonde(u)` crée des listes
+  typées à tous les niveaux, chaque élément vérifié, sans toucher à `u`
+  (`u + []` et `u.copier()` gardent les lignes de `u`, sans type : refus).
+  Une liste typée ne se contient pas (`m.ajouter(m)` est refusé par le
+  type) ; une liste sans type peut se contenir, et contenir une liste
+  typée. Compilé : avec le socle (le niveau 4 refuse les listes imbriquées)
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
 - Commandes : `$ ls -la | grep x` (instruction ; suite sur plusieurs lignes

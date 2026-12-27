@@ -100,9 +100,16 @@ fari compiler : mode socle (runtime incluse) — sans runtime impossible : [prog
   une liste neuve naît typée à l'endroit annoté, le type vit sur la liste
   et chaque ajout est vérifié. Une fonction employée comme valeur
   (fermeture, variable, `h[1](…)`) emporte les types de ses paramètres :
-  une liste créée par un argument y naît typée aussi. Sans runtime
-  (niveau 4), les opérations de base : voir
-  [Listes sans runtime](#listes-sans-runtime).
+  une liste créée par un argument y naît typée aussi. Listes imbriquées
+  (`liste[liste[entier]]`…) : mêmes règles et mêmes messages que
+  l'interpréteur, à chaque niveau. Les listes qu'une expression crée sont
+  marquées dès leur création (le compte de références est alors exact) ;
+  elles prennent leur type en arrivant à leur place (`NaitreListe`, ou le
+  service qui écrit dans la liste : `ajouter`, `m[i] <-`, tranche…), ou
+  perdent leur marque si la place n'est pas typée. Sans runtime
+  (niveau 4), les opérations de base sur `liste[T]` : voir
+  [Listes sans runtime](#listes-sans-runtime) ; les listes imbriquées y
+  sont refusées (le mode automatique prend le socle).
 - **Indexation des textes** : `t[i]`, `t[a..b pas p]` (par caractères, pas
   par octets), et `t[i] <- "x"`, `t[a..b] <- "xy"`, qui refont le texte et
   le réaffectent à la variable ou à l'élément de liste.
@@ -983,6 +990,15 @@ d'après `FARI_TEST_CIBLE` (`build.rs`) ; `autonome_windows_fib` y ajoute
 l'image déplacée, `autonome_windows_console` la console (voir
 [Windows x86-64](#windows-x86-64)). `autonome_arrondis_cas_limites`
 compare les arrondis sur leurs cas limites sur chaque système.
+
+Les tests des listes (`listes_*` de `tests/compilation.rs`,
+`tests/listes_typees.rs`, `tests/listes_imbriquees.rs`) tournent avec le
+**contrôle des marques** (`FARI_CONTROLE_MARQUES=1`, réservé aux tests) :
+l'interpréteur, et le code compilé avec cette variable, vérifient après
+chaque instruction et au début de chaque `si damno` qu'aucune liste
+accessible par une variable n'attend encore le type de sa place ; sinon,
+un message et le code de sortie 70. `FARI_CONTROLE_MARQUES=oubli`
+n'efface jamais les marques, pour éprouver le contrôle lui-même.
 
 Le serveur Wine permanent évite que les messages des processus que Wine
 lance en arrière-plan (son `explorer.exe`, sans écran) n'arrivent dans les

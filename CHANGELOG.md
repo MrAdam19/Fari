@@ -229,11 +229,40 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   chaque ajout est vérifié, par n'importe quel nom, et un ajout refusé
   laisse la liste intacte. Liste typée + liste sans type : une liste
   typée, dans les deux ordres. Voir [`Fari.md`](Fari.md).
-- Les autres **types paramétrés** (`liste[nombre]`, listes imbriquées,
+- **Listes typées imbriquées** : `liste[liste[entier]]`,
+  `liste[liste[liste[texte]]]`… (63 niveaux au plus), dans l'interpréteur
+  et les programmes compilés avec runtime (le niveau 4 les refuse, le mode
+  automatique prend alors le socle). Chaque liste vérifie son niveau : les
+  lignes d'une `liste[liste[entier]]` sont des `liste[entier]`. Les listes
+  qu'une expression crée, à chaque niveau, naissent du type de leur place :
+  aux endroits annotés, et quand elles entrent dans une liste typée
+  (`m.ajouter([1, 2])`, `inserer`, `etendre`, `m[i] <- [1, 2]`,
+  affectation de tranche, `m + [[3]]`). Une liste sans type qui existe déjà
+  est refusée, même dans un littéral neuf (`[u, [1]]`), et n'est jamais
+  modifiée. Les messages donnent le chemin de l'élément : « Variable 'm' :
+  élément 2, élément 1 — type 'entier' attendu, reçu 'reel' (valeur :
+  2.5). ». Le littéral répété partage ses lignes (`[[0] * 2] * 2`) ;
+  `copie_profonde` les sépare, et c'est la façon de convertir une liste
+  sans type : à une place typée, `copie_profonde(u)` crée des listes
+  typées à tous les niveaux sans toucher à `u` (à une place `liste[T]`
+  aussi, où elle était refusée). Contrat du socle :
+  version 6. Voir [`Fari.md`](Fari.md).
+- Trois messages des listes typées changent (l'erreur reste une erreur).
+  L'erreur vient maintenant après le calcul de toute l'expression : dans
+  `quet l: liste[entier] <- [1, "a"] + f()`, `f` est appelée avant
+  l'erreur. Les éléments sont numérotés dans la liste finale
+  (`quet l: liste[entier] <- [1] + [2.5]` : « élément 2 », avant
+  « élément 1 »). `l +<- [8, "z"]` donne « Opération '+' : élément de
+  liste[entier] — … » au lieu de « Variable 'l' : élément 2 — … ». Un
+  programme qui attrape l'erreur avec `assaier` peut voir la différence :
+  les effets de bord (ici l'appel de `f`) ont lieu avant l'erreur.
+- Les autres **types paramétrés** (`liste[nombre]`, `liste[liste[nombre]]`,
   `dict[texte, entier]`) sont refusés dès la lecture du programme : « Le
   type « liste[nombre] » n'est pas encore pris en charge : annotez
   « liste », sans le type des éléments. » Avant, l'annotation était
-  acceptée mais aucune valeur ne pouvait la satisfaire.
+  acceptée mais aucune valeur ne pouvait la satisfaire. `liste[liste]` :
+  « Le type « liste[liste] » n'est pas pris en charge : écrivez le type
+  des éléments (liste[liste[entier]]…), ou « liste ». »
 - Une **compréhension** sur une valeur qui ne se parcourt pas
   (`[x por cadhuna x in 5]`) donne son erreur avec la ligne (« Ligne 2 —
   'entier' n'est pas itérable. ») ; avant, l'erreur n'avait pas de ligne.
