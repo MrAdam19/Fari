@@ -110,6 +110,14 @@ fari compiler : mode socle (runtime incluse) — sans runtime impossible : [prog
   (niveau 4), les opérations de base sur `liste[T]` et sur les listes de
   listes : voir [Listes sans runtime](#listes-sans-runtime) et
   [Listes de listes](#listes-de-listes).
+- **Dictionnaires typés** : `dict[texte, entier]`,
+  `dict[texte, liste[reel]]`…, avec les règles et les messages de
+  l'interpréteur (voir [`Fari.md`](Fari.md)). Un dictionnaire neuf en route
+  vers une place typée est marqué comme une liste neuve ; il prend son type
+  à la même instruction (`NaitreListe`, dont le code de type dit s'il
+  s'agit d'une liste ou d'un dictionnaire). Il retient la première clé qui
+  n'est pas un texte (`DictNoterCle`), car les clés deviennent des textes
+  avant d'être rangées. Pas encore sans runtime (niveau 4).
 - **Indexation des textes** : `t[i]`, `t[a..b pas p]` (par caractères, pas
   par octets), et `t[i] <- "x"`, `t[a..b] <- "xy"`, qui refont le texte et
   le réaffectent à la variable ou à l'élément de liste.
@@ -315,7 +323,8 @@ erreur claire, dans les deux modes (interprété et compilé) :
 ```
 
 Un calcul est typé quand ses deux opérandes sont des entiers typés (ou un
-entier typé et un nombre entier écrit en chiffres). Sans annotation, rien ne
+entier typé et un nombre entier écrit en chiffres). La variable d'une boucle
+`de i: entier <- a jusques a b:` est un entier typé. Sans annotation, rien ne
 change : les entiers grandissent sans limite comme avant. Dans le REPL et le
 shell interactif, une variable typée le reste d'une entrée à l'autre (une
 entrée qui échoue en route ne laisse pas de type à ses variables).
@@ -447,7 +456,9 @@ Ce que ce mode accepte aujourd'hui :
   division et de modulo par zéro ; le reste de `%` est celui de
   l'interpréteur (`fmod` de musl transcrit, puis le signe du diviseur) ;
 - `si`, `altresi`, les boucles `de … jusques a … pas …` et `in quant`,
-  `cessar`, `avant` ;
+  `cessar`, `avant` ; la variable de `de i: entier <- …` se calcule
+  directement, celle de `de i <- …` est un entier sans type (sans
+  limite), à copier d'abord dans une variable `entier` ;
 - `dist` avec une ou plusieurs valeurs (textes, entiers, réels,
   booléens) ; une écriture par ligne. Les réels s'écrivent avec
   l'algorithme de l'interpréteur (`fari-commun/src/reel.rs`), transcrit
@@ -1066,12 +1077,14 @@ l'image déplacée, `autonome_windows_console` la console (voir
 [Windows x86-64](#windows-x86-64)). `autonome_arrondis_cas_limites`
 compare les arrondis sur leurs cas limites sur chaque système.
 
-Les tests des listes (`listes_*` de `tests/compilation.rs`,
-`tests/listes_typees.rs`, `tests/listes_imbriquees.rs`) tournent avec le
+Les tests des listes et des dictionnaires typés (`listes_*` et `dicts_*`
+de `tests/compilation.rs`, `tests/listes_typees.rs`,
+`tests/listes_imbriquees.rs`, `tests/dicts_types.rs`) tournent avec le
 **contrôle des marques** (`FARI_CONTROLE_MARQUES=1`, réservé aux tests) :
 l'interpréteur, et le code compilé avec cette variable, vérifient après
-chaque instruction et au début de chaque `si damno` qu'aucune liste
-accessible par une variable n'attend encore le type de sa place ; sinon,
+chaque instruction et au début de chaque `si damno` qu'aucune liste (ni
+aucun dictionnaire) accessible par une variable n'attend encore le type de
+sa place ; sinon,
 un message et le code de sortie 70. `FARI_CONTROLE_MARQUES=oubli`
 n'efface jamais les marques, pour éprouver le contrôle lui-même.
 

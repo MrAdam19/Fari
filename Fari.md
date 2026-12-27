@@ -174,7 +174,8 @@ régression pour chaque fonctionnalité/correction (dans
   inline : `si cond: body`
 - Boucles : `in quant cond: …` / `de i <- 1 jusques a 10: …` /
   `por cadhuna v in liste: …` (+ destructuration :
-  `por cadhuna cle, val in dict:`) — fin par `ci fine`
+  `por cadhuna cle, val in dict:`) — fin par `ci fine`. `de i: entier <- 1
+  jusques a 10:` fait de `i` un entier typé (voir plus bas)
 - Fonction : `savir nom(a, b=defaut): … ci fine` ; lambda :
   `savir(x): expr`. Une fonction garde une copie des variables telles
   qu'elles étaient à sa définition : un nombre ou un texte global modifié
@@ -218,8 +219,9 @@ régression pour chaque fonctionnalité/correction (dans
   comparent pas (« Comparaison impossible : structure circulaire ») ;
   `trier` sur des éléments incomparables : l'erreur de `<` (tri par fusion
   stable de `crates/fari-commun`) ; annotation `liste` / `dict` sans type
-  d'éléments, ou listes typées (ci-dessous) ; les autres types paramétrés
-  (`liste[nombre]`, `dict[texte, entier]`) : pas encore pris en charge
+  d'éléments, ou listes et dictionnaires typés (ci-dessous) ; les autres
+  types paramétrés (`liste[nombre]`, `dict[entier, texte]`) : pas pris en
+  charge
 - `ci fine` obligatoire pour tout bloc multi-lignes (sauf inline
   `si cond: body`) : un bloc que la fin du fichier atteint avant son
   `ci fine` est une erreur de syntaxe
@@ -229,6 +231,15 @@ régression pour chaque fonctionnalité/correction (dans
   affectation ; aussi `reel`, `bool`, `texte`), `savir f(n: entier) rend
   entier:` (résultat vérifié) ; un calcul entre `entier` typés tient sur
   64 bits, sinon erreur « Dépassement »
+- Variable de boucle typée : `de i: entier <- a jusques a b pas p:` (seule
+  annotation permise). `i` est vérifiée à chaque affectation, ses calculs
+  tiennent sur 64 bits (`i + 1` au plus grand entier : « Dépassement » ;
+  la boucle, elle, s'y termine normalement) ; `i <- i + 10` ne change que
+  le tour en cours. Les bornes et le pas doivent être des entiers, sans
+  conversion : « Début du 'de' — type 'entier' attendu, reçu 'reel'
+  (valeur : 1.9). ». Après la boucle, `i` n'existe plus et un `i` de
+  dehors a gardé sa valeur. Sans annotation, rien ne change (bornes
+  converties en entiers, calculs sans limite)
 - Listes typées : `liste[entier]`, `liste[reel]`, `liste[bool]`,
   `liste[texte]` (variable, paramètre, valeur par défaut, `rend`). **Une
   nouvelle liste naît typée ; une liste qui existe déjà ne change jamais de
@@ -294,6 +305,37 @@ régression pour chaque fonctionnalité/correction (dans
   type) ; une liste sans type peut se contenir, et contenir une liste
   typée. Compilé : avec le socle, et sans runtime (niveau 4) avec les
   mêmes règles et les mêmes messages (voir [`COMPILATION.md`](COMPILATION.md))
+- Dictionnaires typés : `dict[texte, V]`, V = `entier`, `reel`, `bool`,
+  `texte` ou une liste typée (`dict[texte, liste[entier]]`…) ; les clés
+  sont des textes. Mêmes règles que les listes typées : **un nouveau
+  dictionnaire naît typé, un dictionnaire qui existe déjà ne change jamais
+  de type.** À un endroit annoté (variable, paramètre, valeur par défaut,
+  `rend`) naissent typés : `{…}`, `{}`, une compréhension, `d.copier()`,
+  `copie_profonde(d)`, `dict()`, `frequences(l)`, `zip_dict(…)`,
+  `pivoter_dict(d)`. Un dictionnaire sans type qui existe déjà est refusé
+  (« type 'dict[texte, entier]' attendu, reçu 'dict' ») et n'est jamais
+  modifié : `u.copier()` en fait une copie typée, chaque valeur vérifiée ;
+  si ses valeurs sont des listes sans type, il faut `copie_profonde(u)`.
+  Le type vit sur le dictionnaire : tout ajout est vérifié, par n'importe
+  quel nom (`d[k] <- v`, `d[k] +<- v`, `definir`, `mettre_a_jour`, et les
+  prédéfinies qui écrivent dans un dictionnaire : `config_definir`,
+  `graphe_ajouter_arete`, `composant_ajouter`…), sans conversion ; un ajout
+  refusé ne change rien (`mettre_a_jour` : aucune des paires). Une clé qui
+  n'est pas un texte est refusée à l'écriture ; les lectures (`d[1]`,
+  `in`, `obtenir`) et les retraits la convertissent comme avant. Les
+  listes qu'une expression crée naissent typées en entrant dans un
+  `dict[texte, liste[T]]` (`d[k] <- [1]`, `d[k] +<- [2]`,
+  `d.definir(k, [1])`, `d.mettre_a_jour({k: [1]})`) ; une liste sans type
+  qui existe déjà est refusée. Messages : « Variable 'algos' : clé 'tri
+  rapide', élément 2 — type 'entier' attendu, reçu 'texte' (valeur : a). »,
+  « Clé 'b' : valeur de dict[texte, reel] — type 'reel' attendu, reçu
+  'entier' (valeur : 2). », « Clé de dict[texte, reel] — type 'texte'
+  attendu, reçu 'entier' (valeur : 1). ». `obtenir(k, défaut)` ne vérifie
+  pas le défaut (il n'est pas rangé). L'ordre des clés, le partage et la
+  clé absente ne changent pas. Pas de dictionnaire typé dans un autre
+  dictionnaire ou une liste typés. Un `dict` sans type accepte toujours
+  tout. Compilé : avec le socle, mêmes règles et mêmes messages ; pas
+  encore sans runtime (niveau 4)
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
 - Commandes : `$ ls -la | grep x` (instruction ; suite sur plusieurs lignes

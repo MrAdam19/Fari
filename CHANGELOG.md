@@ -268,6 +268,29 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   aussi, où elle était refusée). `trier` et `inverser` gardent les lignes
   de leur argument : pour une matrice sans type, `copie_profonde(trier(u))`
   à la place typée. Contrat du socle : version 6. Voir [`Fari.md`](Fari.md).
+- **Dictionnaires typés** : `dict[texte, entier]`, `dict[texte, reel]`,
+  `dict[texte, bool]`, `dict[texte, texte]` et
+  `dict[texte, liste[entier]]`… (listes de toute profondeur), dans
+  l'interpréteur et les programmes compilés avec le socle (pas encore sans
+  runtime : `--autonome` les refuse, le mode automatique prend le socle).
+  Mêmes règles que les listes typées : un dictionnaire neuf naît typé à un
+  endroit annoté, un dictionnaire qui existe déjà ne change jamais de type,
+  chaque ajout est vérifié (`d[k] <- v`, `d[k] +<- v`, `definir`,
+  `mettre_a_jour`, et les prédéfinies qui écrivent dans un dictionnaire),
+  et un ajout refusé ne change rien. Les messages citent la clé :
+  « Variable 'algos' : clé 'tri rapide', élément 2 — type 'entier' attendu,
+  reçu 'texte' (valeur : a). ». Les dictionnaires sans type ne changent
+  pas. Contrat du socle : version 7. Voir [`Fari.md`](Fari.md).
+- **`de i: entier <- a jusques a b`** : la variable de boucle est un entier
+  typé, dans l'interpréteur et les programmes compilés. Sans runtime, elle
+  se calcule donc directement (plus besoin de `quet k: entier <- i`). Les
+  bornes d'une boucle annotée doivent être des entiers.
+- La valeur par défaut d'un paramètre de **méthode** annoté `liste[T]` naît
+  typée et elle est vérifiée, comme pour une fonction (avant, elle restait
+  sans type).
+- `graphe_ajouter_arete` et `graphe_ajouter_noeud` vérifient tout avant le
+  premier ajout : un refus (graphe dont le programme a remplacé une liste
+  par une liste typée) laisse le graphe intact.
 - Trois messages des listes typées changent (l'erreur reste une erreur).
   L'erreur vient maintenant après le calcul de toute l'expression : dans
   `quet l: liste[entier] <- [1, "a"] + f()`, `f` est appelée avant
@@ -278,12 +301,14 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   programme qui attrape l'erreur avec `assaier` peut voir la différence :
   les effets de bord (ici l'appel de `f`) ont lieu avant l'erreur.
 - Les autres **types paramétrés** (`liste[nombre]`, `liste[liste[nombre]]`,
-  `dict[texte, entier]`) sont refusés dès la lecture du programme : « Le
+  `dict[texte, nombre]`) sont refusés dès la lecture du programme : « Le
   type « liste[nombre] » n'est pas encore pris en charge : annotez
   « liste », sans le type des éléments. » Avant, l'annotation était
   acceptée mais aucune valeur ne pouvait la satisfaire. `liste[liste]` :
   « Le type « liste[liste] » n'est pas pris en charge : écrivez le type
   des éléments (liste[liste[entier]]…), ou « liste ». »
+  `dict[entier, texte]` : « […] les clés sont des textes, écrivez
+  « dict[texte, texte] ». »
 - Une **compréhension** sur une valeur qui ne se parcourt pas
   (`[x por cadhuna x in 5]`) donne son erreur avec la ligne (« Ligne 2 —
   'entier' n'est pas itérable. ») ; avant, l'erreur n'avait pas de ligne.
