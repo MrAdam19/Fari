@@ -112,6 +112,63 @@ impl Espece {
     }
 }
 
+/// Comment se comparent les éléments du bas de listes triées : les
+/// booléens (0 ou 1) comme des entiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Ordre {
+    Entiers,
+    Reels,
+    Textes,
+}
+
+impl Ordre {
+    /// Mode de leur égalité.
+    fn egalite(self) -> i64 {
+        match self {
+            Ordre::Entiers => egalite::ENTIERS,
+            Ordre::Reels => egalite::REELS,
+            Ordre::Textes => egalite::TEXTES,
+        }
+    }
+}
+
+/// Tri (ou comparaison par « < ») de listes : l'ordre de leurs éléments du
+/// bas, et leur profondeur (1 pour `liste[T]`, 2 pour `liste[liste[T]]`…).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct Tri {
+    ordre: Ordre,
+    profondeur: u8,
+}
+
+impl Tri {
+    /// Tri d'une liste d'éléments `e`.
+    pub(crate) fn de(e: fir::Element) -> Tri {
+        let ordre = match rang(e) {
+            1 => Ordre::Reels,
+            3 => Ordre::Textes,
+            _ => Ordre::Entiers,
+        };
+        Tri { ordre, profondeur: e.profondeur() + 1 }
+    }
+
+    /// Celui de ses lignes (profondeur 2 ou plus).
+    fn ligne(self) -> Tri {
+        Tri { profondeur: self.profondeur - 1, ..self }
+    }
+
+    fn nom(self, base: &str) -> String {
+        let ordre = match self.ordre {
+            Ordre::Entiers => "entiers",
+            Ordre::Reels => "reels",
+            Ordre::Textes => "textes",
+        };
+        match self.profondeur {
+            1 => format!("{base}_{ordre}"),
+            p => format!("{base}_{ordre}_p{p}"),
+        }
+    }
+}
+
 /// Profondeur et mode de la comparaison de deux listes d'éléments `a` et
 /// `b`, comme `Value::egal` : de même profondeur, leurs éléments du bas
 /// comparés selon leurs types ; sinon, comparées à la plus petite
@@ -153,6 +210,10 @@ pub(super) struct Besoins {
     /// Copies profondes de listes de listes, par espèce (et celles de leurs
     /// lignes) ; une liste de profondeur 1 se copie avec `copier`.
     copie_profonde: BTreeSet<Espece>,
+    /// `trier` ; « < » de deux listes, pour trier des listes de listes (et
+    /// celui de leurs lignes).
+    trier: BTreeSet<Tri>,
+    inferieures: BTreeSet<Tri>,
 }
 
 /// Rang d'un type d'éléments du bas (entier, réel, booléen, texte) : 0 à 3.
@@ -207,6 +268,14 @@ pub(super) fn besoins(m: &fir::Module) -> Option<Besoins> {
                     }
                     _ => r.vider = true,
                 },
+                I::TrierListe { liste } => {
+                    if let Some(tri) = element(f, *liste).map(Tri::de) {
+                        r.trier.insert(tri);
+                        r.inferieures.extend((1..tri.profondeur).map(|profondeur| Tri { profondeur, ..tri }));
+                        // « < » de deux listes saute leurs lignes égales.
+                        r.egales.extend(1..tri.profondeur.saturating_sub(1));
+                    }
+                }
                 I::CopierListe { .. } => r.copier = true,
                 I::CopieProfondeListe { liste, .. } => {
                     r.copier = true;
@@ -308,6 +377,14 @@ pub(crate) struct Listes {
     /// `fari_liste_copie_profonde_p2(ctx, l) -> l`… : par espèce (listes de
     /// listes).
     pub copie_profonde: BTreeMap<Espece, FuncId>,
+    /// `fari_liste_trier_<ordre>(ctx, l)`, puis `…_p2`… : la liste triée sur
+    /// place, par tri.
+    pub trier: BTreeMap<Tri, FuncId>,
+    /// `fari_trier_zone_<ordre>(ctx, e, tampon, n)` : `n` mots triés sur
+    /// place à l'adresse `e`, avec un tampon de `n / 2` mots.
+    trier_zone: BTreeMap<Tri, FuncId>,
+    /// `fari_liste_inferieure_<ordre>(ctx, a, b) -> 0 ou 1` : `a < b`.
+    inferieures: BTreeMap<Tri, FuncId>,
 }
 
 /// Nom de la mise en texte d'une liste d'éléments `e`.
@@ -355,6 +432,14 @@ pub(super) fn declarer(g: &mut Generateur, r: Besoins) -> Result<Listes, String>
     for e in &r.copie_profonde {
         copie_profonde.insert(*e, declarer(&e.nom("fari_liste_copie_profonde"), 2, true)?);
     }
+    let (mut trier, mut trier_zone, mut inferieures) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    for tri in &r.trier {
+        trier.insert(*tri, declarer(&tri.nom("fari_liste_trier"), 2, false)?);
+        trier_zone.insert(*tri, declarer(&tri.nom("fari_trier_zone"), 4, false)?);
+    }
+    for tri in &r.inferieures {
+        inferieures.insert(*tri, declarer(&tri.nom("fari_liste_inferieure"), 3, true)?);
+    }
     let mut si = |oui: bool, nom: &str, n: usize, rend: bool| -> Result<Option<FuncId>, String> {
         if oui { declarer(nom, n, rend).map(Some) } else { Ok(None) }
     };
@@ -388,6 +473,9 @@ pub(super) fn declarer(g: &mut Generateur, r: Besoins) -> Result<Listes, String>
         egales,
         en_texte,
         copie_profonde,
+        trier,
+        trier_zone,
+        inferieures,
     })
 }
 
@@ -467,6 +555,14 @@ pub(super) fn definir(s: &mut Soutiens, t: &Textes, l: &Listes) -> Result<(), St
             _ => Copie::Profonde(l.copie_profonde[&ligne]),
         };
         s.fonction(*f, |b, p, o| copie_profonde(b, p, o, l, copie))?;
+    }
+    for (tri, f) in &l.trier {
+        let zone = l.trier_zone[tri];
+        s.fonction(*f, |b, p, o| trier(b, p, o, t, zone))?;
+        s.fonction(zone, |b, p, o| trier_zone(b, p, o, t, l, *tri))?;
+    }
+    for (tri, f) in &l.inferieures {
+        s.fonction(*f, |b, p, o| inferieure(b, p, o, t, l, *tri))?;
     }
     Ok(())
 }
@@ -1208,6 +1304,160 @@ fn copie_profonde(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, l: &
     b.ins().jump(fin, &[]);
     b.switch_to_block(fin);
     b.ins().return_(&[r]);
+}
+
+/// `fari_liste_trier_…(ctx, l)` : la liste triée sur place. Seuls ses mots
+/// changent de place : aucun compte de références ne bouge.
+fn trier(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes, zone: FuncId) {
+    let (ctx, q) = (p[0], p[1]);
+    let i64_ = types::I64;
+    let n = b.ins().load(i64_, MEM, q, LONGUEUR);
+    let (plusieurs, fin) = (b.create_block(), b.create_block());
+    let deux = b.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, n, 1);
+    b.ins().brif(deux, plusieurs, &[], fin, &[]);
+    b.switch_to_block(plusieurs);
+    let e = b.ins().load(i64_, MEM, q, ELEMENTS);
+    let e = b.ins().iadd_imm_s(e, i64::from(DONNEES));
+    let moitie = b.ins().ushr_imm_u(n, 1);
+    let octets = b.ins().ishl_imm_u(moitie, 3);
+    let bloc = o.appeler(b, t.allouer, &[ctx, octets])[0];
+    let tampon = b.ins().iadd_imm_s(bloc, i64::from(DONNEES));
+    o.appeler(b, zone, &[ctx, e, tampon, n]);
+    o.appeler(b, t.liberer, &[ctx, bloc]);
+    b.ins().jump(fin, &[]);
+    b.switch_to_block(fin);
+    b.ins().return_(&[]);
+}
+
+/// `fari_trier_zone_…(ctx, e, tampon, n)` : le tri par fusion de
+/// `fari_commun::tri`, avec les mêmes comparaisons dans le même ordre (un
+/// NaN rend « < » incohérent : le résultat en dépend). `n / 2` éléments à
+/// gauche, triés d'abord, puis le reste ; la fusion prend l'élément de
+/// droite seulement s'il est strictement inférieur à celui de gauche.
+///
+/// La moitié gauche est mise dans le tampon ; la fusion écrit depuis le
+/// début, sans jamais rattraper la moitié droite.
+fn trier_zone(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes, l: &Listes, tri: Tri) {
+    let (ctx, e, tampon, n) = (p[0], p[1], p[2], p[3]);
+    let i64_ = types::I64;
+    let (couper, fini) = (b.create_block(), b.create_block());
+    let deux = b.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, n, 1);
+    b.ins().brif(deux, couper, &[], fini, &[]);
+    b.switch_to_block(couper);
+    let zone = l.trier_zone[&tri];
+    let gauche = b.ins().ushr_imm_u(n, 1);
+    o.appeler(b, zone, &[ctx, e, tampon, gauche]);
+    let octets_gauche = b.ins().ishl_imm_u(gauche, 3);
+    let milieu = b.ins().iadd(e, octets_gauche);
+    let droite = b.ins().isub(n, gauche);
+    o.appeler(b, zone, &[ctx, milieu, tampon, droite]);
+    let copier = o.s.copier;
+    o.appeler(b, copier, &[tampon, e, octets_gauche]);
+    let fin_gauche = b.ins().iadd(tampon, octets_gauche);
+    let octets = b.ins().ishl_imm_u(n, 3);
+    let fin_droite = b.ins().iadd(e, octets);
+    // Fusion : l'élément de gauche, celui de droite, la place à écrire
+    // (des adresses) ; il en reste toujours un de chaque côté.
+    let (fusion, de_droite, de_gauche, reste) = (b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    for _ in 0..3 {
+        b.append_block_param(fusion, i64_);
+    }
+    b.ins().jump(fusion, &[arg(tampon), arg(milieu), arg(e)]);
+    b.switch_to_block(fusion);
+    let (g, d, place) = (b.block_params(fusion)[0], b.block_params(fusion)[1], b.block_params(fusion)[2]);
+    let x = b.ins().load(i64_, MEM, d, 0);
+    let y = b.ins().load(i64_, MEM, g, 0);
+    let apres = b.ins().iadd_imm_s(place, 8);
+    let inferieur = mots_inferieurs(b, o, t, l, tri, ctx, x, y);
+    b.ins().brif(inferieur, de_droite, &[], de_gauche, &[]);
+    b.switch_to_block(de_droite);
+    b.ins().store(MEM, x, place, 0);
+    let d1 = b.ins().iadd_imm_s(d, 8);
+    let vide = b.ins().icmp(IntCC::Equal, d1, fin_droite);
+    b.ins().brif(vide, reste, &[], fusion, &[arg(g), arg(d1), arg(apres)]);
+    b.switch_to_block(de_gauche);
+    b.ins().store(MEM, y, place, 0);
+    let g1 = b.ins().iadd_imm_s(g, 8);
+    // Le reste de la moitié droite est déjà à sa place.
+    let vide = b.ins().icmp(IntCC::Equal, g1, fin_gauche);
+    b.ins().brif(vide, fini, &[], fusion, &[arg(g1), arg(d), arg(apres)]);
+    b.switch_to_block(reste);
+    let octets = b.ins().isub(fin_gauche, g);
+    o.appeler(b, copier, &[apres, g, octets]);
+    b.ins().jump(fini, &[]);
+    b.switch_to_block(fini);
+    b.ins().return_(&[]);
+}
+
+/// `x < y`, deux éléments d'une liste triée selon `tri`, comme
+/// `Value::compare_lt` : un booléen.
+#[allow(clippy::too_many_arguments)]
+fn mots_inferieurs(b: &mut FunctionBuilder, o: &mut Outils, t: &Textes, l: &Listes, tri: Tri, ctx: ir::Value, x: ir::Value, y: ir::Value) -> ir::Value {
+    if tri.profondeur > 1 {
+        let r = o.appeler(b, l.inferieures[&tri.ligne()], &[ctx, x, y])[0];
+        return b.ins().icmp_imm_s(IntCC::NotEqual, r, 0);
+    }
+    match tri.ordre {
+        Ordre::Entiers => b.ins().icmp(IntCC::SignedLessThan, x, y),
+        Ordre::Reels => {
+            let x = b.ins().bitcast(types::F64, MemFlagsData::new(), x);
+            let y = b.ins().bitcast(types::F64, MemFlagsData::new(), y);
+            b.ins().fcmp(FloatCC::LessThan, x, y)
+        }
+        Ordre::Textes => {
+            let ordre = o.appeler(b, t.comparer, &[x, y])[0];
+            b.ins().icmp_imm_s(IntCC::SignedLessThan, ordre, 0)
+        }
+    }
+}
+
+/// `fari_liste_inferieure_…(ctx, a, b) -> 0 ou 1` : `a < b` comme
+/// l'interpréteur (`seq_lt`) : la même liste, non ; sinon le « < » des
+/// premiers éléments qui ne sont pas égaux ; sinon, la plus courte.
+fn inferieure(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes, l: &Listes, tri: Tri) {
+    let (ctx, x, y) = (p[0], p[1], p[2]);
+    let i64_ = types::I64;
+    let (non, comparer, tete, corps, different, longueurs) =
+        (b.create_block(), b.create_block(), b.create_block(), b.create_block(), b.create_block(), b.create_block());
+    let meme = b.ins().icmp(IntCC::Equal, x, y);
+    b.ins().brif(meme, non, &[], comparer, &[]);
+    b.switch_to_block(comparer);
+    let nx = b.ins().load(i64_, MEM, x, LONGUEUR);
+    let ny = b.ins().load(i64_, MEM, y, LONGUEUR);
+    let n = b.ins().umin(nx, ny);
+    let ex = b.ins().load(i64_, MEM, x, ELEMENTS);
+    let ey = b.ins().load(i64_, MEM, y, ELEMENTS);
+    b.append_block_param(tete, i64_);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().jump(tete, &[arg(zero)]);
+    b.switch_to_block(tete);
+    let k = b.block_params(tete)[0];
+    let reste = b.ins().icmp(IntCC::UnsignedLessThan, k, n);
+    b.ins().brif(reste, corps, &[], longueurs, &[]);
+    b.switch_to_block(corps);
+    let (ax, ay) = (place(b, ex, k), place(b, ey, k));
+    let u = b.ins().load(i64_, MEM, ax, 0);
+    let v = b.ins().load(i64_, MEM, ay, 0);
+    let mode = tri.ordre.egalite();
+    let egaux = if tri.profondeur > 1 {
+        let m = b.ins().iconst(i64_, mode);
+        o.appeler(b, l.egales[&(tri.profondeur - 1)], &[ctx, u, v, m])[0]
+    } else {
+        mots_egaux(b, o, t, mode, u, v)
+    };
+    let suivant = b.ins().iadd_imm_s(k, 1);
+    b.ins().brif(egaux, tete, &[arg(suivant)], different, &[]);
+    b.switch_to_block(different);
+    let r = mots_inferieurs(b, o, t, l, tri, ctx, u, v);
+    let r = b.ins().uextend(i64_, r);
+    b.ins().return_(&[r]);
+    b.switch_to_block(longueurs);
+    let r = b.ins().icmp(IntCC::UnsignedLessThan, nx, ny);
+    let r = b.ins().uextend(i64_, r);
+    b.ins().return_(&[r]);
+    b.switch_to_block(non);
+    let zero = b.ins().iconst(i64_, 0);
+    b.ins().return_(&[zero]);
 }
 
 /// `fari_liste_texte_<type>_p<k>(ctx, l) -> t` (profondeur 2 ou plus) :

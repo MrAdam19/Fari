@@ -163,6 +163,18 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   0,130 s contre 0,719 s ; charge : 0,098 s et 2,0 Mo contre 0,518 s et
   3,5 Mo) ; le programme des matrices fait 55 328 octets (le socle :
   971 440).
+- **Tri sans runtime** : `trier(l)` (une liste neuve) et `l.trier()` (sur
+  place), et leur nom anglais `sort`, pour toutes les listes typées, listes
+  de listes comprises. Même tri par fusion que l'interpréteur, stable, avec
+  les mêmes comparaisons dans le même ordre (`NaN` compris) ; mêmes règles
+  de naissance et de partage des lignes. `trier(l, f)`, une liste mêlée ou
+  une valeur qui n'est pas une liste sont refusées à la compilation (le
+  socle les prend, avec les messages de l'interpréteur). Comparé à
+  l'interpréteur et au socle (chaque type d'éléments, deux et trois
+  niveaux, programmes au hasard, erreurs, 17 refus, charge dans 64 Mo
+  d'espace d'adresses, mode instrumenté), sous Linux x86-64, ARM64 (qemu)
+  et Wine. Sous Linux x86-64, de 3 à 20 fois plus rapide qu'avec le socle
+  (un million d'entiers triés trois fois : 0,329 s contre 3,763 s).
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut

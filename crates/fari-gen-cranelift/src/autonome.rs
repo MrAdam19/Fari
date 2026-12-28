@@ -1963,6 +1963,8 @@ mod tests {
         let (le, lt, n, x, t, s, c) = (f.local(Type::Liste(E::Entier)), f.local(Type::Liste(E::Texte)), f.local(Type::Entier),
             f.local(Type::Entier), f.local(Type::Texte), f.local(Type::Texte), f.local(Type::Bool));
         let (r, lr1, lr2, lb) = (f.local(Type::Reel), f.local(lr), f.local(lr), f.local(Type::Liste(E::Bool)));
+        let lignes = Type::Liste(E::de(lr).expect("des lignes de réels"));
+        let cube = f.local(Type::Liste(E::de(lignes).expect("des lignes de lignes")));
         f.blocs[0].instrs = vec![
             Instr::Constante { dst: n, val: Constante::Entier(2) },
             Instr::ListeNeuve { dst: le, elements: vec![n, n] },
@@ -1983,9 +1985,13 @@ mod tests {
             Instr::CopierListe { dst: lt, liste: lt },
             Instr::ContientListe { dst: c, liste: lt, valeur: t },
             Instr::ListeEnTexte { dst: s, liste: lt },
+            Instr::TrierListe { liste: lt },
+            Instr::TrierListe { liste: le },
             Instr::ViderListe { liste: lt },
             Instr::Constante { dst: r, val: Constante::Reel(2.5) },
             Instr::ListeNeuve { dst: lr1, elements: vec![r] },
+            Instr::ListeNeuve { dst: cube, elements: vec![] },
+            Instr::TrierListe { liste: cube },
             Instr::Appel { dst: Some(lr2), fonction: double, args: vec![lr1], echec: SiEchec::remonter(4) },
             Instr::ListesEgales { dst: c, a: lr1, b: le },
             Instr::ListeEnTexte { dst: t, liste: lr2 },
@@ -2013,6 +2019,8 @@ mod tests {
                     "fari_liste_inserer", "fari_liste_retirer", "fari_liste_vider", "fari_liste_copier", "fari_listes_concatener",
                     "fari_liste_repeter", "fari_liste_tranche", "fari_liste_contient", "fari_listes_egales",
                     "fari_liste_texte_entiers", "fari_liste_texte_reels", "fari_liste_texte_booleens", "fari_liste_texte_textes",
+                    "fari_liste_trier_entiers", "fari_trier_zone_textes", "fari_liste_trier_reels_p3",
+                    "fari_liste_inferieure_reels_p2",
                     "pop(): liste vide.", "pop(): indice ", " hors bornes (longueur "] {
                     assert!(contient(nom), "{triple} {nom}");
                 }
@@ -2033,7 +2041,7 @@ mod tests {
         let objet = generer_autonome(&peu, "x86_64-unknown-linux-musl").unwrap_or_else(|e| panic!("{e}"));
         let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
         assert!(contient("fari_liste_texte_entiers") && contient("fari_relacher_liste"));
-        for nom in ["fari_liste_ajouter", "fari_liste_tranche", "fari_liste_texte_reels", "fari_relacher_liste_textes", "pop():"] {
+        for nom in ["fari_liste_ajouter", "fari_liste_tranche", "fari_liste_texte_reels", "fari_relacher_liste_textes", "trier", "pop():"] {
             assert!(!contient(nom), "{nom}");
         }
     }

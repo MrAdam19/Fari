@@ -3053,6 +3053,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         if matches!(nom, "texte" | "str" | "en_chaine" | "chaine") {
             return self.texte_autonome(nom, args).map(Some);
         }
+        if listes::est_trier(nom) {
+            return self.trier_autonome(nom, args).map(Some);
+        }
         if crate::listes_typees::copie_profonde(nom, args) {
             let v = self.expr(&args[0])?;
             return Ok(Some(self.copie_profonde_autonome(v)));

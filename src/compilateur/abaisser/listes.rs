@@ -59,6 +59,10 @@ pub(super) enum SansType {
     Homogene,
     /// `[]` : son type IR (`liste[entier]`) n'est qu'une convention.
     Vide,
+    /// Liste de listes neuve dont les lignes sont déjà typées (`trier(m)`
+    /// d'une liste de listes typée) : elle naîtrait typée, et ses lignes se
+    /// prennent telles quelles.
+    Lignes,
     /// Liste de listes neuve, dont les lignes ne le sont pas (tranche,
     /// `copier()` d'une liste sans type) : ses lignes resteraient sans type
     /// (l'interpréteur les refuse).
@@ -69,13 +73,14 @@ pub(super) enum SansType {
 }
 
 impl SansType {
-    /// Gravité : `Vide` et `Homogene` naissent, les autres non.
+    /// Gravité : `Vide`, `Lignes` et `Homogene` naissent, les autres non.
     fn rang(self) -> u8 {
         match self {
             SansType::Vide => 0,
-            SansType::Homogene => 1,
-            SansType::Exterieure => 2,
-            SansType::Inerte => 3,
+            SansType::Lignes => 1,
+            SansType::Homogene => 2,
+            SansType::Exterieure => 3,
+            SansType::Inerte => 4,
         }
     }
 
@@ -84,22 +89,34 @@ impl SansType {
     /// niveau si chacune l'était.
     fn neuve(profondeur: u8, pire: SansType) -> SansType {
         match pire {
-            SansType::Vide | SansType::Homogene => pire,
+            SansType::Vide | SansType::Lignes | SansType::Homogene => pire,
             _ if profondeur == 1 => SansType::Homogene,
             _ => SansType::Exterieure,
         }
     }
 
-    /// Copie au premier niveau (tranche, `copier()`, `*`) d'une liste sans
-    /// type de profondeur `profondeur`.
+    /// Copie au premier niveau (tranche, `copier()`, `trier(…)`) d'une
+    /// liste sans type de profondeur `profondeur`.
     fn copie(self, profondeur: u8) -> SansType {
         match self {
-            SansType::Vide => SansType::Vide,
+            SansType::Vide | SansType::Lignes => self,
             SansType::Homogene if profondeur == 1 => SansType::Homogene,
             SansType::Homogene => SansType::Exterieure,
             autre => SansType::neuve(profondeur, autre),
         }
     }
+
+    /// Deux listes vides ou aux lignes typées, dont une au moins de celles-ci :
+    /// ce qui les réunit (`+`, une branche ou l'autre) a des lignes typées.
+    fn lignes_typees(a: Option<SansType>, b: Option<SansType>) -> bool {
+        let sure = |s| matches!(s, None | Some(SansType::Vide | SansType::Lignes));
+        sure(a) && sure(b) && [a, b].contains(&Some(SansType::Lignes))
+    }
+}
+
+/// `trier(l)` et son nom anglais.
+pub(super) fn est_trier(nom: &str) -> bool {
+    matches!(nom, "trier" | "sort")
 }
 
 /// Profondeur d'une liste de type `t` (0 pour une valeur qui n'en est pas
@@ -135,6 +152,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let s = match (sa, sb) {
             (None, None) => return,
             (Some(SansType::Vide), Some(SansType::Vide)) => SansType::Vide,
+            (x, y) if SansType::lignes_typees(x, y) => SansType::Lignes,
             (x, y) => [x, y].into_iter().flatten().chain([SansType::Homogene]).max_by_key(|s| s.rang()).expect("une au moins"),
         };
         self.sans_type.insert(dst, s);
@@ -183,7 +201,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 let v = self.expr(e)?;
                 Ok(self.naitre_autonome(v, t))
             }
-            Expr::Call { .. } if matches!(self.creatrice(e), Creatrice::Oui { profonde: true }) => {
+            Expr::Call { name, .. }
+                if matches!(self.creatrice(e), Creatrice::Oui { profonde } if profonde || est_trier(name)) =>
+            {
                 let v = self.expr(e)?;
                 Ok(self.naitre_autonome(v, t))
             }
@@ -222,8 +242,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.emettre(Instr::ListeNeuve { dst, elements: Vec::new() });
                 Val::temp(dst)
             }
-            Some(SansType::Homogene) if self.type_de(v.local) == attendu => v,
-            Some(SansType::Homogene) => {
+            Some(SansType::Homogene | SansType::Lignes) if self.type_de(v.local) == attendu => v,
+            Some(SansType::Homogene | SansType::Lignes) => {
                 let e = self.element_de(v.local).map_or(Cow::Borrowed("sans type"), |e| nom_type(e.type_()));
                 self.refuser(format!(
                     "une liste d'éléments « {e} » là où « {} » est attendue (l'interpréteur refuse ses éléments) : \
@@ -232,8 +252,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             Some(SansType::Exterieure) => {
                 self.refuser(format!(
-                    "une liste de listes neuve dont les lignes ne le sont pas (tranche ou « copier() » d'une liste sans \
-                     type) là où « {} » est attendue : ses lignes restent sans type (l'interpréteur les refuse) : \
+                    "une liste de listes neuve dont les lignes ne le sont pas (tranche, « copier() » ou « trier » d'une \
+                     liste sans type) là où « {} » est attendue : ses lignes restent sans type (l'interpréteur les refuse) : \
                      {SANS_RUNTIME}. Écrivez « copie_profonde(…) ».", t.annotation()));
                 self.valeur_morte(attendu)
             }
@@ -312,9 +332,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// Un élément `dst` lu dans la liste `liste` : une ligne d'une liste sans
-    /// type est elle-même sans type.
+    /// type est elle-même sans type (sauf [`SansType::Lignes`]).
     fn sans_type_de_la_ligne(&mut self, dst: fir::Local, liste: fir::Local) {
-        if matches!(self.type_de(dst), Type::Liste(_)) && self.sans_type.contains_key(&liste) {
+        let s = self.sans_type.get(&liste);
+        if matches!(self.type_de(dst), Type::Liste(_)) && s.is_some_and(|s| *s != SansType::Lignes) {
             self.sans_type.insert(dst, SansType::Inerte);
         }
     }
@@ -474,7 +495,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 // elles l'étaient.
                 if let Some(s) = self.sans_type.get(&a.local).copied() {
                     let s = match s {
-                        SansType::Vide | SansType::Homogene => s,
+                        SansType::Vide | SansType::Lignes | SansType::Homogene => s,
                         autre => SansType::neuve(profondeur(ta), autre),
                     };
                     self.sans_type.insert(dst, s);
@@ -546,6 +567,36 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         Val::temp(dst)
     }
 
+    /// Sans runtime, `trier(l)` (ou `sort(l)`) : une liste neuve, triée ;
+    /// sans type, comme dans l'interpréteur, elle naît typée à une place
+    /// typée. Elle garde les lignes d'une liste de listes : typées si `l`
+    /// l'est, sinon elles restent sans type.
+    pub(super) fn trier_autonome(&mut self, nom: &str, args: &'p [Expr]) -> Result<Val, Erreur> {
+        let [l] = args else {
+            let n = args.len();
+            let s = if n > 1 { "s" } else { "" };
+            self.refuser(format!("« {nom} » avec {n} argument{s} : sans runtime, il en faut un seul (la liste)."));
+            return Ok(self.valeur_morte(type_liste(TypeElement::Entier)));
+        };
+        let l = self.expr(l)?;
+        let t = self.type_de(l.local);
+        if !matches!(t, Type::Liste(_)) {
+            self.refuser(format!("« {nom} » d'un « {} » (seule une liste se trie) : {SANS_RUNTIME}.", nom_type(t)));
+            return Ok(self.valeur_morte(type_liste(TypeElement::Entier)));
+        }
+        let dst = self.f.local(t);
+        self.emettre(Instr::CopierListe { dst, liste: l.local });
+        self.emettre(Instr::TrierListe { liste: dst });
+        let p = profondeur(t);
+        let s = match self.sans_type.get(&l.local) {
+            Some(s) => s.copie(p),
+            None if p > 1 => SansType::Lignes,
+            None => SansType::Homogene,
+        };
+        self.sans_type.insert(dst, s);
+        Ok(Val::temp(dst))
+    }
+
     /// `dst`, nié si `nier`.
     fn nier_si(&mut self, dst: fir::Local, nier: bool) -> Val {
         if !nier {
@@ -610,6 +661,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             (Some(SansType::Vide), Some(SansType::Vide)) => {
                 self.sans_type.insert(dst, SansType::Vide);
             }
+            (Some(_), Some(_)) if SansType::lignes_typees(sa, sb) => {
+                self.sans_type.insert(dst, SansType::Lignes);
+            }
             (Some(x), Some(y)) => {
                 let pire = [x, y, SansType::Homogene].into_iter().max_by_key(|s| s.rang()).expect("trois");
                 self.sans_type.insert(dst, SansType::neuve(p, pire));
@@ -620,8 +674,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     }
 
     /// `l.methode(args…)` d'une liste : `ajouter`, `inserer`, `pop`,
-    /// `vider`, `copier` (et leurs noms anglais) ; `utilise` : la valeur
-    /// sert (`ajouter`, `inserer` et `vider` ne rendent rien).
+    /// `vider`, `trier`, `copier` (et leurs noms anglais) ; `utilise` : la
+    /// valeur sert (`ajouter`, `inserer`, `vider` et `trier` ne rendent rien).
     pub(super) fn methode_liste(&mut self, o: Val, methode: &str, args: &'p [Expr], utilise: bool) -> Result<Val, Erreur> {
         let e = self.element_de(o.local).expect("une liste");
         let (nom, permis): (&str, &[usize]) = match methode {
@@ -629,6 +683,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             "inserer" | "insert" => ("inserer", &[2]),
             "pop" | "depiler" => ("pop", &[0, 1]),
             "vider" | "clear" => ("vider", &[0]),
+            "trier" | "sort" => ("trier", &[0]),
             "copier" | "copy" => ("copier", &[0]),
             _ => {
                 self.refuser(format!("la méthode « {methode} » d'une liste : {SANS_RUNTIME}."));
@@ -667,7 +722,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             };
             valeurs.push(v);
         }
-        let rien = matches!(nom, "ajouter" | "inserer" | "vider");
+        let rien = matches!(nom, "ajouter" | "inserer" | "vider" | "trier");
         if rien && utilise {
             self.refuser(format!("la valeur de « {methode} », qui ne rend rien (nul) : {SANS_RUNTIME}."));
         }
@@ -688,6 +743,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 }
             }
             ("vider", []) => self.emettre(Instr::ViderListe { liste: o.local }),
+            ("trier", []) => self.emettre(Instr::TrierListe { liste: o.local }),
             ("pop", indice) => {
                 if let [i] = indice {
                     if self.type_de(i.local) != Type::Entier {
@@ -727,7 +783,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         };
         let t = self.type_de(v.local);
         let e = self.element_de(v.local).expect("une liste");
-        if matches!(e, fir::Element::Liste(_)) && self.sans_type.contains_key(&v.local) {
+        if matches!(e, fir::Element::Liste(_)) && self.sans_type.get(&v.local).is_some_and(|s| *s != SansType::Lignes) {
             // Chaque tour rangerait une ligne sans type dans la variable.
             self.refuser_rangement_sans_type(&super::super::modules::sans_marques(var));
             return Ok(());

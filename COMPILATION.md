@@ -510,7 +510,7 @@ Ce que ce mode accepte aujourd'hui :
   [Textes sans runtime](#textes-sans-runtime) ;
 - les listes typées `liste[entier]`, `liste[reel]`, `liste[bool]` et
   `liste[texte]` : index, tranches, `+`, `*`, `=`, `in`, `por cadhuna`,
-  `ajouter`, `inserer`, `pop`, `vider`, `copier` ; voir
+  `ajouter`, `inserer`, `pop`, `vider`, `copier`, `trier` ; voir
   [Listes sans runtime](#listes-sans-runtime) ;
 - `lever "texte"`, et une fonction typée qui finit sans rendre ;
 - plusieurs fichiers (`querre`), le rapport d'erreur nommant le bon.
@@ -703,8 +703,10 @@ principal dans une fonction.
   `non in`, la liste mise en texte comme l'écrit l'interpréteur (`dist`,
   `texte(l)`, `"…" + l`, `l in "…"`), `por cadhuna x in l` (une seule
   variable), et les méthodes `ajouter`, `inserer`, `pop` (sans argument ou
-  avec une place), `vider` et `copier` (et leurs autres noms `append`,
-  `insert`, `depiler`, `clear`, `copy`), avec le nombre exact d'arguments.
+  avec une place), `vider`, `copier` et `trier` (et leurs autres noms
+  `append`, `insert`, `depiler`, `clear`, `copy`, `sort`), avec le nombre
+  exact d'arguments ; `trier(l)`, qui rend une liste neuve (voir
+  [Tri](#tri)).
   Mêmes positions et mêmes messages que l'interpréteur (« Index N hors
   bornes. », « Index N hors bornes (longueur L). », « pop(): liste
   vide. », « pop(): indice N hors limites (liste de L élément(s)). »,
@@ -749,7 +751,7 @@ principal dans une fonction.
   grande possible si elle dépasse). Vérifié sous Linux x86-64 seulement.
 - Refusés pour l'instant, avec la ligne et la raison (le mode automatique
   prend alors le socle) : les listes sans annotation `liste[T]`, mêlées ou
-  contenant `nul`, les autres méthodes (`trier`,
+  contenant `nul`, les autres méthodes (`inverser`,
   `joindre`…), `<` et `>` entre listes, l'affectation d'une tranche, les
   compréhensions, `n * l` (écrire `l * n`), la valeur de vérité d'une
   liste (écrire `longueur(l) > 0`), les autres fonctions prédéfinies sur
@@ -806,7 +808,7 @@ runtime, avec les règles et les messages de l'interpréteur (voir
 
 - Opérations : celles des listes, à chaque niveau (`m[i][j]`,
   `m[i][j] <- x`, `m[i] <- ligne`, `m.ajouter([1, 2])`, `inserer`, `pop`,
-  `vider`, `copier`, tranches, `+`, `*`, `=`, `!=`, `in` d'une ligne,
+  `vider`, `copier`, `trier`, tranches, `+`, `*`, `=`, `!=`, `in` d'une ligne,
   mise en texte, `por cadhuna ligne in m`), en variables, paramètres,
   résultats, valeurs par défaut (neuves à chaque appel) et copies du
   niveau principal ; et `copie_profonde(m)` (pour toute liste typée).
@@ -830,13 +832,14 @@ runtime, avec les règles et les messages de l'interpréteur (voir
   allocation.
 - Refusés, avec la ligne et la raison (le mode automatique prend alors le
   socle) : à une place typée, une liste de listes dont seul le premier
-  niveau est neuf (une tranche ou `copier()` d'une liste sans type :
+  niveau est neuf (une tranche, `copier()` ou `trier` d'une liste sans type :
   `[[1], [2]][1..2]`) ou une ligne prise dans une liste sans type
   (`[[1], [2]][1]`), que l'interpréteur refuse au lancement
   (`copie_profonde(…)` est la façon de faire) ; une liste de listes sans
   type rangée dans une variable ou parcourue ; un littéral qui mêle des
   lignes de types différents (`[[1], [1.5]]`) ; comme au premier niveau,
-  les compréhensions et les méthodes autres que celles ci-dessus (`trier`…).
+  les compréhensions et les méthodes autres que celles ci-dessus
+  (`inverser`…).
 - Les tests (`tests/compilation/autonome/listes_imbriquees.rs`, et les
   `listes_imbriquees_*` de `tests/compilation.rs`) comparent à
   l'interpréteur et au socle, et vérifient instrumentés : un programme de
@@ -871,6 +874,58 @@ runtime, avec les règles et les messages de l'interpréteur (voir
   (39 728 pour ARM64, 51 200 pour Windows), contre 971 440 avec le
   socle ; le programme de charge, 19 344 (15 872, 18 944), contre
   881 552.
+
+##### Tri
+
+`trier(l)` (ou `sort(l)`) rend une liste neuve, triée ; `l.trier()` (ou
+`l.sort()`) trie la liste sur place et ne rend rien. Les deux se compilent
+sans runtime pour toutes les listes typées, listes de listes comprises, et
+pour les listes écrites sur-le-champ (`dist(trier([2, 1]))`).
+
+- Même ordre que l'interpréteur, celui de `<` : les nombres, `faux` avant
+  `vrai`, les textes par points de code (`"Z"` avant `"a"`, `"é"` après
+  `"z"`), les lignes élément par élément puis la plus courte d'abord. Le
+  tri est stable : des éléments égaux (`0.0` et `-0.0`, deux lignes de
+  mêmes valeurs) gardent leur ordre. C'est le tri par fusion de
+  l'interpréteur, avec les mêmes comparaisons dans le même ordre : une
+  liste de réels qui contient `NaN` (ni inférieur ni supérieur à rien)
+  donne donc le même résultat que lui.
+- Naissance, comme l'interpréteur : `trier(l)` est sans type, et naît typée
+  à une place typée (`quet s: liste[entier] <- trier(l)`,
+  `m.ajouter(trier(l))`, `l + trier(l)`). `trier(m)` d'une liste de listes
+  typée garde les mêmes lignes, partagées et déjà typées
+  (`quet r: liste[entier] <- trier(m)[1]` est accepté) ; `trier([[2], [1]])`
+  garde des lignes sans type, refusées à une place typée :
+  `copie_profonde(trier([[2], [1]]))` est la façon de faire.
+- Un tri ne peut pas échouer : tous les éléments sont du même type. Il
+  demande un bloc de travail de la moitié de la liste, rendu aussitôt.
+- Refusés, avec la ligne et la raison (le mode automatique prend alors le
+  socle, qui donne les résultats et les messages de l'interpréteur) :
+  `trier(l, f)` et tout autre nombre d'arguments, `trier_par`, une valeur
+  qui n'est pas une liste (« trier(): liste requise. » au lancement), une
+  liste mêlée, même d'entiers et de réels, la valeur de `l.trier()`, et
+  `quet u <- trier(l)` sans annotation.
+- Les tests (`tests/compilation/autonome/trier.rs`) comparent à
+  l'interpréteur et au socle, et vérifient instrumentés : un programme des
+  quatre types d'éléments ; un programme de listes de listes à deux et
+  trois niveaux (lignes partagées, égales, naissances) ; des listes avec
+  `NaN`, infinis et zéros signés ; 5 erreurs pendant que des listes triées
+  sont vivantes ; une fonction du programme nommée `trier` ; 17 refus, avec
+  le socle qui fait alors comme l'interpréteur ; deux programmes au hasard
+  (chaque longueur de 0 à 33, sur les quatre types, et des listes de
+  listes) ; une charge (200 000 entiers, 50 000 textes, 30 000 petites
+  matrices) qui, sous Linux x86-64, tourne dans 64 Mo d'espace d'adresses.
+  Tous passent sous Linux x86-64, ARM64 (qemu) et Wine.
+- Mesuré sous Linux x86-64 contre le même programme compilé avec le socle
+  (meilleur de 7 lancements, construction de la liste comprise) : un
+  million d'entiers triés, puis triés deux fois sur place, 0,329 s avec un
+  pic de 19,1 Mo (3,763 s, 61,8 Mo) ; 500 000 réels triés deux fois,
+  0,173 s (1,241 s) ; 200 000 textes triés deux fois, 0,245 s (0,844 s) ;
+  200 000 lignes de deux entiers triées deux fois, 0,220 s (2,052 s) ;
+  300 000 listes de cinq entiers, 0,038 s (0,747 s). Soit de 3 à 20 fois
+  plus vite.
+- Tailles : trier ajoute 432 octets au programme qui affiche une
+  `liste[entier]` ; un programme qui ne trie pas ne change pas.
 
 #### Windows x86-64
 

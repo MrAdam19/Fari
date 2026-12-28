@@ -1580,6 +1580,12 @@ impl<'f> Corps<'f> {
                     r.appeler(b, f, &[self.ctx, q, textes]);
                 }
             }
+            I::TrierListe { liste } => {
+                let tri = autonome::listes::Tri::de(element_de(self.f.type_de(*liste))?);
+                let f = *r.listes()?.trier.get(&tri).ok_or("« trier » non déclarée")?;
+                let q = self.un(b, *liste);
+                r.appeler(b, f, &[self.ctx, q]);
+            }
             I::CopieProfondeListe { dst, liste } => {
                 let e = element_de(self.f.type_de(*liste))?;
                 let espece = autonome::listes::Espece::de(e);

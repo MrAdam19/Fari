@@ -654,6 +654,10 @@ pub enum Instr {
     RetirerListe { dst: Local, liste: Local, indice: Option<Local>, echec: SiEchec },
     /// `liste.vider()` (niveau 4).
     ViderListe { liste: Local },
+    /// `liste.trier()` : la liste triée sur place selon « < », les
+    /// comparaisons dans l'ordre de `fari_commun::tri` (niveau 4). Ses
+    /// éléments sont du même type : aucune ne peut échouer.
+    TrierListe { liste: Local },
     /// Copie superficielle d'une liste : une liste neuve du même type
     /// (niveau 4).
     CopierListe { dst: Local, liste: Local },
@@ -742,7 +746,7 @@ impl Instr {
             Verifier { .. } | NaitreListe { .. } | MarquerListe { .. } | EffacerMarques { .. } | ControlerMarques { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
             | DictPoser { .. } | DictNoterCle { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } | EcrireResultat { .. }
             | NoterLigne { .. } | Ecrire { .. } | LeverAvecValeur { .. } | EcrireListe { .. } | AjouterListe { .. }
-            | InsererListe { .. } | ViderListe { .. } => None,
+            | InsererListe { .. } | ViderListe { .. } | TrierListe { .. } => None,
         }
     }
 
@@ -1109,6 +1113,7 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                         est(*dst, e.type_(), "pop")
                     }
                     Instr::ViderListe { liste: l } => liste(*l, "vider").map(|_| ()),
+                    Instr::TrierListe { liste: l } => liste(*l, "trier").map(|_| ()),
                     Instr::CopierListe { dst, liste: l } => { let e = liste(*l, "copier")?; est(*dst, Liste(e), "copier") }
                     Instr::CopieProfondeListe { dst, liste: l } => {
                         let e = liste(*l, "copie profonde")?;
@@ -1357,6 +1362,7 @@ impl fmt::Display for AffInstr<'_> {
                 write!(f, "{} = {}.pop.l({}){}", v(dst), v(liste), i, e(echec))
             }
             Instr::ViderListe { liste } => write!(f, "{}.vider.l()", v(liste)),
+            Instr::TrierListe { liste } => write!(f, "{}.trier.l()", v(liste)),
             Instr::CopierListe { dst, liste } => write!(f, "{} = copie.l {}", v(dst), v(liste)),
             Instr::CopieProfondeListe { dst, liste } => write!(f, "{} = copie_profonde.l {}", v(dst), v(liste)),
             Instr::ConcatenerListes { dst, a, b } => write!(f, "{} = {} +.l {}", v(dst), v(a), v(b)),
@@ -1623,13 +1629,14 @@ mod tests {
             Instr::EcrireListe { liste: mat, indice: i, valeur: r, echec: SiEchec::remonter(1) },
             Instr::AjouterListe { liste: mat, valeur: r },
             Instr::CopieProfondeListe { dst: mat, liste: mat },
+            Instr::TrierListe { liste: mat },
             Instr::ContientListe { dst: dedans, liste: mat, valeur: r },
         ];
         f.blocs[0].fin = Fin::Rendre(None);
         m.principale = m.ajouter(f);
         verifier(&m).unwrap();
         autonome(&m).unwrap();
-        assert!(m.to_string().contains("copie_profonde.l"), "{m}");
+        assert!(m.to_string().contains("copie_profonde.l") && m.to_string().contains(".trier.l()"), "{m}");
         let refus = |i: Instr, quoi: &str| {
             let mut m = m.clone();
             m.fonctions[0].blocs[0].instrs.push(i);
@@ -1638,6 +1645,7 @@ mod tests {
         };
         refus(Instr::AjouterListe { liste: mat, valeur: autre }, "ajouter");
         refus(Instr::CopieProfondeListe { dst: r, liste: mat }, "copie profonde");
+        refus(Instr::TrierListe { liste: i }, "trier");
         refus(Instr::Ecrire { morceaux: vec![Morceau::Valeur(r)], echec: SiEchec::remonter(1) }, "écrire");
     }
 

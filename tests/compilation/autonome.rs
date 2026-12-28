@@ -10,6 +10,8 @@ mod caracteres;
 mod listes;
 #[path = "autonome/listes_imbriquees.rs"]
 mod listes_imbriquees;
+#[path = "autonome/trier.rs"]
+mod trier;
 
 /// `fari compiler prog.fari --autonome --ir` dans un dossier neuf.
 fn ir_autonome(nom: &str, source: &str) -> Output {

@@ -374,7 +374,7 @@ fn autonome_listes_imbriquees_refus() {
     let m = "quet m: liste[liste[entier]] <- [[1], [2]]\n";
     let cas: [(&str, String, &str); 9] = [
         ("tranche", "quet t: liste[liste[entier]] <- [[1], [2]][1..2]\ndist t\n".into(),
-            "Ligne 1 — une liste de listes neuve dont les lignes ne le sont pas (tranche ou « copier() » d'une liste sans type) \
+            "Ligne 1 — une liste de listes neuve dont les lignes ne le sont pas (tranche, « copier() » ou « trier » d'une liste sans type) \
              là où « liste[liste[entier]] » est attendue"),
         ("copier", "quet t: liste[liste[entier]] <- [[1], [2]].copier()\ndist t\n".into(),
             "Ligne 1 — une liste de listes neuve dont les lignes ne le sont pas"),
