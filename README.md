@@ -174,6 +174,13 @@ Le binaire est produit dans `target/release/fari`. Pour mettre à jour :
 ./target/release/fari compiler calcul.fari -o calcul
 ```
 
+La première fois qu'un programme a besoin de la runtime, `fari compiler`
+télécharge le socle de ce système depuis la release de la même version de
+Fari, vérifie son empreinte, puis le garde. Sans runtime (niveau 4), il n'y
+a rien à télécharger. Un programme compilé pour macOS n'est pas notarié par
+Apple : reçu par téléchargement, il est bloqué par Gatekeeper (voir
+[`COMPILATION.md`](COMPILATION.md#macos)).
+
 Le programme empaqueté contient Fari, le script, les modules qu'il
 charge (`querre`) et les fichiers ou dossiers donnés avec `--avec`, que
 le script lit sous le même chemin qu'avant. Il marche sur le même système

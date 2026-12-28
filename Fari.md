@@ -404,7 +404,7 @@ WAL (lisible par SQLite), un `-wal` vide peut rester à côté, et
 `AUTOINCREMENT` ajoute une table interne `__turso_internal_seq_*` visible
 dans `sqlite_master`.
 
-### État langage : Fari 2.31.1
+### État langage : Fari 2.32.0
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
@@ -420,7 +420,7 @@ chimie, physique, biologie, astronomie, données, capteurs), texte
 (formats, regex, Unicode, ordre alphabétique, encodages, textes bruts et
 sur plusieurs lignes). Outils du dépôt écrits en Fari (`outils/`), dont
 `telecharger_sources.fari` qui rapatrie toutes les sources des tables.
-Compilation native (`fari compiler`, non publiée) : sous-ensemble
+Compilation native (`fari compiler`) : sous-ensemble
 (arithmétique, variables, conditions, boucles dont `por cadhuna`,
 fonctions, listes, dictionnaires et compréhensions, indexation des
 textes, premières fonctions prédéfinies, méthodes de texte) en exécutable

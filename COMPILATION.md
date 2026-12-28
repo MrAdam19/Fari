@@ -1129,9 +1129,9 @@ cargo build -p fari-runtime --bin fari-socle --profile socle --target x86_64-pc-
 ```
 
 Les socles macOS se construisent sur un Mac (il faut le SDK d'Apple, livré
-avec Xcode ou ses outils en ligne de commande) ; la tâche de release prévue
-les joindra aux releases, et `fari compiler` les téléchargera alors sur
-n'importe quel système :
+avec Xcode ou ses outils en ligne de commande). La tâche de release les
+joint aux releases, et `fari compiler` les télécharge sur n'importe quel
+système :
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -1325,8 +1325,8 @@ l'on compare deux structures circulaires distinctes.
   x86-64 par Rosetta 2, pas sur un vrai Mac Intel). Les programmes ne
   sont pas notariés : reçus par téléchargement, ils sont bloqués par
   Gatekeeper (voir [macOS](#macos)).
-- Le socle n'est téléchargé que pour une version publiée avec lui. Les
-  releases le joignent à partir de la prochaine. Pour une version de
+- Le socle n'est téléchargé que pour une version publiée avec lui : les
+  releases le joignent à partir de la 2.32.0. Pour une version de
   développement, on le construit depuis les sources.
 - La mémoire du compilateur croît plus vite que la longueur du niveau
   principal, sans runtime comme avec le socle. Mesuré sous Linux x86-64,

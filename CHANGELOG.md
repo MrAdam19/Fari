@@ -4,7 +4,65 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
-## Non publié — Compilation native
+## 2.32.0 (2026-12-28) — Compilation native
+
+### Ce qui peut changer un ancien script
+
+Chaque cas a été essayé avec la 2.31.1 publiée et avec cette version. Ceux
+marqués « tous » touchent aussi les scripts sans annotation de type. Les
+exemples du dépôt qui tournent sans écran ni micro donnent les mêmes
+résultats avec les deux versions, au hasard et aux mesures de temps près.
+
+- **Paramètre annoté** (`savir f(n: entier)`, `reel`, `bool`, `texte`) :
+  c'est maintenant une variable typée. Un calcul entre deux `entier` typés,
+  ou avec un nombre écrit en chiffres (`n + 1`, `2 ** n`), tient sur
+  64 bits (« Dépassement : … » ; avant, il grandissait sans limite). Un
+  argument plus grand est refusé. `n <- n / 2` ou `n <- "a"` dans la
+  fonction est une erreur (avant, accepté). La valeur par défaut est
+  vérifiée comme un argument. Pour garder l'ancien comportement : retirer
+  l'annotation, ou écrire `nombre` au lieu d'`entier`.
+- **Bloc sans `ci fine`** (tous) : erreur de syntaxe à la ligne de son
+  en-tête. Avant, il avalait en silence la fin du fichier.
+- **Déballage** (tous) : `quet a, b <- v` demande autant de valeurs que de
+  noms. Avant, une valeur manquante devenait `nul`, une valeur en trop
+  était ignorée.
+- **Second `si damno`** dans un même `assaier` (tous) : erreur de syntaxe.
+  Avant, il était ignoré.
+- **`trier`** sur des éléments incomparables (tous) : erreur. Avant, une
+  liste mal triée, sans message.
+- **Modules** (tous) : cherchés à côté du fichier qui les importe, et non
+  plus dans le dossier courant ; exécutés une seule fois ; leur niveau
+  principal ne voit plus les variables du fichier qui les importe.
+- **`liste[nombre]`** et les autres types paramétrés non pris en charge :
+  refusés dès la lecture du programme, même si la fonction n'est jamais
+  appelée. Écrire `liste`.
+- **Hasard** (tous) : `aleatoire_graine(n)` donne enfin toujours la même
+  suite ; avant, la graine était ignorée.
+- **Réels** (tous) : le dernier chiffre d'un sinus, d'une exponentielle,
+  d'un logarithme ou d'une puissance peut changer ; `log10(1000.0) = 3` est
+  maintenant vrai.
+
+### Limites actuelles
+
+- `fari compiler` accepte un **sous-ensemble** du langage et refuse le
+  reste, avec la construction en cause. L'interpréteur reste le mode normal.
+  Des 63 programmes de `exemples/`, 3 se compilent (`bonjour`,
+  `premiers_pas`, `tris`) : les classes (`archet`), `global`, les fractions
+  exactes, et les modules jeux, fenêtres, musique et science ne sont pas
+  encore pris en charge.
+- **macOS : un programme compilé, reçu par téléchargement, est bloqué par
+  Gatekeeper**, car il n'est pas notarié par Apple (constaté sur les 4
+  programmes ARM64 essayés sur un Mac hors de la CI). Les programmes ont
+  tourné sur le Mac à puce Apple de la CI, pas sur un vrai Mac Intel.
+- **Windows** : x86-64 seulement ; l'exécutable n'est pas signé. Essayé sur
+  le Windows de la CI, pas avec Defender ou SmartScreen sur la machine d'un
+  utilisateur.
+- **Sans runtime** (niveau 4) : programmes entièrement typés seulement, sous
+  Linux et Windows x86-64 ; pas encore macOS.
+- Fari lui-même (l'interpréteur et le compilateur) n'est publié que pour
+  Linux, x86-64 et ARM64.
+
+Le détail : « Limites actuelles » de [`COMPILATION.md`](COMPILATION.md).
 
 ### `fari compiler` : un exécutable sans interpréteur
 
@@ -48,7 +106,7 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   Mac à puce Apple refuse de le lancer). Éditeur de liens Mach-O écrit pour
   Fari (`lieur_macho.rs`) : nouveaux segments avant `__LINKEDIT`, commandes
   de chargement et « chained fixups » mis à jour, signature recalculée.
-  Socles construits sur un Mac (tâche de release prévue pour les joindre).
+  Socles construits sur un Mac et joints aux releases.
   **Essayé sur un vrai Mac** à puce Apple (CI, macOS 15.8.3) : les 148
   programmes du corpus (74 ARM64, 74 x86-64 par Rosetta 2) y tournent,
   signature acceptée par `codesign --verify --strict`, sortie, erreurs et
@@ -303,8 +361,8 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 - **Dictionnaires typés** : `dict[texte, entier]`, `dict[texte, reel]`,
   `dict[texte, bool]`, `dict[texte, texte]` et
   `dict[texte, liste[entier]]`… (listes de toute profondeur), dans
-  l'interpréteur et les programmes compilés avec le socle (pas encore sans
-  runtime : `--autonome` les refuse, le mode automatique prend le socle).
+  l'interpréteur et les programmes compilés, avec ou sans runtime (voir
+  « Dictionnaires typés sans runtime » plus haut).
   Mêmes règles que les listes typées : un dictionnaire neuf naît typé à un
   endroit annoté, un dictionnaire qui existe déjà ne change jamais de type,
   chaque ajout est vérifié (`d[k] <- v`, `d[k] +<- v`, `definir`,
@@ -518,11 +576,10 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   sortie.
 - **Valeurs par défaut des paramètres** compilées : calculées à chaque
   appel, dans l'ordre, par la fonction appelée, comme dans l'interpréteur
-  (paramètre caché : le nombre d'arguments reçus). Refusées : pour un
-  paramètre typé, une valeur par défaut autre qu'un littéral de son type
-  (ou qu'un texte interpolé pour `texte`), ou un entier trop grand pour
-  64 bits (l'interpréteur ne la vérifie pas) ; un paramètre obligatoire
-  après un paramètre à valeur par défaut.
+  (paramètre caché : le nombre d'arguments reçus). Celle d'un
+  paramètre annoté est vérifiée comme un argument, à la ligne de l'appel.
+  Refusé : un paramètre obligatoire après un paramètre à valeur par
+  défaut.
 - `exemples/premiers_pas.fari` se compile.
 - Le contrat runtime passe en version 4 : services `PrendreErreur` et
   `OublierErreur`, erreur à message connu à la compilation ; la runtime

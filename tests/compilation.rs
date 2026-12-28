@@ -2732,7 +2732,7 @@ fn hasard() {
 fn systeme() {
     identique("systeme_infos",
         "dist(type(systeme_os()))\ndist(systeme_os() in [\"linux\", \"windows\", \"macos\"])\ndist(type(systeme_machine()))\ndist(systeme_machine() = systeme_processeur())\ndist(fari_version())\ndist(type(timestamp()))\ndist(timestamp() > 1700000000)\ndist(variable_systeme(\"FARI_ESSAI_ABSENTE\"))\ndist(env_definir(\"FARI_ESSAI_DEFINIE\", \"été 1\"))\ndist(env_contient(\"FARI_ESSAI_DEFINIE\"))\ndist(env_contient(\"FARI_ESSAI_ABSENTE\"))\ndist(env_contient())\ndist(variable_systeme())\ndist(type(env_obtenir_tout()))\ndist(env_obtenir_tout()[\"FARI_ESSAI_DEFINIE\"], env_var(\"FARI_ESSAI_DEFINIE\"))\nenv_definir(\"FARI_ESSAI_NOMBRE\", 3.5)\ndist(env_var(\"FARI_ESSAI_NOMBRE\"))\ndist(env_supprimer(\"FARI_ESSAI_DEFINIE\"))\ndist(env_contient(\"FARI_ESSAI_DEFINIE\"), env_var(\"FARI_ESSAI_DEFINIE\"), \"FARI_ESSAI_DEFINIE\" in env_obtenir_tout())\nenv_supprimer(\"FARI_ESSAI_DEFINIE\")\ndist(longueur(arguments()))\ndist(type(args_ligne()[1]))\ndist(attendre(10))\ndist(attendre(-5))\ndist(attendre(\"x\"))\n",
-        "texte\nvrai\ntexte\nvrai\n2.31.1\nentier\nvrai\nnul\nnul\nvrai\nfaux\nfaux\nnul\ndict\nété 1 été 1\n3.5\nnul\nfaux nul faux\n1\ntexte\nnul\nnul\nnul\n");
+        concat!("texte\nvrai\ntexte\nvrai\n", env!("CARGO_PKG_VERSION"), "\nentier\nvrai\nnul\nnul\nvrai\nfaux\nfaux\nnul\ndict\nété 1 été 1\n3.5\nnul\nfaux nul faux\n1\ntexte\nnul\nnul\nnul\n"));
     // Noms et valeurs que le système refuse : même message partout (la
     // bibliothèque standard paniquerait).
     for (nom, appel, message) in [
