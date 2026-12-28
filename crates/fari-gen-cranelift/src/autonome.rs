@@ -43,6 +43,7 @@ use fari_ir as fir;
 
 use super::{affichage_reel, modulo_reel, Generateur, MEM};
 
+pub(crate) mod dicts;
 pub(crate) mod listes;
 mod textes;
 pub use textes::{emplacement_windows, Emplacements, Instrumentation, ABANDON_WINDOWS, CODE_DOUBLE, CODE_FUITE};
@@ -84,6 +85,10 @@ pub const CODE_POP_VIDE: u64 = 13;
 /// `pop(n)` hors bornes (`CTX_A` : `n`, `CTX_B` : la longueur) : « pop():
 /// indice N hors limites (liste de L élément(s)). ».
 pub const CODE_POP_INDICE: u64 = 14;
+/// Lecture d'une clé absente d'un dictionnaire (`CTX_A` : la clé, un texte
+/// que l'erreur possède) : « Clé 'k' introuvable. ». La clé n'a pas de
+/// taille maximale : le rapport est écrit autour d'elle.
+pub const CODE_CLE: u64 = 15;
 
 /// Nombre de caractères le plus grand d'un entier de 64 bits écrit en
 /// décimal (`-9223372036854775808`).
@@ -300,6 +305,7 @@ fn affiche_des_reels(m: &fir::Module) -> bool {
             _ => false,
         })
     }) || listes::ecrit_des_reels(m)
+        || dicts::ecrit_des_reels(m)
 }
 
 /// Réglages d'un programme sans runtime.
@@ -670,8 +676,8 @@ impl Soutiens<'_, '_> {
             textes::definir(self, t, &options.emplacements)?;
         }
         let principale = self.g.fonctions[self.g.m.principale.0 as usize];
-        // Textes et listes des variables globales, avec leur fonction de
-        // relâchement.
+        // Textes, listes et dictionnaires des variables globales, avec leur
+        // fonction de relâchement.
         let mut globales_textes: Vec<(i32, FuncId)> = Vec::new();
         if let Some(t) = &s.textes {
             for (i, ty) in self.g.m.globales.iter().enumerate() {
@@ -682,12 +688,18 @@ impl Soutiens<'_, '_> {
                         .as_ref()
                         .and_then(|l| l.relacher.get(&listes::Espece::de(*e)).copied())
                         .ok_or("listes sans soutien")?,
+                    fir::Type::Dict(e) => t
+                        .dicts
+                        .as_ref()
+                        .and_then(|d| d.relacher.get(&dicts::Espece::de(*e)).copied())
+                        .ok_or("dictionnaires sans soutien")?,
                     _ => continue,
                 };
                 globales_textes.push((CTX_GLOBALES + 8 * i as i32, f));
             }
         }
-        self.fonction(s.lancer, |b, _, o| lancer(b, o, principale, &globales_textes))?;
+        let lit_des_cles = rapport.codes.contains(&CODE_CLE);
+        self.fonction(s.lancer, |b, _, o| lancer(b, o, principale, &globales_textes, lit_des_cles))?;
         match &s.linux {
             Some(l) => {
                 let pile = self.constante(DEBORDEMENT_DEBUT.as_bytes())?;
@@ -1185,9 +1197,26 @@ fn puissance(b: &mut FunctionBuilder, p: &[ir::Value]) {
 }
 
 /// `fari_lancer()` : le programme, puis la fin (code 0, 141 ou 1).
-fn lancer(b: &mut FunctionBuilder, o: &mut Outils, principale: FuncId, globales_textes: &[(i32, FuncId)]) {
+/// `lit_des_cles` : il peut lever [`CODE_CLE`].
+fn lancer(b: &mut FunctionBuilder, o: &mut Outils, principale: FuncId, globales_textes: &[(i32, FuncId)], lit_des_cles: bool) {
     let ctx = o.contexte(b);
     o.appeler(b, principale, &[ctx]);
+    if lit_des_cles {
+        // Clé absente : le rapport d'abord, puis la clé est relâchée (avant
+        // le bilan des fuites).
+        let (absente, suite) = (b.create_block(), b.create_block());
+        let code = b.ins().load(types::I64, MEM, ctx, CTX_CODE);
+        let oui = b.ins().icmp_imm_s(IntCC::Equal, code, CODE_CLE as i64);
+        b.ins().brif(oui, absente, &[], suite, &[]);
+        b.switch_to_block(absente);
+        let f = o.s.rapport;
+        o.appeler(b, f, &[ctx]);
+        let cle = b.ins().load(types::I64, MEM, ctx, CTX_A);
+        let f = o.s.textes.as_ref().expect("une clé est un texte").relacher;
+        o.appeler(b, f, &[ctx, cle]);
+        b.ins().jump(suite, &[]);
+        b.switch_to_block(suite);
+    }
     // Les textes des variables globales, puis (mode instrumenté) le bilan
     // des fuites : quelle que soit la fin du programme.
     if let Some(t) = o.s.textes.clone() {
@@ -1211,6 +1240,15 @@ fn lancer(b: &mut FunctionBuilder, o: &mut Outils, principale: FuncId, globales_
     b.switch_to_block(sortie);
     o.sortir(b, 141);
     b.switch_to_block(erreur);
+    if lit_des_cles {
+        // Son rapport est déjà fait.
+        let (rapporter, fini) = (b.create_block(), b.create_block());
+        let absente = b.ins().icmp_imm_s(IntCC::Equal, code, CODE_CLE as i64);
+        b.ins().brif(absente, fini, &[], rapporter, &[]);
+        b.switch_to_block(fini);
+        o.sortir(b, 1);
+        b.switch_to_block(rapporter);
+    }
     let f = o.s.rapport;
     o.appeler(b, f, &[ctx]);
     o.sortir(b, 1);
@@ -1468,6 +1506,8 @@ const INDEX_LONGUEUR_FIN: &str = ").";
 const POP_INDICE: &str = "pop(): indice ";
 const POP_INDICE_MILIEU: &str = " hors limites (liste de ";
 const POP_INDICE_FIN: &str = " élément(s)).";
+const CLE: &str = "Clé '";
+const CLE_FIN: &str = "' introuvable.";
 const INDICE: &str = "\n  ↳ Vouliez-vous dire « ";
 const INDICE_FIN: &str = " » ?";
 
@@ -1546,6 +1586,7 @@ impl Rapport {
                             codes.insert(CODE_INDEX_LONGUEUR);
                         }
                         fir::Instr::LireListe { .. } => { codes.insert(CODE_INDEX); }
+                        fir::Instr::LireDict { .. } => { codes.insert(CODE_CLE); }
                         fir::Instr::RetirerListe { indice, .. } => {
                             codes.insert(CODE_POP_VIDE);
                             if indice.is_some() {
@@ -1596,6 +1637,8 @@ impl Rapport {
                 CODE_INDEX => INDEX.len() + chiffres + INDEX_FIN.len(),
                 CODE_INDEX_LONGUEUR => INDEX.len() + 2 * chiffres + INDEX_LONGUEUR.len() + INDEX_LONGUEUR_FIN.len(),
                 CODE_POP_INDICE => POP_INDICE.len() + 2 * chiffres + POP_INDICE_MILIEU.len() + POP_INDICE_FIN.len(),
+                // La clé n'y est pas : elle est écrite à part.
+                CODE_CLE => CLE.len() + CLE_FIN.len(),
                 c if c & 0xFF == code_erreur::DEPASSEMENT => DEPASSEMENT.len() + 2 * chiffres + 6 + DEPASSEMENT_FIN.len(),
                 c => message_fixe(c).map_or(0, str::len),
             })
@@ -1644,6 +1687,10 @@ impl Rapport {
                     ajouter(POP_INDICE)?;
                     ajouter(POP_INDICE_MILIEU)?;
                     ajouter(POP_INDICE_FIN)?;
+                }
+                CODE_CLE => {
+                    ajouter(CLE)?;
+                    ajouter(CLE_FIN)?;
                 }
                 c if c & 0xFF == code_erreur::DEPASSEMENT => {
                     ajouter(DEPASSEMENT)?;
@@ -1749,6 +1796,20 @@ impl Rapport {
                     constante(b, o, POP_INDICE_MILIEU);
                     ligne.entier(b, o, y);
                     constante(b, o, POP_INDICE_FIN);
+                }
+                CODE_CLE => {
+                    // Ce qui précède la clé, puis ses octets, écrits depuis
+                    // son bloc ; la suite repart du début de la zone.
+                    constante(b, o, CLE);
+                    let deux = b.ins().iconst(types::I64, 2);
+                    let f = o.s.ecrire;
+                    let n = ligne.longueur(b);
+                    o.appeler(b, f, &[deux, zone, n]);
+                    let n = b.ins().load(types::I64, MEM, x, 8);
+                    let octets = b.ins().iadd_imm_s(x, 16);
+                    o.appeler(b, f, &[deux, octets, n]);
+                    b.def_var(ligne.pos, zone);
+                    constante(b, o, CLE_FIN);
                 }
                 c if c & 0xFF == CODE_VALEUR => {
                     ligne.texte(b, o, x);
@@ -1912,7 +1973,8 @@ mod tests {
         let m = module_textes();
         fir::verifier(&m).unwrap();
         for triple in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-pc-windows-gnu"] {
-            for instrumentation in [Instrumentation::Aucune, Instrumentation::Verifiee, Instrumentation::FuiteVoulue, Instrumentation::DoubleVoulue] {
+            for instrumentation in [Instrumentation::Aucune, Instrumentation::Verifiee, Instrumentation::Collisions,
+                Instrumentation::FuiteVoulue, Instrumentation::DoubleVoulue] {
                 let options = Options { instrumentation, ..Options::default() };
                 let objet = generer_autonome_avec(&m, triple, &options).unwrap_or_else(|e| panic!("{triple} {instrumentation:?} : {e}"));
                 let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
@@ -2011,7 +2073,8 @@ mod tests {
         fir::verifier(&m).unwrap();
         fir::autonome(&m).unwrap();
         for triple in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-pc-windows-gnu"] {
-            for instrumentation in [Instrumentation::Aucune, Instrumentation::Verifiee, Instrumentation::FuiteVoulue, Instrumentation::DoubleVoulue] {
+            for instrumentation in [Instrumentation::Aucune, Instrumentation::Verifiee, Instrumentation::Collisions,
+                Instrumentation::FuiteVoulue, Instrumentation::DoubleVoulue] {
                 let options = Options { instrumentation, ..Options::default() };
                 let objet = generer_autonome_avec(&m, triple, &options).unwrap_or_else(|e| panic!("{triple} {instrumentation:?} : {e}"));
                 let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
@@ -2042,6 +2105,115 @@ mod tests {
         let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
         assert!(contient("fari_liste_texte_entiers") && contient("fari_relacher_liste"));
         for nom in ["fari_liste_ajouter", "fari_liste_tranche", "fari_liste_texte_reels", "fari_relacher_liste_textes", "trier", "pop():"] {
+            assert!(!contient(nom), "{nom}");
+        }
+    }
+
+    /// Dictionnaires de chaque espèce de valeurs, et toutes leurs
+    /// instructions.
+    fn module_dicts() -> fir::Module {
+        use fir::Element as E;
+        let ligne = |t: Type| E::de(t).expect("un élément");
+        let lignes = Type::Liste(ligne(Type::Liste(E::Reel)));
+        let mut m = fir::Module {
+            textes: vec!["essai.fari".into(), "clé".into()],
+            globales: vec![Type::Dict(E::Texte)],
+            ..Default::default()
+        };
+        let de = Type::Dict(E::Entier);
+        let mut double = fir::Fonction::nouvelle("double", &[de], Some(de));
+        let (d, r) = (fir::Local(0), double.local(de));
+        double.blocs[0].instrs = vec![Instr::CopierDict { dst: r, dict: d }];
+        double.blocs[0].fin = Fin::Rendre(Some(r));
+        let double = m.ajouter(double);
+        let mut f = fir::Fonction::nouvelle("principale", &[], None);
+        let (k, n, x, c, t, r) = (f.local(Type::Texte), f.local(Type::Entier), f.local(Type::Entier), f.local(Type::Bool),
+            f.local(Type::Texte), f.local(Type::Reel));
+        let (e1, e2, dt, dr, db) = (f.local(de), f.local(de), f.local(Type::Dict(E::Texte)), f.local(Type::Dict(E::Reel)),
+            f.local(Type::Dict(E::Bool)));
+        let (l, ll) = (f.local(Type::Liste(E::Reel)), f.local(lignes));
+        let (dl, dll) = (f.local(Type::Dict(ligne(Type::Liste(E::Reel)))), f.local(Type::Dict(ligne(lignes))));
+        let (cles, valeurs) = (f.local(Type::Liste(E::Texte)), f.local(Type::Liste(E::Entier)));
+        f.blocs[0].instrs = vec![
+            Instr::TexteConstant { dst: k, texte: fir::Texte(1) },
+            Instr::Constante { dst: n, val: Constante::Entier(2) },
+            Instr::DictNeuf { dst: e1, paires: vec![(k, n)] },
+            Instr::PoserDict { dict: e1, cle: k, valeur: n },
+            Instr::LireDict { dst: x, dict: e1, cle: k, echec: SiEchec::remonter(1) },
+            Instr::ObtenirDict { dst: x, dict: e1, cle: k, defaut: n },
+            Instr::ContientDict { dst: c, dict: e1, cle: k },
+            Instr::Appel { dst: Some(e2), fonction: double, args: vec![e1], echec: SiEchec::remonter(2) },
+            Instr::MettreAJourDict { dict: e2, autre: e1 },
+            Instr::RetirerDict { dict: e1, cle: k },
+            Instr::LongueurDict { dst: x, dict: e1 },
+            Instr::ClesDict { dst: cles, dict: e1 },
+            Instr::ValeursDict { dst: valeurs, dict: e1 },
+            Instr::DictNeuf { dst: dt, paires: vec![(k, k), (k, k)] },
+            Instr::EcrireGlobale { globale: 0, src: dt },
+            Instr::ViderDict { dict: dt },
+            Instr::Constante { dst: r, val: Constante::Reel(2.5) },
+            Instr::DictNeuf { dst: dr, paires: vec![(k, r)] },
+            Instr::DictsEgaux { dst: c, a: e1, b: dr },
+            Instr::DictsEgaux { dst: c, a: e1, b: dt },
+            Instr::DictNeuf { dst: db, paires: vec![(k, c)] },
+            Instr::ListeNeuve { dst: l, elements: vec![r] },
+            Instr::ListeNeuve { dst: ll, elements: vec![l, l] },
+            Instr::DictNeuf { dst: dl, paires: vec![(k, l)] },
+            Instr::DictNeuf { dst: dll, paires: vec![(k, ll)] },
+            Instr::CopieProfondeDict { dst: dll, dict: dll },
+            Instr::DictsEgaux { dst: c, a: dll, b: dll },
+            Instr::DictEnTexte { dst: t, dict: e1 },
+            Instr::DictEnTexte { dst: t, dict: dr },
+            Instr::DictEnTexte { dst: t, dict: db },
+            Instr::DictEnTexte { dst: t, dict: dt },
+            Instr::DictEnTexte { dst: t, dict: dl },
+            Instr::DictEnTexte { dst: t, dict: dll },
+            Instr::Ecrire { morceaux: vec![Morceau::Valeur(t), Morceau::Valeur(c)], echec: SiEchec::remonter(5) },
+        ];
+        f.blocs[0].fin = Fin::Rendre(None);
+        m.principale = m.ajouter(f);
+        m
+    }
+
+    #[test]
+    fn dicts_sur_chaque_systeme() {
+        let m = module_dicts();
+        fir::verifier(&m).unwrap();
+        fir::autonome(&m).unwrap();
+        for triple in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-pc-windows-gnu"] {
+            for instrumentation in [Instrumentation::Aucune, Instrumentation::Verifiee, Instrumentation::Collisions,
+                Instrumentation::FuiteVoulue, Instrumentation::DoubleVoulue] {
+                let options = Options { instrumentation, ..Options::default() };
+                let objet = generer_autonome_avec(&m, triple, &options).unwrap_or_else(|e| panic!("{triple} {instrumentation:?} : {e}"));
+                let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
+                for nom in ["fari_dict_neuf", "fari_dict_poser", "fari_dict_poser_textes", "fari_dict_chercher", "fari_dict_retirer",
+                    "fari_dict_vider_textes", "fari_dict_copier", "fari_dict_copie_profonde_listes", "fari_dict_mettre_a_jour",
+                    "fari_dicts_egaux_entier_reel", "fari_dicts_egaux_jamais", "fari_dicts_egaux_listes_reels_p2",
+                    "fari_relacher_dict", "fari_relacher_dict_textes", "fari_relacher_dict_listes", "fari_dict_colonne",
+                    "fari_dict_texte_entiers", "fari_dict_texte_reels", "fari_dict_texte_booleens", "fari_dict_texte_textes",
+                    "fari_dict_texte_listes_reels", "fari_dict_texte_listes_reels_p2", "Clé '", "' introuvable."] {
+                    assert!(contient(nom), "{triple} {nom}");
+                }
+            }
+        }
+        // Seulement ce qui sert : un dictionnaire d'entiers, et sa longueur.
+        let mut peu = fir::Module { textes: vec!["essai.fari".into(), "a".into()], ..Default::default() };
+        let mut f = fir::Fonction::nouvelle("principale", &[], None);
+        let (d, k, n) = (f.local(Type::Dict(fir::Element::Entier)), f.local(Type::Texte), f.local(Type::Entier));
+        f.blocs[0].instrs = vec![
+            Instr::TexteConstant { dst: k, texte: fir::Texte(1) },
+            Instr::Constante { dst: n, val: Constante::Entier(2) },
+            Instr::DictNeuf { dst: d, paires: vec![(k, n)] },
+            Instr::LongueurDict { dst: n, dict: d },
+            Instr::Ecrire { morceaux: vec![Morceau::Valeur(n)], echec: SiEchec::remonter(1) },
+        ];
+        f.blocs[0].fin = Fin::Rendre(None);
+        peu.principale = peu.ajouter(f);
+        let objet = generer_autonome(&peu, "x86_64-unknown-linux-musl").unwrap_or_else(|e| panic!("{e}"));
+        let contient = |s: &str| objet.windows(s.len()).any(|w| w == s.as_bytes());
+        assert!(contient("fari_dict_poser") && contient("fari_relacher_dict"));
+        for nom in ["fari_liste", "fari_dict_chercher", "fari_dict_retirer", "fari_dict_texte", "fari_dict_copier", "fari_dicts_egaux",
+            "fari_dict_colonne", "fari_relacher_dict_textes", "introuvable"] {
             assert!(!contient(nom), "{nom}");
         }
     }

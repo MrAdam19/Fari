@@ -117,7 +117,8 @@ fari compiler : mode socle (runtime incluse) — sans runtime impossible : [prog
   à la même instruction (`NaitreListe`, dont le code de type dit s'il
   s'agit d'une liste ou d'un dictionnaire). Il retient la première clé qui
   n'est pas un texte (`DictNoterCle`), car les clés deviennent des textes
-  avant d'être rangées. Pas encore sans runtime (niveau 4).
+  avant d'être rangées. Sans runtime (niveau 4) : voir
+  [Dictionnaires sans runtime](#dictionnaires-sans-runtime).
 - **Indexation des textes** : `t[i]`, `t[a..b pas p]` (par caractères, pas
   par octets), et `t[i] <- "x"`, `t[a..b] <- "xy"`, qui refont le texte et
   le réaffectent à la variable ou à l'élément de liste.
@@ -512,16 +513,21 @@ Ce que ce mode accepte aujourd'hui :
   `liste[texte]` : index, tranches, `+`, `*`, `=`, `in`, `por cadhuna`,
   `ajouter`, `inserer`, `pop`, `vider`, `copier`, `trier` ; voir
   [Listes sans runtime](#listes-sans-runtime) ;
+- les dictionnaires typés `dict[texte, V]` (V : `entier`, `reel`, `bool`,
+  `texte` ou une liste typée) : `d[k]`, `d[k] <- v`, `in`, `=`,
+  `por cadhuna`, `obtenir` avec un défaut, `retirer`, `definir`,
+  `mettre_a_jour`, `cles`, `valeurs`, `copier`, `vider` ; voir
+  [Dictionnaires sans runtime](#dictionnaires-sans-runtime) ;
 - `lever "texte"`, et une fonction typée qui finit sans rendre ;
 - plusieurs fichiers (`querre`), le rapport d'erreur nommant le bon.
 
 Le reste (`//` et `**` avec un réel, un texte mêlé à une valeur sans type
-comme `nul`, la valeur de vérité d'un texte, l'index ou les
-bornes d'une tranche d'un texte d'un autre type qu'entier, l'affectation
-d'une tranche d'un texte, le parcours d'un texte à plusieurs variables, les
-méthodes des textes, `entier(t)`, les listes sans type d'éléments rangées
-dans une variable ou mêlées, les dictionnaires, les autres fonctions prédéfinies comme
-`sin`, `min` d'entiers et de réels mêlés,
+comme `nul`, la valeur de vérité d'un texte, l'index ou les bornes d'une
+tranche d'un texte d'un autre type qu'entier, l'affectation d'une tranche
+d'un texte, le parcours d'un texte à plusieurs variables, les méthodes des
+textes, `entier(t)`, les listes sans type d'éléments et les dictionnaires
+sans type rangés dans une variable ou mêlés, les compréhensions, les autres
+fonctions prédéfinies comme `sin`, `min` d'entiers et de réels mêlés,
 `assaier`…) est refusé avec la ligne et la raison, et le mode automatique
 prend alors le socle.
 
@@ -670,7 +676,7 @@ la traverse).
 
 La variable d'environnement `FARI_INSTRUMENTE`, réservée aux tests, fait
 produire à `fari compiler` un programme sans runtime qui vérifie ses
-blocs (textes et listes) :
+blocs (textes, listes et dictionnaires) :
 
 - `1` : un bloc libéré est empoisonné, effacé et jamais réutilisé ; le
   retenir ou le relâcher ensuite est une double libération (« fari
@@ -681,6 +687,9 @@ blocs (textes et listes) :
 - `fuite` et `double` : les mêmes vérifications, avec une faute voulue
   (aucun bloc n'est jamais libéré ; retenir ne compte rien), pour
   vérifier qu'elles sont vues.
+- `collisions` : les vérifications de `1`, et toutes les clés des
+  dictionnaires ont la même empreinte : elles se heurtent toutes dans la
+  table de hachage, et le programme doit faire exactement de même.
 - Vide, elle compte comme absente ; toute autre valeur est refusée
   (code 2).
 
@@ -926,6 +935,94 @@ pour les listes écrites sur-le-champ (`dist(trier([2, 1]))`).
   plus vite.
 - Tailles : trier ajoute 432 octets au programme qui affiche une
   `liste[entier]` ; un programme qui ne trie pas ne change pas.
+
+#### Dictionnaires sans runtime
+
+Les dictionnaires typés `dict[texte, V]` (V : `entier`, `reel`, `bool`,
+`texte` ou une liste typée, listes de listes comprises) se compilent sans
+runtime : variables annotées, paramètres, résultats
+(`rend dict[texte, entier]`), valeurs par défaut, copies du niveau
+principal dans une fonction, modules. `exemples/tris.fari`, une fois
+annoté, se compile ainsi et donne la même sortie que l'interpréteur.
+
+- Opérations : dictionnaires écrits (`{"a": 1}`, `{}`), `d[k]`,
+  `d[k] <- v`, `d[k][i] <- v` (valeurs listes), `longueur`, `in` et
+  `non in`, `=` et `!=` (l'ordre des clés ne compte pas), le dictionnaire
+  mis en texte comme l'écrit l'interpréteur, `copie_profonde`,
+  `por cadhuna k in d`, `por cadhuna k, v in d` (ou `in d.items()`), et les
+  méthodes `obtenir(k, défaut)`, `definir`, `retirer`, `mettre_a_jour`,
+  `contient`, `cles`, `valeurs`, `longueur`, `copier`, `vider` (et leurs
+  autres noms `get`, `set`, `supprimer`, `update`, `a_cle`, `contains`,
+  `keys`, `values`, `len`…).
+- Ordre des clés, comme l'interpréteur : celui des ajouts. Une clé remise
+  garde sa place ; retirée puis remise, elle va à la fin. `por cadhuna`
+  suit les clés et les valeurs du départ, même si le corps en ajoute, en
+  retire, vide le dictionnaire ou réaffecte la variable.
+- Une clé absente arrête le programme avec le message et la ligne de
+  l'interpréteur (« Clé 'x' introuvable. »).
+- Typage, selon les règles des dictionnaires typés (voir
+  [`Fari.md`](Fari.md)) : un dictionnaire écrit à un endroit annoté y naît
+  typé. Les lectures (`d[1]`, `in`, `obtenir`) et les retraits mettent la
+  clé en texte ; à l'écriture, une clé qui n'est pas un texte, ou une
+  valeur d'un autre type, est refusée à la compilation, puisque
+  l'interpréteur la refuserait au lancement. Un dictionnaire sans type
+  n'est accepté qu'employé sur-le-champ (`dist({"a": 1})`,
+  `d.mettre_a_jour({"b": 2})`).
+- Comme pour les listes, une valeur d'un `dict[texte, entier]` est un
+  entier sans type (sans limite) : elle s'écrit, se compare, se range dans
+  un `entier`, mais un calcul direct (`d[k] + 1`, `d[k] +<- 1`) est refusé,
+  avec ce qu'il faut écrire (`quet n: entier <- d[k]`, puis
+  `d[k] <- n + 1`).
+- Un dictionnaire est un bloc de 40 octets de l'allocateur des textes ;
+  ses entrées (empreinte, clé, valeur : 24 octets), dans l'ordre des
+  ajouts, et sa table de hachage sont dans un second bloc. Quand il est
+  plein, les clés vivantes passent dans un bloc neuf, plus grand, ou de
+  même taille si beaucoup ont été retirées : la place des clés retirées
+  est reprise. Lire, écrire et retirer coûtent un temps constant (amorti) ;
+  l'interpréteur, lui, déplace à chaque retrait les clés qui suivent.
+- L'empreinte d'une clé (64 bits) est toujours la même d'un lancement à
+  l'autre : un programme sans runtime ne lit rien de l'extérieur, personne
+  ne peut donc lui donner des clés choisies pour se heurter. Deux clés de
+  même empreinte sont distinguées par leurs octets.
+- Mémoire épuisée par un dictionnaire qui grandit sans fin : le message de
+  Rust et l'arrêt par SIGABRT, comme le socle (la taille dite diffère).
+  Vérifié sous Linux x86-64 seulement.
+- Refusés pour l'instant, avec la ligne et la raison (le mode automatique
+  prend alors le socle, avec les messages de l'interpréteur) : un
+  dictionnaire sans type rangé dans une variable ou mêlé, un dictionnaire
+  dans un autre ou dans une liste, `obtenir` sans défaut ou avec un défaut
+  d'un autre type, la valeur de `retirer`, `items()` hors d'un parcours à
+  deux variables, `+` et `<` entre dictionnaires, la valeur de vérité
+  (écrire `longueur(d) > 0`), les tranches, les compréhensions, et les
+  autres fonctions prédéfinies sur un dictionnaire.
+- Les tests (`tests/compilation/autonome/dicts.rs`) comparent à
+  l'interpréteur et au socle, et vérifient instrumentés, puis avec toutes
+  les clés en collision : un programme de chaque opération sur les quatre
+  types de valeurs simples ; l'ordre, dont les clés retirées puis remises
+  et les dictionnaires changés pendant leur parcours ; une clé qui est une
+  liste changée par le reste de l'expression (`d.obtenir(l, l.pop())`) ;
+  `NaN`, zéros signés et entiers extrêmes ; des listes comme valeurs
+  (partage, copies) ; des fonctions ; 20 clés de même empreinte (64 bits)
+  ajoutées, retirées et remises ; des milliers de clés (agrandissements,
+  tassements) ; trois programmes au hasard ; 13 erreurs pendant que des
+  dictionnaires sont vivants ; `exemples/tris.fari` annoté. S'y ajoutent un
+  module, 52 refus, la mémoire épuisée et une charge (200 000 clés, 200 000
+  clés remplacées, 30 000 petits dictionnaires) qui, sous Linux x86-64,
+  tourne dans 64 Mo d'espace d'adresses. Tous passent sous Linux x86-64,
+  ARM64 (qemu) et Wine (sauf la mémoire épuisée et le plafond de 64 Mo,
+  sous Linux natif seulement).
+- Mesuré sous Linux x86-64 contre le même programme compilé avec le socle
+  (meilleur de 7 lancements) : un million de comptages sur 1 000 mots,
+  0,094 s (0,698 s) ; 300 000 clés ajoutées puis relues, 0,152 s avec un
+  pic de 26,2 Mo (0,478 s, 24,1 Mo) ; 2 000 parcours de 1 000 clés,
+  0,027 s (1,352 s) ; 500 000 textes rangés sous 500 clés, 0,075 s
+  (0,504 s) ; 500 000 `d[k].ajouter(i)`, 0,065 s (0,306 s) ; 300 000 petits
+  dictionnaires, 0,028 s (0,339 s) ; 500 000 ajouts et retraits, 0,162 s
+  (0,620 s). Soit de 3 à 50 fois plus vite.
+- Tailles : un programme qui crée, change et affiche un
+  `dict[texte, entier]` fait 9 152 octets (Linux ARM64 : 8 256, Windows :
+  10 240) ; `exemples/tris.fari` annoté, environ 24 Ko (le socle :
+  890 Ko). Un programme sans dictionnaire ne change pas.
 
 #### Windows x86-64
 

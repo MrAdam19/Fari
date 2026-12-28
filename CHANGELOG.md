@@ -175,11 +175,28 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   d'espace d'adresses, mode instrumenté), sous Linux x86-64, ARM64 (qemu)
   et Wine. Sous Linux x86-64, de 3 à 20 fois plus rapide qu'avec le socle
   (un million d'entiers triés trois fois : 0,329 s contre 3,763 s).
+- **Dictionnaires typés sans runtime** : `dict[texte, V]`, V étant
+  `entier`, `reel`, `bool`, `texte` ou une liste typée, en variables,
+  paramètres, résultats et valeurs par défaut ; `d[k]`, `d[k] <- v`, `in`,
+  `=`, `por cadhuna k, v in d`, `obtenir` avec un défaut, `definir`,
+  `retirer`, `mettre_a_jour`, `cles`, `valeurs`, `copier`, `vider`,
+  `copie_profonde`. Même ordre des clés que l'interpréteur, y compris
+  après un retrait et quand le dictionnaire change pendant son parcours ;
+  mêmes messages. Les formes non prises en charge (dictionnaire sans type,
+  `obtenir` sans défaut, calcul direct sur `d[k]`…) sont refusées avec ce
+  qu'il faut écrire, et le socle les prend. `exemples/tris.fari`, une fois
+  annoté, se compile sans runtime (environ 24 Ko) avec la même sortie.
+  Comparé à l'interpréteur et au socle (chaque type de valeurs, clés de
+  même empreinte, milliers de clés, programmes au hasard, 13 erreurs,
+  52 refus, charge dans 64 Mo d'espace d'adresses, mode instrumenté), sous
+  Linux x86-64, ARM64 (qemu) et Wine. Sous Linux x86-64, de 3 à 50 fois
+  plus rapide qu'avec le socle (un million de comptages : 0,094 s contre
+  0,698 s).
 - Mode choisi tout seul (niveau 4 si possible, socle sinon), affiché en
   une ligne avec la raison ; `--autonome` l'exige et refuse en nommant la
   première construction fautive (pour un entier non annoté : ce qu'il faut
   écrire ; pour un type manquant ou refusé : les types permis, listes
-  typées comprises) ; `--socle` exige la runtime.
+  et dictionnaires typés compris) ; `--socle` exige la runtime.
 - **Windows x86-64** : `fari compiler --cible windows-x86_64` choisit le
   niveau 4 comme sous Linux, avec le même repli sur le socle. Un `.exe`
   sans runtime ni socle (fib(27) : 5 632 octets), tout entier généré par

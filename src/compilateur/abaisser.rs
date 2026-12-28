@@ -15,6 +15,7 @@ use crate::ast::{AssignTarget, BinOp, CatchHandler, Expr, Param, Stmt, UnOp};
 use crate::typage::{est_statique, statique_de, Statique};
 use fari_commun::types_liste::{TypeConteneur, TypeElement, TypeListe};
 
+mod dicts;
 mod listes;
 use listes::SansType;
 
@@ -37,15 +38,20 @@ fn cible_de(annotation: Option<&str>) -> Cible<'_> {
     }
 }
 
-/// Type IR d'une valeur selon sa cible. Un texte ou une liste typée est
-/// une valeur de la runtime, sauf sans runtime (`autonome`).
+/// Type IR d'une valeur selon sa cible. Un texte, une liste ou un
+/// dictionnaire typé est une valeur de la runtime, sauf sans runtime
+/// (`autonome`).
 fn type_de_cible(c: Cible, autonome: bool) -> Type {
     match c {
         Cible::Statique(Statique::Entier) => Type::Entier,
         Cible::Statique(Statique::Reel) => Type::Reel,
         Cible::Statique(Statique::Bool) => Type::Bool,
         Cible::Statique(Statique::Texte) if autonome => Type::Texte,
-        Cible::Annotation(a) if autonome => TypeListe::de_annotation(a).map_or(Type::Dyn, listes::type_de),
+        Cible::Annotation(a) if autonome => match TypeConteneur::de_annotation(a) {
+            Some(TypeConteneur::Liste(t)) => listes::type_de(t),
+            Some(TypeConteneur::Dict(t)) => dicts::type_de(t),
+            None => Type::Dyn,
+        },
         _ => Type::Dyn,
     }
 }
@@ -103,7 +109,7 @@ enum Creatrice {
 #[derive(Clone, Copy)]
 enum Branches {
     Simples,
-    /// Sans runtime : à un endroit annoté `liste[T]`.
+    /// Sans runtime : à un endroit annoté `liste[T]` ou `dict[texte, V]`.
     Liste(fir::ContexteListe),
     /// Avec runtime : en route vers une place qui peut être typée (voir
     /// [`Corps::expr_marquee`]).
@@ -231,10 +237,12 @@ enum Precision {
 const SANS_RUNTIME: &str = "pas encore pris en charge sans runtime (niveau 4)";
 
 /// Types permis sans runtime, dans les indices des refus d'annotation.
-const TYPES_SANS_RUNTIME: &str = "entier, reel, bool, texte ou une liste typée (liste[entier], liste[liste[texte]]…)";
+const TYPES_SANS_RUNTIME: &str = "entier, reel, bool, texte, une liste typée (liste[entier], liste[liste[texte]]…) ou un \
+                                  dictionnaire typé (dict[texte, entier]…)";
 
 /// Les autres types permis sans runtime, après « écrivez « x: entier » ».
-const AUTRES_TYPES: &str = "ou reel, bool, texte, ou une liste typée : liste[entier], liste[liste[texte]]…";
+const AUTRES_TYPES: &str = "ou reel, bool, texte, une liste typée : liste[entier], liste[liste[texte]]…, ou un dictionnaire \
+                            typé : dict[texte, entier]…";
 
 /// Refus d'une instruction dynamique sans cas particulier. `None` pour les
 /// conversions entre valeurs typées et dynamiques : l'instruction qui
@@ -330,19 +338,20 @@ fn nom_type(t: Type) -> std::borrow::Cow<'static, str> {
         Type::Bool => "bool",
         Type::Texte => "texte",
         Type::Liste(e) => return listes::annotation(e),
+        Type::Dict(e) => return dicts::annotation(e),
         Type::Dyn => "sans type",
     })
 }
 
 /// Sans runtime : refus des paramètres et du résultat de la fonction `f`
-/// qui ne sont pas des entiers, des réels, des booléens, des textes ou des
-/// listes typées (`liste[entier]`…).
+/// qui ne sont pas des entiers, des réels, des booléens, des textes, des
+/// listes typées (`liste[entier]`…) ou des dictionnaires typés.
 fn refuser_signature(s: &mut Partage, f: &super::analyse::Fonction) {
     let nom = super::modules::sans_marques(f.nom);
     for p in f.params {
         let message = match (cible_de(p.type_ann.as_deref()), p.type_ann.as_deref()) {
             (Cible::Statique(_), _) => continue,
-            (_, Some(a)) if TypeListe::de_annotation(a).is_some() => continue,
+            (_, Some(a)) if TypeConteneur::de_annotation(a).is_some() => continue,
             (_, Some(a)) => format!(
                 "le paramètre « {} » de « {nom} » est annoté « {a} » : sans runtime, écrivez {TYPES_SANS_RUNTIME}.", p.name),
             (_, None) => format!(
@@ -352,7 +361,7 @@ fn refuser_signature(s: &mut Partage, f: &super::analyse::Fonction) {
     }
     match f.ret_type {
         Some("entier" | "reel" | "bool" | "texte") => {}
-        Some(a) if TypeListe::de_annotation(a).is_some() => {}
+        Some(a) if TypeConteneur::de_annotation(a).is_some() => {}
         Some(a) => s.refuser(f.ligne, format!(
             "« {nom} » rend « {a} » : sans runtime, écrivez « rend entier » ({AUTRES_TYPES}).")),
         None if rend_une_valeur(f.corps) => s.refuser(f.ligne, format!(
@@ -498,6 +507,8 @@ enum Libre {
     Resultat(String),
     /// Élément lu d'une liste (`l[i]`, `l.pop()`).
     Element,
+    /// Valeur lue d'un dictionnaire (`d[k]`, `d.obtenir(k, …)`).
+    Valeur,
 }
 
 /// Entier dont la valeur n'existe qu'une fois convertie en `entier` typé :
@@ -709,7 +720,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     return Ok(());
                 }
                 let ret = self.s.analyse.fonctions[f].ret_type;
-                if let Some(attendu) = ret.filter(|a| matches!(*a, "entier" | "reel" | "bool" | "texte") || TypeListe::de_annotation(a).is_some()) {
+                if let Some(attendu) = ret.filter(|a| matches!(*a, "entier" | "reel" | "bool" | "texte") || TypeConteneur::de_annotation(a).is_some()) {
                     let fonction = super::modules::sans_marques(self.s.analyse.fonctions[f].nom);
                     let message = fari_runtime::messages::mauvais_type(
                         fari_runtime::messages::Lieu::Retour { fonction: &fonction }, attendu, "noient", "nul");
@@ -773,6 +784,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.emettre(Instr::ListeNeuve { dst, elements: Vec::new() });
                 return Val::temp(dst);
             }
+            Type::Dict(_) => {
+                let dst = self.f.local(t);
+                self.emettre(Instr::DictNeuf { dst, paires: Vec::new() });
+                return Val::temp(dst);
+            }
         };
         self.constante(c, t)
     }
@@ -812,6 +828,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 "une « {} » employée avec une valeur sans type (dictionnaire, méthode, conversion…) : {SANS_RUNTIME}.",
                 listes::annotation(e)), Precision::Faible);
         }
+        if let Type::Dict(e) = self.type_de(v.local) {
+            self.s.noter_refus(self.ligne, format!(
+                "un « {} » employé avec une valeur sans type (méthode, conversion…) : {SANS_RUNTIME}.", dicts::annotation(e)),
+                Precision::Faible);
+        }
         let d = self.f.local(Type::Dyn);
         self.emettre(Instr::Emballer { dst: d, src: v.local });
         Val::temp(d)
@@ -846,6 +867,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 "la valeur de vérité d'une liste (vrai si elle n'est pas vide) : {SANS_RUNTIME}. Écrivez « longueur(l) > 0 »."));
             return self.valeur_morte(Type::Bool);
         }
+        if self.s.autonome && matches!(t, Type::Dict(_)) {
+            self.refuser(format!(
+                "la valeur de vérité d'un dictionnaire (vrai s'il n'est pas vide) : {SANS_RUNTIME}. Écrivez « longueur(d) > 0 »."));
+            return self.valeur_morte(Type::Bool);
+        }
         if self.s.autonome && matches!(t, Type::Entier | Type::Reel) {
             let zero = if t == Type::Entier { Constante::Entier(0) } else { Constante::Reel(0.0) };
             let zero = self.constante(zero, t);
@@ -865,8 +891,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             return self.entier_en_attente(a, cible, lieu, echec);
         }
         if let (true, Cible::Annotation(a)) = (self.s.autonome, cible) {
-            if let Some(t) = TypeListe::de_annotation(a) {
-                return self.convertir_liste(v, t);
+            match TypeConteneur::de_annotation(a) {
+                Some(TypeConteneur::Liste(t)) => return self.convertir_liste(v, t),
+                Some(TypeConteneur::Dict(t)) => return self.convertir_dict(v, t),
+                None => {}
             }
         }
         let attendu = match cible {
@@ -1404,6 +1432,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 if self.s.autonome && matches!(self.type_de(o.local), Type::Liste(_)) {
                     self.refuser(format!("l'affectation d'une tranche d'une liste (« l[a..b] <- … ») : {SANS_RUNTIME}."));
                 }
+                if self.s.autonome && matches!(self.type_de(o.local), Type::Dict(_)) {
+                    self.refuser(format!("une tranche d'un dictionnaire (« d[a..b] <- … ») : {SANS_RUNTIME}."));
+                }
                 let o = self.en_dyn(o);
                 let debut = self.borne_tranche(start.as_ref())?;
                 let fin = self.borne_tranche(end.as_ref())?;
@@ -1565,7 +1596,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                             return Ok(());
                         }
                         if self.sans_type.contains_key(&v.local) {
-                            self.refuser_rangement_sans_type(&super::modules::sans_marques(nom));
+                            self.refuser_rangement_sans_type(&super::modules::sans_marques(nom), apres);
                             return Ok(());
                         }
                         v
@@ -1608,8 +1639,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let n = super::modules::sans_marques(nom);
         match cible {
             Cible::Statique(_) => return None,
-            // `liste[T]` : vérifiée par la conversion.
-            Cible::Annotation(a) if TypeListe::de_annotation(a).is_some() => return None,
+            // `liste[T]`, `dict[texte, V]` : vérifiée par la conversion.
+            Cible::Annotation(a) if TypeConteneur::de_annotation(a).is_some() => return None,
             Cible::Annotation(a) => {
                 self.refuser(format!("« {n} » est annotée « {a} » : sans runtime, écrivez {TYPES_SANS_RUNTIME}."));
                 return None;
@@ -1618,11 +1649,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
         match self.type_de(v.local) {
             Type::Reel | Type::Bool | Type::Texte => Some(self.local_variable(v)),
-            Type::Liste(_) if self.sans_type.contains_key(&v.local) => {
-                self.refuser_rangement_sans_type(&n);
+            t @ (Type::Liste(_) | Type::Dict(_)) if self.sans_type.contains_key(&v.local) => {
+                self.refuser_rangement_sans_type(&n, t);
                 None
             }
-            Type::Liste(_) => Some(self.local_variable(v)),
+            Type::Liste(_) | Type::Dict(_) => Some(self.local_variable(v)),
             Type::Entier => {
                 self.refuser(format!(
                     "« {n} » n'a pas de type : sans annotation, un entier est sans limite. Écrivez « quet {n}: entier <- … » \
@@ -1785,8 +1816,20 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// éléments pris au départ, variables neuves à chaque tour.
     fn por_cadhuna(&mut self, vars: &[String], iterable: &'p Expr, corps: &'p [Stmt], ligne: usize) -> Result<(), Erreur> {
         self.ligne = ligne;
-        let v = self.expr(iterable)?;
+        let v = match iterable {
+            // Sans runtime, `k, v in d.items()` : comme `k, v in d`.
+            Expr::MethodCall { obj, method, args, line }
+                if self.s.autonome && vars.len() == 2 && args.is_empty() && dicts::est_paires(method) =>
+            {
+                let o = self.expr(obj)?;
+                if matches!(self.type_de(o.local), Type::Dict(_)) { o } else { self.methode_de(o, method, args, *line, true)? }
+            }
+            _ => self.expr(iterable)?,
+        };
         self.ligne = ligne;
+        if self.s.autonome && matches!(self.type_de(v.local), Type::Dict(_)) {
+            return self.por_cadhuna_dict(vars, v, corps);
+        }
         if self.s.autonome && self.type_de(v.local) == Type::Texte {
             return self.por_cadhuna_texte(vars, v, corps);
         }
@@ -2117,6 +2160,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                         self.refuser(format!("« - » devant une liste : {SANS_RUNTIME}."));
                         self.valeur_morte(Type::Entier)
                     }
+                    (Type::Dict(_), _) => {
+                        self.refuser(format!("« - » devant un dictionnaire : {SANS_RUNTIME}."));
+                        self.valeur_morte(Type::Entier)
+                    }
                     _ => {
                         if self.s.autonome && self.type_de(v.local) == Type::Entier {
                             self.refuser_calcul_libre(&[v.local]);
@@ -2138,6 +2185,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Expr::DictComp { key, val, var, iter, cond } => {
                 self.comprehension(Produit::Dict(key, val), var, iter, cond.as_deref())?
             }
+            Expr::Dict(paires) if self.s.autonome => self.dict_litteral(paires)?,
             Expr::Dict(paires) => {
                 let mut locaux = Vec::with_capacity(paires.len());
                 for (k, v) in paires {
@@ -2166,6 +2214,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 if self.s.autonome && matches!(self.type_de(o.local), Type::Liste(_)) {
                     return self.index_liste(o, index);
                 }
+                if self.s.autonome && matches!(self.type_de(o.local), Type::Dict(_)) {
+                    return self.index_dict(o, index);
+                }
                 let o = self.en_dyn(o);
                 let i = self.expr(index)?;
                 let i = self.en_dyn(i);
@@ -2181,6 +2232,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 }
                 if self.s.autonome && matches!(self.type_de(o.local), Type::Liste(_)) {
                     return self.tranche_liste(o, [start.as_deref(), end.as_deref(), step.as_deref()]);
+                }
+                if self.s.autonome && matches!(self.type_de(o.local), Type::Dict(_)) {
+                    self.refuser(format!("une tranche d'un dictionnaire (« d[a..b] ») : {SANS_RUNTIME}."));
                 }
                 let o = self.en_dyn(o);
                 let debut = self.borne_tranche(start.as_deref())?;
@@ -2199,8 +2253,16 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     /// `obj.methode(args…)` ; `utilise` : sa valeur sert.
     fn methode(&mut self, obj: &'p Expr, method: &str, args: &'p [Expr], line: usize, utilise: bool) -> Result<Val, Erreur> {
         let o = self.expr(obj)?;
+        self.methode_de(o, method, args, line, utilise)
+    }
+
+    /// `o.methode(args…)`, `o` déjà évalué.
+    fn methode_de(&mut self, o: Val, method: &str, args: &'p [Expr], line: usize, utilise: bool) -> Result<Val, Erreur> {
         if self.s.autonome && matches!(self.type_de(o.local), Type::Liste(_)) {
             return self.methode_liste(o, method, args, utilise);
+        }
+        if self.s.autonome && matches!(self.type_de(o.local), Type::Dict(_)) {
+            return self.methode_dict(o, method, args, utilise);
         }
         self.refuser_texte(o, &format!("la méthode « {method} » d'un texte"));
         let o = self.en_dyn(o);
@@ -2316,6 +2378,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             self.ecrire_liste(o, i, v);
             return Ok(());
         }
+        if matches!(self.type_de(o.local), Type::Dict(_)) {
+            self.ecrire_dict(o, i, v, "d[k] <- …");
+            return Ok(());
+        }
         if self.type_de(o.local) != Type::Texte {
             // Les autres valeurs sont celles de la runtime (refusées).
             let (v, i, o) = (self.en_dyn(v), self.en_dyn(i), self.en_dyn(o));
@@ -2410,6 +2476,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                  typée (« quet k: entier <- {f}(…) ») et calculez avec elle."),
             Some(Libre::Element) => "calcul sur un élément de liste (« l[i] », « l.pop() ») : c'est un entier sans type \
                  (sans limite). Mettez-le dans une variable typée (« quet k: entier <- l[i] ») et calculez avec elle."
+                .to_string(),
+            Some(Libre::Valeur) => "calcul sur une valeur de dictionnaire (« d[k] », « d.obtenir(k, …) ») : c'est un entier \
+                 sans type (sans limite). Mettez-la dans une variable typée (« quet n: entier <- d[k] ») et calculez avec elle."
                 .to_string(),
             None => "calcul entre entiers écrits en chiffres : sans type, ils sont sans limite. Écrivez le résultat, ou \
                      mettez l'un d'eux dans une variable typée (« quet n: entier <- … »)."
@@ -2529,6 +2598,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     fn binop(&mut self, op: &BinOp, a: Val, b: Val) -> Result<Val, Erreur> {
         let (ta, tb) = (self.type_de(a.local), self.type_de(b.local));
+        if self.s.autonome && (matches!(ta, Type::Dict(_)) || matches!(tb, Type::Dict(_))) {
+            return Ok(self.binop_dict(op, a, b));
+        }
         if self.s.autonome && (matches!(ta, Type::Liste(_)) || matches!(tb, Type::Liste(_))) {
             return Ok(self.binop_liste(op, a, b));
         }
@@ -2702,9 +2774,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
     }
 
-    /// Sans runtime, un entier, un réel, un booléen ou une liste écrit en
-    /// texte, comme `dist` l'écrit ; un texte reste lui-même. Un entier écrit en chiffres
-    /// devient un texte constant.
+    /// Sans runtime, un entier, un réel, un booléen, une liste ou un
+    /// dictionnaire écrit en texte, comme `dist` l'écrit ; un texte reste
+    /// lui-même. Un entier écrit en chiffres devient un texte constant.
     fn vers_texte(&mut self, v: Val) -> Val {
         let t = self.type_de(v.local);
         if t == Type::Texte {
@@ -2713,6 +2785,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         let dst = self.f.local(Type::Texte);
         if let Type::Liste(_) = t {
             self.emettre(Instr::ListeEnTexte { dst, liste: v.local });
+        } else if let Type::Dict(_) = t {
+            self.emettre(Instr::DictEnTexte { dst, dict: v.local });
         } else if let (Type::Entier, Some(n)) = (t, v.entier) {
             let texte = self.texte(&n.to_string());
             self.emettre(Instr::TexteConstant { dst, texte });
@@ -3096,6 +3170,10 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             self.refuser(format!("« {nom} » d'une liste : {SANS_RUNTIME}."));
             return Ok(Some(self.valeur_morte(Type::Entier)));
         }
+        if types.iter().any(|t| matches!(t, Type::Dict(_))) {
+            self.refuser(format!("« {nom} » d'un dictionnaire : {SANS_RUNTIME}."));
+            return Ok(Some(self.valeur_morte(Type::Entier)));
+        }
         let (x, t) = (valeurs[0], types[0]);
         let reel = t == Type::Reel;
         let v = match genre {
@@ -3252,10 +3330,11 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                 self.emettre(Instr::LongueurListe { dst, liste: v.local });
                 return Ok(self.libre(dst, nom));
             }
+            [v] if matches!(self.type_de(v.local), Type::Dict(_)) => return Ok(self.longueur_dict(*v, nom)),
             [v] => {
                 let t = self.type_de(v.local);
                 self.refuser(format!(
-                    "« {nom} » d'un « {} » (seuls les textes et les listes en ont une) : {SANS_RUNTIME}.", nom_type(t)));
+                    "« {nom} » d'un « {} » (seuls les textes, les listes et les dictionnaires en ont une) : {SANS_RUNTIME}.", nom_type(t)));
                 return Ok(self.valeur_morte(Type::Entier));
             }
             _ => {
@@ -3438,11 +3517,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         if !texte.is_empty() {
             morceaux.push(fir::Morceau::Texte(self.texte(&texte)));
         }
-        // Une liste est écrite telle qu'elle est après l'évaluation de toutes
-        // les valeurs (`dist(l, l.pop())`), comme l'interpréteur.
+        // Une liste ou un dictionnaire est écrit tel qu'il est après
+        // l'évaluation de toutes les valeurs (`dist(l, l.pop())`), comme
+        // l'interpréteur.
         for m in &mut morceaux {
             if let fir::Morceau::Valeur(l) = *m {
-                if let Type::Liste(_) = self.type_de(l) {
+                if let Type::Liste(_) | Type::Dict(_) = self.type_de(l) {
                     *m = fir::Morceau::Valeur(self.vers_texte(Val::temp(l)).local);
                 }
             }

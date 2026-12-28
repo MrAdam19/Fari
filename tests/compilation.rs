@@ -1630,14 +1630,15 @@ fn dicts_types_controle_eprouve() {
 
 #[test]
 fn dicts_types_sans_runtime() {
-    // Le niveau 4 n'a pas encore les dictionnaires typés : refus précis avec
-    // « --autonome », socle en mode automatique. La variable de boucle typée,
-    // elle, s'y calcule directement.
+    // Le niveau 4 compile les dictionnaires typés (voir
+    // `autonome/dicts.rs`) ; sans type, refus précis avec « --autonome »,
+    // socle en mode automatique. La variable de boucle typée, elle, s'y
+    // calcule directement.
     if !macos() {
         let d = dossier("dicts_types_autonome");
         for (source, ligne) in [
-            ("quet d: dict[texte, entier] <- {\"a\": 1}\ndist d\n", 1),
-            ("dist 1\nsavir f(d: dict[texte, entier]):\n    dist d\nci fine\nf({})\n", 2),
+            ("quet d: dict <- {\"a\": 1}\ndist d\n", 1),
+            ("dist 1\nsavir f(d: dict):\n    dist d\nci fine\nf({})\n", 2),
         ] {
             std::fs::write(d.join("prog.fari"), source).unwrap();
             let c = compiler_avec(&d, &["--autonome"], "prog");

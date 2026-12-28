@@ -55,6 +55,9 @@ pub enum Instrumentation {
     /// Comme `Verifiee`, avec une double libération voulue (retenir ne
     /// compte rien) : pour vérifier qu'elle est vue.
     DoubleVoulue,
+    /// Comme `Verifiee`, avec la même empreinte pour toutes les clés des
+    /// dictionnaires : toutes entrent en collision.
+    Collisions,
 }
 
 impl Instrumentation {
@@ -188,10 +191,12 @@ pub(crate) struct Textes {
     pub mode: Instrumentation,
     /// Listes (seulement si le programme en a).
     pub listes: Option<super::listes::Listes>,
+    /// Dictionnaires (seulement si le programme en a).
+    pub dicts: Option<super::dicts::Dicts>,
 }
 
-/// Le programme a-t-il des textes ou des listes (qui en emploient
-/// l'allocateur) ?
+/// Le programme a-t-il des textes, des listes ou des dictionnaires (qui en
+/// emploient l'allocateur) ?
 pub(super) fn utilise_des_textes(m: &fari_ir::Module) -> bool {
     m.globales.iter().chain(m.fonctions.iter().flat_map(|f| f.locaux.iter())).any(|t| t.compte())
 }
@@ -294,6 +299,10 @@ pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation, mis
         Some(r) => Some(super::listes::declarer(g, r)?),
         None => None,
     };
+    let dicts = match super::dicts::besoins(g.m) {
+        Some(r) => Some(super::dicts::declarer(g, r)?),
+        None => None,
+    };
     let vide = constante_immortelle(g, "fari_texte_vide", "")?;
     let booleens = if mises.booleen {
         Some([constante_immortelle(g, "fari_texte_vrai", "vrai")?, constante_immortelle(g, "fari_texte_faux", "faux")?])
@@ -326,6 +335,7 @@ pub(super) fn declarer(g: &mut Generateur, base: i32, mode: Instrumentation, mis
         base,
         mode,
         listes,
+        dicts,
     })
 }
 
@@ -381,6 +391,9 @@ pub(super) fn definir(s: &mut Soutiens, t: &Textes, emplacements: &Emplacements)
     }
     if let Some(l) = &t.listes {
         super::listes::definir(s, t, l)?;
+    }
+    if let Some(d) = &t.dicts {
+        super::dicts::definir(s, t, d)?;
     }
     s.fonction(t.epuisee, |b, p, o| memoire_epuisee(b, p, o, t, &memoire))?;
     s.fonction(t.capacite, |b, p, o| capacite_impossible(b, p, o, t, &panique, longueurs))?;

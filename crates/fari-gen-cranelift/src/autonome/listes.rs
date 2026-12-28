@@ -24,7 +24,7 @@
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, types, AbiParam, InstBuilder, MemFlagsData, Signature};
-use cranelift_frontend::FunctionBuilder;
+use cranelift_frontend::{FunctionBuilder, Variable};
 use cranelift_module::{FuncId, Linkage, Module};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -100,7 +100,7 @@ impl Espece {
     /// Nom d'une fonction de soutien pour cette espèce : `base`, suivi de
     /// `_textes` si les éléments du bas sont des textes, puis de `_p2`…
     /// au-delà de la profondeur 1.
-    fn nom(self, base: &str) -> String {
+    pub(super) fn nom(self, base: &str) -> String {
         let mut n = base.to_string();
         if self.textes {
             n.push_str("_textes");
@@ -216,6 +216,18 @@ pub(super) struct Besoins {
     inferieures: BTreeSet<Tri>,
 }
 
+impl Besoins {
+    /// Une liste d'éléments `e` mise en texte, et ses lignes.
+    fn mettre_en_texte(&mut self, e: fir::Element) {
+        let mut c = code(e);
+        self.en_texte.insert(c);
+        while c > 4 {
+            c -= 4;
+            self.en_texte.insert(c);
+        }
+    }
+}
+
 /// Rang d'un type d'éléments du bas (entier, réel, booléen, texte) : 0 à 3.
 pub(crate) fn rang(e: fir::Element) -> usize {
     match e.base() {
@@ -242,8 +254,11 @@ pub(super) fn besoins(m: &fir::Module) -> Option<Besoins> {
     use fir::Instr as I;
     let mut r = Besoins::default();
     for t in m.globales.iter().chain(m.fonctions.iter().flat_map(|f| f.locaux.iter())) {
-        if let fir::Type::Liste(e) = t {
-            r.especes.extend(Espece::de(*e).et_ses_lignes());
+        match t {
+            fir::Type::Liste(e) => r.especes.extend(Espece::de(*e).et_ses_lignes()),
+            // Les listes d'un dictionnaire de listes.
+            fir::Type::Dict(fir::Element::Liste(l)) => r.especes.extend(Espece::de(l.element()).et_ses_lignes()),
+            _ => {}
         }
     }
     if r.especes.is_empty() {
@@ -251,6 +266,11 @@ pub(super) fn besoins(m: &fir::Module) -> Option<Besoins> {
     }
     let element = |f: &fir::Fonction, l: fir::Local| match f.type_de(l) {
         fir::Type::Liste(e) => Some(e),
+        _ => None,
+    };
+    // Listes d'un dictionnaire de listes : le type de leurs éléments.
+    let valeurs = |f: &fir::Fonction, l: fir::Local| match f.type_de(l) {
+        fir::Type::Dict(fir::Element::Liste(l)) => Some(l.element()),
         _ => None,
     };
     for f in &m.fonctions {
@@ -301,12 +321,23 @@ pub(super) fn besoins(m: &fir::Module) -> Option<Besoins> {
                 }
                 I::ListeEnTexte { liste, .. } => {
                     if let Some(e) = element(f, *liste) {
-                        let mut c = code(e);
-                        r.en_texte.insert(c);
-                        while c > 4 {
-                            c -= 4;
-                            r.en_texte.insert(c);
-                        }
+                        r.mettre_en_texte(e);
+                    }
+                }
+                I::DictEnTexte { dict, .. } => {
+                    if let Some(e) = valeurs(f, *dict) {
+                        r.mettre_en_texte(e);
+                    }
+                }
+                I::DictsEgaux { a, b, .. } => {
+                    if let (Some(x), Some(y)) = (valeurs(f, *a), valeurs(f, *b)) {
+                        r.egales.extend(1..=comparaison(x, y).0);
+                    }
+                }
+                I::CopieProfondeDict { dict, .. } => {
+                    if let Some(s) = valeurs(f, *dict).map(Espece::de) {
+                        r.copier = true;
+                        r.copie_profonde.extend(s.et_ses_lignes().filter(|s| s.profondeur > 1));
                     }
                 }
                 _ => {}
@@ -549,11 +580,7 @@ pub(super) fn definir(s: &mut Soutiens, t: &Textes, l: &Listes) -> Result<(), St
         }
     }
     for (e, f) in &l.copie_profonde {
-        let ligne = e.ligne();
-        let copie = match ligne.profondeur {
-            1 => Copie::Surface(l.copier.expect("copier déclarée"), ligne.textes),
-            _ => Copie::Profonde(l.copie_profonde[&ligne]),
-        };
+        let copie = l.copie(e.ligne());
         s.fonction(*f, |b, p, o| copie_profonde(b, p, o, l, copie))?;
     }
     for (tri, f) in &l.trier {
@@ -567,28 +594,52 @@ pub(super) fn definir(s: &mut Soutiens, t: &Textes, l: &Listes) -> Result<(), St
     Ok(())
 }
 
-/// Copie d'une ligne dans une copie profonde.
+impl Listes {
+    /// La copie profonde d'une liste de l'espèce `e`.
+    pub(super) fn copie(&self, e: Espece) -> Copie {
+        match e.profondeur {
+            1 => Copie::Surface(self.copier.expect("copier déclarée"), e.textes),
+            _ => Copie::Profonde(self.copie_profonde[&e]),
+        }
+    }
+}
+
+/// Copie d'une ligne (ou d'une liste valeur d'un dictionnaire) dans une
+/// copie profonde.
 #[derive(Clone, Copy)]
-enum Copie {
+pub(super) enum Copie {
     /// `fari_liste_copier(ctx, ligne, textes)` : une ligne de profondeur 1.
     Surface(FuncId, bool),
     /// Une ligne de listes : sa copie profonde.
     Profonde(FuncId),
 }
 
-fn arg(v: ir::Value) -> ir::BlockArg {
+impl Copie {
+    /// La copie de la liste `x`.
+    pub(super) fn de(self, b: &mut FunctionBuilder, o: &mut Outils, ctx: ir::Value, x: ir::Value) -> ir::Value {
+        match self {
+            Copie::Surface(copier, textes) => {
+                let textes = b.ins().iconst(types::I64, i64::from(textes));
+                o.appeler(b, copier, &[ctx, x, textes])[0]
+            }
+            Copie::Profonde(f) => o.appeler(b, f, &[ctx, x])[0],
+        }
+    }
+}
+
+pub(super) fn arg(v: ir::Value) -> ir::BlockArg {
     ir::BlockArg::Value(v)
 }
 
 /// Adresse de l'élément `k` (à partir de 0) dans le bloc d'éléments `e`.
-fn place(b: &mut FunctionBuilder, e: ir::Value, k: ir::Value) -> ir::Value {
+pub(super) fn place(b: &mut FunctionBuilder, e: ir::Value, k: ir::Value) -> ir::Value {
     let d = b.ins().ishl_imm_u(k, 3);
     let a = b.ins().iadd(e, d);
     b.ins().iadd_imm_s(a, i64::from(DONNEES))
 }
 
 /// Pour `k` de `debut` à `fin` (exclue, sans signe) : `corps(b, o, k)`.
-fn pour(
+pub(super) fn pour(
     b: &mut FunctionBuilder,
     o: &mut Outils,
     debut: ir::Value,
@@ -632,7 +683,7 @@ fn retenir_si(b: &mut FunctionBuilder, o: &mut Outils, t: &Textes, ctx: ir::Valu
 
 /// Mémoire épuisée pour une taille impossible (le message de Rust, sa
 /// taille étant celle d'une liste qui ne peut pas exister).
-fn trop_grande(b: &mut FunctionBuilder, o: &mut Outils, t: &Textes) {
+pub(super) fn trop_grande(b: &mut FunctionBuilder, o: &mut Outils, t: &Textes) {
     let n = b.ins().iconst(types::I64, i64::MAX);
     o.appeler(b, t.epuisee, &[n]);
     b.ins().trap(ir::TrapCode::unwrap_user(1));
@@ -1055,7 +1106,7 @@ fn tranche(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes,
 }
 
 /// Deux mots égaux selon `mode` ([`egalite`], sauf `JAMAIS`) : un booléen.
-fn mots_egaux(b: &mut FunctionBuilder, o: &mut Outils, t: &Textes, mode: i64, x: ir::Value, y: ir::Value) -> ir::Value {
+pub(super) fn mots_egaux(b: &mut FunctionBuilder, o: &mut Outils, t: &Textes, mode: i64, x: ir::Value, y: ir::Value) -> ir::Value {
     let f64_ = types::F64;
     let reel = |b: &mut FunctionBuilder, v: ir::Value| b.ins().bitcast(f64_, MemFlagsData::new(), v);
     match mode {
@@ -1291,13 +1342,7 @@ fn copie_profonde(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, l: &
     pour(b, o, zero, n, |b, o, k| {
         let a = place(b, e, k);
         let x = b.ins().load(i64_, MEM, a, 0);
-        let c = match ligne {
-            Copie::Surface(copier, textes) => {
-                let textes = b.ins().iconst(i64_, i64::from(textes));
-                o.appeler(b, copier, &[ctx, x, textes])[0]
-            }
-            Copie::Profonde(f) => o.appeler(b, f, &[ctx, x])[0],
-        };
+        let c = ligne.de(b, o, ctx, x);
         let ar = place(b, er, k);
         b.ins().store(MEM, c, ar, 0);
     });
@@ -1519,7 +1564,7 @@ fn en_texte_lignes(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: 
 }
 
 /// Écrit les octets `octets` à la suite de la ligne.
-fn poser(b: &mut FunctionBuilder, ligne: &Ligne, octets: &[u8]) {
+pub(super) fn poser(b: &mut FunctionBuilder, ligne: &Ligne, octets: &[u8]) {
     let drapeaux = MemFlagsData::new().with_notrap();
     let pos = b.use_var(ligne.pos);
     for (i, o) in octets.iter().enumerate() {
@@ -1530,6 +1575,76 @@ fn poser(b: &mut FunctionBuilder, ligne: &Ligne, octets: &[u8]) {
     b.def_var(ligne.pos, suite);
 }
 
+/// Ajoute à `taille` la longueur du texte `x` écrit entre guillemets, sans
+/// eux (ses octets, et une barre par « " »), et `plus`.
+pub(super) fn mesurer_cite(b: &mut FunctionBuilder, o: &mut Outils, x: ir::Value, taille: Variable, plus: i64) {
+    let i64_ = types::I64;
+    let l = b.ins().load(i64_, MEM, x, 8);
+    let s = b.use_var(taille);
+    let s = b.ins().iadd(s, l);
+    let s = b.ins().iadd_imm_s(s, plus);
+    b.def_var(taille, s);
+    let z = b.ins().iconst(i64_, 0);
+    pour(b, o, z, l, |b, _, i| {
+        let ou = b.ins().iadd(x, i);
+        let c = b.ins().uload8(types::I32, MemFlagsData::new().with_notrap(), ou, 16);
+        let guillemet = b.ins().icmp_imm_s(IntCC::Equal, c, i64::from(b'"'));
+        let plus = b.ins().uextend(i64_, guillemet);
+        let s = b.use_var(taille);
+        let s = b.ins().iadd(s, plus);
+        b.def_var(taille, s);
+    });
+}
+
+/// Écrit à la suite de la ligne le texte `x` entre guillemets, ses `"`
+/// précédés de `\`.
+pub(super) fn poser_cite(b: &mut FunctionBuilder, o: &mut Outils, ligne: &Ligne, x: ir::Value) {
+    let i64_ = types::I64;
+    let drapeaux = MemFlagsData::new().with_notrap();
+    poser(b, ligne, b"\"");
+    let l = b.ins().load(i64_, MEM, x, 8);
+    let z = b.ins().iconst(i64_, 0);
+    pour(b, o, z, l, |b, _, i| {
+        let ou = b.ins().iadd(x, i);
+        let c = b.ins().uload8(types::I32, drapeaux, ou, 16);
+        let guillemet = b.ins().icmp_imm_s(IntCC::Equal, c, i64::from(b'"'));
+        let (barre, octet) = (b.create_block(), b.create_block());
+        b.ins().brif(guillemet, barre, &[], octet, &[]);
+        b.switch_to_block(barre);
+        poser(b, ligne, b"\\");
+        b.ins().jump(octet, &[]);
+        b.switch_to_block(octet);
+        let pos = b.use_var(ligne.pos);
+        b.ins().istore8(drapeaux, c, pos, 0);
+        let suite = b.ins().iadd_imm_s(pos, 1);
+        b.def_var(ligne.pos, suite);
+    });
+    poser(b, ligne, b"\"");
+}
+
+/// Écrit « vrai » ou « faux » (le mot `x`) à la suite de la ligne.
+pub(super) fn poser_booleen(b: &mut FunctionBuilder, ligne: &Ligne, x: ir::Value) {
+    let (vrai, faux, suite) = (b.create_block(), b.create_block(), b.create_block());
+    b.ins().brif(x, vrai, &[], faux, &[]);
+    b.switch_to_block(vrai);
+    poser(b, ligne, b"vrai");
+    b.ins().jump(suite, &[]);
+    b.switch_to_block(faux);
+    poser(b, ligne, b"faux");
+    b.ins().jump(suite, &[]);
+    b.switch_to_block(suite);
+}
+
+/// Taille la plus grande d'un nombre ou d'un booléen écrit (son rang : 0 à
+/// 2).
+pub(super) fn largeur_max(rang_type: usize) -> i64 {
+    match rang_type {
+        0 => CHIFFRES_MAX as i64,
+        1 => crate::affichage_reel::TAILLE_REEL as i64,
+        _ => 4,
+    }
+}
+
 /// `fari_liste_texte_<type>(ctx, l) -> t` : `[a, b, …]`, chaque élément
 /// écrit comme par `dist` dans une liste (un texte entre guillemets, ses
 /// `"` précédés de `\`). Les nombres et les booléens sont écrits dans un
@@ -1538,7 +1653,6 @@ fn poser(b: &mut FunctionBuilder, ligne: &Ligne, octets: &[u8]) {
 fn en_texte(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes, rang_type: usize) {
     let (ctx, q) = (p[0], p[1]);
     let i64_ = types::I64;
-    let drapeaux = MemFlagsData::new().with_notrap();
     let n = b.ins().load(i64_, MEM, q, LONGUEUR);
     let e = b.ins().load(i64_, MEM, q, ELEMENTS);
     let zero = b.ins().iconst(i64_, 0);
@@ -1551,21 +1665,7 @@ fn en_texte(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes
         pour(b, o, zero, n, |b, o, k| {
             let a = place(b, e, k);
             let x = b.ins().load(i64_, MEM, a, 0);
-            let l = b.ins().load(i64_, MEM, x, 8);
-            let s = b.use_var(taille);
-            let s = b.ins().iadd(s, l);
-            let s = b.ins().iadd_imm_s(s, 4);
-            b.def_var(taille, s);
-            let z = b.ins().iconst(i64_, 0);
-            pour(b, o, z, l, |b, _, i| {
-                let ou = b.ins().iadd(x, i);
-                let c = b.ins().uload8(types::I32, drapeaux, ou, 16);
-                let guillemet = b.ins().icmp_imm_s(IntCC::Equal, c, i64::from(b'"'));
-                let plus = b.ins().uextend(i64_, guillemet);
-                let s = b.use_var(taille);
-                let s = b.ins().iadd(s, plus);
-                b.def_var(taille, s);
-            });
+            mesurer_cite(b, o, x, taille, 4);
         });
         // Sans séparateur après le dernier (n ≥ 1) ; « [] » pour aucun.
         let s = b.use_var(taille);
@@ -1575,12 +1675,7 @@ fn en_texte(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes
         let total = b.ins().iadd_imm_s(s, 2);
         o.appeler(b, t.allouer, &[ctx, total])[0]
     } else {
-        let largeur = match rang_type {
-            0 => CHIFFRES_MAX as i64,
-            1 => crate::affichage_reel::TAILLE_REEL as i64,
-            _ => 4,
-        } + 2;
-        let m = b.ins().imul_imm_s(n, largeur);
+        let m = b.ins().imul_imm_s(n, largeur_max(rang_type) + 2);
         let total = b.ins().iadd_imm_s(m, 2);
         o.appeler(b, t.allouer, &[ctx, total])[0]
     };
@@ -1599,38 +1694,8 @@ fn en_texte(b: &mut FunctionBuilder, p: &[ir::Value], o: &mut Outils, t: &Textes
         match rang_type {
             0 => ligne.entier(b, o, x),
             1 => ligne.reel(b, o, x, false),
-            2 => {
-                let (vrai, faux, suite) = (b.create_block(), b.create_block(), b.create_block());
-                b.ins().brif(x, vrai, &[], faux, &[]);
-                b.switch_to_block(vrai);
-                poser(b, &ligne, b"vrai");
-                b.ins().jump(suite, &[]);
-                b.switch_to_block(faux);
-                poser(b, &ligne, b"faux");
-                b.ins().jump(suite, &[]);
-                b.switch_to_block(suite);
-            }
-            _ => {
-                poser(b, &ligne, b"\"");
-                let l = b.ins().load(i64_, MEM, x, 8);
-                let z = b.ins().iconst(i64_, 0);
-                pour(b, o, z, l, |b, _, i| {
-                    let ou = b.ins().iadd(x, i);
-                    let c = b.ins().uload8(types::I32, drapeaux, ou, 16);
-                    let guillemet = b.ins().icmp_imm_s(IntCC::Equal, c, i64::from(b'"'));
-                    let (barre, octet) = (b.create_block(), b.create_block());
-                    b.ins().brif(guillemet, barre, &[], octet, &[]);
-                    b.switch_to_block(barre);
-                    poser(b, &ligne, b"\\");
-                    b.ins().jump(octet, &[]);
-                    b.switch_to_block(octet);
-                    let pos = b.use_var(ligne.pos);
-                    b.ins().istore8(drapeaux, c, pos, 0);
-                    let suite = b.ins().iadd_imm_s(pos, 1);
-                    b.def_var(ligne.pos, suite);
-                });
-                poser(b, &ligne, b"\"");
-            }
+            2 => poser_booleen(b, &ligne, x),
+            _ => poser_cite(b, o, &ligne, x),
         }
     });
     poser(b, &ligne, b"]");

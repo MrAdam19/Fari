@@ -110,19 +110,22 @@ enum Rep {
     /// ligne qui peut échouer), soit un code proportionnel au nombre de
     /// lignes multiplié par le nombre de locaux.
     Dyn(ir::StackSlot),
-    /// Texte ou liste sans runtime : l'adresse de son bloc, dans un mot sur
-    /// la pile (pour la même raison) ; 0 tant que rien n'y est écrit.
+    /// Texte, liste ou dictionnaire sans runtime : l'adresse de son bloc,
+    /// dans un mot sur la pile (pour la même raison) ; 0 tant que rien n'y
+    /// est écrit.
     Ref(ir::StackSlot),
 }
 
-/// Sans runtime : retenir et relâcher un texte ou une liste (fonctions de
-/// soutien).
+/// Sans runtime : retenir et relâcher un texte, une liste ou un
+/// dictionnaire (fonctions de soutien).
 #[derive(Clone)]
 struct RefsTextes {
     retenir: ir::FuncRef,
     relacher: ir::FuncRef,
     /// Relâcher une liste, par espèce.
     relacher_listes: std::collections::BTreeMap<autonome::listes::Espece, ir::FuncRef>,
+    /// Relâcher un dictionnaire, par espèce.
+    relacher_dicts: std::collections::BTreeMap<autonome::dicts::Espece, ir::FuncRef>,
 }
 
 fn type_cl(t: fir::Type) -> Vec<ir::Type> {
@@ -131,7 +134,7 @@ fn type_cl(t: fir::Type) -> Vec<ir::Type> {
         fir::Type::Reel => vec![types::F64],
         fir::Type::Bool => vec![types::I8],
         fir::Type::Dyn => vec![types::I64, types::I64],
-        fir::Type::Texte | fir::Type::Liste(_) => vec![types::I64],
+        fir::Type::Texte | fir::Type::Liste(_) | fir::Type::Dict(_) => vec![types::I64],
     }
 }
 
@@ -241,7 +244,7 @@ impl<'m> Generateur<'m> {
         }
         let config = self.module.isa().frontend_config();
         if self.soutien.is_none() && (f.locaux.iter().chain(&self.m.globales).any(|t| t.compte())) {
-            return Err(format!("{} : texte ou liste sans runtime dans un programme avec runtime", f.nom));
+            return Err(format!("{} : texte, liste ou dictionnaire sans runtime dans un programme avec runtime", f.nom));
         }
         {
             let mut refs = Refs {
@@ -260,10 +263,15 @@ impl<'m> Generateur<'m> {
                     Some(l) => l.relacher.iter().map(|(e, f)| (*e, refs.soutien_ref(&mut b, *f))).collect(),
                     None => Default::default(),
                 };
+                let relacher_dicts = match t.dicts.as_ref() {
+                    Some(d) => d.relacher.iter().map(|(e, f)| (*e, refs.soutien_ref(&mut b, *f))).collect(),
+                    None => Default::default(),
+                };
                 RefsTextes {
                     retenir: refs.soutien_ref(&mut b, t.retenir),
                     relacher: refs.soutien_ref(&mut b, t.relacher),
                     relacher_listes,
+                    relacher_dicts,
                 }
             });
             let mut corps = Corps::nouveau(&mut b, f, self.m, fir::FonctionId(i as u32) == self.m.principale, textes);
@@ -350,6 +358,12 @@ impl Refs<'_> {
     fn listes(&self) -> Result<autonome::listes::Listes, String> {
         let t = self.soutien()?.textes.as_ref().ok_or("listes sans soutien des textes")?;
         t.listes.clone().ok_or_else(|| "listes sans soutien".to_string())
+    }
+
+    /// Fonctions de soutien des dictionnaires.
+    fn dicts(&self) -> Result<autonome::dicts::Dicts, String> {
+        let t = self.soutien()?.textes.as_ref().ok_or("dictionnaires sans soutien des textes")?;
+        t.dicts.clone().ok_or_else(|| "dictionnaires sans soutien".to_string())
     }
 
     /// Référence d'une fonction de soutien dans la fonction en cours.
@@ -499,12 +513,12 @@ impl<'f> Corps<'f> {
         match self.reps[l.0 as usize] {
             Rep::Un(var, _) => b.def_var(var, v),
             Rep::Dyn(..) => unreachable!("local Dyn écrit comme typé"),
-            Rep::Ref(..) => unreachable!("local Texte ou Liste écrit comme typé"),
+            Rep::Ref(..) => unreachable!("local Texte, Liste ou Dict écrit comme typé"),
         }
     }
 
-    /// Sans runtime : une référence de plus sur le texte ou la liste `v`
-    /// (le compte est au même endroit).
+    /// Sans runtime : une référence de plus sur le texte, la liste ou le
+    /// dictionnaire `v` (le compte est au même endroit).
     fn retenir_texte(&mut self, b: &mut FunctionBuilder, v: ir::Value) {
         let retenir = self.textes.as_ref().expect("soutien des textes").retenir;
         b.ins().call(retenir, &[self.ctx, v]);
@@ -515,18 +529,20 @@ impl<'f> Corps<'f> {
         self.relacher_ref(b, fir::Type::Texte, v);
     }
 
-    /// Sans runtime : une référence de moins sur `v`, de type `t` (texte ou
-    /// liste) ; à zéro, la liste relâche ses textes et ses lignes.
+    /// Sans runtime : une référence de moins sur `v`, de type `t` (texte,
+    /// liste ou dictionnaire) ; à zéro, une liste relâche ses textes et ses
+    /// lignes, un dictionnaire ses clés et ses valeurs.
     fn relacher_ref(&mut self, b: &mut FunctionBuilder, t: fir::Type, v: ir::Value) {
         let r = self.textes.as_ref().expect("soutien des textes");
         let f = match t {
             fir::Type::Liste(e) => *r.relacher_listes.get(&autonome::listes::Espece::de(e)).expect("soutien de cette espèce de listes"),
+            fir::Type::Dict(e) => *r.relacher_dicts.get(&autonome::dicts::Espece::de(e)).expect("soutien de cette espèce de dictionnaires"),
             _ => r.relacher,
         };
         b.ins().call(f, &[self.ctx, v]);
     }
 
-    /// Écrit un local Texte ou Liste avec une valeur dont on possède la
+    /// Écrit un local Texte, Liste ou Dict avec une valeur dont on possède la
     /// référence : l'ancienne est relâchée (après, pour le cas où c'est la
     /// même).
     fn ecrire_texte(&mut self, b: &mut FunctionBuilder, l: fir::Local, v: ir::Value) {
@@ -537,8 +553,9 @@ impl<'f> Corps<'f> {
         self.relacher_ref(b, t, ancien);
     }
 
-    /// Écrit dans `dst` l'élément de liste `w` (un mot) : un texte est
-    /// retenu (la liste garde le sien).
+    /// Écrit dans `dst` l'élément de liste ou la valeur de dictionnaire `w`
+    /// (un mot) : un texte ou une liste est retenu (le conteneur garde le
+    /// sien).
     fn ecrire_element(&mut self, b: &mut FunctionBuilder, dst: fir::Local, w: ir::Value) {
         match self.f.type_de(dst) {
             t if t.compte() => {
@@ -552,8 +569,8 @@ impl<'f> Corps<'f> {
         }
     }
 
-    /// La valeur `l` en élément de liste ; un texte ou une liste retenu
-    /// (pour la liste).
+    /// La valeur `l` en élément de liste ou en valeur de dictionnaire ; un
+    /// texte ou une liste retenu (pour le conteneur).
     fn mot_retenu(&mut self, b: &mut FunctionBuilder, l: fir::Local) -> ir::Value {
         let t = self.f.type_de(l);
         let v = self.un(b, l);
@@ -561,6 +578,12 @@ impl<'f> Corps<'f> {
             self.retenir_texte(b, v);
         }
         en_mot(b, t, v)
+    }
+
+    /// Fonction qui écrit une clé du dictionnaire `dict`.
+    fn poser_dict(&self, d: &autonome::dicts::Dicts, dict: fir::Local) -> Result<FuncId, String> {
+        let e = autonome::dicts::Espece::de(valeur_de(self.f.type_de(dict))?);
+        d.poser.get(&e).copied().ok_or_else(|| "écriture d'une clé non déclarée".to_string())
     }
 
     /// 1 si les éléments de `liste` sont des références comptées (textes,
@@ -1686,6 +1709,140 @@ impl<'f> Corps<'f> {
                 let v = r.appeler(b, f, &[self.ctx, q])[0];
                 self.ecrire_texte(b, *dst, v);
             }
+            I::DictNeuf { dst, paires } => {
+                let d = r.dicts()?;
+                let n = b.ins().iconst(types::I64, paires.len() as i64);
+                let q = r.appeler(b, d.neuf, &[self.ctx, n])[0];
+                if !paires.is_empty() {
+                    let poser = self.poser_dict(&d, *dst)?;
+                    for (k, v) in paires {
+                        let w = self.mot_retenu(b, *v);
+                        let cle = self.un(b, *k);
+                        r.appeler(b, poser, &[self.ctx, q, cle, w]);
+                    }
+                }
+                self.ecrire_texte(b, *dst, q);
+            }
+            I::LongueurDict { dst, dict } => {
+                let q = self.un(b, *dict);
+                let n = b.ins().load(types::I64, MEM, q, autonome::dicts::LONGUEUR);
+                self.ecrire(b, *dst, n);
+            }
+            I::LireDict { dst, dict, cle, echec } => {
+                let f = r.dicts()?.chercher.ok_or("recherche d'une clé non déclarée")?;
+                let (q, k) = (self.un(b, *dict), self.un(b, *cle));
+                let x = r.appeler(b, f, &[q, k])[0];
+                let (absente, presente) = (b.create_block(), b.create_block());
+                b.ins().brif(x, presente, &[], absente, &[]);
+                b.switch_to_block(absente);
+                // L'erreur garde la clé (`autonome::CODE_CLE`).
+                self.retenir_texte(b, k);
+                let zero = b.ins().iconst(types::I64, 0);
+                self.lever(b, autonome::CODE_CLE, k, zero);
+                let bloc = self.bloc_echec(b, *echec);
+                b.ins().jump(bloc, &[]);
+                b.switch_to_block(presente);
+                let w = b.ins().load(types::I64, MEM, x, autonome::dicts::VALEUR);
+                self.ecrire_element(b, *dst, w);
+            }
+            I::PoserDict { dict, cle, valeur } => {
+                let poser = self.poser_dict(&r.dicts()?, *dict)?;
+                let w = self.mot_retenu(b, *valeur);
+                let (q, k) = (self.un(b, *dict), self.un(b, *cle));
+                r.appeler(b, poser, &[self.ctx, q, k, w]);
+            }
+            I::ContientDict { dst, dict, cle } => {
+                let f = r.dicts()?.chercher.ok_or("recherche d'une clé non déclarée")?;
+                let (q, k) = (self.un(b, *dict), self.un(b, *cle));
+                let x = r.appeler(b, f, &[q, k])[0];
+                let oui = b.ins().icmp_imm_s(IntCC::NotEqual, x, 0);
+                self.ecrire(b, *dst, oui);
+            }
+            I::ObtenirDict { dst, dict, cle, defaut } => {
+                let f = r.dicts()?.chercher.ok_or("recherche d'une clé non déclarée")?;
+                let (q, k) = (self.un(b, *dict), self.un(b, *cle));
+                let x = r.appeler(b, f, &[q, k])[0];
+                let v = self.un(b, *defaut);
+                let d = en_mot(b, self.f.type_de(*defaut), v);
+                let (presente, suite) = (b.create_block(), b.create_block());
+                b.append_block_param(suite, types::I64);
+                b.ins().brif(x, presente, &[], suite, &[ir::BlockArg::Value(d)]);
+                b.switch_to_block(presente);
+                let w = b.ins().load(types::I64, MEM, x, autonome::dicts::VALEUR);
+                b.ins().jump(suite, &[ir::BlockArg::Value(w)]);
+                b.switch_to_block(suite);
+                let w = b.block_params(suite)[0];
+                self.ecrire_element(b, *dst, w);
+            }
+            I::RetirerDict { dict, cle } => {
+                let f = r.dicts()?.retirer.ok_or("« retirer » non déclarée")?;
+                let (q, k) = (self.un(b, *dict), self.un(b, *cle));
+                let w = r.appeler(b, f, &[self.ctx, q, k])[0];
+                let t = valeur_de(self.f.type_de(*dict))?.type_();
+                if t.compte() {
+                    self.relacher_ref(b, t, w);
+                }
+            }
+            I::ViderDict { dict } => {
+                let e = autonome::dicts::Espece::de(valeur_de(self.f.type_de(*dict))?);
+                let f = *r.dicts()?.vider.get(&e).ok_or("« vider » d'un dictionnaire non déclarée")?;
+                let q = self.un(b, *dict);
+                r.appeler(b, f, &[self.ctx, q]);
+            }
+            I::CopierDict { dst, dict } => {
+                let f = r.dicts()?.copier.ok_or("« copier » d'un dictionnaire non déclarée")?;
+                let e = valeur_de(self.f.type_de(*dict))?;
+                let q = self.un(b, *dict);
+                let comptes = b.ins().iconst(types::I64, i64::from(e.compte()));
+                let v = r.appeler(b, f, &[self.ctx, q, comptes])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::CopieProfondeDict { dst, dict } => {
+                let e = valeur_de(self.f.type_de(*dict))?;
+                let q = self.un(b, *dict);
+                let v = if let autonome::dicts::Espece::Listes(l) = autonome::dicts::Espece::de(e) {
+                    let f = *r.dicts()?.copie_profonde.get(&l).ok_or("copie profonde d'un dictionnaire non déclarée")?;
+                    r.appeler(b, f, &[self.ctx, q])[0]
+                } else {
+                    let f = r.dicts()?.copier.ok_or("« copier » d'un dictionnaire non déclarée")?;
+                    let comptes = b.ins().iconst(types::I64, i64::from(e.compte()));
+                    r.appeler(b, f, &[self.ctx, q, comptes])[0]
+                };
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::MettreAJourDict { dict, autre } => {
+                let e = autonome::dicts::Espece::de(valeur_de(self.f.type_de(*dict))?);
+                let f = *r.dicts()?.mettre_a_jour.get(&e).ok_or("« mettre_a_jour » non déclarée")?;
+                let (q, x) = (self.un(b, *dict), self.un(b, *autre));
+                r.appeler(b, f, &[self.ctx, q, x]);
+            }
+            I::DictsEgaux { dst, a, b: rhs } => {
+                let c = autonome::dicts::Comparaison::de(valeur_de(self.f.type_de(*a))?, valeur_de(self.f.type_de(*rhs))?);
+                let f = *r.dicts()?.egaux.get(&c).ok_or("« = » de dictionnaires non déclaré")?;
+                let (x, y) = (self.un(b, *a), self.un(b, *rhs));
+                let res = r.appeler(b, f, &[self.ctx, x, y])[0];
+                let v = b.ins().ireduce(types::I8, res);
+                self.ecrire(b, *dst, v);
+            }
+            I::DictEnTexte { dst, dict } => {
+                let e = valeur_de(self.f.type_de(*dict))?;
+                let f = *r.dicts()?.en_texte.get(&autonome::dicts::code(e)).ok_or("dictionnaire mis en texte non déclaré")?;
+                let q = self.un(b, *dict);
+                let v = r.appeler(b, f, &[self.ctx, q])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
+            I::ClesDict { dst, dict } | I::ValeursDict { dst, dict } => {
+                let f = r.dicts()?.colonne.ok_or("liste des clés ou des valeurs non déclarée")?;
+                let (colonne, comptes) = match instr {
+                    I::ClesDict { .. } => (autonome::dicts::COLONNE_CLES, true),
+                    _ => (autonome::dicts::COLONNE_VALEURS, valeur_de(self.f.type_de(*dict))?.compte()),
+                };
+                let q = self.un(b, *dict);
+                let colonne = b.ins().iconst(types::I64, colonne);
+                let comptes = b.ins().iconst(types::I64, i64::from(comptes));
+                let v = r.appeler(b, f, &[self.ctx, q, colonne, comptes])[0];
+                self.ecrire_texte(b, *dst, v);
+            }
             I::FonctionReelle { dst, f, src } => {
                 let x = self.un(b, *src);
                 let v = fonctions_reelles::fonction_reelle(b, *f, x);
@@ -2032,6 +2189,14 @@ fn element_de(t: fir::Type) -> Result<fir::Element, String> {
     match t {
         fir::Type::Liste(e) => Ok(e),
         autre => Err(format!("liste attendue, {autre:?} trouvé")),
+    }
+}
+
+/// Type des valeurs d'un local dictionnaire.
+fn valeur_de(t: fir::Type) -> Result<fir::Element, String> {
+    match t {
+        fir::Type::Dict(e) => Ok(e),
+        autre => Err(format!("dictionnaire attendu, {autre:?} trouvé")),
     }
 }
 

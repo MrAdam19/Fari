@@ -214,7 +214,7 @@ fn autonome_textes_instrumente() {
     compiler_instrumente(&d, "double", "double");
     let c = Command::new(FARI).args(["compiler", "prog.fari"]).args(option_cible()).env("FARI_INSTRUMENTE", "oui").current_dir(&d).output().unwrap();
     assert_eq!(c.status.code(), Some(2));
-    assert_eq!(texte(&c.stderr), "fari compiler : FARI_INSTRUMENTE=« oui » inconnu (1, fuite ou double ; réservé aux tests)\n");
+    assert_eq!(texte(&c.stderr), "fari compiler : FARI_INSTRUMENTE=« oui » inconnu (1, collisions, fuite ou double ; réservé aux tests)\n");
     let c = Command::new(FARI)
         .args(["compiler", "prog.fari", "--socle", "-o", &exe("socle")])
         .args(option_cible())

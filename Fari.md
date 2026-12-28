@@ -334,8 +334,8 @@ régression pour chaque fonctionnalité/correction (dans
   pas le défaut (il n'est pas rangé). L'ordre des clés, le partage et la
   clé absente ne changent pas. Pas de dictionnaire typé dans un autre
   dictionnaire ou une liste typés. Un `dict` sans type accepte toujours
-  tout. Compilé : avec le socle, mêmes règles et mêmes messages ; pas
-  encore sans runtime (niveau 4)
+  tout. Compilé : avec le socle, et sans runtime (niveau 4) avec les
+  mêmes règles et les mêmes messages (voir [`COMPILATION.md`](COMPILATION.md))
 - Concurrence : `partage(v)` (cellule thread-safe), `fil(fonction, …)`
   (vrai thread OS), `attendre_fil(f)` / `attendre_fils([f…])`
 - Commandes : `$ ls -la | grep x` (instruction ; suite sur plusieurs lignes

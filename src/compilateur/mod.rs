@@ -170,9 +170,10 @@ fn instrumentation_demandee() -> Result<(Instrumentation, String), String> {
     let i = match v.as_str() {
         "" => Instrumentation::Aucune,
         "1" => Instrumentation::Verifiee,
+        "collisions" => Instrumentation::Collisions,
         "fuite" => Instrumentation::FuiteVoulue,
         "double" => Instrumentation::DoubleVoulue,
-        autre => return Err(format!("fari compiler : {VARIABLE_INSTRUMENTE}=« {autre} » inconnu (1, fuite ou double ; réservé aux tests)")),
+        autre => return Err(format!("fari compiler : {VARIABLE_INSTRUMENTE}=« {autre} » inconnu (1, collisions, fuite ou double ; réservé aux tests)")),
     };
     Ok((i, v))
 }

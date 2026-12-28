@@ -19,8 +19,9 @@
 //!   bloc (compte de références, longueur, octets UTF-8), alloué par le code
 //!   produit lui-même.
 //! - Sans runtime, une liste `liste[T]` est de type `Liste` : l'adresse
-//!   d'un bloc compté, dont les éléments sont dans un bloc à part.
-//! - Une variable `Dyn`, `Texte` ou `Liste` possède sa valeur : y écrire libère
+//!   d'un bloc compté, dont les éléments sont dans un bloc à part. De même
+//!   un dictionnaire `dict[texte, V]`, de type `Dict`, et ses entrées.
+//! - Une variable `Dyn`, `Texte`, `Liste` ou `Dict` possède sa valeur : y écrire libère
 //!   l'ancienne, et toutes sont libérées à la sortie de la fonction. Le
 //!   générateur s'en charge ; l'IR n'a pas d'instruction de libération.
 //! - Une instruction qui peut échouer porte un [`SiEchec`] : la ligne du
@@ -52,9 +53,16 @@ pub enum Type {
     /// un bloc à part, qui grandit. Une liste neuve a un compte de 1 ; elle
     /// est libérée (et ses textes relâchés) quand son compte tombe à zéro.
     Liste(Element),
+    /// Dictionnaire sans runtime (niveau 4 seulement), aux clés textes et
+    /// aux valeurs du type donné : l'adresse d'un bloc compté, dont les
+    /// entrées (dans l'ordre où elles sont ajoutées) et leur table de
+    /// hachage sont dans un bloc à part. Partagé comme une liste : ses
+    /// copies voient ses changements. Aucun autre conteneur n'en contient.
+    Dict(Element),
 }
 
-/// Type des éléments d'une liste sans runtime (`liste[T]`).
+/// Type des éléments d'une liste (`liste[T]`), ou des valeurs d'un
+/// dictionnaire (`dict[texte, V]`), sans runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Element {
     Entier,
@@ -114,8 +122,8 @@ impl Element {
     }
 
     /// Type des éléments d'une liste dont les éléments sont de type `t`
-    /// (`None` : sans runtime, une liste n'en contient pas ; ou une liste
-    /// trop profonde).
+    /// (`None` : sans runtime, une liste n'en contient pas, comme un
+    /// dictionnaire ; ou une liste trop profonde).
     pub fn de(t: Type) -> Option<Element> {
         match t {
             Type::Entier => Some(Element::Entier),
@@ -123,7 +131,7 @@ impl Element {
             Type::Bool => Some(Element::Bool),
             Type::Texte => Some(Element::Texte),
             Type::Liste(e) => e.code_liste().map(|c| Element::Liste(Ligne(c))),
-            Type::Dyn => None,
+            Type::Dyn | Type::Dict(_) => None,
         }
     }
 
@@ -163,10 +171,10 @@ impl Element {
 }
 
 impl Type {
-    /// Une référence comptée sans runtime (texte, liste) : un local de ce
-    /// type possède sa valeur.
+    /// Une référence comptée sans runtime (texte, liste, dictionnaire) : un
+    /// local de ce type possède sa valeur.
     pub fn compte(self) -> bool {
-        matches!(self, Type::Texte | Type::Liste(_))
+        matches!(self, Type::Texte | Type::Liste(_) | Type::Dict(_))
     }
 }
 
@@ -687,6 +695,50 @@ pub enum Instr {
     /// La liste écrite comme `dist` l'écrit (`dst` : `Texte`) : `[1, 2.5,
     /// vrai, "a"]`, les `"` d'un texte précédés de `\` (niveau 4).
     ListeEnTexte { dst: Local, liste: Local },
+    /// Dictionnaire neuf fait des `paires` (clé `Texte`, valeur du type de
+    /// ses valeurs), dans l'ordre : une clé déjà donnée garde sa place et
+    /// prend la dernière valeur (niveau 4). La mémoire épuisée arrête le
+    /// programme.
+    DictNeuf { dst: Local, paires: Vec<(Local, Local)> },
+    /// Nombre de clés d'un dictionnaire (`dst` : `Entier`, niveau 4).
+    LongueurDict { dst: Local, dict: Local },
+    /// `dict[cle]` (`cle` : `Texte`) ; sans cette clé, « Clé 'k'
+    /// introuvable. » (niveau 4).
+    LireDict { dst: Local, dict: Local, cle: Local, echec: SiEchec },
+    /// `dict[cle] <- valeur` : une clé neuve va à la fin, une clé présente
+    /// garde sa place (niveau 4).
+    PoserDict { dict: Local, cle: Local, valeur: Local },
+    /// `cle in dict` (`dst` : `Bool`) (niveau 4).
+    ContientDict { dst: Local, dict: Local, cle: Local },
+    /// `dict.obtenir(cle, defaut)` (`defaut` : du type des valeurs)
+    /// (niveau 4).
+    ObtenirDict { dst: Local, dict: Local, cle: Local, defaut: Local },
+    /// `dict.retirer(cle)`, sans sa valeur : les autres clés gardent leur
+    /// ordre ; rien si la clé est absente (niveau 4).
+    RetirerDict { dict: Local, cle: Local },
+    /// `dict.vider()` (niveau 4).
+    ViderDict { dict: Local },
+    /// `dict.copier()` : un dictionnaire neuf du même type (niveau 4).
+    CopierDict { dst: Local, dict: Local },
+    /// `copie_profonde(dict)` : un dictionnaire neuf du même type, ses
+    /// listes copiées en profondeur (niveau 4).
+    CopieProfondeDict { dst: Local, dict: Local },
+    /// `dict.mettre_a_jour(autre)`, deux dictionnaires du même type (le même
+    /// peut-être) : chaque clé d'`autre` posée, dans l'ordre (niveau 4).
+    MettreAJourDict { dict: Local, autre: Local },
+    /// `a = b` entre deux dictionnaires (`dst` : `Bool`) : le même, ou
+    /// autant de clés, les mêmes, aux valeurs égales (comme
+    /// `ContientListe`), dans n'importe quel ordre (niveau 4).
+    DictsEgaux { dst: Local, a: Local, b: Local },
+    /// Le dictionnaire écrit comme `dist` l'écrit (`dst` : `Texte`) :
+    /// `{a: 1, b: 2}`, les valeurs comme dans une liste (niveau 4).
+    DictEnTexte { dst: Local, dict: Local },
+    /// `dict.cles()` (`dst` : une liste de textes neuve), dans l'ordre
+    /// (niveau 4).
+    ClesDict { dst: Local, dict: Local },
+    /// `dict.valeurs()` (`dst` : une liste neuve du type des valeurs), dans
+    /// l'ordre des clés (niveau 4).
+    ValeursDict { dst: Local, dict: Local },
 }
 
 /// Morceau d'une ligne écrite par [`Instr::Ecrire`].
@@ -740,13 +792,17 @@ impl Instr {
             | RemplacerCaractere { dst, .. } | ListeNeuve { dst, .. } | LongueurListe { dst, .. }
             | LireListe { dst, .. } | ElementListe { dst, .. } | RetirerListe { dst, .. } | CopierListe { dst, .. }
             | CopieProfondeListe { dst, .. } | ConcatenerListes { dst, .. } | RepeterListe { dst, .. } | TrancheListe { dst, .. }
-            | ContientListe { dst, .. } | ListesEgales { dst, .. } | ListeEnTexte { dst, .. } => Some(*dst),
+            | ContientListe { dst, .. } | ListesEgales { dst, .. } | ListeEnTexte { dst, .. }
+            | DictNeuf { dst, .. } | LongueurDict { dst, .. } | LireDict { dst, .. } | ContientDict { dst, .. }
+            | ObtenirDict { dst, .. } | CopierDict { dst, .. } | CopieProfondeDict { dst, .. } | DictsEgaux { dst, .. }
+            | DictEnTexte { dst, .. } | ClesDict { dst, .. } | ValeursDict { dst, .. } => Some(*dst),
             IndexerEcrire { texte, .. } | TrancheEcrire { texte, .. } => Some(*texte),
             Appel { dst, .. } => *dst,
             Verifier { .. } | NaitreListe { .. } | MarquerListe { .. } | EffacerMarques { .. } | ControlerMarques { .. } | Afficher { .. } | EcrireGlobale { .. } | Lever { .. } | LeverValeur { .. } | Ajouter { .. }
             | DictPoser { .. } | DictNoterCle { .. } | Remettre { .. } | Oublier { .. } | Echouer { .. } | EcrireResultat { .. }
             | NoterLigne { .. } | Ecrire { .. } | LeverAvecValeur { .. } | EcrireListe { .. } | AjouterListe { .. }
-            | InsererListe { .. } | ViderListe { .. } | TrierListe { .. } => None,
+            | InsererListe { .. } | ViderListe { .. } | TrierListe { .. } | PoserDict { .. } | RetirerDict { .. }
+            | ViderDict { .. } | MettreAJourDict { .. } => None,
         }
     }
 
@@ -762,7 +818,7 @@ impl Instr {
             | Contient { echec, .. } | Predefinie { echec, .. } | Remettre { echec, .. } | Echouer { echec }
             | AppelValeur { echec, .. } | Ecrire { echec, .. } | LeverAvecValeur { echec, .. }
             | IndexTexte { echec, .. } | RemplacerCaractere { echec, .. } | LireListe { echec, .. }
-            | EcrireListe { echec, .. } | RetirerListe { echec, .. } => Some(*echec),
+            | EcrireListe { echec, .. } | RetirerListe { echec, .. } | LireDict { echec, .. } => Some(*echec),
             _ => None,
         }
     }
@@ -837,6 +893,12 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
         match local(l)? {
             Liste(e) => Ok(e),
             t => Err(format!("{quoi} : local {} de type {t:?}, liste attendue", l.0)),
+        }
+    };
+    let dict = |l: Local, quoi: &str| -> Result<Element, String> {
+        match local(l)? {
+            Dict(e) => Ok(e),
+            t => Err(format!("{quoi} : local {} de type {t:?}, dictionnaire attendu", l.0)),
         }
     };
     let attendu = |a: Attendu| match a {
@@ -1144,6 +1206,43 @@ fn verifier_fonction(m: &Module, f: &Fonction) -> Result<(), String> {
                     }
                     Instr::ListesEgales { dst, a, b } => { liste(*a, "=")?; liste(*b, "=")?; est(*dst, Bool, "=") }
                     Instr::ListeEnTexte { dst, liste: l } => { liste(*l, "en texte")?; est(*dst, Texte, "en texte") }
+                    Instr::DictNeuf { dst, paires } => {
+                        let e = dict(*dst, "dictionnaire neuf")?;
+                        for (k, v) in paires { est(*k, Texte, "clé")?; est(*v, e.type_(), "valeur")?; }
+                        Ok(())
+                    }
+                    Instr::LongueurDict { dst, dict: d } => { dict(*d, "longueur")?; est(*dst, Entier, "longueur") }
+                    Instr::LireDict { dst, dict: d, cle, .. } => {
+                        let e = dict(*d, "lire")?;
+                        est(*cle, Texte, "lire")?; est(*dst, e.type_(), "lire")
+                    }
+                    Instr::PoserDict { dict: d, cle, valeur } => {
+                        let e = dict(*d, "poser")?;
+                        est(*cle, Texte, "poser")?; est(*valeur, e.type_(), "poser")
+                    }
+                    Instr::ContientDict { dst, dict: d, cle } => {
+                        dict(*d, "in")?;
+                        est(*cle, Texte, "in")?; est(*dst, Bool, "in")
+                    }
+                    Instr::ObtenirDict { dst, dict: d, cle, defaut } => {
+                        let e = dict(*d, "obtenir")?;
+                        est(*cle, Texte, "obtenir")?; est(*defaut, e.type_(), "obtenir")?; est(*dst, e.type_(), "obtenir")
+                    }
+                    Instr::RetirerDict { dict: d, cle } => { dict(*d, "retirer")?; est(*cle, Texte, "retirer") }
+                    Instr::ViderDict { dict: d } => dict(*d, "vider").map(|_| ()),
+                    Instr::CopierDict { dst, dict: d } => { let e = dict(*d, "copier")?; est(*dst, Dict(e), "copier") }
+                    Instr::CopieProfondeDict { dst, dict: d } => {
+                        let e = dict(*d, "copie profonde")?;
+                        est(*dst, Dict(e), "copie profonde")
+                    }
+                    Instr::MettreAJourDict { dict: d, autre } => {
+                        let e = dict(*d, "mettre à jour")?;
+                        est(*autre, Dict(e), "mettre à jour")
+                    }
+                    Instr::DictsEgaux { dst, a, b } => { dict(*a, "=")?; dict(*b, "=")?; est(*dst, Bool, "=") }
+                    Instr::DictEnTexte { dst, dict: d } => { dict(*d, "en texte")?; est(*dst, Texte, "en texte") }
+                    Instr::ClesDict { dst, dict: d } => { dict(*d, "clés")?; est(*dst, Liste(Element::Texte), "clés") }
+                    Instr::ValeursDict { dst, dict: d } => { let e = dict(*d, "valeurs")?; est(*dst, Liste(e), "valeurs") }
                     Instr::Ecrire { morceaux, .. } => {
                         for m in morceaux {
                             match m {
@@ -1374,6 +1473,26 @@ impl fmt::Display for AffInstr<'_> {
             Instr::ContientListe { dst, liste, valeur } => write!(f, "{} = {} in.l {}", v(dst), v(valeur), v(liste)),
             Instr::ListesEgales { dst, a, b } => write!(f, "{} = {} =.l {}", v(dst), v(a), v(b)),
             Instr::ListeEnTexte { dst, liste } => write!(f, "{} = texte.l {}", v(dst), v(liste)),
+            Instr::DictNeuf { dst, paires } => {
+                let p: Vec<String> = paires.iter().map(|(k, x)| format!("{}: {}", v(k), v(x))).collect();
+                write!(f, "{} = dict.d {{{}}}", v(dst), p.join(", "))
+            }
+            Instr::LongueurDict { dst, dict } => write!(f, "{} = longueur.d {}", v(dst), v(dict)),
+            Instr::LireDict { dst, dict, cle, echec } => write!(f, "{} = {}[{}].d{}", v(dst), v(dict), v(cle), e(echec)),
+            Instr::PoserDict { dict, cle, valeur } => write!(f, "{}[{}].d <- {}", v(dict), v(cle), v(valeur)),
+            Instr::ContientDict { dst, dict, cle } => write!(f, "{} = {} in.d {}", v(dst), v(cle), v(dict)),
+            Instr::ObtenirDict { dst, dict, cle, defaut } => {
+                write!(f, "{} = {}.obtenir.d({}, {})", v(dst), v(dict), v(cle), v(defaut))
+            }
+            Instr::RetirerDict { dict, cle } => write!(f, "{}.retirer.d({})", v(dict), v(cle)),
+            Instr::ViderDict { dict } => write!(f, "{}.vider.d()", v(dict)),
+            Instr::CopierDict { dst, dict } => write!(f, "{} = copie.d {}", v(dst), v(dict)),
+            Instr::CopieProfondeDict { dst, dict } => write!(f, "{} = copie_profonde.d {}", v(dst), v(dict)),
+            Instr::MettreAJourDict { dict, autre } => write!(f, "{}.mettre_a_jour.d({})", v(dict), v(autre)),
+            Instr::DictsEgaux { dst, a, b } => write!(f, "{} = {} =.d {}", v(dst), v(a), v(b)),
+            Instr::DictEnTexte { dst, dict } => write!(f, "{} = texte.d {}", v(dst), v(dict)),
+            Instr::ClesDict { dst, dict } => write!(f, "{} = clés.d {}", v(dst), v(dict)),
+            Instr::ValeursDict { dst, dict } => write!(f, "{} = valeurs.d {}", v(dst), v(dict)),
             Instr::AppelValeur { dst, fonction, args, ligne, echec } => {
                 let a: Vec<String> = args.iter().map(v).collect();
                 write!(f, "{} = {}({}) ligne {ligne}{}", v(dst), v(fonction), a.join(", "), e(echec))
@@ -1647,6 +1766,79 @@ mod tests {
         refus(Instr::CopieProfondeListe { dst: r, liste: mat }, "copie profonde");
         refus(Instr::TrierListe { liste: i }, "trier");
         refus(Instr::Ecrire { morceaux: vec![Morceau::Valeur(r)], echec: SiEchec::remonter(1) }, "écrire");
+    }
+
+    #[test]
+    fn dicts_sans_runtime() {
+        let mut m = Module::default();
+        m.fichier = m.texte("essai.fari");
+        let ab = m.texte("ab");
+        let mut f = Fonction::nouvelle("principal", &[], None);
+        let ligne = Element::de(Type::Liste(Element::Entier)).unwrap();
+        let (de, dl) = (Type::Dict(Element::Entier), Type::Dict(ligne));
+        let (d, a, n, k, l, c) = (f.local(de), f.local(de), f.local(Type::Entier), f.local(Type::Texte), f.local(dl), f.local(Type::Bool));
+        let (li, cles, vals, lignes, r) = (f.local(Type::Liste(Element::Entier)), f.local(Type::Liste(Element::Texte)),
+            f.local(Type::Liste(Element::Entier)), f.local(Type::Liste(ligne)), f.local(Type::Reel));
+        f.blocs[0].instrs = vec![
+            Instr::Constante { dst: n, val: Constante::Entier(2) },
+            Instr::Constante { dst: r, val: Constante::Reel(2.0) },
+            Instr::TexteConstant { dst: k, texte: ab },
+            Instr::DictNeuf { dst: d, paires: vec![(k, n), (k, n)] },
+            Instr::DictNeuf { dst: a, paires: vec![] },
+            Instr::LongueurDict { dst: n, dict: d },
+            Instr::LireDict { dst: n, dict: d, cle: k, echec: SiEchec::remonter(1) },
+            Instr::PoserDict { dict: a, cle: k, valeur: n },
+            Instr::ContientDict { dst: c, dict: d, cle: k },
+            Instr::ObtenirDict { dst: n, dict: d, cle: k, defaut: n },
+            Instr::RetirerDict { dict: d, cle: k },
+            Instr::CopierDict { dst: a, dict: d },
+            Instr::MettreAJourDict { dict: d, autre: a },
+            Instr::DictsEgaux { dst: c, a: d, b: l },
+            Instr::DictEnTexte { dst: k, dict: d },
+            Instr::ClesDict { dst: cles, dict: d },
+            Instr::ValeursDict { dst: vals, dict: d },
+            Instr::ListeNeuve { dst: li, elements: vec![] },
+            Instr::DictNeuf { dst: l, paires: vec![(k, li)] },
+            Instr::LireDict { dst: li, dict: l, cle: k, echec: SiEchec::remonter(2) },
+            Instr::ValeursDict { dst: lignes, dict: l },
+            Instr::CopieProfondeDict { dst: l, dict: l },
+            Instr::ViderDict { dict: l },
+        ];
+        f.blocs[0].fin = Fin::Rendre(None);
+        m.principale = m.ajouter(f);
+        verifier(&m).unwrap();
+        autonome(&m).unwrap();
+        let texte = m.to_string();
+        for attendu in ["v0 = dict.d {v3: v2, v3: v2}", "v2 = v0[v3].d", "v1[v3].d <- v2", "v5 = v3 in.d v0", "v2 = v0.obtenir.d(v3, v2)",
+            "v0.retirer.d(v3)", "v0.mettre_a_jour.d(v1)", "v5 = v0 =.d v4", "v7 = clés.d v0", "v9 = valeurs.d v4", "v4 = copie_profonde.d v4", "v4.vider.d()"]
+        {
+            assert!(texte.contains(attendu), "{attendu} : {texte}");
+        }
+        assert!(de.compte() && dl.compte());
+        // Aucun autre conteneur ne contient de dictionnaire.
+        assert_eq!(Element::de(de), None);
+        assert!(Instr::LireDict { dst: n, dict: d, cle: k, echec: SiEchec::remonter(7) }.echec().is_some());
+        assert_eq!(Instr::PoserDict { dict: d, cle: k, valeur: n }.destination(), None);
+        let refus = |i: Instr, quoi: &str| {
+            let mut m = m.clone();
+            m.fonctions[0].blocs[0].instrs.push(i);
+            let e = verifier(&m).unwrap_err();
+            assert!(e.contains(quoi), "{e}");
+        };
+        // Une clé est un texte, une valeur du type de ses valeurs ; deux
+        // dictionnaires du même type pour mettre à jour ; un dictionnaire
+        // ne s'écrit pas directement.
+        refus(Instr::PoserDict { dict: d, cle: n, valeur: n }, "poser");
+        refus(Instr::PoserDict { dict: d, cle: k, valeur: r }, "poser");
+        refus(Instr::DictNeuf { dst: d, paires: vec![(k, r)] }, "valeur");
+        refus(Instr::DictNeuf { dst: d, paires: vec![(n, n)] }, "clé");
+        refus(Instr::ObtenirDict { dst: n, dict: d, cle: k, defaut: r }, "obtenir");
+        refus(Instr::LireDict { dst: k, dict: d, cle: k, echec: SiEchec::remonter(1) }, "lire");
+        refus(Instr::MettreAJourDict { dict: d, autre: l }, "mettre à jour");
+        refus(Instr::ClesDict { dst: vals, dict: d }, "clés");
+        refus(Instr::ValeursDict { dst: vals, dict: l }, "valeurs");
+        refus(Instr::LongueurDict { dst: n, dict: cles }, "dictionnaire attendu");
+        refus(Instr::Ecrire { morceaux: vec![Morceau::Valeur(d)], echec: SiEchec::remonter(1) }, "écrire");
     }
 
     #[test]
