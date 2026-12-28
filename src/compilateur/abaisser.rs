@@ -16,6 +16,7 @@ use crate::typage::{est_statique, statique_de, Statique};
 use fari_commun::types_liste::{TypeConteneur, TypeElement, TypeListe};
 
 mod dicts;
+mod ecrit;
 mod listes;
 use listes::SansType;
 
@@ -492,6 +493,9 @@ struct Corps<'s, 'a, 'p> {
     /// endroit annoté `liste[T]`), par local ; employées sur-le-champ, jamais
     /// rangées (voir `listes`).
     sans_type: HashMap<fir::Local, SansType>,
+    /// Sans runtime : affectation `obj[index] <- valeur` dont la valeur est en
+    /// cours, pour le message qui en refuse le calcul.
+    ecriture: Option<(&'p Expr, &'p Expr, &'p Expr)>,
 }
 
 /// Origine d'un entier sans type, sans runtime.
@@ -551,6 +555,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             libres: HashMap::new(),
             attentes: HashMap::new(),
             sans_type: HashMap::new(),
+            ecriture: None,
         };
         c.corps_de_fonction(corps_ast, info_ligne)
     }
@@ -583,6 +588,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             libres: HashMap::new(),
             attentes: HashMap::new(),
             sans_type: HashMap::new(),
+            ecriture: None,
         };
         c.corps_de_fonction(corps_ast, ligne)
     }
@@ -629,6 +635,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             libres: HashMap::new(),
             attentes: HashMap::new(),
             sans_type: HashMap::new(),
+            ecriture: None,
         };
         for (position, st) in programme.iter().enumerate() {
             c.position = position;
@@ -1411,7 +1418,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             }
             Stmt::Assign { target: AssignTarget::Index { obj, index }, value, .. } => {
                 // Comme l'interpréteur : la valeur, puis l'index, puis l'objet.
+                self.ecriture = self.s.autonome.then_some((obj, index, value));
                 let v = self.expr_entrante(value)?;
+                self.ecriture = None;
                 if self.s.autonome {
                     self.affecter_index_autonome(obj, index, v)?;
                 } else {
@@ -2129,12 +2138,12 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     }
                     _ => self.expr(right)?,
                 };
-                self.binop(&BinOp::Add, a, b)?
+                self.binop(&BinOp::Add, a, b, [left, right])?
             }
             Expr::BinOp { left, op, right } => {
                 let a = self.expr(left)?;
                 let b = self.expr(right)?;
-                self.binop(op, a, b)?
+                self.binop(op, a, b, [left, right])?
             }
             Expr::UnaryOp { op: UnOp::Not, expr } => {
                 let v = self.expr(expr)?;
@@ -2166,7 +2175,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
                     }
                     _ => {
                         if self.s.autonome && self.type_de(v.local) == Type::Entier {
-                            self.refuser_calcul_libre(&[v.local]);
+                            self.refuser_calcul_libre(&[(v.local, expr)]);
                         }
                         let d = self.en_dyn(v);
                         let dst = self.f.local(Type::Dyn);
@@ -2459,32 +2468,71 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
 
     /// Sans runtime : refus d'un calcul sur des entiers sans type (variable
     /// de boucle, entiers écrits en chiffres), qui seraient sans limite.
-    fn refuser_calcul_libre(&mut self, operandes: &[fir::Local]) {
-        let message = match operandes.iter().find_map(|l| self.libres.get(l)) {
-            Some(Libre::Parcours(n)) => format!(
+    /// `operandes` : chaque valeur, et l'expression qui l'a donnée. Le
+    /// message propose la variable typée à écrire, avec le code du programme
+    /// et un nom qu'il n'emploie pas.
+    fn refuser_calcul_libre(&mut self, operandes: &[(fir::Local, &Expr)]) {
+        // Une variable `entier` garde le registre de la valeur qu'elle a reçue
+        // (`quet n: entier <- d[k]`) : elle n'est pas en cause.
+        let typee = |e: &Expr| matches!(e, Expr::Ident(n) if self.lexical(n).is_some_and(|v| matches!(v.typee, Some(Statique::Entier))));
+        let trouve = operandes.iter().filter(|(_, e)| !typee(e)).find_map(|(l, e)| Some((self.libres.get(l)?, *e)));
+        let message = match trouve {
+            Some((Libre::Parcours(n), _)) => format!(
                 "calcul sur « {n} », variable de boucle : c'est un entier sans type (sans limite). Copiez-la dans une \
-                 variable typée (« quet k: entier <- {n} ») et calculez avec elle."),
-            Some(Libre::Boucle(n)) => format!(
+                 variable typée (« quet {k}: entier <- {n} ») et calculez avec elle.", k = self.nom_libre("k")),
+            Some((Libre::Boucle(n), _)) => format!(
                 "calcul sur « {n} », variable de boucle : c'est un entier sans type (sans limite). Écrivez \
                  « de {n}: entier <- … » et calculez avec elle."),
-            Some(Libre::Copie { nom: n, fonction }) => format!(
+            Some((Libre::Copie { nom: n, fonction }, _)) => format!(
                 "calcul sur « {n} », variable du niveau principal lue par « {fonction} » : dans la fonction, sa copie est \
-                 un entier sans type (sans limite). Copiez-la dans une variable typée (« quet k: entier <- {n} ») et \
-                 calculez avec elle."),
-            Some(Libre::Resultat(f)) => format!(
+                 un entier sans type (sans limite). Copiez-la dans une variable typée (« quet {k}: entier <- {n} ») et \
+                 calculez avec elle.", k = self.nom_libre("k")),
+            Some((Libre::Resultat(f), _)) => format!(
                 "calcul sur le résultat de « {f} » : c'est un entier sans type (sans limite). Mettez-le dans une variable \
-                 typée (« quet k: entier <- {f}(…) ») et calculez avec elle."),
-            Some(Libre::Element) => "calcul sur un élément de liste (« l[i] », « l.pop() ») : c'est un entier sans type \
-                 (sans limite). Mettez-le dans une variable typée (« quet k: entier <- l[i] ») et calculez avec elle."
-                .to_string(),
-            Some(Libre::Valeur) => "calcul sur une valeur de dictionnaire (« d[k] », « d.obtenir(k, …) ») : c'est un entier \
-                 sans type (sans limite). Mettez-la dans une variable typée (« quet n: entier <- d[k] ») et calculez avec elle."
-                .to_string(),
+                 typée (« quet {k}: entier <- {f}(…) ») et calculez avec elle.", k = self.nom_libre("k")),
+            Some((Libre::Element, e)) => self.conseil_lecture(e, "élément d'une liste", "un élément de liste (« l[i] », « l.pop() »)", "l[i]"),
+            Some((Libre::Valeur, e)) => self.conseil_lecture(
+                e, "valeur d'un dictionnaire", "une valeur de dictionnaire (« d[k] », « d.obtenir(k, …) »)", "d[k]"),
             None => "calcul entre entiers écrits en chiffres : sans type, ils sont sans limite. Écrivez le résultat, ou \
                      mettez l'un d'eux dans une variable typée (« quet n: entier <- … »)."
                 .to_string(),
         };
         self.refuser(message);
+    }
+
+    /// Message qui refuse un calcul sur l'entier lu par `e` dans une liste
+    /// ou un dictionnaire : la variable typée à écrire, puis le calcul (en
+    /// entier pour `d[k] +<- 1`, qui range aussi son résultat). Si `e` est
+    /// trop compliquée pour être récrite, `sorte` et `exemple`.
+    fn conseil_lecture(&self, e: &Expr, role: &str, sorte: &str, exemple: &str) -> String {
+        let fichier = super::modules::fichier_de(self.ligne);
+        let n = self.nom_libre("n");
+        let ecrite = ecrit::ecrire(e, fichier);
+        let sujet = ecrite.as_ref().map_or_else(|| sorte.to_string(), |t| format!("« {t} », {role}"));
+        // `d[k] <- d[k] + 1` : la valeur calculée doit revenir dans `d[k]`.
+        let rangee = self.ecriture.filter(|(obj, index, _)| ecrite.is_some() && ecrit::ecrire_index(obj, index, fichier) == ecrite);
+        let suite = match (&ecrite, rangee) {
+            (Some(lue), Some((.., valeur))) => match ecrit::ecrire_calcul_avec(valeur, lue, &n, fichier) {
+                Some(calcul) => format!("écrivez « {lue} <- {calcul} »"),
+                None => format!("calculez avec « {n} » et rangez le résultat (« {lue} <- … »)"),
+            },
+            _ => format!("calculez avec « {n} »"),
+        };
+        format!(
+            "calcul sur {sujet} : c'est un entier sans type (sans limite). Passez par une variable typée : \
+             « quet {n}: entier <- {} », puis {suite}.", ecrite.as_deref().unwrap_or(exemple))
+    }
+
+    /// Un nom de variable que le programme n'emploie pas, `prefere` si
+    /// possible.
+    fn nom_libre(&self, prefere: &str) -> String {
+        let a = self.s.analyse;
+        let pris = |nom: &str| {
+            let meme = |n: &str| super::modules::sans_marques(n) == nom;
+            a.noms_lies().any(meme) || a.fonctions.iter().any(|f| meme(f.nom))
+        };
+        let lettres = [prefere, "n", "k", "m", "x", "y", "z"].into_iter().map(str::to_string);
+        lettres.chain((2..).map(|i| format!("{prefere}{i}"))).find(|nom| !pris(nom)).expect("une suite sans fin")
     }
 
     fn incoherence(&self) -> Erreur {
@@ -2596,7 +2644,8 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
              Définissez-la au niveau principal (« savir {nom}(…) »).")))
     }
 
-    fn binop(&mut self, op: &BinOp, a: Val, b: Val) -> Result<Val, Erreur> {
+    /// `a op b`, dont les opérandes s'écrivent `ecrits` dans le programme.
+    fn binop(&mut self, op: &BinOp, a: Val, b: Val, ecrits: [&Expr; 2]) -> Result<Val, Erreur> {
         let (ta, tb) = (self.type_de(a.local), self.type_de(b.local));
         if self.s.autonome && (matches!(ta, Type::Dict(_)) || matches!(tb, Type::Dict(_))) {
             return Ok(self.binop_dict(op, a, b));
@@ -2662,7 +2711,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
         if self.s.autonome {
             if ta == Type::Entier && tb == Type::Entier {
-                self.refuser_calcul_libre(&[a.local, b.local]);
+                self.refuser_calcul_libre(&[(a.local, ecrits[0]), (b.local, ecrits[1])]);
             } else if numerique(ta) && numerique(tb) && *op == BinOp::FloorDiv {
                 self.refuser(format!(
                     "« // » avec un réel : son résultat est un entier ou un réel selon sa taille ; {SANS_RUNTIME}. \
@@ -2923,7 +2972,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Expr::BinOp { left, op: op @ (BinOp::Add | BinOp::Mul), right } => {
                 let a = self.expr_marquee(left)?;
                 let b = self.expr_marquee(right)?;
-                let v = self.binop(op, a, b)?;
+                let v = self.binop(op, a, b, [left, right])?;
                 Ok(self.marquer(v, false))
             }
             Expr::List(elements) => {
@@ -3763,6 +3812,7 @@ fn porte<'p>(s: &mut Partage<'_, 'p>, nom: &str, params: &'p [Param], cible: fir
         libres: HashMap::new(),
         attentes: HashMap::new(),
         sans_type: HashMap::new(),
+        ecriture: None,
     };
     // Les erreurs de la porte prennent la ligne de l'appel.
     let erreur = c.f.bloc();

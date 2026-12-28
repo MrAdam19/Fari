@@ -184,8 +184,11 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   après un retrait et quand le dictionnaire change pendant son parcours ;
   mêmes messages. Les formes non prises en charge (dictionnaire sans type,
   `obtenir` sans défaut, calcul direct sur `d[k]`…) sont refusées avec ce
-  qu'il faut écrire, et le socle les prend. `exemples/tris.fari`, une fois
-  annoté, se compile sans runtime (environ 24 Ko) avec la même sortie.
+  qu'il faut écrire, et le socle les prend. Pour un calcul direct sur `d[k]`
+  ou `l[i]`, le message donne la variable typée à écrire, avec le code du
+  programme (`quet n: entier <- scores["ana"]`, puis
+  `scores["ana"] <- n + 1`). `exemples/tris.fari`, une fois annoté, se
+  compile sans runtime (environ 24 Ko) avec la même sortie.
   Comparé à l'interpréteur et au socle (chaque type de valeurs, clés de
   même empreinte, milliers de clés, programmes au hasard, 13 erreurs,
   52 refus, charge dans 64 Mo d'espace d'adresses, mode instrumenté), sous

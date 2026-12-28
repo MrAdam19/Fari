@@ -205,7 +205,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
             Expr::BinOp { left, op: op @ (BinOp::Add | BinOp::Mul), right } => {
                 let a = self.expr_place(left, contexte)?;
                 let b = self.expr_place(right, contexte)?;
-                let v = self.binop(op, a, b)?;
+                let v = self.binop(op, a, b, [left, right])?;
                 Ok(self.naitre_autonome(v, t))
             }
             // Ses lignes vont à une place de leur type : un littéral y naît.

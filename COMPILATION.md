@@ -741,8 +741,9 @@ principal dans une fonction.
 - Comme dans l'interpréteur, un élément d'une `liste[entier]` (`l[i]`,
   `l.pop()`, la variable d'un parcours) est un entier sans type (sans
   limite) : il s'écrit, se compare, se range dans un `entier`, mais un
-  calcul direct avec lui est refusé, avec ce qu'il faut écrire
-  (`quet k: entier <- l[i]`).
+  calcul direct avec lui est refusé. Le message donne la variable typée à
+  écrire, avec le code du programme (`quet n: entier <- l[i]`, puis
+  `l[i] <- n + 1`).
 - Une liste est un bloc de 16 octets de l'allocateur des textes (compte,
   longueur, adresse des éléments) ; ses éléments sont dans un second bloc,
   8 octets chacun, remplacé par un bloc deux fois plus grand quand il est
@@ -970,9 +971,9 @@ annoté, se compile ainsi et donne la même sortie que l'interpréteur.
   `d.mettre_a_jour({"b": 2})`).
 - Comme pour les listes, une valeur d'un `dict[texte, entier]` est un
   entier sans type (sans limite) : elle s'écrit, se compare, se range dans
-  un `entier`, mais un calcul direct (`d[k] + 1`, `d[k] +<- 1`) est refusé,
-  avec ce qu'il faut écrire (`quet n: entier <- d[k]`, puis
-  `d[k] <- n + 1`).
+  un `entier`, mais un calcul direct (`d[k] + 1`, `d[k] +<- 1`) est refusé.
+  Le message donne la variable typée à écrire, avec le code du programme
+  (`quet n: entier <- d[k]`, puis `d[k] <- n + 1`).
 - Un dictionnaire est un bloc de 40 octets de l'allocateur des textes ;
   ses entrées (empreinte, clé, valeur : 24 octets), dans l'ordre des
   ajouts, et sa table de hachage sont dans un second bloc. Quand il est

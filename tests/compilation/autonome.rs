@@ -14,6 +14,8 @@ mod listes_imbriquees;
 mod trier;
 #[path = "autonome/dicts.rs"]
 mod dicts;
+#[path = "autonome/conseils.rs"]
+mod conseils;
 
 /// `fari compiler prog.fari --autonome --ir` dans un dossier neuf.
 fn ir_autonome(nom: &str, source: &str) -> Output {

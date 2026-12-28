@@ -68,6 +68,15 @@ pub fn est_de_module(nom: &str) -> bool {
     nom.contains(MARQUE)
 }
 
+/// `nom` tel que le fichier numéro `fichier` l'écrit ; `None` pour un nom
+/// d'un autre module (`M.x` ailleurs).
+pub fn nom_dans_le_fichier(nom: &str, fichier: usize) -> Option<&str> {
+    match nom.split_once(MARQUE) {
+        None => Some(nom),
+        Some((court, module)) => (module.parse() == Ok(fichier)).then_some(court),
+    }
+}
+
 fn marquer(nom: &str, module: usize) -> String {
     format!("{nom}{MARQUE}{module}")
 }

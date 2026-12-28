@@ -584,7 +584,7 @@ fn autonome_listes_refus() {
         ("index_reel", format!("{l}dist(l[1.0])\n"), "Ligne 2 — l'index d'une liste par un « reel » (l'interpréteur le convertit en entier)"),
         ("tranche_bool", format!("{l}dist(l[vrai..])\n"), "Ligne 2 — le début d'une tranche d'une liste de type « bool »"),
         ("tranche_ecrite", format!("{l}l[1..1] <- [2]\n"), "Ligne 2 — l'affectation d'une tranche d'une liste (« l[a..b] <- … »)"),
-        ("calcul_element", format!("{l}dist(l[1] + 1)\n"), "Ligne 2 — calcul sur un élément de liste (« l[i] », « l.pop() ») : c'est un entier sans type (sans limite). Mettez-le dans une variable typée (« quet k: entier <- l[i] »)"),
+        ("calcul_element", format!("{l}dist(l[1] + 1)\n"), "Ligne 2 — calcul sur « l[1] », élément d'une liste : c'est un entier sans type (sans limite). Passez par une variable typée : « quet n: entier <- l[1] », puis calculez avec « n »."),
         ("calcul_parcours", format!("{l}por cadhuna x in l:\n    dist(x * 2)\nci fine\n"), "Ligne 3 — calcul sur « x », variable de boucle"),
         ("methode", format!("{l}l.inverser()\n"), "Ligne 2 — la méthode « inverser » d'une liste"),
         ("arite", format!("{l}l.ajouter(1, 2)\n"), "Ligne 2 — « ajouter » avec 2 arguments : sans runtime, il en faut un seul."),
