@@ -38,11 +38,14 @@ const MODELE_DEFAUT: &str = "claude-opus-5-6";
 /// Effort envoyé à `MODELE_DEFAUT` quand le script n'en choisit pas : sans
 /// lui, l'API appliquerait `medium` à Claude Opus 5.6.
 const EFFORT_DEFAUT: &str = "high";
-const MAX_JETONS_DEFAUT: i64 = 4096;
+/// La réflexion compte dans cette limite : 4096 coupait trop facilement une
+/// question difficile. Seuls les jetons produits sont facturés.
+const MAX_JETONS_DEFAUT: i64 = 16000;
 const MAX_ITERATIONS_DEFAUT: i64 = 10;
-/// Les réponses LLM peuvent prendre du temps — bien plus que le timeout de
-/// 8s utilisé pour les requêtes ActivityPub (`delivery.rs`).
-const TIMEOUT: Duration = Duration::from_secs(120);
+/// Les réponses LLM peuvent prendre du temps, d'autant plus que
+/// `max_jetons` est grand. Ne vaut que pour l'API Anthropic : ActivityPub
+/// garde son délai de 8 secondes (`delivery.rs`).
+const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 fn str_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<String> {
     args.get(i).map(|v| v.to_display())
@@ -151,10 +154,13 @@ fn appeler_api(corps: &Json, line: usize) -> FariResult<Json> {
     if let Some(reponse) = tests::reponse_simulee(corps) {
         return Ok(reponse);
     }
-    let cle = cle_api(line)?;
+    poster(API_URL, &cle_api(line)?, corps, line)
+}
+
+fn poster(url: &str, cle: &str, corps: &Json, line: usize) -> FariResult<Json> {
     let corps_str = serde_json::to_string(corps).map_err(|e| FariError::at(e.to_string(), line))?;
-    let requete = crate::web::post(API_URL)
-        .header("x-api-key", &cle)
+    let requete = crate::web::post(url)
+        .header("x-api-key", cle)
         .header("anthropic-version", ANTHROPIC_VERSION)
         .header("Content-Type", "application/json");
     let requete = crate::web::sans_erreur_de_statut(crate::web::delai(requete, TIMEOUT));
@@ -620,14 +626,14 @@ mod tests {
         let defaut = lire_options(&[], 0, 1).unwrap();
         assert_eq!(corps_base(&defaut, messages.clone(), None), json!({
             "model": "claude-opus-5-6",
-            "max_tokens": 4096,
+            "max_tokens": 16000,
             "messages": [{"role": "user", "content": "Bonjour"}],
             "output_config": {"effort": "high"},
         }));
         let reflexion = lire_options(&[dict_field(&[("reflexion", Value::Bool(true))])], 0, 1).unwrap();
         assert_eq!(corps_base(&reflexion, messages, Some(json!([]))), json!({
             "model": "claude-opus-5-6",
-            "max_tokens": 4096,
+            "max_tokens": 16000,
             "messages": [{"role": "user", "content": "Bonjour"}],
             "thinking": {"type": "adaptive"},
             "output_config": {"effort": "high"},
@@ -844,7 +850,7 @@ mod tests {
         prevoir(&[reponse("max_tokens", reflexion_seule())]);
         assert_eq!(
             message_erreur(ia_demander(vec![Value::Str("Raconte".into())], 7)),
-            "réponse coupée par max_jetons (4096) avant le moindre texte. La réflexion compte \
+            "réponse coupée par max_jetons (16000) avant le moindre texte. La réflexion compte \
              dans cette limite. Augmentez max_jetons dans les options de ia_demander."
         );
     }
@@ -881,7 +887,7 @@ mod tests {
         let mut interp = Interpreter::new();
         prevoir(&[reponse("tool_use", appel_outil("f")), reponse("max_tokens", debut_de_texte())]);
         let m = message_erreur(ia_agent(&mut interp, vec![Value::Str("Raconte".into()), outils_un()], 7));
-        assert!(m.starts_with("réponse coupée par max_jetons (4096) après un début de texte"), "{m}");
+        assert!(m.starts_with("réponse coupée par max_jetons (16000) après un début de texte"), "{m}");
         assert_eq!(corps_recus().len(), 2);
     }
 
@@ -913,5 +919,55 @@ mod tests {
                 {"role": "user", "content": "Deux"},
             ]));
         }
+    }
+
+    // ── Délai d'un appel (serveur local, aucun accès à Internet) ─────
+
+    /// Serveur local qui lit une requête, attend `attente`, puis répond.
+    /// Rend l'adresse et, à la fin, la requête reçue.
+    fn serveur_lent(attente: Duration) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let ecoute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/messages", ecoute.local_addr().unwrap());
+        let fil = std::thread::spawn(move || {
+            let (mut flux, _) = ecoute.accept().unwrap();
+            let mut recu = Vec::new();
+            let mut tampon = [0; 1024];
+            // Le corps envoyé par ces tests est le texte « {"essai":1} ».
+            while !recu.ends_with(b"{\"essai\":1}") {
+                let n = flux.read(&mut tampon).unwrap();
+                assert!(n > 0, "requête interrompue");
+                recu.extend_from_slice(&tampon[..n]);
+            }
+            std::thread::sleep(attente);
+            let corps = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"Oui"}]}"#;
+            let _ = write!(flux, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corps}", corps.len());
+            String::from_utf8_lossy(&recu).to_lowercase()
+        });
+        (url, fil)
+    }
+
+    #[test]
+    fn poster_envoie_la_cle_et_lit_la_reponse() {
+        let (url, fil) = serveur_lent(Duration::ZERO);
+        let reponse = poster(&url, "cle-d-essai", &json!({"essai": 1}), 7).unwrap();
+        assert_eq!(extraire_texte(&reponse), "Oui");
+        let requete = fil.join().unwrap();
+        assert!(requete.contains("x-api-key: cle-d-essai"), "{requete}");
+        assert!(requete.contains("anthropic-version: 2023-06-01"), "{requete}");
+    }
+
+    #[test]
+    fn delai_de_dix_minutes() {
+        assert_eq!(TIMEOUT, Duration::from_secs(600));
+    }
+
+    /// Le délai était de 120 secondes : une réponse plus lente doit arriver.
+    #[test]
+    #[ignore = "dure plus de deux minutes : cargo test --lib -- --ignored poster_attend"]
+    fn poster_attend_une_reponse_de_plus_de_deux_minutes() {
+        let (url, _fil) = serveur_lent(Duration::from_secs(125));
+        let reponse = poster(&url, "cle-d-essai", &json!({"essai": 1}), 7).unwrap();
+        assert_eq!(extraire_texte(&reponse), "Oui");
     }
 }

@@ -83,3 +83,36 @@ pub fn deliver(sender_priv_pem: &str, sender_key_id: &str, target_inbox: &str, b
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// Un serveur muet ne bloque que 8 secondes, même si une autre requête du
+    /// même client (les agents IA) a un délai bien plus long.
+    #[test]
+    fn un_serveur_muet_est_abandonne_apres_huit_secondes() {
+        // Connexions acceptées par le système, jamais de réponse.
+        let muet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let domaine = muet.local_addr().unwrap().to_string();
+        let url = format!("http://{domaine}/users/a");
+        let (cle, _) = crypto::generate_keypair().unwrap();
+        let _requete_longue = web::delai(web::get(&url), Duration::from_secs(600));
+
+        let mesurer = |nom: &str, requete: &dyn Fn() -> Result<(), String>| {
+            let debut = Instant::now();
+            let erreur = requete().expect_err(nom);
+            let duree = debut.elapsed();
+            assert!(erreur.contains("timeout"), "{nom} : {erreur}");
+            assert!(duree >= HTTP_TIMEOUT && duree < Duration::from_secs(60), "{nom} : {duree:?}");
+        };
+        // En même temps, pour ne durer que 8 secondes en tout.
+        std::thread::scope(|s| {
+            s.spawn(|| mesurer("acteur", &|| fetch_actor(&url).map(drop)));
+            s.spawn(|| mesurer("webfinger", &|| resolve(&format!("@a@{domaine}")).map(drop)));
+            s.spawn(|| mesurer("livraison", &|| deliver(&cle, "http://exemple.test/users/b#main-key", &url, "{}")));
+        });
+        assert_eq!(HTTP_TIMEOUT, Duration::from_secs(8));
+    }
+}

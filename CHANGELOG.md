@@ -48,11 +48,16 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   `{"modele": "claude-opus-5"}`, dont l'effort par défaut est déjà `high`.
 - Ce modèle réfléchit toujours : l'option `reflexion` n'y change rien,
   `effort` règle la profondeur. La réflexion compte dans `max_jetons`.
+- **`max_jetons` vaut 16000 par défaut** (avant : 4096), pour tous les
+  modèles, et un appel peut durer 10 minutes (avant : 120 secondes). Seuls
+  les jetons produits sont facturés, mais une longue réponse peut coûter
+  plus cher qu'avant : `{"max_jetons": 4096}` rend l'ancienne limite. Les
+  autres requêtes (ActivityPub, `http_get`…) gardent leur délai.
 - **Une réponse coupée par `max_jetons` est maintenant une erreur** dans
   `ia_demander`, `ia_agent` et `ia_envoyer`. Avant, le script recevait un
   texte vide ou incomplet sans le savoir. Le message donne la limite, dit
   s'il y avait déjà un début de texte (qui n'est pas rendu) et demande
-  d'augmenter `max_jetons` : « réponse coupée par max_jetons (4096) avant le
+  d'augmenter `max_jetons` : « réponse coupée par max_jetons (16000) avant le
   moindre texte. La réflexion compte dans cette limite. Augmentez max_jetons
   dans les options de ia_demander. »
 - Corrigé : un appel d'outil coupé par `max_jetons` restait dans
