@@ -147,6 +147,10 @@ fn corps_base(opts: &Options, messages: Json, tools: Option<Json>) -> Json {
 /// POST vers l'API Messages, avec parsing d'un éventuel corps d'erreur JSON
 /// pour un message clair plutôt que l'erreur HTTP brute.
 fn appeler_api(corps: &Json, line: usize) -> FariResult<Json> {
+    #[cfg(test)]
+    if let Some(reponse) = tests::reponse_simulee(corps) {
+        return Ok(reponse);
+    }
     let cle = cle_api(line)?;
     let corps_str = serde_json::to_string(corps).map_err(|e| FariError::at(e.to_string(), line))?;
     let requete = crate::web::post(API_URL)
@@ -179,6 +183,29 @@ fn verifier_refus(reponse: &Json, line: usize) -> FariResult<()> {
     Ok(())
 }
 
+/// Erreur si la réponse est coupée par `max_jetons` (`stop_reason` :
+/// `max_tokens`), même quand elle contient déjà un début de texte : rendu
+/// tel quel, il passerait pour une réponse complète. `fonction` est celle
+/// qui reçoit les options, donc celle où le script peut relever la limite.
+fn verifier_coupure(reponse: &Json, opts: &Options, fonction: &str, line: usize) -> FariResult<()> {
+    if reponse["stop_reason"].as_str() != Some("max_tokens") {
+        return Ok(());
+    }
+    let ou = match extraire_texte(reponse).trim().chars().count() {
+        0 => "avant le moindre texte".to_string(),
+        1 => "après un début de texte (1 caractère), qui n'est pas rendu".to_string(),
+        n => format!("après un début de texte ({n} caractères), qui n'est pas rendu"),
+    };
+    Err(FariError::at(
+        format!(
+            "réponse coupée par max_jetons ({}) {ou}. La réflexion compte dans cette limite. \
+             Augmentez max_jetons dans les options de {fonction}.",
+            opts.max_jetons,
+        ),
+        line,
+    ))
+}
+
 fn extraire_texte(reponse: &Json) -> String {
     reponse["content"].as_array()
         .map(|blocs| blocs.iter()
@@ -196,6 +223,7 @@ pub fn ia_demander(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let corps = corps_base(&opts, messages, None);
     let reponse = appeler_api(&corps, line)?;
     verifier_refus(&reponse, line)?;
+    verifier_coupure(&reponse, &opts, "ia_demander", line)?;
     Ok(Value::Str(extraire_texte(&reponse)))
 }
 
@@ -312,6 +340,7 @@ fn executer_boucle(
     opts: &Options,
     outils: &[ToolSpec],
     messages: &mut Vec<Json>,
+    fonction: &str,
     line: usize,
 ) -> FariResult<String> {
     let tools_json = outils_vers_json(outils);
@@ -320,6 +349,9 @@ fn executer_boucle(
         let corps = corps_base(opts, Json::Array(messages.clone()), Some(tools_json.clone()));
         let reponse = appeler_api(&corps, line)?;
         verifier_refus(&reponse, line)?;
+        // Avant d'entrer dans l'historique : une réponse coupée peut finir par
+        // un `tool_use` incomplet, qui n'aurait jamais de `tool_result`.
+        verifier_coupure(&reponse, opts, fonction, line)?;
 
         let content = reponse["content"].clone();
         messages.push(json!({"role": "assistant", "content": content}));
@@ -348,7 +380,7 @@ pub fn ia_agent(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Fari
     let outils = parse_outils(outils_val, line)?;
     let opts = lire_options(&args, 2, line)?;
     let mut messages: Vec<Json> = vec![json!({"role": "user", "content": prompt})];
-    let texte = executer_boucle(interp, &opts, &outils, &mut messages, line)?;
+    let texte = executer_boucle(interp, &opts, &outils, &mut messages, "ia_agent", line)?;
     Ok(Value::Str(texte))
 }
 
@@ -395,7 +427,7 @@ pub fn ia_envoyer(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Fa
         .ok_or_else(|| FariError::at(format!("ia_envoyer(): poignée d'agent inconnue ({}).", id), line))?;
 
     etat.messages.push(json!({"role": "user", "content": message}));
-    let resultat = executer_boucle(interp, &etat.opts, &etat.outils, &mut etat.messages, line);
+    let resultat = executer_boucle(interp, &etat.opts, &etat.outils, &mut etat.messages, "ia_creer_agent", line);
     interp.ia_agents.insert(id, etat);
     resultat.map(Value::Str)
 }
@@ -729,5 +761,157 @@ mod tests {
         assert_eq!(arr[0]["is_error"], true);
         assert_eq!(arr[1]["tool_use_id"], "toolu_2");
         assert!(arr[1].get("is_error").is_none());
+    }
+
+    // ── Réponse coupée par max_jetons (réponses simulées, aucun réseau) ──
+
+    #[derive(Default)]
+    struct ApiSimulee {
+        reponses: std::collections::VecDeque<Json>,
+        corps_recus: Vec<Json>,
+    }
+
+    thread_local! {
+        static API_SIMULEE: std::cell::RefCell<ApiSimulee> = std::cell::RefCell::default();
+    }
+
+    /// Remplace l'appel réseau dans les tests (voir `appeler_api`) : rend la
+    /// prochaine réponse prévue, et arrête le test s'il n'y en a plus.
+    pub(super) fn reponse_simulee(corps: &Json) -> Option<Json> {
+        API_SIMULEE.with_borrow_mut(|api| {
+            api.corps_recus.push(corps.clone());
+            Some(api.reponses.pop_front().expect("appel à l'API sans réponse prévue par le test"))
+        })
+    }
+
+    fn prevoir(reponses: &[Json]) {
+        API_SIMULEE.with_borrow_mut(|api| api.reponses.extend(reponses.iter().cloned()));
+    }
+
+    /// Corps des requêtes envoyées depuis le dernier appel de cette fonction.
+    fn corps_recus() -> Vec<Json> {
+        API_SIMULEE.with_borrow_mut(|api| std::mem::take(&mut api.corps_recus))
+    }
+
+    fn reponse(stop_reason: &str, content: Json) -> Json {
+        json!({"stop_reason": stop_reason, "content": content})
+    }
+
+    fn reflexion_seule() -> Json {
+        json!([{"type": "thinking", "thinking": "", "signature": "abc"}])
+    }
+
+    fn debut_de_texte() -> Json {
+        json!([
+            {"type": "thinking", "thinking": "", "signature": "abc"},
+            {"type": "text", "text": "Il était"}
+        ])
+    }
+
+    fn appel_outil(nom: &str) -> Json {
+        json!([{"type": "tool_use", "id": "toolu_1", "name": nom, "input": {}}])
+    }
+
+    fn outils_un() -> Value {
+        Value::List(FariList::nouvelle(vec![dict_field(&[
+            ("nom", Value::Str("f".into())),
+            ("description", Value::Str("Un outil".into())),
+            ("schema", dict_field(&[("type", Value::Str("object".into()))])),
+            ("fonction", dummy_func()),
+        ])]))
+    }
+
+    fn message_erreur(r: FariResult<Value>) -> String {
+        match r {
+            Ok(v) => panic!("attendu une erreur, reçu « {} »", v.to_display()),
+            Err(e) => {
+                assert_eq!(e.line, Some(7), "la ligne du script est donnée");
+                e.message
+            }
+        }
+    }
+
+    #[test]
+    fn ia_demander_reponse_complete_rendue() {
+        prevoir(&[reponse("end_turn", debut_de_texte())]);
+        let r = ia_demander(vec![Value::Str("Raconte".into())], 7).unwrap();
+        assert_eq!(r.to_display(), "Il était");
+        assert_eq!(corps_recus().len(), 1);
+    }
+
+    #[test]
+    fn ia_demander_coupee_avant_tout_texte() {
+        prevoir(&[reponse("max_tokens", reflexion_seule())]);
+        assert_eq!(
+            message_erreur(ia_demander(vec![Value::Str("Raconte".into())], 7)),
+            "réponse coupée par max_jetons (4096) avant le moindre texte. La réflexion compte \
+             dans cette limite. Augmentez max_jetons dans les options de ia_demander."
+        );
+    }
+
+    #[test]
+    fn ia_demander_coupee_apres_un_debut_de_texte() {
+        prevoir(&[reponse("max_tokens", debut_de_texte())]);
+        let options = dict_field(&[("max_jetons", Value::Int(150))]);
+        assert_eq!(
+            message_erreur(ia_demander(vec![Value::Str("Raconte".into()), options], 7)),
+            "réponse coupée par max_jetons (150) après un début de texte (8 caractères), qui n'est \
+             pas rendu. La réflexion compte dans cette limite. Augmentez max_jetons dans les \
+             options de ia_demander."
+        );
+        assert_eq!(corps_recus()[0]["max_tokens"], 150);
+    }
+
+    #[test]
+    fn ia_agent_coupe_au_premier_tour() {
+        let mut interp = Interpreter::new();
+        for (contenu, attendu) in [
+            (reflexion_seule(), "avant le moindre texte"),
+            (debut_de_texte(), "après un début de texte (8 caractères)"),
+        ] {
+            prevoir(&[reponse("max_tokens", contenu)]);
+            let m = message_erreur(ia_agent(&mut interp, vec![Value::Str("Raconte".into()), outils_un()], 7));
+            assert!(m.contains(attendu), "{m}");
+            assert!(m.ends_with("Augmentez max_jetons dans les options de ia_agent."), "{m}");
+        }
+    }
+
+    #[test]
+    fn ia_agent_coupe_apres_un_outil() {
+        let mut interp = Interpreter::new();
+        prevoir(&[reponse("tool_use", appel_outil("f")), reponse("max_tokens", debut_de_texte())]);
+        let m = message_erreur(ia_agent(&mut interp, vec![Value::Str("Raconte".into()), outils_un()], 7));
+        assert!(m.starts_with("réponse coupée par max_jetons (4096) après un début de texte"), "{m}");
+        assert_eq!(corps_recus().len(), 2);
+    }
+
+    /// Un appel d'outil coupé peut avoir des arguments incomplets : l'outil
+    /// n'est pas lancé (une seconde requête arrêterait le test).
+    #[test]
+    fn ia_agent_appel_outil_coupe_non_execute() {
+        let mut interp = Interpreter::new();
+        prevoir(&[reponse("max_tokens", appel_outil("f"))]);
+        let m = message_erreur(ia_agent(&mut interp, vec![Value::Str("Raconte".into()), outils_un()], 7));
+        assert!(m.contains("avant le moindre texte"), "{m}");
+        assert_eq!(corps_recus().len(), 1);
+    }
+
+    /// La réponse coupée n'entre pas dans l'historique : un `tool_use` sans
+    /// `tool_result` y rendrait toutes les requêtes suivantes invalides.
+    #[test]
+    fn ia_envoyer_coupe_laisse_un_agent_utilisable() {
+        let mut interp = Interpreter::new();
+        for contenu in [reflexion_seule(), debut_de_texte(), appel_outil("f")] {
+            let agent = ia_creer_agent(&mut interp, vec![Value::Str("Aide.".into()), outils_un()], 7).unwrap();
+            prevoir(&[reponse("max_tokens", contenu), reponse("end_turn", debut_de_texte())]);
+            let m = message_erreur(ia_envoyer(&mut interp, vec![agent.clone(), Value::Str("Un".into())], 7));
+            assert!(m.ends_with("Augmentez max_jetons dans les options de ia_creer_agent."), "{m}");
+            let r = ia_envoyer(&mut interp, vec![agent, Value::Str("Deux".into())], 7).unwrap();
+            assert_eq!(r.to_display(), "Il était");
+            assert_eq!(corps_recus()[1]["messages"], json!([
+                {"role": "user", "content": "Un"},
+                {"role": "user", "content": "Deux"},
+            ]));
+        }
     }
 }

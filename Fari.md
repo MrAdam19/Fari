@@ -352,8 +352,12 @@ régression pour chaque fonctionnalité/correction (dans
   (`claude-opus-5-6`, modèle par défaut), défaut du modèle sinon.
   Claude Opus 5.6 réfléchit toujours : `reflexion` n'y change rien, c'est
   `effort` qui règle la profondeur. La réflexion compte dans `max_jetons`
-  (4096 par défaut) : si elle l'épuise, la réponse est vide ou coupée,
-  sans erreur
+  (4096 par défaut). Une réponse coupée par cette limite est une erreur,
+  même s'il y a déjà un début de texte : augmenter `max_jetons` (pour un
+  agent persistant, dans les options de `ia_creer_agent`) ou baisser
+  `effort`. Un agent persistant reste utilisable : la réponse coupée
+  n'entre pas dans son historique. Un appel de plus de 120 secondes est
+  aussi une erreur
 - Écran plein : `tui_ouvrir()`, `tui_ecrire(x, y, texte, style)`,
   `tui_cadre`, `tui_barre`, `tui_menu`, `tui_saisie`, `tui_touche`,
   `tui_rafraichir()`, `tui_fermer()` (coordonnées base 1)

@@ -47,8 +47,18 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   appliquerait `medium` à ce modèle). Pour garder l'ancien modèle :
   `{"modele": "claude-opus-5"}`, dont l'effort par défaut est déjà `high`.
 - Ce modèle réfléchit toujours : l'option `reflexion` n'y change rien,
-  `effort` règle la profondeur. La réflexion compte dans `max_jetons` : si
-  elle l'épuise, la réponse est vide ou coupée, sans erreur.
+  `effort` règle la profondeur. La réflexion compte dans `max_jetons`.
+- **Une réponse coupée par `max_jetons` est maintenant une erreur** dans
+  `ia_demander`, `ia_agent` et `ia_envoyer`. Avant, le script recevait un
+  texte vide ou incomplet sans le savoir. Le message donne la limite, dit
+  s'il y avait déjà un début de texte (qui n'est pas rendu) et demande
+  d'augmenter `max_jetons` : « réponse coupée par max_jetons (4096) avant le
+  moindre texte. La réflexion compte dans cette limite. Augmentez max_jetons
+  dans les options de ia_demander. »
+- Corrigé : un appel d'outil coupé par `max_jetons` restait dans
+  l'historique d'un agent persistant sans son résultat, ce que l'API refuse
+  à la requête suivante. La réponse coupée n'entre plus dans l'historique :
+  l'agent reste utilisable après l'erreur.
 - Anthropic exige pour ce modèle une conservation des données de 30 jours :
   une organisation sans conservation (« zero data retention ») peut recevoir
   une erreur 400.
