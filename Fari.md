@@ -348,8 +348,12 @@ régression pour chaque fonctionnalité/correction (dans
   options)` + `ia_envoyer(agent, message)` ; `options` = dict `{modele,
   systeme, max_jetons, reflexion, effort, max_iterations}`. `effort` :
   `bas`, `moyen`, `haut`, `tres_haut` ou `max` (ou `low` … `max`), envoyé
-  comme `output_config.effort` ; absent → `high` sur Claude Opus 5 (modèle
-  par défaut), défaut du modèle sinon
+  comme `output_config.effort` ; absent → `high` sur Claude Opus 5.6
+  (`claude-opus-5-6`, modèle par défaut), défaut du modèle sinon.
+  Claude Opus 5.6 réfléchit toujours : `reflexion` n'y change rien, c'est
+  `effort` qui règle la profondeur. La réflexion compte dans `max_jetons`
+  (4096 par défaut) : si elle l'épuise, la réponse est vide ou coupée,
+  sans erreur
 - Écran plein : `tui_ouvrir()`, `tui_ecrire(x, y, texte, style)`,
   `tui_cadre`, `tui_barre`, `tui_menu`, `tui_saisie`, `tui_touche`,
   `tui_rafraichir()`, `tui_fermer()` (coordonnées base 1)

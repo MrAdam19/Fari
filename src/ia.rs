@@ -34,9 +34,10 @@ use crate::value::{FariFunc, Value};
 
 const API_URL: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const MODELE_DEFAUT: &str = "claude-opus-5";
-/// Effort envoyé à Claude Opus 5 quand le script n'en choisit pas.
-const EFFORT_OPUS_5: &str = "high";
+const MODELE_DEFAUT: &str = "claude-opus-5-6";
+/// Effort envoyé à `MODELE_DEFAUT` quand le script n'en choisit pas : sans
+/// lui, l'API appliquerait `medium` à Claude Opus 5.6.
+const EFFORT_DEFAUT: &str = "high";
 const MAX_JETONS_DEFAUT: i64 = 4096;
 const MAX_ITERATIONS_DEFAUT: i64 = 10;
 /// Les réponses LLM peuvent prendre du temps — bien plus que le timeout de
@@ -95,10 +96,10 @@ fn lire_options(args: &[Value], idx: usize, line: usize) -> FariResult<Options> 
     let get = |cle: &str| dict.as_ref().and_then(|d| d.get(cle).cloned());
     let modele = get("modele").map(|v| v.to_display()).unwrap_or_else(|| MODELE_DEFAUT.to_string());
     let effort = match get("effort") {
-        // Claude Opus 5 (modèle par défaut) : `high` explicitement ; les
-        // autres modèles gardent leur propre défaut (certains, comme
-        // Claude Haiku 4.5, refusent le paramètre).
-        None | Some(Value::Null) => (modele == "claude-opus-5").then_some(EFFORT_OPUS_5),
+        // Modèle par défaut : `EFFORT_DEFAUT` explicitement ; les autres
+        // modèles gardent leur propre défaut (certains, comme Claude
+        // Haiku 4.5, refusent le paramètre).
+        None | Some(Value::Null) => (modele == MODELE_DEFAUT).then_some(EFFORT_DEFAUT),
         Some(v) => {
             let texte = v.to_display();
             Some(effort_api(&texte).ok_or_else(|| FariError::at(format!(
@@ -127,12 +128,14 @@ fn corps_base(opts: &Options, messages: Json, tools: Option<Json>) -> Json {
         corps["system"] = json!(s);
     }
     if opts.reflexion {
+        // Claude Opus 5.6 réfléchit toujours : `adaptive` y revient au même
+        // que rien, et `disabled` serait refusé (erreur 400).
         corps["thinking"] = json!({"type": "adaptive"});
     }
     if let Some(e) = opts.effort {
         // Profondeur de réflexion et dépense de jetons ; sans l'option, le
-        // modèle garde son défaut (`high` sur Claude Opus 5, `medium` sur
-        // Claude Opus 5.5).
+        // modèle garde son défaut (`medium` sur Claude Opus 5.6 et 5.5,
+        // `high` sur Claude Opus 5).
         corps["output_config"] = json!({"effort": e});
     }
     if let Some(t) = tools {
@@ -544,17 +547,19 @@ mod tests {
     fn lire_options_effort() {
         let opts = lire_options(&[dict_field(&[("effort", Value::Str("haut".into()))])], 0, 1).unwrap();
         assert_eq!(opts.effort, Some("high"));
-        // Claude Opus 5 (défaut) sans effort choisi : `high`.
-        let opts = lire_options(&[dict_field(&[("modele", Value::Str("claude-opus-5".into()))])], 0, 1).unwrap();
+        // Modèle par défaut sans effort choisi, nommé ou non : `high`.
+        let opts = lire_options(&[dict_field(&[("modele", Value::Str(MODELE_DEFAUT.into()))])], 0, 1).unwrap();
         assert_eq!(opts.effort, Some("high"));
         let opts = lire_options(&[dict_field(&[("effort", Value::Null)])], 0, 1).unwrap();
         assert_eq!(opts.effort, Some("high"));
         let opts = lire_options(&[], 0, 1).unwrap();
         assert_eq!(opts.effort, Some("high"));
         // Un autre modèle sans effort choisi : rien n'est envoyé.
-        let opts = lire_options(&[dict_field(&[("modele", Value::Str("claude-haiku-4-5".into()))])], 0, 1).unwrap();
-        assert_eq!(opts.effort, None);
-        // Un effort choisi l'emporte sur le défaut d'Opus 5.
+        for autre in ["claude-opus-5-5", "claude-opus-5", "claude-haiku-4-5"] {
+            let opts = lire_options(&[dict_field(&[("modele", Value::Str(autre.into()))])], 0, 1).unwrap();
+            assert_eq!(opts.effort, None, "{autre}");
+        }
+        // Un effort choisi l'emporte sur `EFFORT_DEFAUT`.
         let opts = lire_options(&[dict_field(&[("effort", Value::Str("bas".into()))])], 0, 1).unwrap();
         assert_eq!(opts.effort, Some("low"));
         let Err(e) = lire_options(&[dict_field(&[("effort", Value::Str("enorme".into()))])], 0, 7) else {
@@ -572,6 +577,30 @@ mod tests {
         assert_eq!(corps_base(&defaut, json!([]), None)["output_config"], json!({"effort": "high"}));
         let sans = lire_options(&[dict_field(&[("modele", Value::Str("claude-haiku-4-5".into()))])], 0, 1).unwrap();
         assert!(corps_base(&sans, json!([]), None).get("output_config").is_none());
+    }
+
+    /// Le corps exact envoyé sans option, puis avec `reflexion` : Claude
+    /// Opus 5.6 refuse (erreur 400) `thinking` autre qu'`adaptive`, les
+    /// réglages d'échantillonnage et un `tool_choice` forcé.
+    #[test]
+    fn corps_base_modele_par_defaut() {
+        let messages = json!([{"role": "user", "content": "Bonjour"}]);
+        let defaut = lire_options(&[], 0, 1).unwrap();
+        assert_eq!(corps_base(&defaut, messages.clone(), None), json!({
+            "model": "claude-opus-5-6",
+            "max_tokens": 4096,
+            "messages": [{"role": "user", "content": "Bonjour"}],
+            "output_config": {"effort": "high"},
+        }));
+        let reflexion = lire_options(&[dict_field(&[("reflexion", Value::Bool(true))])], 0, 1).unwrap();
+        assert_eq!(corps_base(&reflexion, messages, Some(json!([]))), json!({
+            "model": "claude-opus-5-6",
+            "max_tokens": 4096,
+            "messages": [{"role": "user", "content": "Bonjour"}],
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "high"},
+            "tools": [],
+        }));
     }
 
     #[test]

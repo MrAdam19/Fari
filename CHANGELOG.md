@@ -39,6 +39,20 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   50 000 ou de 100 000 degrés de liberté, et faux au-delà du million :
   0,34 au lieu de 0,50 pour `khi2_repartition(2000000, 2000000)`.
 
+### Agents IA : Claude Opus 5.6 par défaut
+
+- `ia_demander`, `ia_agent` et `ia_creer_agent` appellent Claude Opus 5.6
+  (`claude-opus-5-6`) quand le script ne choisit pas de modèle, au lieu de
+  Claude Opus 5. L'effort envoyé sans l'option `effort` reste `high` (l'API
+  appliquerait `medium` à ce modèle). Pour garder l'ancien modèle :
+  `{"modele": "claude-opus-5"}`, dont l'effort par défaut est déjà `high`.
+- Ce modèle réfléchit toujours : l'option `reflexion` n'y change rien,
+  `effort` règle la profondeur. La réflexion compte dans `max_jetons` : si
+  elle l'épuise, la réponse est vide ou coupée, sans erreur.
+- Anthropic exige pour ce modèle une conservation des données de 30 jours :
+  une organisation sans conservation (« zero data retention ») peut recevoir
+  une erreur 400.
+
 ## 2.32.0 (2026-12-28) — Compilation native
 
 ### Ce qui peut changer un ancien script
