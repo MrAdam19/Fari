@@ -9,16 +9,27 @@ use crate::hasard;
 
 use super::fonctions::{erfc, lgamma};
 
+/// Termes à calculer pour P(a, x) ou Q(a, x) : près de x = a, il en faut
+/// environ 9·√a pour que les suivants soient négligeables.
+fn termes_gamma(a: f64) -> usize {
+    1000 + (10.0 * a.sqrt()) as usize
+}
+
 /// Γ régularisée inférieure P(a, x).
 pub fn gamma_inc(a: f64, x: f64) -> f64 {
     if x <= 0.0 { return 0.0; }
     if x.is_infinite() { return 1.0; }
+    if a > 1e7 {
+        // Ici les arrondis de a·ln(a) coûtent plus que l'approximation de
+        // Wilson et Hilferty, dont l'erreur décroît comme 1/a.
+        return normale_repartition((x / a).cbrt(), 1.0 - 1.0 / (9.0 * a), (1.0 / (9.0 * a)).sqrt());
+    }
     if x < a + 1.0 {
         // Série
         let mut terme = 1.0 / a;
         let mut somme = terme;
         let mut n = a;
-        for _ in 0..1000 {
+        for _ in 0..termes_gamma(a) {
             n += 1.0;
             terme *= x / n;
             somme += terme;
@@ -37,7 +48,7 @@ fn gamma_inc_sup(a: f64, x: f64) -> f64 {
     let mut c = 1.0 / tiny;
     let mut d = 1.0 / b;
     let mut h = d;
-    for i in 1..1000 {
+    for i in 1..termes_gamma(a) {
         let an = -(i as f64) * (i as f64 - a);
         b += 2.0;
         d = an * d + b;
@@ -287,6 +298,25 @@ pub fn tirer_geometrique(p: f64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Près de x = a, la série a besoin de plus en plus de termes : arrêtée
+    /// trop tôt, elle donnait 0.34 au lieu de 0.50 pour a = 10⁶. Référence :
+    /// P(a, a) = 1/2 + 1/(3·√(2πa)) + O(a^(−3/2)).
+    #[test]
+    fn gamma_incomplete_grands_parametres() {
+        for a in [1e4, 1e5, 1e6, 0.99e7, 1.01e7, 1e9, 1e12] {
+            let attendu = 0.5 + 1.0 / (3.0 * (2.0 * std::f64::consts::PI * a).sqrt());
+            assert!((gamma_inc(a, a) - attendu).abs() < 1e-7, "P({a}, {a}) = {}", gamma_inc(a, a));
+            // Juste au-dessus de a + 1 : l'autre développement.
+            let (sous, sur) = (gamma_inc(a, a + 0.999), gamma_inc(a, a + 1.001));
+            assert!(sous <= sur && sur - sous < 1e-4, "raccord en {a} : {sous} puis {sur}");
+        }
+        // Les deux méthodes, de part et d'autre du seuil, à z = −3 et z = 3.
+        for z in [-3.0, 3.0] {
+            let p = |a: f64| gamma_inc(a, a + z * a.sqrt() + (z * z - 1.0) / 3.0);
+            assert!((p(0.999_999e7) - p(1.000_001e7)).abs() < 1e-7, "z = {z}");
+        }
+    }
 
     #[test]
     fn lois() {
