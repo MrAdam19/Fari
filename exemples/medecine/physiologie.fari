@@ -1,0 +1,30 @@
+# Physiologie : pression moyenne, débit cardiaque, masse corporelle,
+# potentiel de membrane.
+# Outil de calcul et d'apprentissage, pas de soin ; valeurs inventées.
+# Lancer : fari exemples/medecine/physiologie.fari
+
+dire "Pression artérielle moyenne (approximation au repos)"
+por cadhuna p in [[120 mmHg, 80 mmHg], [16 kPa, 10 kPa]]
+    dire "  {p[1]} et {p[2]} : {pression_moyenne(p[1], p[2]).chiffres(3)}"
+ci fine
+
+dire ""
+dire "Débit cardiaque pour 70 mL éjectés à chaque battement"
+por cadhuna f in [60, 90, 120]
+    dire "  {f} battements par minute : {debit_cardiaque(f * 1 min⁻¹, 70 mL).chiffres(3)}"
+ci fine
+
+dire ""
+dire "Indice de masse corporelle, avec l'incertitude des mesures"
+dire "  {imc(70.0 ± 0.5 kg, 175 ± 1 cm)}"
+
+# Quand le potassium augmente dehors, la membrane se dépolarise.
+dire ""
+dire "Potentiel de membrane selon le potassium dehors (perméabilités 1 et 0,04)"
+por cadhuna k in [2.5 mM, 5 mM, 10 mM, 20 mM]
+    quet potassium <- {"dehors": k, "dedans": 140 mM, "permeabilite": 1}
+    quet sodium <- {"dehors": 145 mM, "dedans": 12 mM, "permeabilite": 0.04}
+    quet nernst <- potentiel_membrane({"K": potassium})
+    quet goldman <- potentiel_membrane({"K": potassium, "Na": sodium})
+    dire "  K⁺ dehors {k} : Nernst {nernst.chiffres(3)}, Goldman {goldman.chiffres(3)}"
+ci fine

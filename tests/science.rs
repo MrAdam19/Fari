@@ -439,6 +439,169 @@ fn biologie_de_bout_en_bout() {
     assert!(une("adn(\"ACGT\" * 30)").contains("(120 nt)"));
 }
 
+/// Chaque exemple de `MEDECINE.md` donne ce qu'il annonce.
+#[test]
+fn reference_medecine_md() {
+    verifier_md("MEDECINE.md", 10);
+}
+
+/// Chaque exemple de `exemples/medecine/` tourne sans erreur.
+#[test]
+fn exemples_de_medecine() {
+    exemples("medecine");
+}
+
+/// Médecine : exemples chiffrés publiés (sources dans `MEDECINE.md`).
+#[test]
+fn medecine_exemples_publies() {
+    // OpenStax, 20.2 et 19.4.
+    assert_eq!(une("pression_moyenne(120 mmHg, 80 mmHg).chiffres(4)"), "93.33 mmHg");
+    assert_eq!(une("debit_cardiaque(75 min⁻¹, 70 mL)"), "5.25 L/min");
+    // Ermentrout et Terman, chapitre 1 : muscle de grenouille à 20 °C
+    // (−101, +59 et −99 mV avec des constantes arrondies, d'où l'écart de 1 mV
+    // pour le chlorure) ; l'axone de calmar est dans `MEDECINE.md`.
+    let nernst = |ion: &str, dehors: &str, dedans: &str| une(&format!("arrondir((potentiel_membrane({{\"{ion}\": {{\"dehors\": {dehors} mM, \"dedans\": {dedans} mM}}}}, {{\"temperature\": 20 °C}})).valeur)"));
+    assert_eq!([nernst("K", "2.25", "124"), nernst("Na", "109", "10.4"), nernst("Cl", "77.5", "1.5")], ["-101", "59", "-100"]);
+    // Altman et Bland : 0.90 et 0.63, puis 0.88 et 0.67.
+    assert_eq!(lignes("quet t <- performance_test({\"vp\": 231, \"fn\": 27, \"fp\": 32, \"vn\": 54})\ndist t[\"sensibilite\"]\ndist t[\"specificite\"]\nquet v <- valeurs_predictives({\"sensibilite\": t[\"sensibilite\"], \"specificite\": t[\"specificite\"], \"prevalence\": 258 / 344})\ndist v[\"vpp\"]\ndist v[\"vpn\"]"), ["89.53 %", "62.79 %", "87.83 %", "66.67 %"]);
+    // CDC, leçon 3.
+    assert_eq!(une("prevalence(468, 1150)[\"prevalence\"]"), "40.70 %");
+    assert_eq!(une("incidence(16, 6400 an)[\"taux\"] * 1000"), "2.5 a⁻¹");
+    assert_eq!(une("comparer_risques({\"cas_exposes\": 18, \"total_exposes\": 152, \"cas_non_exposes\": 3, \"total_non_exposes\": 7})[\"risque_relatif\"]"), "0.276316");
+    // Fagerland et al. : 7 sur 34 contre 1 sur 34 ; Newcombe 0.019 à 0.34,
+    // Katz 0.91 à 54, Woolf 0.99 à 74.
+    let c = lignes("quet c <- comparer_risques({\"cas_exposes\": 7, \"total_exposes\": 34, \"cas_non_exposes\": 1, \"total_non_exposes\": 34})\ndist [x.chiffres(2) por cadhuna x in c[\"intervalle_difference\"]]\ndist c[\"intervalle_risque_relatif\"]\ndist c[\"intervalle_rapport_cotes\"]\ndist c[\"indefinis\"]");
+    assert_eq!(c, ["[1.9 %, 34 %]", "[0.909606, 53.8695]", "[0.99049, 73.9003]", "[]"]);
+    // Le niveau change l'intervalle : table de Garwood (5 % de chaque côté).
+    assert_eq!(une("incidence(5, 1 an, {\"niveau\": 90 %})[\"intervalle\"]"), "[1.970 a⁻¹, 10.51 a⁻¹]");
+}
+
+/// Médecine : unités obligatoires, erreurs d'unité évidentes, données
+/// impossibles.
+#[test]
+fn medecine_erreurs_claires() {
+    let contient = |src: &str, attendus: &[&str]| {
+        let e = erreur(&format!("dist {src}"));
+        for x in attendus {
+            assert!(e.contains(x), "{src} : « {x} » absent de\n{e}");
+        }
+    };
+    // Taille en cm au lieu de m, dans tous les sens.
+    assert_eq!(une("imc(70 kg, 175 cm) == imc(70 kg, 1.75 m)"), "vrai");
+    contient("imc(70 kg, 175 m)", &["175 m hors des bornes", "175 cm ?"]);
+    contient("imc(70 kg, 1.75 cm)", &["1.75 cm hors des bornes", "1.75 m ?"]);
+    contient("imc(70 kg, 175)", &["la taille s'écrit avec son unité", "175 sans unité"]);
+    contient("imc(70, 1.75 m)", &["la masse s'écrit avec son unité"]);
+    contient("imc(1.75 m, 70 kg)", &["la masse attend une unité comme 70 kg", "longueur"]);
+    contient("imc(70 g, 1.75 m)", &["70 g hors des bornes", "70 kg ?"]);
+    contient("imc(70 kg, \"1.75\")", &["la taille s'écrit avec son unité"]);
+    contient("imc(70 kg)", &["reçu rien"]);
+    contient("imc(70 kg, 1.75 m, 30)", &["argument en trop"]);
+    contient("imc(-70 kg, 1.75 m)", &["hors des bornes"]);
+    contient("imc(70 kg, 0 m)", &["hors des bornes"]);
+    assert_eq!(une("imc(1 kg, 200 mm).chiffres(3)"), "25.0 kg/m²");
+    // Pressions
+    assert_eq!(une("pression_moyenne(16 kPa, 80 mmHg).chiffres(3)"), "12.4 kPa");
+    contient("pression_moyenne(120, 80)", &["la pression systolique s'écrit avec son unité"]);
+    contient("pression_moyenne(120 kPa, 80 kPa)", &["120 kPa hors des bornes", "120 mmHg ?"]);
+    contient("pression_moyenne(80 mmHg, 120 mmHg)", &["plus petite que la diastolique"]);
+    contient("pression_moyenne(120 mmHg, -5 mmHg)", &["hors des bornes"]);
+    contient("pression_moyenne(12 mm, 8 mm)", &["la pression systolique attend une unité"]);
+    // Débit
+    assert_eq!(une("debit_cardiaque(1.25 Hz, 0.07 L)"), "5.25 L/min");
+    contient("debit_cardiaque(75 min⁻¹, 70 L)", &["70 L hors des bornes", "70 mL ?"]);
+    contient("debit_cardiaque(75 Hz, 70 mL)", &["75 Hz hors des bornes", "75 min⁻¹ ?"]);
+    contient("debit_cardiaque(75 rpm, 70 mL)", &["la fréquence cardiaque attend une unité comme 70 min⁻¹"]);
+    contient("debit_cardiaque(70 mL, 75 min⁻¹)", &["la fréquence cardiaque attend une unité"]);
+    // Potentiel de membrane
+    contient("potentiel_membrane({\"K\": {\"dehors\": 5, \"dedans\": 140 mM}})", &["K⁺", "la concentration dehors s'écrit avec son unité"]);
+    contient("potentiel_membrane({\"K\": {\"dehors\": 5 mM, \"dedans\": 140 M}})", &["140 M hors des bornes", "140 mM ?"]);
+    contient("potentiel_membrane({\"K\": {\"dehors\": 0 mM, \"dedans\": 140 mM}})", &["potentiel indéfini"]);
+    contient("potentiel_membrane({\"K\": {\"dehors\": 5 mM, \"dedans\": 0 mM}})", &["potentiel indéfini"]);
+    contient("potentiel_membrane({\"K\": {\"dehors\": 5 mM, \"dedans\": 140 mM}}, {\"temperature\": 37})", &["la température s'écrit avec son unité"]);
+    contient("potentiel_membrane({\"K\": {\"dehors\": 5 mM, \"dedans\": 140 mM}}, {\"temperature\": 37 K})", &["37 K hors des bornes", "37 °C ?"]);
+    contient("potentiel_membrane({\"Ca2+\": {\"dehors\": 2 mM, \"dedans\": 1 mM}})", &["ion « Ca2+ » non pris en charge"]);
+    contient("potentiel_membrane({\"K\": {\"dehors\": 5 mM, \"dedans\": 140 mM}, \"Na\": {\"dehors\": 145 mM, \"dedans\": 12 mM, \"permeabilite\": 0.04}})", &["« permeabilite » manque pour K⁺"]);
+    contient("potentiel_membrane({\"K\": {\"dehors\": 5 mM, \"dedans\": 140 mM}, \"K+\": {\"dehors\": 5 mM, \"dedans\": 140 mM}})", &["K⁺ donné deux fois"]);
+    contient("potentiel_membrane({\"K\": {\"dehors\": 5 mM, \"dedans\": 140 mM, \"permeabilite\": -1}})", &["ne peut pas être négative"]);
+    contient("potentiel_membrane({})", &["aucun ion"]);
+    contient("potentiel_membrane({\"K\": {\"dehors\": -0.000001 mM, \"dedans\": 140 mM}})", &["hors des bornes"]);
+    // Effectifs
+    contient("prevalence(-3, 100)", &["ne peut pas être négatif"]);
+    contient("prevalence(2.5, 100)", &["nombre entier"]);
+    contient("prevalence(5 %, 100)", &["sans unité"]);
+    contient("prevalence(120, 100)", &["plus de cas (120) que de personnes (100)"]);
+    contient("prevalence(10)", &["« population »"]);
+    contient("prevalence(10, 100, 0.9)", &["données nommées attendues"]);
+    contient("prevalence(10, 100, {\"nivau\": 0.9})", &["« nivau » inconnu", "niveau"]);
+    contient("prevalence(10, 100, {\"niveau\": 95})", &["écrire 95 % ou 0.95"]);
+    contient("prevalence(10, 100, {\"niveau\": 1})", &["bornes exclues"]);
+    contient("prevalence(vrai, 100)", &["effectif attendu"]);
+    contient("performance_test({\"vp\": 90, \"fn\": 10, \"fp\": 30})", &["« vn » manque"]);
+    contient("performance_test({\"vp\": 90, \"fn\": 10, \"fp\": 30, \"vn\": 170, \"vrais_positifs\": 3})", &["« vp » donné deux fois"]);
+    contient("performance_test([90, 10, 30, 170])", &["données nommées attendues"]);
+    contient("incidence(16, 6400)", &["6400 an pour 6400 personnes-années"]);
+    contient("incidence(16, 6400 kg)", &["personnes-temps attendues", "masse"]);
+    contient("incidence(16, -5 an)", &["positives"]);
+    contient("comparer_risques({\"cas_exposes\": 30, \"total_exposes\": 20, \"cas_non_exposes\": 1, \"total_non_exposes\": 20})", &["« cas_exposes » (30) dépasse « total_exposes » (20)"]);
+    // Proportions
+    contient("valeurs_predictives({\"sensibilite\": 90, \"specificite\": 0.95, \"prevalence\": 0.01})", &["« sensibilite »", "écrire 90 % ou 0.9"]);
+    contient("valeurs_predictives({\"sensibilite\": 120 %, \"specificite\": 0.95, \"prevalence\": 0.01})", &["de 0 à 1"]);
+    contient("valeurs_predictives({\"sensibilite\": 0.9, \"specificite\": 0.95, \"prevalence\": -0.01})", &["de 0 à 1"]);
+}
+
+/// Médecine : dénominateurs nuls et cases à zéro, jamais corrigés en
+/// silence.
+#[test]
+fn medecine_cases_a_zero() {
+    for (src, attendu) in [
+        ("performance_test({\"vp\": 0, \"fn\": 0, \"fp\": 3, \"vn\": 5})", "sensibilité indéfinie : aucun malade"),
+        ("performance_test({\"vp\": 3, \"fn\": 5, \"fp\": 0, \"vn\": 0})", "spécificité indéfinie : aucun non-malade"),
+        ("prevalence(0, 0)", "population vide"),
+        ("incidence(0, 0 an)", "aucune personne suivie"),
+        ("comparer_risques({\"cas_exposes\": 0, \"total_exposes\": 0, \"cas_non_exposes\": 3, \"total_non_exposes\": 9})", "groupe des exposés vide"),
+        ("comparer_risques({\"cas_exposes\": 3, \"total_exposes\": 9, \"cas_non_exposes\": 0, \"total_non_exposes\": 0})", "groupe des non exposés vide"),
+    ] {
+        let e = erreur(&format!("dist {src}"));
+        assert!(e.contains(attendu), "{src} :\n{e}");
+    }
+    let comparer = |a: u32, n1: u32, c: u32, n2: u32| {
+        lignes(&format!("quet c <- comparer_risques({{\"cas_exposes\": {a}, \"total_exposes\": {n1}, \"cas_non_exposes\": {c}, \"total_non_exposes\": {n2}}})\ndist c[\"risque_relatif\"]\ndist c[\"intervalle_risque_relatif\"]\ndist c[\"rapport_cotes\"]\ndist c[\"intervalle_rapport_cotes\"]\ndist longueur(c[\"indefinis\"])"))
+    };
+    // Une correction de 0,5 donnerait 11 et 12,2 : ici, rien d'inventé.
+    assert_eq!(comparer(5, 50, 0, 50), ["nul", "nul", "nul", "nul", "2"]);
+    assert_eq!(comparer(0, 50, 5, 50), ["0.0", "nul", "0.0", "nul", "2"]);
+    assert_eq!(comparer(0, 50, 0, 50), ["nul", "nul", "nul", "nul", "2"]);
+    assert_eq!(comparer(50, 50, 5, 50)[2..], ["nul", "nul", "1"]);
+    assert_eq!(comparer(5, 50, 50, 50)[2..], ["0.0", "nul", "1"]);
+    assert_eq!(comparer(50, 50, 40, 40), ["1.0", "nul", "nul", "nul", "2"]);
+    // Un résultat indéfini ne se glisse pas dans un calcul.
+    assert!(erreur("dist comparer_risques({\"cas_exposes\": 5, \"total_exposes\": 50, \"cas_non_exposes\": 0, \"total_non_exposes\": 50})[\"risque_relatif\"] * 2").contains("noient"));
+    // Aucun cas : la borne basse est 0, la borne haute existe.
+    assert_eq!(une("prevalence(0, 20)[\"intervalle\"]"), "[0.000 %, 16.11 %]");
+    assert_eq!(une("prevalence(20, 20)[\"intervalle\"]"), "[83.89 %, 100.0 %]");
+    assert_eq!(lignes("quet v <- valeurs_predictives({\"sensibilite\": 1, \"specificite\": 0.9, \"prevalence\": 1})\ndist v[\"vpp\"]\ndist v[\"vpn\"]\ndist v[\"indefinis\"][1]"), ["100.0 %", "nul", "valeur prédictive négative indéfinie : avec ces données, aucun résultat n'est négatif (division par zéro)"]);
+    // Presque 100 % ne s'affiche pas « 100.0 % ».
+    assert_eq!(une("valeurs_predictives({\"sensibilite\": 0.98, \"specificite\": 0.99, \"prevalence\": 0.0001})[\"vpn\"]"), "99.99980 %");
+}
+
+/// Médecine : des nombres, pas d'avis ; les noms restent disponibles.
+#[test]
+fn medecine_nombres_seulement() {
+    let r = lignes("dist imc(70 kg, 1.75 m)\ndist imc(200 kg, 1.75 m)\ndist imc(40 kg, 1.75 m)\ndist pression_moyenne(200 mmHg, 120 mmHg)").join("\n").to_lowercase();
+    for mot in ["normal", "obés", "surpoids", "maigr", "élevé", "risque", "danger"] {
+        assert!(!r.contains(mot), "{r}");
+    }
+    assert_eq!(une("comparer_risques({\"cas_exposes\": 3, \"total_exposes\": 9, \"cas_non_exposes\": 1, \"total_non_exposes\": 9}).cles()"), "[\"risque_exposes\", \"risque_non_exposes\", \"difference_risques\", \"intervalle_difference\", \"risque_relatif\", \"intervalle_risque_relatif\", \"rapport_cotes\", \"intervalle_rapport_cotes\", \"niveau\", \"indefinis\"]");
+    // Incertitudes propagées, accents acceptés.
+    assert_eq!(une("imc(70.0 ± 0.5 kg, 1.75 ± 0.01 m)"), "(22.86 ± 0.31) kg/m²");
+    assert_eq!(une("débit_cardiaque(75 min⁻¹, 70 mL) == debit_cardiaque(75 min⁻¹, 70 mL)"), "vrai");
+    assert_eq!(une("prévalence(1, 4)[\"prevalence\"]"), "25.00 %");
+    // Une variable ou une fonction de l'utilisateur garde la priorité.
+    assert_eq!(lignes("quet incidence <- 30\ndist incidence + 1"), ["31"]);
+    assert_eq!(lignes("savir imc(x):\n    returnar x * 2\nci fine\ndist imc(21)"), ["42"]);
+}
+
 /// Chaque exemple de `ASTRONOMIE.md` donne ce qu'il annonce.
 #[test]
 fn reference_astronomie_md() {

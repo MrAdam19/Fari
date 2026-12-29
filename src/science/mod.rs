@@ -1,5 +1,5 @@
 //! Science : grandeurs physiques avec unités et incertitudes, constantes,
-//! conversions, chimie, physique, biologie, astronomie, données
+//! conversions, chimie, physique, biologie, médecine, astronomie, données
 //! d'expériences, capteurs.
 //!
 //! Les valeurs scientifiques sont des `Value::Science` ; les fonctions Fari
@@ -17,6 +17,7 @@ pub mod constantes;
 pub mod dimension;
 pub mod donnees;
 pub mod grandeur;
+pub mod medecine;
 pub mod physique;
 pub mod unite;
 
@@ -321,7 +322,7 @@ fn table() -> &'static HashMap<&'static str, Vec<(Api, Quand)>> {
     static T: OnceLock<HashMap<&'static str, Vec<(Api, Quand)>>> = OnceLock::new();
     T.get_or_init(|| {
         let mut t: HashMap<&'static str, Vec<(Api, Quand)>> = HashMap::new();
-        let tables = api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE).chain(biologie::api::TABLE).chain(astronomie::api::TABLE).chain(donnees::api::TABLE).chain(capteurs::api::TABLE);
+        let tables = api::TABLE.iter().chain(chimie::api::TABLE).chain(physique::api::TABLE).chain(biologie::api::TABLE).chain(medecine::api::TABLE).chain(astronomie::api::TABLE).chain(donnees::api::TABLE).chain(capteurs::api::TABLE);
         for (noms, f, q) in tables {
             for n in *noms {
                 let e = t.entry(*n).or_default();

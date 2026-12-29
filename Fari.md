@@ -376,7 +376,8 @@ régression pour chaque fonctionnalité/correction (dans
 - Science : `30 km/h`, `v en m/s`, `9.81 ± 0.02 m/s²`, `20 °C en K`,
   `constante("G")`, `incertitude_type_a(liste)`, `ecart_normalise(a, b)`,
   `bilan_incertitudes(g)`. Référence : [`SCIENCE.md`](SCIENCE.md) (chimie,
-  physique, biologie, astronomie, données, capteurs : pages à part)
+  physique, biologie, médecine, astronomie, données, capteurs : pages à
+  part)
 - Texte : `"…"` ou `'…'` ; `"{x}"`, `"{x:.2f}"` (formats de Python) ;
   `\n`, `\t`, `\u{E9}` (une autre `\` reste telle quelle) ; brut `r"…"`
   (ni échappement ni `{…}`) ; sur plusieurs lignes `"""…"""` (marge
@@ -416,7 +417,7 @@ fluides sans carte graphique (rendu logiciel), mathématiques (nombres
 exacts, notation, calcul formel, équations et inéquations, matrices,
 probabilités, courbes), musique (théorie, composition, instruments,
 partitions, fichiers, direct), science (grandeurs et incertitudes,
-chimie, physique, biologie, astronomie, données, capteurs), texte
+chimie, physique, biologie, médecine, astronomie, données, capteurs), texte
 (formats, regex, Unicode, ordre alphabétique, encodages, textes bruts et
 sur plusieurs lignes). Outils du dépôt écrits en Fari (`outils/`), dont
 `telecharger_sources.fari` qui rapatrie toutes les sources des tables.

@@ -1,0 +1,18 @@
+# Un test de dépistage : sensibilité, spécificité, et ce que veut dire un
+# résultat positif selon la fréquence de la maladie.
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/depistage.fari
+
+# Essai du test sur 1000 personnes dont l'état est déjà connu.
+quet essai <- performance_test({"vp": 180, "fn": 20, "fp": 40, "vn": 760})
+dire "Sensibilité : {essai['sensibilite']} (intervalle à {essai['niveau']} : {essai['intervalle_sensibilite']})"
+dire "Spécificité : {essai['specificite']} (intervalle à {essai['niveau']} : {essai['intervalle_specificite']})"
+
+dire ""
+dire "Le même test, dans des groupes où la maladie est plus ou moins fréquente :"
+por cadhuna p in [50 %, 10 %, 1 %, 0.1 %]
+    quet v <- valeurs_predictives({"sensibilite": essai["sensibilite"], "specificite": essai["specificite"], "prevalence": p})
+    dire "  prévalence {p} : malades parmi les positifs {v['vpp']}, non-malades parmi les négatifs {v['vpn']}"
+ci fine
+dire ""
+dire "Plus la maladie est rare, plus il y a de faux positifs parmi les positifs."

@@ -4,6 +4,30 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## 2.33.0 (en préparation) — Médecine
+
+Huitième volet du module science. Référence : [`MEDECINE.md`](MEDECINE.md),
+exemples : [`exemples/medecine/`](exemples/medecine/). **C'est un outil de
+calcul et d'apprentissage, pas un outil de soin** : des nombres, ni
+diagnostic, ni dose, ni conseil, ni catégorie.
+
+- **Physiologie** : `pression_moyenne`, `debit_cardiaque`,
+  `potentiel_membrane` (Goldman-Hodgkin-Katz, Nernst avec un seul ion ;
+  K⁺, Na⁺, Cl⁻), `imc`. Les unités sont obligatoires ; des bornes larges
+  attrapent les erreurs évidentes (`175 m` : « 175 cm ? »).
+- **Épidémiologie** : `performance_test` (sensibilité, spécificité),
+  `valeurs_predictives`, `prevalence` (intervalles de Wilson), `incidence`
+  (intervalle exact de Garwood), `comparer_risques` (différence de risques
+  de Newcombe 1998, risque relatif de Katz, rapport de cotes de Woolf).
+- **Cases à zéro** : un groupe vide est une erreur ; une mesure qui n'existe
+  pas vaut `nul`, avec la raison dans `indefinis`. Aucune correction de 0,5
+  n'est ajoutée.
+- Corrigé (mathématiques) : `poisson_repartition`, `khi2_repartition` et
+  `khi2_quantile` s'arrêtaient de calculer trop tôt pour de très grands
+  nombres. Le résultat était imprécis à partir d'une moyenne de Poisson de
+  50 000 ou de 100 000 degrés de liberté, et faux au-delà du million :
+  0,34 au lieu de 0,50 pour `khi2_repartition(2000000, 2000000)`.
+
 ## 2.32.0 (2026-12-28) — Compilation native
 
 ### Ce qui peut changer un ancien script

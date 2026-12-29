@@ -98,6 +98,11 @@ ci fine
   restriction, amorces, mutations), alignements (BLOSUM62), génétique
   (croisements, Hardy-Weinberg, khi-deux), populations, épidémies,
   enzymes — voir [`BIOLOGIE.md`](BIOLOGIE.md)
+- **Médecine** — pression moyenne, débit cardiaque, potentiel de membrane,
+  IMC ; sensibilité et spécificité, valeurs prédictives, prévalence,
+  incidence, comparaison de risques. Un outil de calcul et
+  d'apprentissage, **pas un outil de soin** — voir
+  [`MEDECINE.md`](MEDECINE.md)
 - **Astronomie** — positions du Soleil, de la Lune, des planètes, des
   comètes et de 2 896 étoiles ; levers et couchers, saisons, phases,
   éclipses, almanach, carte du ciel ; coordonnées ; astrophysique et
@@ -257,6 +262,9 @@ cargo test --release
   ondes, thermique, relativité, matériaux, simulations animées
 - [`BIOLOGIE.md`](BIOLOGIE.md) — biologie : séquences, alignements,
   protéines, génétique, populations, épidémies, enzymes
+- [`MEDECINE.md`](MEDECINE.md) — médecine : physiologie et épidémiologie,
+  avec formules, sources, unités et limites (calcul et apprentissage, pas
+  de soin)
 - [`ASTRONOMIE.md`](ASTRONOMIE.md) — astronomie : dates, lieux,
   coordonnées, positions, levers et couchers, Lune, éclipses, carte du
   ciel, astrophysique

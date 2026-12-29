@@ -1,0 +1,33 @@
+# Une enquête d'épidémiologie : prévalence, incidence, comparaison des
+# risques de deux groupes, et ce qui arrive avec une case à zéro.
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/enquete.fari
+
+quet p <- prevalence(84, 1200)
+dire "Au début : 84 cas sur 1200 personnes"
+dire "  prévalence {p['prevalence']}, intervalle à {p['niveau']} : {p['intervalle']}"
+
+dire ""
+dire "Pendant le suivi : 31 nouveaux cas en 4350 personnes-années"
+quet i <- incidence(31, 4350 an)
+dire "  pour 1000 personnes : {(i['taux'] * 1000).chiffres(3)}"
+dire "  intervalle exact : {[(x * 1000).chiffres(3) por cadhuna x in i['intervalle']]}"
+
+savir montrer_risques(titre, cas_e, total_e, cas_n, total_n):
+    quet c <- comparer_risques({"cas_exposes": cas_e, "total_exposes": total_e, "cas_non_exposes": cas_n, "total_non_exposes": total_n})
+    dire ""
+    dire titre
+    dire "  risques : {c['risque_exposes']} contre {c['risque_non_exposes']}"
+    dire "  différence, en points : {c['difference_risques']} {c['intervalle_difference']}"
+    dire "  risque relatif : {c['risque_relatif']} {c['intervalle_risque_relatif']}"
+    dire "  rapport de cotes : {c['rapport_cotes']} {c['intervalle_rapport_cotes']}"
+    por cadhuna raison in c["indefinis"]
+        dire "  → {raison}"
+    ci fine
+ci fine
+
+montrer_risques("Exposés et non exposés, suivis pendant un an", 21, 400, 10, 450)
+montrer_risques("Même enquête, trop petite : aucun cas chez les non exposés", 3, 40, 0, 45)
+
+dire ""
+dire "Une association n'est pas une cause : un autre facteur peut l'expliquer."
