@@ -1,0 +1,40 @@
+# Un nouvel appareil face à l'appareil habituel : mesurent-ils la même
+# chose, et séparent-ils aussi bien deux groupes déjà connus ?
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/comparer_deux_appareils.fari
+
+# Les mêmes douze personnes mesurées avec les deux appareils.
+quet habituel <- [4.1 mmol/L, 5.0 mmol/L, 5.6 mmol/L, 6.3 mmol/L, 4.8 mmol/L, 7.2 mmol/L, 5.9 mmol/L, 8.1 mmol/L, 6.7 mmol/L, 5.2 mmol/L, 7.8 mmol/L, 9.0 mmol/L]
+quet nouveau <- [4.4 mmol/L, 5.1 mmol/L, 5.9 mmol/L, 6.4 mmol/L, 5.2 mmol/L, 7.3 mmol/L, 6.3 mmol/L, 8.0 mmol/L, 7.1 mmol/L, 5.0 mmol/L, 8.2 mmol/L, 9.1 mmol/L]
+
+dire "1. De combien les deux appareils diffèrent-ils ?"
+quet c <- concordance(nouveau, habituel)
+dire "   en moyenne : {c['biais']} (intervalle à {c['niveau']} : {c['intervalle_biais']})"
+dire "   environ 95 % des différences attendues entre : {c['limites']}"
+
+dire ""
+dire "2. Chaque appareil sépare-t-il les malades des autres ?"
+quet malade <- [faux, faux, faux, vrai, faux, vrai, faux, vrai, vrai, vrai, vrai, vrai]
+por cadhuna essai in [["habituel", habituel], ["nouveau", nouveau]]
+    quet groupes <- {"malades": [], "non_malades": []}
+    por cadhuna i in intervalle(1, 13)
+        si malade[i]
+            groupes["malades"].ajouter(essai[2][i])
+        altresi
+            groupes["non_malades"].ajouter(essai[2][i])
+        ci fine
+    ci fine
+    quet r <- courbe_roc(groupes)
+    dire "   {essai[1]} : aire sous la courbe ROC {r['aire']}, intervalle {r['intervalle']}"
+ci fine
+
+dire ""
+dire "3. Deux personnes lisent les mêmes 100 images : sont-elles d'accord ?"
+quet k <- accord_kappa([[45, 5], [10, 40]])
+dire "   accord observé {k['accord_observe']}, dû au hasard {k['accord_hasard']}, kappa {k['kappa']}"
+
+dire ""
+dire "4. Positifs avec l'un, négatifs avec l'autre : les désaccords sont-ils d'un seul côté ?"
+quet m <- test_mcnemar({"oui_oui": 45, "oui_non": 5, "non_oui": 10, "non_non": 40})
+dire "   {m['premiere']} de positifs contre {m['seconde']}, différence {m['difference']}, intervalle {m['intervalle_difference']}"
+dire "   valeur p : {m['p_valeur']}"

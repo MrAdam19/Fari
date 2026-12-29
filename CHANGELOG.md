@@ -15,10 +15,21 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   `potentiel_membrane` (Goldman-Hodgkin-Katz, Nernst avec un seul ion ;
   K⁺, Na⁺, Cl⁻), `imc`. Les unités sont obligatoires ; des bornes larges
   attrapent les erreurs évidentes (`175 m` : « 175 cm ? »).
-- **Épidémiologie** : `performance_test` (sensibilité, spécificité),
-  `valeurs_predictives`, `prevalence` (intervalles de Wilson), `incidence`
+- **Épidémiologie** : `prevalence` (intervalle de Wilson), `incidence`
   (intervalle exact de Garwood), `comparer_risques` (différence de risques
   de Newcombe 1998, risque relatif de Katz, rapport de cotes de Woolf).
+- **Biostatistique** : `performance_test` (sensibilité, spécificité,
+  rapports de vraisemblance avec les intervalles de Simel),
+  `valeurs_predictives`, `courbe_roc` (aire et intervalle de DeLong),
+  `accord_kappa` (kappa de Cohen, simple ou pondéré), `concordance` (biais
+  et limites de Bland et Altman), `test_mcnemar` (khi-deux et mi-p,
+  différence de Newcombe pour données appariées). Une mesure manquante dans
+  une série est une erreur : elle n'est jamais écartée en silence.
+- **Documentation** : une page d'accueil et trois pages par thème,
+  [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
+  [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md) et
+  [`PHYSIOLOGIE.md`](PHYSIOLOGIE.md) ; formule, source, unités et limites
+  de chaque fonction.
 - **Cases à zéro** : un groupe vide est une erreur ; une mesure qui n'existe
   pas vaut `nul`, avec la raison dans `indefinis`. Aucune correction de 0,5
   n'est ajoutée.

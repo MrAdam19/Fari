@@ -439,10 +439,15 @@ fn biologie_de_bout_en_bout() {
     assert!(une("adn(\"ACGT\" * 30)").contains("(120 nt)"));
 }
 
-/// Chaque exemple de `MEDECINE.md` donne ce qu'il annonce.
+/// Chaque exemple des quatre pages de médecine donne ce qu'il annonce, et
+/// chaque page commence par l'avertissement.
 #[test]
 fn reference_medecine_md() {
-    verifier_md("MEDECINE.md", 10);
+    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 9), ("EPIDEMIOLOGIE.md", 4), ("PHYSIOLOGIE.md", 4)] {
+        verifier_md(page, blocs);
+        let doc = std::fs::read_to_string(format!("{}/{page}", env!("CARGO_MANIFEST_DIR"))).expect(page);
+        assert!(doc.lines().take(4).any(|l| l == "> **C'est un outil de calcul et d'apprentissage, pas un outil de soin.**"), "{page} : avertissement absent");
+    }
 }
 
 /// Chaque exemple de `exemples/medecine/` tourne sans erreur.
@@ -451,7 +456,7 @@ fn exemples_de_medecine() {
     exemples("medecine");
 }
 
-/// Médecine : exemples chiffrés publiés (sources dans `MEDECINE.md`).
+/// Médecine : exemples chiffrés publiés (sources à la fin de chaque page).
 #[test]
 fn medecine_exemples_publies() {
     // OpenStax, 20.2 et 19.4.
@@ -459,7 +464,7 @@ fn medecine_exemples_publies() {
     assert_eq!(une("debit_cardiaque(75 min⁻¹, 70 mL)"), "5.25 L/min");
     // Ermentrout et Terman, chapitre 1 : muscle de grenouille à 20 °C
     // (−101, +59 et −99 mV avec des constantes arrondies, d'où l'écart de 1 mV
-    // pour le chlorure) ; l'axone de calmar est dans `MEDECINE.md`.
+    // pour le chlorure) ; l'axone de calmar est dans `PHYSIOLOGIE.md`.
     let nernst = |ion: &str, dehors: &str, dedans: &str| une(&format!("arrondir((potentiel_membrane({{\"{ion}\": {{\"dehors\": {dehors} mM, \"dedans\": {dedans} mM}}}}, {{\"temperature\": 20 °C}})).valeur)"));
     assert_eq!([nernst("K", "2.25", "124"), nernst("Na", "109", "10.4"), nernst("Cl", "77.5", "1.5")], ["-101", "59", "-100"]);
     // Altman et Bland : 0.90 et 0.63, puis 0.88 et 0.67.
@@ -592,6 +597,12 @@ fn medecine_nombres_seulement() {
     for mot in ["normal", "obés", "surpoids", "maigr", "élevé", "risque", "danger"] {
         assert!(!r.contains(mot), "{r}");
     }
+    assert_eq!(une("performance_test({\"vp\": 9, \"fn\": 1, \"fp\": 2, \"vn\": 8}).cles()"), "[\"sensibilite\", \"intervalle_sensibilite\", \"specificite\", \"intervalle_specificite\", \"rv_positif\", \"intervalle_rv_positif\", \"rv_negatif\", \"intervalle_rv_negatif\", \"niveau\", \"indefinis\"]");
+    // Pas de jugement non plus sur un test, un accord ou une valeur p.
+    let r = lignes("dist courbe_roc({\"malades\": [7, 9, 4], \"non_malades\": [2, 5, 3]})\ndist accord_kappa([[20, 5], [10, 15]])\ndist concordance([1, 2, 4], [1, 3, 3])\ndist test_mcnemar({\"oui_oui\": 59, \"oui_non\": 6, \"non_oui\": 30, \"non_non\": 80})").join("\n").to_lowercase();
+    for mot in ["bon", "excellent", "faible", "mauvais", "significati", "conclusion", "interchangeable"] {
+        assert!(!r.contains(mot), "« {mot} » dans\n{r}");
+    }
     assert_eq!(une("comparer_risques({\"cas_exposes\": 3, \"total_exposes\": 9, \"cas_non_exposes\": 1, \"total_non_exposes\": 9}).cles()"), "[\"risque_exposes\", \"risque_non_exposes\", \"difference_risques\", \"intervalle_difference\", \"risque_relatif\", \"intervalle_risque_relatif\", \"rapport_cotes\", \"intervalle_rapport_cotes\", \"niveau\", \"indefinis\"]");
     // Incertitudes propagées, accents acceptés.
     assert_eq!(une("imc(70.0 ± 0.5 kg, 1.75 ± 0.01 m)"), "(22.86 ± 0.31) kg/m²");
@@ -600,6 +611,120 @@ fn medecine_nombres_seulement() {
     // Une variable ou une fonction de l'utilisateur garde la priorité.
     assert_eq!(lignes("quet incidence <- 30\ndist incidence + 1"), ["31"]);
     assert_eq!(lignes("savir imc(x):\n    returnar x * 2\nci fine\ndist imc(21)"), ["42"]);
+}
+
+/// Biostatistique : exemples publiés, à travers les fonctions Fari (d'autres
+/// sont dans `src/science/medecine/mesures.rs`).
+#[test]
+fn biostatistique_exemples_publies() {
+    // epiR (`epi.tests`) : 3.75 de 3.32 à 4.24.
+    let v = lignes("quet t <- performance_test({\"vp\": 670, \"fn\": 74, \"fp\": 202, \"vn\": 640})\ndist arrondir(t[\"rv_positif\"], 2)\ndist [arrondir(x, 2) por cadhuna x in t[\"intervalle_rv_positif\"]]\ndist t[\"indefinis\"]");
+    assert_eq!(v, ["3.75", "[3.32, 4.24]", "[]"]);
+    // DeLong et al., albumine, dans la documentation de SAS : 0.7366 de
+    // 0.5549 à 0.9182.
+    let roc = "quet malades <- [3.2, 3.9, 3.2, 1.6, 3.8, 3.7, 3.2, 3.8, 4.1, 3.6, 4.3, 2.3, 3.5, 3.8, 4.5, 3.7, 3.1, 4.1, 4.3, 4.3, 3.2, 2.6, 3.7, 3.3, 4.2, 3.5, 2.1, 4.0, 3.3, 3.7, 3.6]\nquet autres <- [3.0, 2.8, 0.9, 2.5, 3.6, 4.2, 4.0, 3.0, 3.3, 1.7, 2.9, 2.8]\n";
+    let r = lignes(&format!("{roc}quet r <- courbe_roc({{\"malades\": malades, \"non_malades\": autres}})\ndist arrondir(r[\"aire\"], 4)\ndist [arrondir(x, 4) por cadhuna x in r[\"intervalle\"]]"));
+    assert_eq!(r, ["0.7366", "[0.5549, 0.9182]"]);
+    // L'unité ne change rien à l'aire ; les seuils la gardent.
+    let r = lignes(&format!("{roc}quet r <- courbe_roc({{\"malades\": [x * 1 g/dL por cadhuna x in malades], \"non_malades\": [x * 10 g/L por cadhuna x in autres]}})\ndist arrondir(r[\"aire\"], 4)\ndist r[\"seuils\"][1]\ndist r[\"seuils\"][2]"));
+    assert_eq!(r, ["0.7366", "nul", "4.5 g/dL"]);
+    // SAS, deux dermatologues : 0.3449 de 0.2030 à 0.4868 ; les mêmes sujets
+    // en deux listes donnent la même chose.
+    let k = lignes("quet t <- [[10, 4, 1, 0], [5, 10, 12, 2], [2, 4, 12, 5], [0, 2, 6, 13]]\nquet a <- []\nquet b <- []\npor cadhuna i in intervalle(4)\n    por cadhuna j in intervalle(4)\n        por cadhuna _ in intervalle(t[i + 1][j + 1])\n            a.ajouter(i)\n            b.ajouter(j)\n        ci fine\n    ci fine\nci fine\nquet k <- accord_kappa(t)\ndist arrondir(k[\"kappa\"], 4)\ndist [arrondir(x, 4) por cadhuna x in k[\"intervalle\"]]\ndist accord_kappa(a, b)[\"intervalle\"] == k[\"intervalle\"]\ndist accord_kappa(a, b, {\"poids\": \"quadratique\"})[\"kappa\"] == accord_kappa(t, {\"poids\": \"quadratique\"})[\"kappa\"]");
+    assert_eq!(k, ["0.3449", "[0.203, 0.4868]", "vrai", "vrai"]);
+    // Giavarina, 30 paires : biais −27.17 (−40.16 à −14.17), limites −95.39
+    // (−117.90 à −72.88) et 41.05 (18.54 à 63.56), avec 1.96 exactement.
+    let c = lignes("quet a <- [1, 5, 10, 20, 50, 40, 50, 60, 70, 80, 90, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 850, 900, 950, 1000]\nquet b <- [8, 16, 30, 24, 39, 54, 40, 68, 72, 62, 122, 80, 181, 259, 275, 380, 320, 434, 479, 587, 626, 648, 738, 766, 793, 851, 871, 957, 1001, 960]\nquet c <- concordance(a, b)\ndist c[\"biais\"]\ndist c[\"ecart_type\"]\ndist c[\"intervalle_biais\"]\ndist c[\"limites\"]\ndist c[\"intervalle_limite_basse\"]\ndist c[\"intervalle_limite_haute\"]");
+    assert_eq!(c, ["-27.17", "34.81", "[-40.16, -14.17]", "[-95.39, 41.05]", "[-117.9, -72.88]", "[18.54, 63.56]"]);
+    // Fagerland et al. (2013) : 0.0330 et 0.0347 ; Newcombe apparié −0.1186
+    // à −0.0046.
+    let m = lignes("quet m <- test_mcnemar({\"oui_oui\": 59, \"oui_non\": 6, \"non_oui\": 16, \"non_non\": 80})\ndist arrondir(m[\"p_valeur\"], 4)\ndist arrondir(m[\"p_mi\"], 4)\ndist m[\"intervalle_difference\"]");
+    assert_eq!(m, ["0.033", "0.0347", "[-11.86 %, -0.4625 %]"]);
+}
+
+/// Biostatistique : ce qui n'existe pas est dit, rien n'est écarté ni
+/// corrigé en silence.
+#[test]
+fn biostatistique_cas_limites() {
+    let essai = |vp: u32, faux_n: u32, fp: u32, vn: u32| lignes(&format!("quet t <- performance_test({{\"vp\": {vp}, \"fn\": {faux_n}, \"fp\": {fp}, \"vn\": {vn}}})\ndist [t[\"rv_positif\"], t[\"intervalle_rv_positif\"], t[\"rv_negatif\"], t[\"intervalle_rv_negatif\"]]\ndist longueur(t[\"indefinis\"])"));
+    // Une correction de 0,5 donnerait un rapport positif de 81 : rien d'inventé.
+    // Les intervalles de ce test ont été recalculés hors de Fari.
+    assert_eq!(essai(40, 10, 0, 50), ["[nul, nul, 0.2, [0.114888, 0.348166]]", "1"]);
+    assert_eq!(essai(50, 0, 10, 40), ["[5.0, [2.87219, 8.70415], 0.0, nul]", "1"]);
+    assert_eq!(essai(50, 0, 50, 0), ["[1.0, nul, nul, nul]", "2"]);
+    // Courbe ROC : groupes séparés, égaux, trop petits.
+    let roc = |m: &str, n: &str, options: &str| lignes(&format!("quet r <- courbe_roc({{\"malades\": {m}, \"non_malades\": {n}}}{options})\ndist [r[\"aire\"], r[\"intervalle\"]]\ndist r[\"indefinis\"]\ndist longueur(r[\"remarques\"])"));
+    assert_eq!(roc("[7, 8]", "[1, 2]", ""), ["[1.0, nul]", "[\"intervalle de l'aire indéfini : les valeurs séparent entièrement les deux groupes (erreur-type nulle)\"]", "0"]);
+    assert_eq!(roc("[7, 8]", "[1, 2]", ", {\"sens\": \"bas\"}")[0], "[0.0, nul]");
+    assert_eq!(roc("[3, 3]", "[3, 3]", ""), ["[0.5, nul]", "[\"intervalle de l'aire indéfini : les deux groupes ne se distinguent pas (erreur-type nulle)\"]", "0"]);
+    assert_eq!(roc("[3]", "[1, 5]", ""), ["[0.5, nul]", "[\"intervalle de l'aire indéfini : il faut au moins deux malades et deux non-malades\"]", "0"]);
+    // Une aire sous 0,5 n'est pas retournée ; les deux sens se complètent.
+    assert_eq!(roc("[1, 2, 5]", "[3, 4, 6]", "")[0], "[0.222222, [0.0, 0.709179]]");
+    assert_eq!(roc("[1, 2, 5]", "[3, 4, 6]", ", {\"sens\": \"bas\"}")[0], "[0.777778, [0.290821, 1.0]]");
+    let r = lignes("quet r <- courbe_roc({\"malades\": [1, 2, 5], \"non_malades\": [3, 4, 6]})\ndist r[\"remarques\"][1]");
+    assert!(r[0].starts_with("borne basse de l'intervalle de l'aire arrêtée à 0 : le calcul donne -0.2"), "{r:?}");
+    // Kappa.
+    let kappa = |t: &str| lignes(&format!("quet k <- accord_kappa({t})\ndist [k[\"kappa\"], k[\"intervalle\"]]\ndist k[\"indefinis\"][1]"));
+    assert_eq!(kappa("[[20, 0], [0, 15]]"), ["[1.0, nul]", "intervalle de kappa indéfini : accord parfait (erreur-type nulle)"]);
+    assert_eq!(kappa("[[0, 5], [5, 0]]"), ["[-1.0, nul]", "intervalle de kappa indéfini : désaccord complet (erreur-type nulle)"]);
+    assert_eq!(kappa("[[3, 7], [0, 0]]"), ["[0.0, nul]", "intervalle de kappa indéfini : un des juges n'emploie qu'une seule catégorie, kappa vaut alors toujours 0 (erreur-type nulle)"]);
+    assert!(kappa("[[9, 0], [0, 0]]")[1].starts_with("kappa indéfini : les deux juges n'emploient qu'une seule et même catégorie"));
+    // Concordance : écart toujours le même, y compris aux arrondis près.
+    for (a, b) in [("[2, 3, 4]", "[1, 2, 3]"), ("[1.1, 2.1, 3.1]", "[1, 2, 3]")] {
+        let c = lignes(&format!("quet c <- concordance({a}, {b})\ndist [c[\"ecart_type\"], c[\"intervalle_biais\"], c[\"intervalle_limite_basse\"]]\ndist c[\"indefinis\"]"));
+        assert_eq!(c, ["[0.000, nul, nul]", "[\"intervalles indéfinis : toutes les différences sont égales (écart type nul)\"]"]);
+    }
+    // McNemar : personne ne change, ou autant dans les deux sens.
+    let mcnemar = |b: u32, c: u32| lignes(&format!("quet m <- test_mcnemar({{\"oui_oui\": 5, \"oui_non\": {b}, \"non_oui\": {c}, \"non_non\": 9}})\ndist [m[\"khi2\"], m[\"p_valeur\"], m[\"p_mi\"]]\ndist m[\"difference\"]\ndist longueur(m[\"indefinis\"])"));
+    assert_eq!(mcnemar(0, 0), ["[nul, nul, nul]", "0.000 %", "1"]);
+    assert_eq!(mcnemar(5, 5), ["[0.0, 1.0, 0.876953]", "0.000 %", "0"]);
+}
+
+/// Biostatistique : données impossibles, unités mélangées.
+#[test]
+fn biostatistique_erreurs_claires() {
+    let contient = |src: &str, attendus: &[&str]| {
+        let e = erreur(&format!("dist {src}"));
+        for x in attendus {
+            assert!(e.contains(x), "{src} : « {x} » absent de\n{e}");
+        }
+    };
+    contient("courbe_roc([1, 2], [3, 4])", &["courbe_roc({\"malades\""]);
+    contient("courbe_roc({\"malades\": [1, 2]})", &["« non_malades » manque"]);
+    contient("courbe_roc({\"malades\": [], \"non_malades\": [1]})", &["« malades » : liste vide"]);
+    contient("courbe_roc({\"malades\": [1, nul], \"non_malades\": [1]})", &["la valeur 2 manque (nul)", "rien n'est écarté en silence"]);
+    contient("courbe_roc({\"malades\": [1, \"2\"], \"non_malades\": [1]})", &["valeur 2 : mesure attendue"]);
+    contient("courbe_roc({\"malades\": 5, \"non_malades\": [1]})", &["« malades » : liste attendue"]);
+    contient("courbe_roc({\"malades\": [1 ± 0.1], \"non_malades\": [1]})", &["sans incertitude"]);
+    contient("courbe_roc({\"malades\": [2 g/L, 3 g/L], \"non_malades\": [1, 2]})", &["2 g/L a une unité et 1 n'en a pas"]);
+    contient("courbe_roc({\"malades\": [2, 3 g/L], \"non_malades\": [1, 2]})", &["3 g/L a une unité et 2 n'en a pas"]);
+    contient("courbe_roc({\"malades\": [2 g/L], \"non_malades\": [1 mmol/L]})", &["« non_malades », valeur 1"]);
+    contient("courbe_roc({\"malades\": [1], \"non_malades\": [2]}, {\"sens\": \"gauche\"})", &["\"haut\"", "\"bas\""]);
+    contient("courbe_roc({\"malades\": [1], \"non_malades\": [2]}, {\"seuil\": 3})", &["« seuil » inconnu"]);
+    contient("accord_kappa([[1, 2, 3], [4, 5, 6]])", &["tableau carré", "2 ligne(s) de 3, 3 case(s)"]);
+    contient("accord_kappa([[5]])", &["tableau carré"]);
+    contient("accord_kappa([[0, 0], [0, 0]])", &["aucun sujet"]);
+    contient("accord_kappa([[1.5, 0], [0, 2]])", &["ligne 1, colonne 1", "nombre entier"]);
+    contient("accord_kappa([[1, 0], [0, -2]])", &["ligne 2, colonne 2", "ne peut pas être négatif"]);
+    contient("accord_kappa([\"a\", \"b\"], [\"a\"])", &["2 avis du premier juge et 1 du second"]);
+    contient("accord_kappa([\"a\", 1], [\"a\", 1])", &["avis tous en nombres, ou aucun"]);
+    contient("accord_kappa([\"a\", \"b\"], [\"a\", \"c\"], {\"categories\": [\"a\", \"b\"]})", &["second juge, avis 2", "absent de « categories »"]);
+    contient("accord_kappa([\"a\", \"b\"], [\"a\", \"b\"], {\"poids\": \"lineaire\"})", &["l'ordre des catégories compte"]);
+    contient("accord_kappa([\"a\", \"b\"], [\"a\", \"b\"], {\"categories\": [\"a\", \"b\", \"a\"]})", &["donnée deux fois"]);
+    contient("accord_kappa([[1, 0], [0, 2]], {\"categories\": [\"a\", \"b\"]})", &["sert avec deux listes"]);
+    contient("accord_kappa([[1, 0], [0, 2]], {\"poids\": \"cubique\"})", &["quadratique", "cubique"]);
+    contient("accord_kappa(5)", &["tableau d'effectifs, ou deux listes d'avis"]);
+    contient("accord_kappa([x * 0.1 por cadhuna x in intervalle(600)], [x * 0.1 por cadhuna x in intervalle(600)])", &["catégories différentes", "concordance()"]);
+    contient("concordance([1, 2, 3], [1, 2])", &["3 mesures de la première méthode et 2 de la seconde"]);
+    contient("concordance([1], [2])", &["un seul sujet"]);
+    contient("concordance([1 kg, 2 kg], [1 m, 2 m])", &["seconde méthode, valeur 1"]);
+    contient("concordance([1 kg, 2 kg], [1, 2])", &["1 kg a une unité et 1 n'en a pas"]);
+    contient("concordance([1, 2])", &["seconde méthode : liste attendue, reçu rien"]);
+    contient("test_mcnemar({\"oui_oui\": 5, \"oui_non\": 1, \"non_oui\": 2})", &["« non_non » manque"]);
+    contient("test_mcnemar({\"oui_oui\": 0, \"oui_non\": 0, \"non_oui\": 0, \"non_non\": 0})", &["aucune paire"]);
+    contient("test_mcnemar([[5, 1], [2, 8]])", &["données nommées attendues"]);
+    // Les unités se convertissent dans celle de la première série.
+    assert_eq!(une("concordance([5.1 L/min, 6.2 L/min], [5000 mL/min, 6300 mL/min])[\"differences\"]"), "[0.1 L/min, -0.1 L/min]");
 }
 
 /// Chaque exemple de `ASTRONOMIE.md` donne ce qu'il annonce.

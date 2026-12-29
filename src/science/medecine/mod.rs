@@ -1,12 +1,16 @@
-//! Médecine : physiologie (pression moyenne, débit cardiaque, potentiel de
-//! membrane, indice de masse corporelle) et épidémiologie (performance d'un
-//! test, valeurs prédictives, prévalence, incidence, comparaison de risques).
+//! Médecine : biostatistique, épidémiologie, physiologie.
 //!
 //! Outil de calcul et d'apprentissage, pas de soin : les fonctions rendent
 //! des nombres, jamais un avis (ni « normal », ni catégorie, ni conseil).
 //! Une donnée impossible est une erreur ; une mesure qui n'existe pas à
 //! cause d'une case à zéro vaut `nul`, avec la raison ; aucune correction
-//! n'est ajoutée en silence. Formules, sources et limites : `MEDECINE.md`.
+//! n'est ajoutée en silence. Formules, sources et limites : `MEDECINE.md`
+//! et ses trois pages, une par thème.
 
 pub mod api;
+mod biostatistique;
 pub mod calculs;
+mod epidemiologie;
+mod lecture;
+pub mod mesures;
+mod physiologie;

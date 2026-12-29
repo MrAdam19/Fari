@@ -69,22 +69,64 @@ impl Mesure {
 const SANS_CAS_EXPOSES: &str = "aucun cas chez les exposés";
 const SANS_CAS_NON_EXPOSES: &str = "aucun cas chez les non exposés";
 
-/// Risque relatif (x1/n1)/(x2/n2), intervalle logarithmique de Katz et al.
-/// (Biometrics, 1978).
-pub fn risque_relatif(x1: f64, n1: f64, x2: f64, n2: f64, z: f64) -> Mesure {
-    let nom = "risque relatif";
+/// Ce qu'il faut dire quand un rapport de deux proportions, ou son
+/// intervalle, n'existe pas.
+struct Causes {
+    nom: &'static str,
+    /// x1 = 0
+    premier_nul: &'static str,
+    /// x2 = 0
+    second_nul: &'static str,
+    /// x1 = n1 et x2 = n2
+    tous: &'static str,
+}
+
+/// (x1/n1)/(x2/n2), deux groupes indépendants, intervalle logarithmique de
+/// Katz et al. (Biometrics, 1978).
+fn rapport_proportions(x1: f64, n1: f64, x2: f64, n2: f64, z: f64, causes: &Causes) -> Mesure {
+    let nom = causes.nom;
     if x2 == 0.0 {
-        return Mesure::indefinie(nom, SANS_CAS_NON_EXPOSES);
+        return Mesure::indefinie(nom, causes.second_nul);
     }
     let v = (x1 / n1) / (x2 / n2);
     if x1 == 0.0 {
-        return Mesure::sans_intervalle(v, nom, &format!("{SANS_CAS_EXPOSES} (logarithme de zéro)"));
+        return Mesure::sans_intervalle(v, nom, &format!("{} (logarithme de zéro)", causes.premier_nul));
     }
     if x1 == n1 && x2 == n2 {
         // L'erreur-type vaut 0 : l'intervalle [1, 1] ferait croire à une certitude.
-        return Mesure::sans_intervalle(v, nom, "tous les sujets des deux groupes sont des cas (erreur-type nulle)");
+        return Mesure::sans_intervalle(v, nom, &format!("{} (erreur-type nulle)", causes.tous));
     }
     Mesure::logarithmique(v, ((n1 - x1) / (x1 * n1) + (n2 - x2) / (x2 * n2)).sqrt(), z)
+}
+
+/// Risque relatif (x1/n1)/(x2/n2) et son intervalle de Katz.
+pub fn risque_relatif(x1: f64, n1: f64, x2: f64, n2: f64, z: f64) -> Mesure {
+    rapport_proportions(x1, n1, x2, n2, z, &Causes {
+        nom: "risque relatif",
+        premier_nul: SANS_CAS_EXPOSES,
+        second_nul: SANS_CAS_NON_EXPOSES,
+        tous: "tous les sujets des deux groupes sont des cas",
+    })
+}
+
+/// Rapports de vraisemblance positif Se/(1 − Sp) et négatif (1 − Se)/Sp. Ce
+/// sont des rapports de deux proportions indépendantes : l'intervalle de
+/// Simel, Samsa et Matchar (1991) est celui de Katz.
+pub fn rapports_vraisemblance(vp: f64, faux_n: f64, fp: f64, vn: f64, z: f64) -> (Mesure, Mesure) {
+    let (malades, sains) = (vp + faux_n, vn + fp);
+    let positif = rapport_proportions(vp, malades, fp, sains, z, &Causes {
+        nom: "rapport de vraisemblance positif",
+        premier_nul: "aucun vrai positif",
+        second_nul: "aucun faux positif",
+        tous: "tous les résultats sont positifs",
+    });
+    let negatif = rapport_proportions(faux_n, malades, vn, sains, z, &Causes {
+        nom: "rapport de vraisemblance négatif",
+        premier_nul: "aucun faux négatif",
+        second_nul: "aucun vrai négatif",
+        tous: "tous les résultats sont négatifs",
+    });
+    (positif, negatif)
 }
 
 /// Rapport de cotes ad/(bc), intervalle logarithmique de Woolf (Annals of
@@ -219,6 +261,39 @@ mod tests {
             proche(bas, attendu(x, -z), 0.01);
             proche(haut, attendu(x + 1.0, z), 0.01);
         }
+    }
+
+    /// Exemple du paquet R epiR (`epi.tests`, d'après Scott et al.) : 3.75 de
+    /// 3.32 à 4.24 ; le négatif est recalculé à part, à partir de la formule de
+    /// Simel écrite avec la sensibilité et la spécificité.
+    #[test]
+    fn exemple_publie_de_vraisemblance() {
+        let z = z(0.95);
+        let (positif, negatif) = rapports_vraisemblance(670.0, 74.0, 202.0, 640.0, z);
+        proche(positif.valeur.unwrap(), 3.75, 5e-3);
+        bornes(positif.intervalle.unwrap(), (3.32, 4.24), (5e-3, 5e-3));
+        let (se, sp) = (670.0 / 744.0, 640.0 / 842.0);
+        let v: f64 = (1.0 - se) / sp;
+        let e = z * (se / (744.0 * (1.0 - se)) + (1.0 - sp) / (842.0 * sp)).sqrt();
+        proche(negatif.valeur.unwrap(), v, 1e-14);
+        bornes(negatif.intervalle.unwrap(), ((v.ln() - e).exp(), (v.ln() + e).exp()), (1e-14, 1e-14));
+    }
+
+    #[test]
+    fn vraisemblance_cases_a_zero() {
+        let cas = |vp: f64, faux_n: f64, fp: f64, vn: f64| {
+            let (p, n) = rapports_vraisemblance(vp, faux_n, fp, vn, z(0.95));
+            [p, n].map(|m| (m.valeur, m.intervalle.is_some(), m.raison.unwrap_or_default()))
+        };
+        let [p, n] = cas(40.0, 10.0, 0.0, 50.0);
+        assert_eq!(p, (None, false, "rapport de vraisemblance positif indéfini : aucun faux positif (division par zéro)".into()));
+        assert_eq!((n.0, n.1), (Some(0.2), true));
+        let [p, n] = cas(50.0, 0.0, 50.0, 0.0);
+        assert_eq!(p, (Some(1.0), false, "intervalle du rapport de vraisemblance positif indéfini : tous les résultats sont positifs (erreur-type nulle)".into()));
+        assert_eq!(n, (None, false, "rapport de vraisemblance négatif indéfini : aucun vrai négatif (division par zéro)".into()));
+        let [p, n] = cas(0.0, 50.0, 10.0, 40.0);
+        assert_eq!(p, (Some(0.0), false, "intervalle du rapport de vraisemblance positif indéfini : aucun vrai positif (logarithme de zéro)".into()));
+        assert_eq!((n.0, n.1), (Some(1.25), true));
     }
 
     /// Une case à zéro : rien n'est inventé, la raison est donnée.
