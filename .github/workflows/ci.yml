@@ -487,6 +487,23 @@ jobs:
           Write-Host "$nom : 200 lancements, tous code $code_attendu avec la sortie et les erreurs attendues ($duree s)"
           exit 0
 
+  # Fari lui-même (l'interpréteur, le compilateur, les fenêtres…) passe la
+  # vérification du compilateur sur un Mac. Pas encore de tests : ils supposent
+  # Linux par endroits.
+  fari-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Vérifier que Fari se compile (sans lancer de tests)
+        run: cargo check --locked
+
   # macOS : les socles (ARM64 et x86-64) se construisent sur un Mac ; les
   # programmes sont compilés sous Linux avec eux, puis lancés sur un Mac.
   # « macos-15 » plutôt que « macos-latest » : version fixe, pour que le socle

@@ -80,7 +80,8 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   `trouver_arduino()` vaut `nul` : un script qui passe alors à la version
   simulée marche encore. `manette_diagnostic()` donne la raison.
 - **L'interpréteur n'est pas encore essayé sur un Mac**, seulement les
-  programmes compilés par `fari compiler`.
+  programmes compilés par `fari compiler`. La CI vérifie sur macOS qu'il
+  se compile (`cargo check --locked`), sans y lancer les tests.
 
 ## 2.32.0 (2026-12-28) — Compilation native
 
