@@ -1,0 +1,33 @@
+# Préparer une étude : combien de sujets, et avec quelle puissance ?
+# Outil de calcul et d'apprentissage, pas de soin ; études inventées.
+# Lancer : fari exemples/medecine/preparer_une_etude.fari
+
+dire "1. Quelle part des élèves dort moins de 8 heures ? (on s'attend à 30 %)"
+por cadhuna marge in [10 %, 5 %, 2 %]
+    dire "   à {marge} près : {sujets_proportion(30 %, marge)['sujets']} élèves"
+ci fine
+dire "   à 5 % près, dans une école de 600 : {sujets_proportion(30 %, 5 %, {'population': 600})['sujets']}"
+
+dire ""
+dire "2. Une affiche fait-elle passer cette part de 30 à 20 % ?"
+quet p <- sujets_deux_proportions(30 %, 20 %)
+dire "   {p['sujets']} élèves par groupe pour une puissance de {p['puissance']}"
+quet p <- sujets_deux_proportions(30 %, 20 %, {"sujets": 100})
+dire "   avec 100 par groupe, la puissance n'est que de {p['puissance']}"
+
+dire ""
+dire "3. Deux fois plus petit, quatre fois plus de sujets"
+por cadhuna minutes in [40 min, 20 min, 10 min]
+    quet m <- sujets_deux_moyennes(minutes, 60 min)
+    dire "   différence de {minutes} (écart type 60 min) : {m['sujets'][1]} par groupe"
+ci fine
+
+dire ""
+dire "4. Le même élève avant et après, si les différences varient de 45 min"
+quet a <- sujets_deux_moyennes(20 min, 45 min, {"apparies": vrai})
+dire "   {a['sujets']} élèves mesurés deux fois (puissance {a['puissance']})"
+
+dire ""
+dire "5. Durée de vie de deux piles : 45 % ou 30 % marchent encore à la fin"
+quet s <- sujets_deux_survies(45 %, 30 %, {"puissance": 90 %})
+dire "   {s['evenements']} pannes à observer, soit {s['sujets']} piles"

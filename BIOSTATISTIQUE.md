@@ -7,8 +7,9 @@
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
 Ce que vaut un test, un jugement ou une méthode de mesure ; comparer des
-groupes ; durées de survie. Les règles communes (unités, cases à zéro,
-intervalles) et les autres pages sont dans [`MEDECINE.md`](MEDECINE.md).
+groupes ; durées de survie ; nombre de sujets d'une étude. Les règles
+communes (unités, cases à zéro, intervalles) et les autres pages sont dans
+[`MEDECINE.md`](MEDECINE.md).
 
 - [Performance d'un test](#performance-dun-test)
 - [Valeurs prédictives](#valeurs-prédictives)
@@ -25,6 +26,7 @@ intervalles) et les autres pages sont dans [`MEDECINE.md`](MEDECINE.md).
 - [Courbe de survie](#courbe-de-survie)
 - [Test du log-rank](#test-du-log-rank)
 - [Rapport des risques instantanés](#rapport-des-risques-instantanés)
+- [Combien de sujets ?](#combien-de-sujets-)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -652,6 +654,156 @@ dans un groupe, une partie du résultat vaut `nul`, avec la raison.
 Sources : Peto et al., 1977 ; Berry, Kitchin et Mock, 1991 ; documentation
 de GraphPad Prism (formules et intervalles).
 
+## Combien de sujets ?
+
+Avant une étude, deux questions se répondent l'une par l'autre : combien de
+sujets faut-il, et avec tant de sujets, quelle chance a-t-on de voir une
+différence qui existe vraiment ? Cette chance est la **puissance**.
+
+| Question | Fonction |
+|----------|----------|
+| connaître une proportion à une marge près | [`sujets_proportion`](#pour-estimer-une-proportion) |
+| comparer deux proportions | [`sujets_deux_proportions`](#pour-comparer-deux-proportions) |
+| comparer deux moyennes | [`sujets_deux_moyennes`](#pour-comparer-deux-moyennes) |
+| comparer deux survies | [`sujets_deux_survies`](#pour-comparer-deux-survies) |
+
+Les trois fonctions de comparaison ont les mêmes options :
+
+- `puissance` : celle qu'on veut atteindre, 80 % sans autre choix ;
+- `alpha` : le risque de conclure à tort à une différence, 5 % ;
+- `bilateral` : `vrai` (une différence dans les deux sens compte) ou `faux` ;
+  avec `vrai`, la puissance compte aussi la chance, presque toujours
+  minuscule, de conclure dans le mauvais sens (R ne le fait qu'avec
+  `strict = TRUE`) ;
+- `ratio` : sujets du second groupe pour un sujet du premier, 1 ;
+- `sujets` : à la place de `puissance` et `ratio`, les effectifs déjà connus
+  (`50` par groupe, ou `[60, 40]`) ; Fari rend alors leur puissance.
+
+`sujets` est toujours arrondi à l'entier au-dessus, et `puissance` est
+recalculée avec ces effectifs entiers.
+
+**Limites communes.** Le résultat vaut ce que vaut l'hypothèse de départ :
+une différence attendue deux fois plus petite demande environ quatre fois
+plus de sujets. Prendre la plus petite différence qui compterait vraiment,
+pas la plus grande qu'on espère. Le nombre est celui des sujets **analysés** :
+pour prévoir 10 % de perdus de vue, diviser par 0.9. Calculer la puissance
+après l'étude, avec la différence observée, n'apprend rien de plus que la
+valeur p : regarder l'intervalle de confiance.
+
+### Pour estimer une proportion
+
+`sujets_proportion(proportion, marge)` : `proportion` est celle à laquelle
+on s'attend ; la marge est en points (15 % à 3 % près : de 12 à 18 %).
+
+> Formule : n = z² · p(1 − p) / marge². Dans une population de N personnes,
+> N·n / (N − 1 + n).
+
+```
+quet s <- sujets_proportion(15 %, 3 %)
+dist s["sujets"]                                 # → 545
+dist sujets_proportion(15 %, 3 %, {"population": 2000})["sujets"]   # → 428
+dist sujets_proportion(50 %, 5 %, {"niveau": 90 %})["sujets"]       # → 271
+dist sujets_proportion(15, 3)                    # → ✦ écrire 15 % ou 0.15
+```
+
+Sans aucune idée de la proportion, 50 % donne le plus grand nombre.
+
+**Limites.** Pour un tirage au hasard, simple. Un sondage par familles, par
+villages ou par écoles demande plus de sujets. La formule est grossière quand
+on attend moins de 5 cas : Fari le dit dans `remarques`.
+
+Sources : Cochran, 1977 (cité par epiR) ; NIST, *Engineering Statistics
+Handbook*, 7.2.4.2. Le premier exemple est celui de la documentation d'epiR.
+
+### Pour comparer deux proportions
+
+`sujets_deux_proportions(p1, p2)` : pour un khi-deux
+([`test_khi2`](#tableaux-deffectifs)) ; `sujets_fisher` et `puissance_fisher`
+sont pour le test exact de Fisher, qui demande un peu plus de sujets.
+
+> Formules, avec d = |p₁ − p₂|, r = n₂/n₁ et p̄ la proportion commune
+> (Fleiss) : n₁ = (z_α·√((r + 1)·p̄(1 − p̄)) + z_β·√(r·p₁(1 − p₁) + p₂(1 − p₂)))² / (r·d²).
+> Pour Fisher (Casagrande, Pike et Smith, 1978) :
+> n₁/4 · (1 + √(1 + 2(r + 1) / (r·n₁·d)))².
+
+```
+quet s <- sujets_deux_proportions(50 %, 75 %, {"puissance": 90 %})
+dist [s["sujets"], s["total"], s["puissance"]]   # → [[77, 77], 154, 90.11 %]
+dist [s["sujets_fisher"], s["puissance_fisher"]] # → [[85, 85], 90.18 %]
+dist sujets_deux_proportions(50 %, 75 %, {"sujets": 50})["puissance"]   # → 74.02 %
+dist sujets_deux_proportions(10 %, 5 %, {"ratio": 2})["sujets"]         # → [312, 624]
+dist sujets_deux_proportions(30 %, 30 %)         # → ✦ différence nulle
+```
+
+R donne les mêmes nombres (`power.prop.test` : 76,7 et 0,740).
+
+**Limites.** Formules fondées sur la loi normale. Celle de Fisher est une
+approximation : pour 85 sujets par groupe, la puissance exacte de cet
+exemple, calculée en parcourant tous les tableaux possibles, est de 90,13 %.
+
+Sources : Fleiss, Tytun et Ury, 1980 ; Casagrande, Pike et Smith, 1978.
+
+### Pour comparer deux moyennes
+
+`sujets_deux_moyennes(difference, ecart_type)` : pour un test de Student. La
+différence et l'écart type ont la même sorte d'unité, ou aucune. L'écart type
+est celui des mesures dans chaque groupe ; avec `{"apparies": vrai}` (chaque
+sujet mesuré deux fois), c'est celui des **différences**, et `sujets` compte
+les paires.
+
+> Calcul exact : la statistique t suit une loi de Student décentrée de
+> (différence / écart type) · √(n₁n₂ / (n₁ + n₂)). `effet` est la différence
+> divisée par l'écart type.
+
+```
+quet s <- sujets_deux_moyennes(5 mmHg, 12 mmHg)
+dist [s["sujets"], s["puissance"], s["effet"]]   # → [[92, 92], 80.26 %, 0.416667]
+dist sujets_deux_moyennes(5 mmHg, 12 mmHg, {"sujets": [60, 40]})["puissance"]   # → 52.45 %
+dist sujets_deux_moyennes(5 mmHg, 12 mmHg, {"apparies": vrai})["sujets"]        # → 48
+dist sujets_deux_moyennes(1, 1, {"puissance": 90 %})["sujets"]                  # → [23, 23]
+dist sujets_deux_moyennes(5 mmHg, 12)            # → ✦ n'en a pas
+```
+
+Le dernier nombre est celui de `power.t.test` dans R (22,02).
+
+**Limites.** Mesures à peu près normales, même écart type dans les deux
+groupes. L'écart type vient souvent d'une petite étude, qui le connaît mal.
+
+Source : R, documentation et code de `power.t.test`.
+
+### Pour comparer deux survies
+
+`sujets_deux_survies(survie1, survie2)` : la part de chaque groupe qui
+n'aura pas encore eu l'événement à la fin de l'étude. Pour un
+[test du log-rank](#test-du-log-rank), c'est le nombre d'**événements** qui
+compte ; `evenements` le donne, et `sujets` en découle.
+
+> Formules : rapport des risques instantanés R = ln S₁ / ln S₂ ; avec π₁ et
+> π₂ les parts des deux groupes, événements = (z_α + z_β)² / (π₁π₂·(ln R)²)
+> (Schoenfeld, 1981 et 1983). Avec `{"methode": "freedman"}` :
+> (z_α + z_β)²·(1 + kR)² / (k(1 − R)²), k = n₁/n₂ (Freedman, 1982).
+
+```
+quet s <- sujets_deux_survies(45 %, 30 %, {"puissance": 90 %})
+dist [s["evenements"], s["sujets"], s["rapport"]]   # → [250, [200, 200], 0.663227]
+dist sujets_deux_survies(45 %, 30 %, {"sujets": 100})["puissance"]   # → 63.14 %
+quet f <- sujets_deux_survies(62.93 %, 51.10 %, {"rapport": 0.7, "methode": "freedman"})
+dist f["sujets"]                                 # → [294, 294]
+```
+
+Le premier exemple est celui de Therneau et Grambsch, repris par epiR ; le
+dernier, de Rosner, repris par powerSurvEpi. `rapport` impose un rapport des
+risques au lieu de le déduire des deux survies. Avec `sujets`, `evenements`
+est le nombre moyen d'événements attendus.
+
+**Limites.** Suppose un rapport des risques constant pendant tout le suivi.
+Si les sujets n'entrent pas tous en même temps, ou sont perdus de vue, la
+part d'événements à la fin est plus faible : donner des survies qui en
+tiennent compte. Les deux formules s'écartent quand le rapport est loin de 1
+ou que les groupes sont très inégaux.
+
+Sources : Schoenfeld, 1981 et 1983 ; Freedman, 1982.
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Valeurs acceptées |
@@ -673,6 +825,14 @@ de GraphPad Prism (formules et intervalles).
 | `kaplan_meier`, `test_logrank`, `rapport_risques_instantanes` | `temps` | une durée (`sem`, `a`, `j`…), la même sorte partout, ou aucune | nombres finis, 0 ou plus |
 | | `evenements` | aucune | `vrai` ou 1, `faux` ou 0 ; un par durée |
 | `kaplan_meier` | `aux_temps` | comme `temps` | une durée ou une liste |
+| `sujets_proportion` | proportion, marge | aucune, ou `%` | entre 0 et 1, exclus |
+| | `population` | aucune (effectif entier) | au moins 1 |
+| `sujets_deux_proportions` | les deux proportions | aucune, ou `%` | 0 à 1, différentes |
+| `sujets_deux_moyennes` | différence, écart type | la même sorte, ou aucune | différence non nulle, écart type positif |
+| `sujets_deux_survies` | les deux survies | aucune, ou `%` | entre 0 et 1, exclus |
+| | `rapport`, `methode` | aucune | plus de 0, sauf 1 ; `"schoenfeld"` (par défaut) ou `"freedman"` |
+| les trois comparaisons | `puissance`, `alpha` | aucune, ou `%` | entre 0 et 1, exclus ; `puissance` > `alpha` |
+| | `ratio`, `sujets`, `bilateral`, `apparies` | aucune | 0,01 à 100 ; effectifs entiers ; `vrai` ou `faux` |
 | tous les intervalles | `niveau` | aucune, ou `%` ; 95 % sinon | entre 0 et 1, exclus |
 
 Une mesure manquante (`nul`) dans une liste est une erreur : Fari ne
@@ -686,9 +846,10 @@ Lus pour vérifier les formules et les exemples : Bland et Altman (1986),
 Giavarina (2015), Fagerland et al. (2013) et Peto et al. (1977), en entier ;
 la documentation de SAS/STAT (PROC FREQ, PROC LOGISTIC et PROC LIFETEST) et
 celle de R 4.7.0 ; le manuel de statistique du NIST ; un article de SUGI 22
-(kappa pondéré) ; le code des paquets R epiR et contingencytables. Les tests
-de Fari recalculent leurs exemples chiffrés. Les tests de comparaison de groupes ont aussi été
-comparés à SciPy, et ceux de survie à statsmodels, sur des données tirées au
+(kappa pondéré) ; le code des paquets R epiR et contingencytables.
+Les tests de Fari recalculent leurs exemples chiffrés. Les tests de
+comparaison de groupes, le nombre de sujets et la puissance ont aussi été
+comparés à SciPy, et la survie à statsmodels, sur des données tirées au
 hasard.
 
 Pour les autres articles, seuls la référence et, quand il existe, le résumé
@@ -697,7 +858,8 @@ le cas de Simel, de DeLong, de Cohen, de Fleiss et de Newcombe : leurs
 formules ont été vérifiées dans les textes ci-dessus et par des exemples
 publiés. C'est aussi le cas des articles d'origine des tests de comparaison
 (Fisher, Mann et Whitney, Wilcoxon, Welch, Kruskal et Wallis…) et de
-survie (Kaplan et Meier, Mantel, Brookmeyer et Crowley, Berry).
+survie (Kaplan et Meier, Mantel, Brookmeyer et Crowley, Berry), et de ceux
+sur le nombre de sujets (Casagrande, Fleiss, Schoenfeld, Freedman).
 
 - D. G. Altman et J. M. Bland, BMJ, 1994, 308:1552,
   [doi:10.1136/bmj.308.6943.1552](https://doi.org/10.1136/bmj.308.6943.1552),
@@ -779,3 +941,15 @@ survie (Kaplan et Meier, Mantel, Brookmeyer et Crowley, Berry).
 - G. Berry, R. M. Kitchin et P. A. Mock, Stat Med, 1991, 10:749-755,
   [doi:10.1002/sim.4780100510](https://doi.org/10.1002/sim.4780100510).
 - MedCalc et GraphPad Prism, documentation en ligne (survie).
+- J. T. Casagrande, M. C. Pike et P. G. Smith, Biometrics, 1978, 34:483-486,
+  [doi:10.2307/2530613](https://doi.org/10.2307/2530613).
+- J. L. Fleiss, A. Tytun et H. K. Ury, Biometrics, 1980, 36:343-346
+  (PubMed 26625475).
+- D. A. Schoenfeld, Biometrika, 1981, 68:316-319,
+  [doi:10.1093/biomet/68.1.316](https://doi.org/10.1093/biomet/68.1.316),
+  et Biometrics, 1983, 39:499-503,
+  [doi:10.2307/2531021](https://doi.org/10.2307/2531021).
+- L. S. Freedman, Stat Med, 1982, 1:121-129,
+  [doi:10.1002/sim.4780010204](https://doi.org/10.1002/sim.4780010204).
+- Paquets R epiR (`epi.sssimpleestb`, `epi.sscomps`) et powerSurvEpi
+  (`ssizeCT`), code et documentation ; NIST, 7.2.4.2.

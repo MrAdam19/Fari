@@ -246,6 +246,88 @@ fn survie_nombres_seulement() {
     }
 }
 
+// ─── Lot 4 : nombre de sujets et puissance ───────────────────────────────
+
+#[test]
+fn sujets_exemples_publies() {
+    // epiR : prévalence attendue de 15 % à 3 points près, 545 animaux.
+    assert_eq!(valeurs("sujets_proportion(15 %, 3 %)", &["sujets", "niveau", "population"]), ["545", "95 %", "nul"]);
+    // R, power.prop.test : 76.7 par groupe ; avec 50, 0.7401659.
+    assert_eq!(valeurs("sujets_deux_proportions(50 %, 75 %, {\"puissance\": 90 %})", &["sujets", "total", "puissance", "sujets_fisher", "puissance_fisher"]), ["[77, 77]", "154", "90.11 %", "[85, 85]", "90.18 %"]);
+    assert_eq!(valeurs("sujets_deux_proportions(0.5, 0.75, {\"sujets\": 50})", &["sujets", "puissance", "puissance_fisher"]), ["[50, 50]", "74.02 %", "66.64 %"]);
+    // R, power.t.test : 22.02 par groupe, 17.85 d'un seul côté ; avec 20, 0.8689528.
+    assert_eq!(valeurs("sujets_deux_moyennes(1, 1, {\"puissance\": 0.9})", &["sujets", "effet"]), ["[23, 23]", "1.0"]);
+    assert_eq!(valeurs("sujets_deux_moyennes(1, 1, {\"puissance\": 0.9, \"bilateral\": faux})", &["sujets", "bilateral"]), ["[18, 18]", "faux"]);
+    assert_eq!(valeurs("sujets_deux_moyennes(1, 1, {\"sujets\": [20, 20]})", &["puissance"]), ["86.90 %"]);
+    // Therneau et Grambsch, page 63 (dans epiR) : 250 événements.
+    assert_eq!(valeurs("sujets_deux_survies(45 %, 30 %, {\"puissance\": 90 %})", &["evenements", "sujets", "rapport", "methode"]), ["250", "[200, 200]", "0.663227", "schoenfeld"]);
+    // Exemple 14.42 de Rosner (dans powerSurvEpi), formule de Freedman.
+    assert_eq!(valeurs("sujets_deux_survies(62.93 %, 51.10 %, {\"rapport\": 0.7, \"methode\": \"freedman\"})", &["sujets", "evenements", "puissance"]), ["[294, 294]", "253", "80.11 %"]);
+}
+
+/// Recalculés avec SciPy (lois normale et de Student décentrée).
+#[test]
+fn sujets_recalcules_hors_de_fari() {
+    assert_eq!(valeurs("sujets_proportion(15 %, 3 %, {\"population\": 2000})", &["sujets", "population"]), ["428", "2000"]);
+    assert_eq!(valeurs("sujets_deux_proportions(10 %, 5 %, {\"ratio\": 2})", &["sujets", "total", "puissance", "sujets_fisher"]), ["[312, 624]", "936", "80.05 %", "[341, 682]"]);
+    assert_eq!(valeurs("sujets_deux_moyennes(5 mmHg, 12 mmHg)", &["sujets", "puissance", "effet", "alpha"]), ["[92, 92]", "80.26 %", "0.416667", "5 %"]);
+    assert_eq!(valeurs("sujets_deux_moyennes(5 mmHg, 12 mmHg, {\"ratio\": 2})", &["sujets", "puissance"]), ["[69, 138]", "80.31 %"]);
+    assert_eq!(valeurs("sujets_deux_moyennes(-5 mmHg, 12 mmHg, {\"apparies\": vrai})", &["sujets", "total", "puissance"]), ["48", "48", "80.71 %"]);
+    assert_eq!(valeurs("sujets_deux_moyennes(5 mmHg, 12 mmHg, {\"sujets\": [60, 40]})", &["puissance"]), ["52.45 %"]);
+    // Très peu de degrés de liberté.
+    assert_eq!(valeurs("sujets_deux_moyennes(2, 1, {\"sujets\": 2})", &["puissance"]), ["21.83 %"]);
+    assert_eq!(valeurs("sujets_deux_moyennes(3, 1, {\"sujets\": 2, \"apparies\": vrai})", &["puissance"]), ["26.08 %"]);
+    assert_eq!(valeurs("sujets_deux_survies(45 %, 30 %, {\"puissance\": 90 %, \"ratio\": 2})", &["sujets", "evenements"]), ["[144, 288]", "281"]);
+    assert_eq!(valeurs("sujets_deux_survies(45 %, 30 %, {\"sujets\": 100})", &["puissance", "evenements"]), ["63.14 %", "125.0"]);
+}
+
+#[test]
+fn sujets_unites() {
+    // 5 mmHg et 1.599868 kPa (12 mmHg) : la même étude.
+    assert_eq!(valeurs("sujets_deux_moyennes(5 mmHg, 1.599868 kPa)", &["sujets"]), ["[92, 92]"]);
+    contient("sujets_deux_moyennes(5 mmHg, 12)", &["n'en a pas"]);
+    contient("sujets_deux_moyennes(5 mmHg, 12 kg)", &["différence et écart type"]);
+    contient("sujets_deux_moyennes(1 °C, 1 °F)", &["même unité de température"]);
+    assert_eq!(valeurs("sujets_deux_moyennes(0.5 °C, 0.4 °C)", &["effet"]), ["1.25"]);
+    contient("sujets_proportion(15, 3)", &["15 % ou 0.15"]);
+    contient("sujets_deux_proportions(50, 75)", &["50 % ou 0.5"]);
+}
+
+#[test]
+fn sujets_cas_limites() {
+    let r = valeurs("sujets_proportion(1 %, 5 %)", &["sujets", "remarques"]);
+    assert!(r[0] == "16" && r[1].contains("moins de 5"), "{r:?}");
+    // Toute la population, au plus.
+    assert_eq!(valeurs("sujets_proportion(50 %, 0.1 %, {\"population\": 30})", &["sujets", "remarques"]), ["30", "[]"]);
+    let r = valeurs("sujets_deux_proportions(0, 1)", &["sujets", "puissance", "remarques"]);
+    assert!(r[1] == "100.0 %" && r[2].contains("moins de 5"), "{r:?}");
+    contient("sujets_deux_proportions(30 %, 30 %)", &["différence nulle"]);
+    contient("sujets_deux_moyennes(0 kg, 1 kg)", &["différence nulle"]);
+    contient("sujets_deux_survies(30 %, 30 %)", &["différence nulle"]);
+    contient("sujets_deux_moyennes(0.000001, 1)", &["plus de 10 milliards"]);
+    contient("sujets_proportion(50 %, 0.0000001)", &["plus de 10 milliards"]);
+}
+
+#[test]
+fn sujets_erreurs_claires() {
+    contient("sujets_proportion(0, 3 %)", &["bornes exclues"]);
+    contient("sujets_proportion(15 %)", &["argument manquant"]);
+    contient("sujets_deux_moyennes(5, -1)", &["l'écart type est positif"]);
+    contient("sujets_deux_moyennes(5, 1, {\"sujets\": 1})", &["au moins 2 par groupe"]);
+    contient("sujets_deux_moyennes(5, 1, {\"sujets\": [10, 20, 30]})", &["un nombre par groupe"]);
+    contient("sujets_deux_moyennes(5, 1, {\"sujets\": 10, \"puissance\": 0.9})", &["ne vont pas ensemble"]);
+    contient("sujets_deux_moyennes(5, 1, {\"apparies\": vrai, \"ratio\": 2})", &["ne va pas avec « apparies »"]);
+    contient("sujets_deux_moyennes(5, 1, {\"apparies\": vrai, \"sujets\": [10, 20]})", &["un seul nombre de paires"]);
+    contient("sujets_deux_proportions(0.1, 0.2, {\"puissance\": 90})", &["90 % ou 0.9"]);
+    contient("sujets_deux_proportions(0.1, 0.2, {\"puissance\": 4 %})", &["plus grande que « alpha »"]);
+    contient("sujets_deux_proportions(0.1, 0.2, {\"ratio\": 0})", &["de 0.01 à 100"]);
+    contient("sujets_deux_proportions(0.1, 0.2, {\"bilateral\": 1})", &["vrai ou faux"]);
+    contient("sujets_deux_survies(0.4, 0.3, {\"rapport\": -1})", &["plus grand que 0"]);
+    contient("sujets_deux_survies(0.4, 0.3, {\"rapport\": 1})", &["rapport 1"]);
+    contient("sujets_deux_survies(0.4, 0.3, {\"methode\": \"cox\"})", &["\"schoenfeld\" ou \"freedman\""]);
+    contient("sujets_deux_survies(0.4, 1)", &["bornes exclues"]);
+}
+
 // ─── Les pages ───────────────────────────────────────────────────────────
 
 /// Ancre d'un titre, comme GitHub la fabrique.

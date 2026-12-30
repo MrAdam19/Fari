@@ -36,6 +36,11 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   survie à des durées choisies), `test_logrank` (deux groupes ou plus),
   `rapport_risques_instantanes`. Les durées censurées s'écrivent avec
   `{"temps": [...], "evenements": [vrai, faux, ...]}`.
+- **Nombre de sujets** : `sujets_proportion`, `sujets_deux_proportions`
+  (khi-deux, et Fisher par la formule corrigée), `sujets_deux_moyennes`
+  (loi de Student décentrée, groupes ou paires), `sujets_deux_survies`
+  (Schoenfeld ou Freedman). Avec l'option `sujets`, les mêmes fonctions
+  rendent la puissance.
 - **Documentation** : une page d'accueil et trois pages par thème,
   [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
   [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md) et

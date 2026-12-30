@@ -52,7 +52,7 @@ pub(super) fn kaplan_meier(_: &mut Interpreter, a: &[Value]) -> FariResult<Value
     let quoi = "kaplan_meier";
     au_plus(a, 2, &format!("kaplan_meier({USAGE})"))?;
     let lus = suivis(a.first(), quoi, None)?;
-    let o = options(a.get(1), quoi, "{\"aux_temps\": [6, 12], \"niveau\": 0.95}", &[&["aux_temps", "aux temps"], NIVEAU])?;
+    let o = options(a.get(1), quoi, "{\"aux_temps\": [6, 12], \"niveau\": 0.95}", &[&["aux_temps"], NIVEAU])?;
     let niv = niveau_lu(o[1].as_ref(), quoi)?;
     let choisis = match &o[0] {
         None => None,

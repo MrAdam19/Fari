@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, epidemiologie as e, groupes as g, physiologie as p, survie as s};
+use super::{biostatistique as b, epidemiologie as e, etudes as n, groupes as g, physiologie as p, survie as s};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -23,6 +23,11 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["kaplan_meier", "courbe_survie"], s::kaplan_meier, Toujours),
     (&["test_logrank", "logrank"], s::test_logrank, Toujours),
     (&["rapport_risques_instantanes", "hazard_ratio"], s::rapport_risques_instantanes, Toujours),
+    // Nombre de sujets
+    (&["sujets_proportion"], n::sujets_proportion, Toujours),
+    (&["sujets_deux_proportions"], n::sujets_deux_proportions, Toujours),
+    (&["sujets_deux_moyennes"], n::sujets_deux_moyennes, Toujours),
+    (&["sujets_deux_survies"], n::sujets_deux_survies, Toujours),
     // Épidémiologie
     (&["prevalence", "prévalence"], e::prevalence, Toujours),
     (&["incidence"], e::incidence, Toujours),

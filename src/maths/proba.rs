@@ -307,6 +307,25 @@ pub fn tirer_geometrique(p: f64) -> i64 {
     if p >= 1.0 { 1 } else { (u.ln() / (1.0 - p).ln()).ceil().max(1.0) as i64 }
 }
 
+/// P(T > t) pour la loi de Student décentrée : T = (Z + `decentrage`) / S,
+/// où Z est normale et S² un khi-deux divisé par ses degrés de liberté.
+/// Moyenne de Φ(décentrage − t·s) sur la loi de S (Simpson).
+pub fn student_decentre_survie(t: f64, nu: f64, decentrage: f64) -> f64 {
+    const PAS: usize = 4000;
+    let largeur = 12.0 / (2.0 * nu).sqrt();
+    let (debut, fin) = ((1.0 - largeur).max(0.0), 1.0 + largeur);
+    let (mut somme, mut total) = (0.0, 0.0);
+    for i in 0..=PAS {
+        let ecart = debut - 1.0 + (fin - debut) * i as f64 / PAS as f64;
+        // Densité de S à une constante près ; 0 en s = 0 dès que ν > 1.
+        let ln = if nu == 1.0 { 0.0 } else { (nu - 1.0) * ecart.ln_1p() };
+        let poids = (ln - nu * ecart * (1.0 + ecart / 2.0)).exp() * if i == 0 || i == PAS { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 };
+        total += poids;
+        somme += poids * normale_repartition(decentrage - t * (1.0 + ecart), 0.0, 1.0);
+    }
+    somme / total
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,5 +373,25 @@ mod tests {
         assert!((poisson_repartition(3, 2.5) - s).abs() < 1e-12);
         assert!((student_repartition(2.0, 10.0) - 0.963_305_982_614_406_6).abs() < 1e-10);
         assert!((khi2_repartition(3.84, 1.0) - 0.949_956_478_751_294_9).abs() < 1e-10);
+    }
+
+    /// Recalculé avec mpmath (intégrale à 30 chiffres).
+    #[test]
+    fn student_decentre() {
+        for (t, nu, decentrage, attendu) in [
+            (2.0, 10.0, 1.0, 0.19238843747),
+            (2.0, 10.0, -1.0, 0.00330248576663),
+            (4.302652729911275, 2.0, 2.0, 0.218004474528),
+            (12.706204736432095, 1.0, 3.0, 0.186108074243),
+            (1.98, 100.0, 2.5, 0.698436402421),
+            (1.96, 5000.0, 0.0, 0.0250256261459),
+        ] {
+            let p = student_decentre_survie(t, nu, decentrage);
+            assert!((p - attendu).abs() < 1e-9, "t = {t}, ν = {nu}, δ = {decentrage} : {p} au lieu de {attendu}");
+        }
+        // Sans décentrage : la loi de Student ordinaire.
+        for nu in [1.0, 2.0, 5.0, 40.0, 1e4] {
+            assert!((student_decentre_survie(1.7, nu, 0.0) - (1.0 - student_repartition(1.7, nu))).abs() < 1e-8, "ν = {nu}");
+        }
     }
 }
