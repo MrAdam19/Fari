@@ -1,0 +1,40 @@
+# Trois écoles, trois durées de sommeil : les groupes diffèrent-ils ?
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/comparer_groupes.fari
+
+quet ecoles <- {"nord": [7.1 h, 6.4 h, 8.0 h, 7.5 h, 6.9 h, 7.8 h], "centre": [6.2 h, 6.8 h, 5.9 h, 7.0 h, 6.5 h, 6.1 h], "sud": [7.4 h, 8.2 h, 7.9 h, 6.6 h, 8.4 h, 7.7 h]}
+
+dire "1. Les trois moyennes, et l'analyse de variance"
+quet a <- anova(ecoles)
+por cadhuna i in intervalle(1, 4)
+    dire "   {a['groupes'][i]} : {a['moyennes'][i].chiffres(3)} (écart type {a['ecarts_types'][i].chiffres(2)})"
+ci fine
+dire "   F = {a['f']}, p = {a['p_valeur']} ; sans supposer les écarts types égaux : p = {a['p_welch']}"
+
+dire ""
+dire "2. La même question par les rangs"
+quet k <- test_kruskal_wallis(ecoles)
+dire "   H = {k['h']}, p = {k['p_valeur']}, rangs moyens {k['rangs_moyens']}"
+
+dire ""
+dire "3. Deux écoles seulement : de combien diffèrent-elles ?"
+quet m <- test_mann_whitney(ecoles["sud"], ecoles["centre"])
+dire "   décalage {m['decalage']} (intervalle à {m['niveau']} : {m['intervalle_decalage']}), p {m['methode']} = {m['p_valeur']}"
+dire "   au hasard, un élève du sud dort plus qu'un élève du centre {arrondir(100 * m['superiorite'], 1)} fois sur 100"
+
+dire ""
+dire "4. Les mêmes huit élèves, avant et après un mois sans écran le soir"
+quet avant <- [6.1 h, 6.8 h, 7.0 h, 5.9 h, 6.5 h, 7.2 h, 6.0 h, 6.6 h]
+quet apres <- [6.9 h, 7.1 h, 7.0 h, 6.8 h, 6.4 h, 7.6 h, 7.1 h, 7.2 h]
+quet w <- test_wilcoxon(apres, avant)
+dire "   décalage {w['decalage']} (intervalle {w['intervalle_decalage']}), p = {w['p_valeur']}"
+por cadhuna r in w["remarques"]
+    dire "   remarque : {r}"
+ci fine
+
+dire ""
+dire "5. Fatigue déclarée : oui, un peu, non"
+quet reponses <- [[4, 9, 17], [12, 11, 7], [5, 8, 17]]
+quet t <- test_khi2(reponses)
+dire "   khi-deux = {t['khi2']} ({t['ddl']} degrés de liberté), p = {t['p_valeur']}, V de Cramér = {t['v_cramer']}"
+dire "   avec le test exact de Fisher : p = {test_fisher(reponses)['p_valeur']}"

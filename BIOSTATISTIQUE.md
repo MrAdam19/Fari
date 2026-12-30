@@ -6,10 +6,9 @@
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
-Six fonctions : performance d'un test, valeurs prédictives, courbe ROC,
-accord de deux juges, concordance de deux mesures, test de McNemar. Les
-règles communes (unités, cases à zéro, intervalles) et les autres pages
-sont dans [`MEDECINE.md`](MEDECINE.md).
+Ce que vaut un test, un jugement ou une méthode de mesure ; comparer des
+groupes. Les règles communes (unités, cases à zéro, intervalles) et les
+autres pages sont dans [`MEDECINE.md`](MEDECINE.md).
 
 - [Performance d'un test](#performance-dun-test)
 - [Valeurs prédictives](#valeurs-prédictives)
@@ -17,6 +16,12 @@ sont dans [`MEDECINE.md`](MEDECINE.md).
 - [Accord de deux juges](#accord-de-deux-juges)
 - [Concordance de deux mesures](#concordance-de-deux-mesures)
 - [Test de McNemar](#test-de-mcnemar)
+- [Quel test pour comparer des groupes ?](#quel-test-pour-comparer-des-groupes-)
+- [Tableaux d'effectifs](#tableaux-deffectifs)
+- [Test de Mann et Whitney](#test-de-mann-et-whitney)
+- [Test de Wilcoxon](#test-de-wilcoxon)
+- [Analyse de variance](#analyse-de-variance)
+- [Test de Kruskal et Wallis](#test-de-kruskal-et-wallis)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -316,6 +321,225 @@ pas « significatif ».
 Sources : McNemar, 1947 ; Fagerland, Lydersen et Laake, 2013 ; Newcombe,
 1998 (17:2635).
 
+## Quel test pour comparer des groupes ?
+
+| Données | Deux groupes | Plus de deux groupes | Les mêmes sujets, deux fois |
+|---------|--------------|----------------------|-----------------------------|
+| réponses oui/non, catégories | [`test_fisher`](#tableaux-deffectifs), [`test_khi2`](#tableaux-deffectifs) | [`test_fisher`](#tableaux-deffectifs), [`test_khi2`](#tableaux-deffectifs) | [`test_mcnemar`](#test-de-mcnemar) |
+| mesures, par les moyennes | `test_student` ([`DONNEES.md`](DONNEES.md)) | [`anova`](#analyse-de-variance) | `test_student`, apparié |
+| mesures, par les rangs | [`test_mann_whitney`](#test-de-mann-et-whitney) | [`test_kruskal_wallis`](#test-de-kruskal-et-wallis) | [`test_wilcoxon`](#test-de-wilcoxon) |
+
+Tous rendent une **valeur p** : la probabilité d'obtenir, par le seul
+hasard, des données au moins aussi éloignées de « aucune différence » que
+celles observées. Ce n'est ni la probabilité que les groupes soient
+identiques, ni la taille de la différence. Fari n'écrit pas
+« significatif » : il donne le nombre, et quand c'est possible la
+différence avec son intervalle. Plus on fait de tests sur les mêmes
+données, plus il est probable que l'un d'eux donne un petit p par hasard.
+
+## Tableaux d'effectifs
+
+`test_fisher(tableau)` et `test_khi2(tableau)` : une ligne par groupe, une
+colonne par réponse ; la répartition des réponses est-elle la même dans
+tous les groupes ? Le premier est exact, le second est une approximation
+pour de grands effectifs.
+
+> Fisher : parmi tous les tableaux qui ont les mêmes totaux de lignes et de
+> colonnes, `p_valeur` est la probabilité de ceux qui sont au plus aussi
+> probables que l'observé (loi hypergéométrique ; Freeman et Halton, 1951,
+> au-delà de 2 × 2). Dans `p_mi` (« mi-p »), les tableaux exactement aussi
+> probables que l'observé comptent pour moitié.
+>
+> Khi-deux (Pearson) : effectif attendu = total de la ligne × total de la
+> colonne / total ; χ² = somme des (observé − attendu)² / attendu, à
+> (lignes − 1)(colonnes − 1) degrés de liberté, sans correction de
+> continuité ; V de Cramér = √(χ² / (n·(k − 1))), k étant le plus petit
+> nombre de lignes ou de colonnes.
+
+```
+quet f <- test_fisher([[7, 27], [1, 33]])
+dist [f["p_valeur"], f["p_mi"]]                  # → [0.0544001, 0.0296563]
+dist [f["p_moins"], f["p_plus"]]                 # → [0.997544, 0.0272001]
+dist test_fisher([[3, 1, 2], [0, 4, 1], [2, 0, 5]])["p_valeur"]   # → 0.0339862
+quet k <- test_khi2([[20, 30, 10], [15, 25, 40]])
+dist [k["khi2"], k["ddl"], k["p_valeur"]]        # → [16.6515, 2, 0.000242197]
+dist k["v_cramer"]                               # → 0.344876
+dist k["attendus"]                               # → [[15.0, 23.5714, 21.4286], [20.0, 31.4286, 28.5714]]
+dist test_khi2([[3, 1], [1, 3]])["remarques"]    # → ["4 cases sur 4 ont un effectif attendu inférieur à 5 : la loi du khi-deux est alors une approximation moins sûre — voir test_fisher()"]
+dist test_khi2([[12, 5], [0, 0]])                # → ✦ la ligne 2 est vide
+```
+
+`p_moins` et `p_plus` n'existent que pour deux lignes et deux colonnes : la
+probabilité que la première case soit aussi petite ou plus petite, aussi
+grande ou plus grande. Avec **deux** arguments, `test_khi2(observés,
+attendus)` reste le test de conformité de
+[`BIOLOGIE.md`](BIOLOGIE.md#génétique). Pour la taille de l'effet entre deux
+groupes, voir [`comparer_risques`](EPIDEMIOLOGIE.md#comparer-des-risques).
+
+**Limites.** Le test exact de Fisher est trop prudent : son p est souvent
+plus grand que nécessaire, surtout avec peu de sujets. Lydersen, Fagerland
+et Laake (2009) conseillent de ne presque jamais l'employer sans la mi-p.
+Il demande d'essayer tous les tableaux possibles : au-delà de 2 × 2, Fari
+s'arrête avec une erreur quand il y en a trop, et renvoie à `test_khi2`. Le
+khi-deux est moins sûr quand des effectifs **attendus** sont petits ; la
+limite habituelle de 5 vient de Cochran (1954), et Fari le dit dans
+`remarques`. Ces tests supposent que chaque sujet compte une seule fois, et
+ignorent l'ordre des catégories.
+
+Sources : Fisher, 1922 et 1935 ; Freeman et Halton, 1951 ; Lydersen,
+Fagerland et Laake, 2009 ; Pearson, 1900 ; Cochran, 1954.
+
+## Test de Mann et Whitney
+
+`test_mann_whitney(premier, second)` : deux groupes **différents** ; les
+mesures de l'un sont-elles plus hautes que celles de l'autre ? Seul l'ordre
+des mesures compte pour p : une valeur extrême ne pèse pas plus qu'une
+autre.
+
+> Formules : U = nombre de paires (x du premier, y du second) où x > y, une
+> égalité comptant pour ½ ; `superiorite` = U / (nombre de paires).
+> `decalage` (Hodges et Lehmann, 1963) = médiane de toutes les différences
+> x − y. p est bilatérale : deux fois la plus petite des deux queues.
+
+```
+quet terme <- [0.80, 0.83, 1.89, 1.04, 1.45, 1.38, 1.91, 1.64, 0.73, 1.46]
+quet avant <- [1.15, 0.88, 0.90, 0.74, 1.21]
+quet m <- test_mann_whitney(terme, avant)
+dist [m["u"], m["superiorite"]]                  # → [35.0, 0.7]
+dist [m["p_valeur"], m["methode"]]               # → [0.254412, "exacte"]
+dist m["decalage"]                               # → 0.3050
+dist m["intervalle_decalage"]                    # → [-0.1500, 0.7600]
+dist test_mann_whitney([12 g/L, 15 g/L], [130 g/dL])["decalage"]   # → -1286 g/L
+```
+
+Ces données (perméabilité d'une membrane, Hollander et Wolfe, 1973) sont
+dans la documentation de R, qui trouve U = 35 et une p unilatérale de
+0,1272, soit la moitié. `superiorite` est la probabilité qu'une mesure du
+premier groupe dépasse une mesure du second : c'est l'aire de la
+[courbe ROC](#courbe-roc).
+
+Jusqu'à 100 mesures en tout, p est **exacte**, même avec des ex æquo : elle
+vient de toutes les façons de partager les rangs observés entre les deux
+groupes. Au-delà, `methode` vaut `"loi normale"` : une approximation, avec
+la variance des rangs observés, sans correction de continuité.
+
+**Limites.** Ce n'est pas une comparaison des médianes : deux groupes de
+même médiane peuvent donner un petit p (Hart, 2001). `decalage` n'est la
+différence entre les groupes que si leurs répartitions ont la même forme ;
+ce n'est pas non plus la différence des médianes. Avec des ex æquo,
+l'intervalle est approché. Avec trop peu de mesures, il n'existe pas
+(`nul`), et `indefinis` le dit.
+
+Sources : Mann et Whitney, 1947 ; Hodges et Lehmann, 1963 ; Bauer, 1972
+(intervalle) ; Hart, 2001.
+
+## Test de Wilcoxon
+
+`test_wilcoxon(première, seconde)` : deux mesures **par sujet**, dans le
+même ordre (avant et après, œil droit et œil gauche). Avec une valeur à la
+place de la seconde série, chaque mesure lui est comparée.
+
+> Formules, avec d = première − seconde : les |d| sont rangés du plus petit
+> au plus grand ; `rangs_positifs` et `rangs_negatifs` sont les sommes des
+> rangs des d > 0 et des d < 0. `decalage` = médiane des moyennes (dᵢ + dⱼ)/2
+> de toutes les paires de sujets, chacun avec lui-même compris.
+
+```
+quet avant <- [1.83, 0.50, 1.62, 2.48, 1.68, 1.88, 1.55, 3.06, 1.30]
+quet apres <- [0.878, 0.647, 0.598, 2.05, 1.06, 1.29, 1.06, 3.14, 1.29]
+quet w <- test_wilcoxon(avant, apres)
+dist [w["rangs_positifs"], w["rangs_negatifs"]]  # → [40.0, 5.0]
+dist [w["p_valeur"], w["methode"]]               # → [0.0390625, "exacte"]
+dist w["decalage"]                               # → 0.4600
+dist w["intervalle_decalage"]                    # → [0.01000, 0.7860]
+dist test_wilcoxon([1, 2, 3, 5], [1, 1, 1, 1])["remarques"]   # → ["1 différence nulle, gardée dans les rangs (Pratt) : l'autre façon de compter donne une autre valeur p (option « zeros »)"]
+dist test_wilcoxon([1, 2, 3], [1, 2])            # → ✦ 3 mesures dans la première série et 2 dans la seconde
+```
+
+Ce sont neuf personnes suivies avant et après un entretien (Hollander et
+Wolfe, 1973), encore dans la documentation de R : 40 et une p unilatérale
+de 0,01953.
+
+**Différences nulles.** Il y a deux façons de les compter. Par défaut, comme
+R depuis sa version 4.6, elles gardent leur place dans les rangs mais
+n'entrent dans aucune des deux sommes (Pratt, 1959). Avec
+`{"zeros": "ecartes"}`, elles sont retirées avant (Wilcoxon). Fari dit
+toujours combien il y en a. La loi est exacte jusqu'à 200 sujets, ex æquo
+compris.
+
+**Limites.** Le calcul suppose des différences réparties symétriquement
+autour de leur centre. Avec cinq sujets ou moins, p ne peut pas descendre
+sous 0,05, quelles que soient les mesures. Avec des différences égales ou
+nulles, l'intervalle est approché.
+
+Sources : Wilcoxon, 1945 ; Pratt, 1959 ; Hodges et Lehmann, 1963 ; Bauer,
+1972.
+
+## Analyse de variance
+
+`anova(groupes)` : les moyennes de plusieurs groupes différents sont-elles
+égales ? Les groupes sont nommés (`{"A": [...], "B": [...]}`) ou non
+(`[[...], [...]]`).
+
+> Formules, avec k groupes, n mesures, et mᵢ, sᵢ, nᵢ d'un groupe :
+> `carres_groupes` = Σ nᵢ(mᵢ − m)² ; `carres_residu` = somme des carrés des
+> écarts de chaque mesure à la moyenne de son groupe ;
+> F = (carres_groupes / (k − 1)) / (carres_residu / (n − k)) ;
+> η² = carres_groupes / (somme des deux).
+> `f_welch` : test de Welch (1951), qui pèse chaque groupe par nᵢ / sᵢ² et
+> ne suppose pas les écarts types égaux.
+
+```
+quet a <- anova({"1": [6.9, 5.4, 5.8, 4.6, 4.0], "2": [8.3, 6.8, 7.8, 9.2, 6.5], "3": [8.0, 10.5, 8.1, 6.9, 9.3]})
+dist [arrondir(m, 2) por cadhuna m in a["moyennes"]]   # → [5.34, 7.72, 8.56]
+dist [a["f"], a["ddl_groupes"], a["ddl_residu"]]       # → [9.59111, 2, 12]
+dist [a["p_valeur"], a["eta2"]]                        # → [0.00324822, 0.615165]
+dist [a["f_welch"], a["ddl_welch"], a["p_welch"]]      # → [9.02374, 7.93024, 0.0090514]
+dist anova([[1, 1], [2, 2]])["indefinis"]              # → ["F indéfini : dans chaque groupe, toutes les mesures sont égales (division par zéro)", "test de Welch indéfini : groupe 1 sans dispersion (écart type nul)"]
+```
+
+Cet exemple vient du manuel de statistique du NIST, qui trouve F = 9,59 et
+p = 0,00325. Avec deux groupes, F est le carré du t de Student, et
+`p_welch` la valeur p de `test_student`.
+
+**Limites.** Un petit p dit que les moyennes ne sont pas toutes égales, pas
+**laquelle** diffère. `p_valeur` suppose des écarts types proches ;
+`p_welch` non. Les deux supposent des mesures réparties à peu près selon la
+loi normale dans chaque groupe, surtout quand ils sont petits. η² est trop
+optimiste pour les petits échantillons. Un groupe d'une seule mesure compte
+dans F, mais rend le test de Welch indéfini.
+
+Sources : NIST/SEMATECH, 7.4.3 ; Welch, 1951.
+
+## Test de Kruskal et Wallis
+
+`test_kruskal_wallis(groupes)` : comme `anova`, mais avec les rangs. C'est
+aussi `test_mann_whitney` étendu à plus de deux groupes.
+
+> Formules, avec rᵢ le rang moyen d'un groupe et N mesures en tout :
+> H = 12 / (N(N + 1)) × Σ nᵢ(rᵢ − (N + 1)/2)², divisé par la correction des
+> ex æquo 1 − Σ(t³ − t)/(N³ − N). p vient de la loi du khi-deux à
+> (groupes − 1) degrés de liberté.
+
+```
+quet h <- test_kruskal_wallis([[2.9, 3.0, 2.5, 2.6, 3.2], [3.8, 2.7, 4.0, 2.4], [2.8, 3.4, 3.7, 2.2, 2.0]])
+dist [h["h"], h["ddl"], h["p_valeur"]]           # → [0.771429, 2, 0.679965]
+dist h["rangs_moyens"]                           # → [7.2, 9.0, 6.6]
+dist h["remarques"]                              # → ["1 groupe de moins de 5 valeurs : la loi du khi-deux est alors une approximation moins sûre"]
+```
+
+Ces données (Hollander et Wolfe, 1973) sont dans la documentation de R, qui
+trouve 0,7714 et 0,68.
+
+**Limites.** p est toujours une approximation, moins sûre quand un groupe a
+moins de 5 valeurs : Fari le dit dans `remarques`. Un petit p ne dit pas
+quel groupe diffère. Comme pour Mann et Whitney, ce n'est pas une
+comparaison des médianes.
+
+Sources : Kruskal et Wallis, 1952 ; NIST/SEMATECH, 7.4.1 (Fari retrouve son
+exemple ; le NIST donne H = 13,678 sans la correction des ex æquo, 13,690
+avec).
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Valeurs acceptées |
@@ -329,6 +553,11 @@ Sources : McNemar, 1947 ; Fagerland, Lydersen et Laake, 2013 ; Newcombe,
 | | `poids`, `categories` | aucune | voir plus haut |
 | `concordance` | les deux séries | la même sorte partout, ou aucune | nombres finis, au moins 2 paires |
 | `test_mcnemar` | les quatre effectifs | aucune (effectifs entiers) | 0 à 10 milliards |
+| `test_fisher`, `test_khi2` | tableau | aucune (effectifs entiers) | au moins 2 × 2, sans ligne ni colonne vide |
+| `test_mann_whitney` | les deux groupes | la même sorte partout, ou aucune | nombres finis, au moins un par groupe |
+| `test_wilcoxon` | les deux séries, ou une série et une valeur | la même sorte partout, ou aucune | nombres finis, un de chaque par sujet |
+| | `zeros` | aucune | `"gardes"` (par défaut) ou `"ecartes"` |
+| `anova`, `test_kruskal_wallis` | groupes | la même sorte partout, ou aucune | au moins 2 groupes, nommés ou non |
 | tous les intervalles | `niveau` | aucune, ou `%` ; 95 % sinon | entre 0 et 1, exclus |
 
 Une mesure manquante (`nul`) dans une liste est une erreur : Fari ne
@@ -340,15 +569,18 @@ erreur. Sans unité, Fari ne peut pas voir une erreur d'unité.
 
 Lus pour vérifier les formules et les exemples : Bland et Altman (1986),
 Giavarina (2015) et Fagerland et al. (2013), en entier ; la documentation
-de SAS/STAT (PROC FREQ et PROC LOGISTIC) ; un article de SUGI 22 (kappa
-pondéré) ; le code des paquets R epiR et contingencytables. Les tests de
-Fari recalculent leurs exemples chiffrés.
+de SAS/STAT (PROC FREQ et PROC LOGISTIC) et celle de R 4.7.0 ; le manuel de
+statistique du NIST ; un article de SUGI 22 (kappa pondéré) ; le code des
+paquets R epiR et contingencytables. Les tests de Fari recalculent leurs
+exemples chiffrés. Les tests de comparaison de groupes ont aussi été
+comparés à SciPy sur des données tirées au hasard.
 
 Pour les autres articles, seuls la référence et, quand il existe, le résumé
 ont été vérifiés (dans PubMed le plus souvent), pas le texte complet. C'est
 le cas de Simel, de DeLong, de Cohen, de Fleiss et de Newcombe : leurs
 formules ont été vérifiées dans les textes ci-dessus et par des exemples
-publiés.
+publiés. C'est aussi le cas des articles d'origine des tests de comparaison
+(Fisher, Mann et Whitney, Wilcoxon, Welch, Kruskal et Wallis…).
 
 - D. G. Altman et J. M. Bland, BMJ, 1994, 308:1552,
   [doi:10.1136/bmj.308.6943.1552](https://doi.org/10.1136/bmj.308.6943.1552),
@@ -386,3 +618,34 @@ publiés.
   17:2635-2650. À ne pas confondre avec son article sur les proportions
   indépendantes, la même année (17:873-890).
 - SAS Institute, *SAS/STAT User's Guide*, PROC FREQ et PROC LOGISTIC.
+- R. A. Fisher, J R Stat Soc, 1922, 85:87-94,
+  [doi:10.2307/2340521](https://doi.org/10.2307/2340521), et 1935,
+  98:39, [doi:10.2307/2342435](https://doi.org/10.2307/2342435).
+- G. H. Freeman et J. H. Halton, Biometrika, 1951, 38:141-149,
+  [doi:10.1093/biomet/38.1-2.141](https://doi.org/10.1093/biomet/38.1-2.141).
+- S. Lydersen, M. W. Fagerland et P. Laake, Stat Med, 2009, 28:1159-1175,
+  [doi:10.1002/sim.3531](https://doi.org/10.1002/sim.3531).
+- K. Pearson, Philos Mag, 1900, 50:157-175,
+  [doi:10.1080/14786440009463897](https://doi.org/10.1080/14786440009463897).
+- W. G. Cochran, Biometrics, 1954, 10:417,
+  [doi:10.2307/3001616](https://doi.org/10.2307/3001616).
+- H. B. Mann et D. R. Whitney, Ann Math Stat, 1947, 18:50-60,
+  [doi:10.1214/aoms/1177730491](https://doi.org/10.1214/aoms/1177730491).
+- J. L. Hodges et E. L. Lehmann, Ann Math Stat, 1963, 34:598-611,
+  [doi:10.1214/aoms/1177704172](https://doi.org/10.1214/aoms/1177704172).
+- D. F. Bauer, J Am Stat Assoc, 1972, 67:687-690,
+  [doi:10.1080/01621459.1972.10481279](https://doi.org/10.1080/01621459.1972.10481279).
+- A. Hart, BMJ, 2001, 323:391-393,
+  [doi:10.1136/bmj.323.7309.391](https://doi.org/10.1136/bmj.323.7309.391).
+- F. Wilcoxon, Biometrics Bulletin, 1945, 1:80,
+  [doi:10.2307/3001968](https://doi.org/10.2307/3001968).
+- J. W. Pratt, J Am Stat Assoc, 1959, 54:655-667,
+  [doi:10.1080/01621459.1959.10501526](https://doi.org/10.1080/01621459.1959.10501526).
+- B. L. Welch, Biometrika, 1951, 38:330-336,
+  [doi:10.1093/biomet/38.3-4.330](https://doi.org/10.1093/biomet/38.3-4.330).
+- W. H. Kruskal et W. A. Wallis, J Am Stat Assoc, 1952, 47:583-621,
+  [doi:10.1080/01621459.1952.10483441](https://doi.org/10.1080/01621459.1952.10483441).
+- NIST/SEMATECH, *e-Handbook of Statistical Methods*, 7.4.1 et 7.4.3.
+- R Core Team, documentation de R 4.7.0 : `fisher.test`, `wilcox.test`,
+  `kruskal.test`, `oneway.test`. Les données de Hollander et Wolfe (1973)
+  en viennent.

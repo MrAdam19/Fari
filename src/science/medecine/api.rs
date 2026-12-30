@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, epidemiologie as e, physiologie as p};
+use super::{biostatistique as b, epidemiologie as e, groupes as g, physiologie as p};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -13,6 +13,12 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["accord_kappa", "kappa_cohen"], b::accord_kappa, Toujours),
     (&["concordance", "bland_altman"], b::concordance, Toujours),
     (&["test_mcnemar", "mcnemar"], b::test_mcnemar, Toujours),
+    // Comparer des groupes
+    (&["test_fisher", "fisher_exact"], g::test_fisher, Toujours),
+    (&["test_mann_whitney", "mann_whitney"], g::test_mann_whitney, Toujours),
+    (&["test_wilcoxon", "wilcoxon"], g::test_wilcoxon, Toujours),
+    (&["anova", "analyse_variance"], g::anova, Toujours),
+    (&["test_kruskal_wallis", "kruskal_wallis"], g::test_kruskal_wallis, Toujours),
     // Épidémiologie
     (&["prevalence", "prévalence"], e::prevalence, Toujours),
     (&["incidence"], e::incidence, Toujours),

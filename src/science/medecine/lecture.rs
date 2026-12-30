@@ -8,7 +8,7 @@ use crate::musique::valeur::montrer;
 use crate::science::grandeur::{self, fmt_nombre, nature_ou_dim, Grandeur, R};
 use crate::science::unite::{self, Unite};
 use crate::science::{en_grandeur, err, g_toujours, g_v, normaliser};
-use crate::value::{FariDict, FariList, Value};
+use crate::value::{FariDict, FariList, Value, Verrou as _};
 
 // ─── Résultats ───────────────────────────────────────────────────────────
 
@@ -62,6 +62,15 @@ pub(super) fn pourcents((bas, haut): (f64, f64)) -> FariResult<Value> {
 /// Rapport (risque relatif, rapport de cotes) à six chiffres.
 pub(super) fn rapport(x: f64) -> Value {
     Value::Float(arrondi_sig(x, 6))
+}
+
+/// Valeur p. Sous 0.0001, une grandeur sans unité : un réel s'affiche avec
+/// dix décimales, et 7.8×10⁻²² deviendrait « 0.0 ».
+pub(super) fn probabilite(p: f64) -> Value {
+    if p == 0.0 || p >= 1e-4 {
+        return rapport(p);
+    }
+    g_toujours(Grandeur::new(arrondi_sig(p, 6), Unite::default()))
 }
 
 /// Valeur et intervalle d'une mesure (`nul` s'ils n'existent pas) ; la raison
@@ -308,4 +317,41 @@ pub(super) fn borner((bas, haut): (f64, f64), (min, max): (f64, f64), quoi: &str
         }
     }
     (bas.max(min), haut.min(max))
+}
+
+/// Écart d'une mesure à une autre, à quatre chiffres, dans l'unité des
+/// écarts (des °C se comparent en K).
+pub(super) fn court(x: f64, unite: &Unite) -> Value {
+    let mut g = Grandeur::new(arrondi_sig(x, 12), unite.clone());
+    g.chiffres = Some(4);
+    g_toujours(g)
+}
+
+/// Unité de la différence de deux mesures d'une série.
+pub(super) fn unite_ecart(serie: &[Grandeur]) -> FariResult<Unite> {
+    Ok(r(grandeur::ajouter(&serie[0], &serie[0], -1.0))?.unite)
+}
+
+/// Tableau d'effectifs, ligne par ligne : au moins 2 × 2, sans trou. `carre` :
+/// les mêmes catégories en lignes et en colonnes.
+pub(super) fn tableau(v: &Value, quoi: &str, carre: bool) -> FariResult<Vec<Vec<f64>>> {
+    let lignes: Vec<Vec<Value>> = match v {
+        Value::Matrice(m) => m.0.verrou().lignes(),
+        _ => elements(Some(v), quoi, "tableau")?.iter().enumerate().map(|(i, l)| elements(Some(l), quoi, &format!("ligne {}", i + 1))).collect::<FariResult<_>>()?,
+    };
+    let (l, c) = (lignes.len(), lignes[0].len());
+    let refuse = |attendu: &str| {
+        let tailles: Vec<String> = lignes.iter().map(|l| l.len().to_string()).collect();
+        Err(err(format!("{quoi} : {attendu}, reçu {l} ligne(s) de {} case(s)", tailles.join(", "))))
+    };
+    if carre && (l < 2 || lignes.iter().any(|x| x.len() != l)) {
+        return refuse("tableau carré attendu (au moins 2 catégories, les mêmes pour les deux juges)");
+    }
+    if lignes.iter().any(|x| x.len() != c) {
+        return refuse("tableau attendu, avec des lignes de même longueur");
+    }
+    if l < 2 || c < 2 {
+        return refuse("tableau attendu, avec au moins 2 lignes et 2 colonnes");
+    }
+    lignes.iter().enumerate().map(|(i, l)| l.iter().enumerate().map(|(j, x)| effectif(x, quoi, &format!("ligne {}, colonne {}", i + 1, j + 1))).collect()).collect()
 }

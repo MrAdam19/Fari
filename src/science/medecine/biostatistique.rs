@@ -8,8 +8,8 @@ use crate::interpreter::Interpreter;
 use crate::musique::api::Noms;
 use crate::musique::valeur::montrer;
 use crate::science::grandeur::{self, fmt_nombre, Grandeur};
-use crate::science::{err, g_toujours, g_v, normaliser};
-use crate::value::{Value, Verrou as _};
+use crate::science::{err, g_v, normaliser};
+use crate::value::Value;
 
 /// Sensibilité VP/(VP + FN) et spécificité VN/(VN + FP), intervalles de
 /// Wilson ; rapports de vraisemblance, intervalles de Simel.
@@ -154,20 +154,6 @@ fn avis(v: Option<&Value>, quoi: &str, nom: &str) -> FariResult<Vec<Avis>> {
     }).collect()
 }
 
-/// Tableau carré d'effectifs, ligne par ligne.
-fn tableau_carre(v: &Value, quoi: &str) -> FariResult<Vec<Vec<f64>>> {
-    let lignes: Vec<Vec<Value>> = match v {
-        Value::Matrice(m) => m.0.verrou().lignes(),
-        _ => elements(Some(v), quoi, "tableau")?.iter().enumerate().map(|(i, l)| elements(Some(l), quoi, &format!("ligne {}", i + 1))).collect::<FariResult<_>>()?,
-    };
-    let k = lignes.len();
-    if k < 2 || lignes.iter().any(|l| l.len() != k) {
-        let tailles: Vec<String> = lignes.iter().map(|l| l.len().to_string()).collect();
-        return Err(err(format!("{quoi} : tableau carré attendu (au moins 2 catégories, les mêmes pour les deux juges), reçu {k} ligne(s) de {} case(s)", tailles.join(", "))));
-    }
-    lignes.iter().enumerate().map(|(i, l)| l.iter().enumerate().map(|(j, x)| effectif(x, quoi, &format!("ligne {}, colonne {}", i + 1, j + 1))).collect()).collect()
-}
-
 /// Kappa de Cohen, simple ou pondéré, intervalle de Fleiss, Cohen et Everitt.
 pub(super) fn accord_kappa(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let quoi = "accord_kappa";
@@ -196,7 +182,7 @@ pub(super) fn accord_kappa(_: &mut Interpreter, a: &[Value]) -> FariResult<Value
         if o[1].is_some() {
             return Err(err(format!("{quoi} : « categories » sert avec deux listes d'avis ; dans un tableau, l'ordre des lignes et des colonnes est déjà celui des catégories")));
         }
-        let t = tableau_carre(&a[0], quoi)?;
+        let t = tableau(&a[0], quoi, true)?;
         let c = (1..=t.len()).map(|x| Avis::Nombre(x as f64)).collect();
         (t, c)
     };
@@ -338,11 +324,7 @@ pub(super) fn concordance(_: &mut Interpreter, a: &[Value]) -> FariResult<Value>
     let taille = premiere.iter().chain(&seconde).fold(0.0_f64, |m, g| m.max(g.v.abs()));
     let disperse = r.ecart_type > 1e-13 * taille;
     let unite = &differences[0].unite;
-    let court = |x: f64| {
-        let mut g = Grandeur::new(arrondi_sig(x, 12), unite.clone());
-        g.chiffres = Some(4);
-        g_toujours(g)
-    };
+    let court = |x: f64| court(x, unite);
     let autour = |x: f64, marge: f64| liste(vec![court(x - marge), court(x + marge)]);
     let mut indefinis = Vec::new();
     let (biais, basse, haute) = if disperse {
@@ -395,8 +377,8 @@ pub(super) fn test_mcnemar(_: &mut Interpreter, a: &[Value]) -> FariResult<Value
         ("difference", pourcent_de((oui_non - non_oui) / n)?),
         ("intervalle_difference", pourcents(mesures::newcombe_apparie(oui_oui, oui_non, non_oui, non_non, calculs::z(niv)))?),
         ("khi2", nombre(t.as_ref().map(|t| t.khi2))),
-        ("p_valeur", nombre(t.as_ref().map(|t| t.p))),
-        ("p_mi", nombre(t.as_ref().map(|t| t.p_mi))),
+        ("p_valeur", t.as_ref().map_or(Value::Null, |t| probabilite(t.p))),
+        ("p_mi", t.as_ref().map_or(Value::Null, |t| probabilite(t.p_mi))),
         ("niveau", niveau_v(niv)),
         ("indefinis", liste(indefinis)),
     ]))

@@ -253,6 +253,10 @@ quet k <- test_khi2([315, 108, 101, 32], [9, 3, 3, 1])
 dist [k["khi2"], k["ddl"], k["p_valeur"], k["conforme"]]   # → [0.470024, 3, 0.9254, vrai]
 ```
 
+Avec un tableau seul (une ligne par groupe), `test_khi2` teste si la
+répartition est la même dans tous les groupes : voir
+[`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md#tableaux-deffectifs).
+
 ## Populations
 
 ```

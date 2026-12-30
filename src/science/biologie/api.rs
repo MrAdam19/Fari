@@ -735,9 +735,18 @@ fn nombres(v: &Value, quoi: &str) -> FariResult<Vec<f64>> {
     }
 }
 
-/// test_khi2(observés, attendus ou proportions) : conformité.
+/// `test_khi2(observés, attendus ou proportions)` : conformité.
+/// `test_khi2(tableau)` : indépendance des lignes et des colonnes.
 fn test_khi2(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let quoi = "test_khi2";
+    let tableau = match a.first() {
+        Some(Value::Matrice(_)) => true,
+        Some(Value::List(l)) => matches!(l.0.verrou().first(), Some(Value::List(_))),
+        _ => false,
+    };
+    if tableau {
+        return crate::science::medecine::groupes::khi2_independance(a);
+    }
     let obs = nombres(a.first().ok_or_else(|| err("test_khi2(observés, attendus)"))?, quoi)?;
     let mut att = nombres(a.get(1).ok_or_else(|| err("test_khi2(observés, attendus)"))?, quoi)?;
     if obs.len() != att.len() || obs.len() < 2 {

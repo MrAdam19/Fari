@@ -1,4 +1,4 @@
-# Médecine en Fari
+, [`test_fisher` et `test_khi2`](BIOSTATISTIQUE.md#tableaux-deffectifs), [`test_mann_whitney`](BIOSTATISTIQUE.md#test-de-mann-et-whitney), [`test_wilcoxon`](BIOSTATISTIQUE.md#test-de-wilcoxon), [`anova`](BIOSTATISTIQUE.md#analyse-de-variance), [`test_kruskal_wallis`](BIOSTATISTIQUE.md#test-de-kruskal-et-wallis) |ce que vaut un test, un jugement ou une méthode de mesure ; comparer des groupes |# Médecine en Fari
 
 > **C'est un outil de calcul et d'apprentissage, pas un outil de soin.**
 > Ces fonctions appliquent des formules publiées et rendent des nombres.
@@ -6,7 +6,7 @@
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
-Treize fonctions, en trois pages. Chacune donne la formule, un exemple,
+Dix-huit fonctions, en trois pages. Chacune donne la formule, un exemple,
 les limites et la source.
 
 | Page | Fonctions |
@@ -17,8 +17,8 @@ les limites et la source.
 
 Ce qui existe déjà ailleurs dans Fari n'est pas refait ici : tests de
 Student, corrélation et ajustements dans [`DONNEES.md`](DONNEES.md), khi-deux
-et modèle SIR dans [`BIOLOGIE.md`](BIOLOGIE.md), lois de probabilité dans
-[`MATHS.md`](MATHS.md).
+de conformité et modèle SIR dans [`BIOLOGIE.md`](BIOLOGIE.md), lois de
+probabilité dans [`MATHS.md`](MATHS.md).
 
 Les programmes de [`exemples/medecine/`](exemples/medecine/) montrent tout
 cela en action. **Toutes les données des exemples sont inventées**, sauf
@@ -33,10 +33,9 @@ erreur.
 unité ; Fari convertit, et refuse une valeur sans unité ou d'une autre
 nature. Des bornes larges (voir le tableau à la fin de chaque page)
 attrapent les erreurs d'unité évidentes ; elles ne disent rien de l'état de
-santé d'une personne. Seules les séries de mesures de
-[`courbe_roc`](BIOSTATISTIQUE.md#courbe-roc) et de
-[`concordance`](BIOSTATISTIQUE.md#concordance-de-deux-mesures) peuvent être
-sans unité (un score, par exemple) : alors, toutes ou aucune.
+santé d'une personne. Seules les séries de mesures de la page
+[Biostatistique](BIOSTATISTIQUE.md) peuvent être sans unité (un score, par
+exemple) : alors, toutes ou aucune.
 
 ```
 dist imc(70 kg, 175 cm).chiffres(3)              # → 22.9 kg/m²
@@ -64,3 +63,7 @@ le niveau : `{"niveau": 90 %}`. Un intervalle ne tient compte que du
 hasard de l'échantillonnage, pas des erreurs de mesure ni d'un échantillon
 mal choisi.
 
+**Les valeurs p** très petites restent exactes : sous 0,0001, elles
+s'affichent en puissances de dix (`7.8×10⁻²²`), pas « 0.0 ». Ce sont des
+nombres ordinaires pour les calculs et les comparaisons. Sous 10⁻³⁰⁰
+environ, elles valent 0 : les nombres de l'ordinateur ne vont pas plus bas.

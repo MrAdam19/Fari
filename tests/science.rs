@@ -5,6 +5,9 @@
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[path = "science/medecine.rs"]
+mod medecine;
+
 static COMPTEUR: AtomicU32 = AtomicU32::new(0);
 
 /// (sortie, erreurs, succès)

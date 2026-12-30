@@ -10,7 +10,9 @@
 pub mod api;
 mod biostatistique;
 pub mod calculs;
+mod comparaisons;
 mod epidemiologie;
+pub(crate) mod groupes;
 mod lecture;
 pub mod mesures;
 mod physiologie;

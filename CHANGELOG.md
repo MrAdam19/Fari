@@ -25,6 +25,13 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   et limites de Bland et Altman), `test_mcnemar` (khi-deux et mi-p,
   différence de Newcombe pour données appariées). Une mesure manquante dans
   une série est une erreur : elle n'est jamais écartée en silence.
+- **Comparer des groupes** : `test_fisher` (exact, avec la mi-p, tableaux
+  2 × 2 ou plus grands), `test_mann_whitney` et `test_wilcoxon` (lois exactes
+  même avec des ex æquo, décalage de Hodges et Lehmann et son intervalle),
+  `anova` (classique et de Welch), `test_kruskal_wallis`. `test_khi2` accepte
+  maintenant un **tableau** : test d'indépendance, avec le V de Cramér ; son
+  emploi pour la conformité ne change pas. Les valeurs p sous 0,0001
+  s'affichent en puissances de dix.
 - **Documentation** : une page d'accueil et trois pages par thème,
   [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
   [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md) et

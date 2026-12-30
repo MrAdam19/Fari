@@ -219,8 +219,20 @@ pub fn khi2_densite(x: f64, k: f64) -> f64 {
 
 pub fn khi2_repartition(x: f64, k: f64) -> f64 { if x <= 0.0 { 0.0 } else { gamma_inc(k / 2.0, x / 2.0) } }
 
+/// P(X > x) pour le khi-deux à k degrés de liberté : juste même quand elle
+/// est minuscule, ce que 1 − répartition ne donne pas.
+pub fn khi2_survie(x: f64, k: f64) -> f64 {
+    let (a, x) = (k / 2.0, x / 2.0);
+    if x <= 0.0 { 1.0 } else if x < a + 1.0 || a > 1e7 { 1.0 - gamma_inc(a, x) } else { gamma_inc_sup(a, x) }
+}
+
 pub fn fisher_repartition(x: f64, d1: f64, d2: f64) -> f64 {
     if x <= 0.0 { 0.0 } else { beta_inc(d1 / 2.0, d2 / 2.0, d1 * x / (d1 * x + d2)) }
+}
+
+/// P(F > x) : juste même quand elle est minuscule.
+pub fn fisher_survie(x: f64, d1: f64, d2: f64) -> f64 {
+    if x <= 0.0 { 1.0 } else { beta_inc(d2 / 2.0, d1 / 2.0, d2 / (d1 * x + d2)) }
 }
 
 pub fn fisher_densite(x: f64, d1: f64, d2: f64) -> f64 {
@@ -316,6 +328,19 @@ mod tests {
             let p = |a: f64| gamma_inc(a, a + z * a.sqrt() + (z * z - 1.0) / 3.0);
             assert!((p(0.999_999e7) - p(1.000_001e7)).abs() < 1e-7, "z = {z}");
         }
+    }
+
+    /// Queues de distribution : références calculées à 30 chiffres (mpmath).
+    #[test]
+    fn queues_minuscules() {
+        let proche = |x: f64, attendu: f64| assert!((x / attendu - 1.0).abs() < 1e-11, "{x} au lieu de {attendu}");
+        for (x, k, attendu) in [(0.5, 1.0, 0.479_500_122_186_953_5), (3.84, 1.0, 0.050_043_521_248_705_1), (100.0, 1.0, 1.523_970_604_832_105e-23), (1000.0, 3.0, 1.799_420_876_531_447_7e-216), (2.0, 40.0, 1.0), (700.0, 40.0, 1.876_267_576_832_959_6e-121)] {
+            proche(khi2_survie(x, k), attendu);
+        }
+        for (x, a, b, attendu) in [(0.5, 2.0, 12.0, 0.618_624_851_325_171_6), (9.59, 2.0, 12.0, 0.003_249_606_772_460_634), (500.0, 3.0, 20.0, 5.720_958_909_263_186e-19), (1e6, 1.0, 30.0, 2.072_003_483_111_733e-69), (1e-3, 5.0, 7.0, 0.999_999_852_300_230_7)] {
+            proche(fisher_survie(x, a, b), attendu);
+        }
+        assert_eq!((khi2_survie(0.0, 3.0), fisher_survie(0.0, 2.0, 5.0)), (1.0, 1.0));
     }
 
     #[test]

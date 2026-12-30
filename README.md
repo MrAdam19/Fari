@@ -99,8 +99,9 @@ ci fine
   (croisements, Hardy-Weinberg, khi-deux), populations, épidémies,
   enzymes — voir [`BIOLOGIE.md`](BIOLOGIE.md)
 - **Médecine** — biostatistique (sensibilité et spécificité, rapports de
-  vraisemblance, courbe ROC, accord kappa, concordance de Bland et Altman,
-  test de McNemar), épidémiologie (prévalence, incidence, comparaison de
+  vraisemblance, courbe ROC, accord kappa, concordance de Bland et Altman ;
+  tests de McNemar, Fisher, Mann-Whitney, Wilcoxon, Kruskal-Wallis, analyse
+  de variance), épidémiologie (prévalence, incidence, comparaison de
   risques), physiologie (pression moyenne, débit cardiaque, potentiel de
   membrane, IMC). Un outil de calcul et d'apprentissage, **pas un outil de
   soin** — voir [`MEDECINE.md`](MEDECINE.md)
