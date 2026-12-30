@@ -7,8 +7,8 @@
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
 Ce que vaut un test, un jugement ou une méthode de mesure ; comparer des
-groupes. Les règles communes (unités, cases à zéro, intervalles) et les
-autres pages sont dans [`MEDECINE.md`](MEDECINE.md).
+groupes ; durées de survie. Les règles communes (unités, cases à zéro,
+intervalles) et les autres pages sont dans [`MEDECINE.md`](MEDECINE.md).
 
 - [Performance d'un test](#performance-dun-test)
 - [Valeurs prédictives](#valeurs-prédictives)
@@ -22,6 +22,9 @@ autres pages sont dans [`MEDECINE.md`](MEDECINE.md).
 - [Test de Wilcoxon](#test-de-wilcoxon)
 - [Analyse de variance](#analyse-de-variance)
 - [Test de Kruskal et Wallis](#test-de-kruskal-et-wallis)
+- [Courbe de survie](#courbe-de-survie)
+- [Test du log-rank](#test-du-log-rank)
+- [Rapport des risques instantanés](#rapport-des-risques-instantanés)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -540,6 +543,115 @@ Sources : Kruskal et Wallis, 1952 ; NIST/SEMATECH, 7.4.1 (Fari retrouve son
 exemple ; le NIST donne H = 13,678 sans la correction des ex æquo, 13,690
 avec).
 
+## Courbe de survie
+
+`kaplan_meier({"temps", "evenements"})` : quelle part des sujets n'a pas
+encore eu l'événement étudié (décès, rechute, guérison, panne…), selon la
+durée de suivi ? Une ligne par sujet :
+
+- `temps` : durée entre son entrée dans l'étude et l'événement, ou la
+  dernière fois qu'on a eu de ses nouvelles ;
+- `evenements` : `vrai` (ou 1) si l'événement a eu lieu à ce moment-là ;
+  `faux` (ou 0) si le suivi s'est arrêté avant. La durée est alors
+  **censurée** : on sait seulement que l'événement n'a pas eu lieu jusque-là.
+
+> Formules (Kaplan et Meier, 1958) : à chaque durée où d sujets ont
+> l'événement parmi n encore suivis juste avant, la survie est multipliée
+> par (n − d) / n. Variance de Greenwood : S² × Σ d / (n(n − d)).
+> Intervalle calculé sur log(−log S), qui reste entre 0 et 1.
+
+```
+quet mp <- {"temps": [6, 6, 6, 6, 7, 9, 10, 10, 11, 13, 16, 17, 19, 20, 22, 23, 25, 32, 32, 34, 35], "evenements": [1, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0]}
+quet k <- kaplan_meier(mp, {"aux_temps": [10, 20, 40]})
+dist [k["sujets"], k["evenements"], k["censures"]]   # → [21, 9, 12]
+dist k["temps"]                                  # → [0.0, 6.0, 7.0, 10.0, 13.0, 16.0, 22.0, 23.0]
+dist k["a_risque"]                               # → [21, 21, 17, 15, 12, 11, 7, 6]
+dist k["survie"]                                 # → [1.0, 0.857143, 0.806723, 0.752941, 0.690196, 0.627451, 0.537815, 0.448179]
+dist k["mediane"]                                # → 23.0
+dist k["intervalle_mediane"]                     # → [13.0, nul]
+dist k["survie_aux_temps"]                       # → [0.752941, 0.627451, nul]
+dist k["intervalles_aux_temps"][1]               # → [0.5032, 0.889362]
+dist k["indefinis"]                              # → ["borne haute de la médiane indéfinie : l'intervalle de la courbe ne passe pas entièrement sous 50 %", "survie à 40 indéfinie : le dernier suivi s'arrête à 35"]
+```
+
+Ce sont les semaines de rémission de 21 enfants d'un essai de Freireich et
+al. (1963), un exemple classique des manuels. La **médiane** est la première
+durée où la survie descend à 50 % ou moins ; si elle vaut exactement 50 %
+jusqu'à l'événement suivant, c'est le milieu des deux. Son intervalle est
+celui de Brookmeyer et Crowley (1982). Pour tracer la courbe :
+`courbe(k["temps"], k["survie"])` relie les points ; en réalité, la survie
+reste plate entre deux points, puis descend d'un coup.
+
+**Limites.** Le calcul suppose que les sujets perdus de vue ont le même
+risque que ceux qui restent : c'est faux s'ils partent parce qu'ils vont
+moins bien. La fin de la courbe repose sur peu de sujets : lire `a_risque`.
+Après le dernier suivi, on ne sait rien, et Fari rend `nul`. Un décès
+d'une autre cause n'est pas une censure ordinaire : si un autre événement
+empêche celui qu'on étudie, la courbe exagère son risque. Une courbe décrit
+un groupe, pas l'avenir d'une personne.
+
+Sources : Kaplan et Meier, 1958 ; Brookmeyer et Crowley, 1982 ; SAS/STAT,
+PROC LIFETEST.
+
+## Test du log-rank
+
+`test_logrank(groupes)` : les courbes de survie de plusieurs groupes
+diffèrent-elles ? Chaque groupe s'écrit comme pour `kaplan_meier`.
+
+> Formules (Mantel, 1966 ; Peto et al., 1977) : à chaque événement, si tous
+> les groupes avaient le même risque, chacun aurait une part des événements
+> égale à sa part des sujets encore suivis. `attendus` est la somme de ces
+> parts. χ² compare `observes` et `attendus` ; avec deux groupes,
+> χ² = (O − E)² / V, où V = Σ d(n − d)·n₁n₂ / (n²(n − 1)).
+
+```
+quet mp <- {"temps": [6, 6, 6, 6, 7, 9, 10, 10, 11, 13, 16, 17, 19, 20, 22, 23, 25, 32, 32, 34, 35], "evenements": [1, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0]}
+quet autres <- {"temps": [1, 1, 2, 2, 3, 4, 4, 5, 5, 8, 8, 8, 8, 11, 11, 12, 12, 15, 17, 22, 23], "evenements": [1 por cadhuna i in intervalle(1, 22)]}
+quet t <- test_logrank({"6-MP": mp, "placebo": autres})
+dist [t["observes"], t["attendus"]]              # → [[9, 21], [19.2505, 10.7495]]
+dist [t["khi2"], t["ddl"], t["p_valeur"]]        # → [16.7929, 1, 4.16881×10⁻⁵]
+quet r <- rapport_risques_instantanes(autres, mp)
+dist [r["rapport"], r["intervalle_rapport"]]     # → [4.1786, [1.98121, 8.81312]]
+dist [r["rapport_peto"], r["intervalle_peto"]]   # → [5.14618, [2.35068, 11.2662]]
+```
+
+La documentation de MedCalc a le même exemple : χ² = 16,7929 et un rapport
+de 5,1462 (2,3506 à 11,2663).
+
+**Limites.** Le test est fait pour des risques dont le rapport reste le même
+tout au long du suivi. Si les courbes se croisent, il peut ne rien voir. Il
+ne dit pas de combien les groupes diffèrent, ni, avec plus de deux groupes,
+lequel diffère. p est une approximation, moins sûre avec peu d'événements.
+Un groupe que plus personne ne représentait au premier événement ne compte
+pas : Fari le dit dans `remarques`.
+
+Sources : Mantel, 1966 ; Peto et al., 1977.
+
+## Rapport des risques instantanés
+
+`rapport_risques_instantanes(premier, second)` (« hazard ratio ») : à un
+moment donné, chez les sujets encore suivis, combien de fois l'événement
+est-il plus fréquent dans le premier groupe ? L'exemple est ci-dessus.
+
+> Formules, avec O et E observés et attendus du log-rank :
+> `rapport` = (O₁/E₁) / (O₂/E₂), intervalle exp(ln rapport ± z·√(1/E₁ + 1/E₂)) ;
+> `rapport_peto` = exp((O₁ − E₁)/V), intervalle exp((O₁ − E₁)/V ± z/√V).
+
+Les deux estimations sont proches quand le rapport est voisin de 1. Dans
+les simulations de Berry, Kitchin et Mock (1991), la première était la moins
+biaisée des deux ; au-delà d'un rapport de 3 (ou sous ⅓), les deux se
+trompent, et il faut un modèle de Cox. C'est le cas de cet exemple.
+
+**Limites.** Un seul nombre ne résume bien deux courbes que si le rapport
+des risques reste le même pendant tout le suivi. Ce n'est ni un rapport de
+durées (un rapport de 2 ne veut pas dire « deux fois moins longtemps »), ni
+le risque relatif de
+[`comparer_risques`](EPIDEMIOLOGIE.md#comparer-des-risques). Sans événement
+dans un groupe, une partie du résultat vaut `nul`, avec la raison.
+
+Sources : Peto et al., 1977 ; Berry, Kitchin et Mock, 1991 ; documentation
+de GraphPad Prism (formules et intervalles).
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Valeurs acceptées |
@@ -558,6 +670,9 @@ avec).
 | `test_wilcoxon` | les deux séries, ou une série et une valeur | la même sorte partout, ou aucune | nombres finis, un de chaque par sujet |
 | | `zeros` | aucune | `"gardes"` (par défaut) ou `"ecartes"` |
 | `anova`, `test_kruskal_wallis` | groupes | la même sorte partout, ou aucune | au moins 2 groupes, nommés ou non |
+| `kaplan_meier`, `test_logrank`, `rapport_risques_instantanes` | `temps` | une durée (`sem`, `a`, `j`…), la même sorte partout, ou aucune | nombres finis, 0 ou plus |
+| | `evenements` | aucune | `vrai` ou 1, `faux` ou 0 ; un par durée |
+| `kaplan_meier` | `aux_temps` | comme `temps` | une durée ou une liste |
 | tous les intervalles | `niveau` | aucune, ou `%` ; 95 % sinon | entre 0 et 1, exclus |
 
 Une mesure manquante (`nul`) dans une liste est une erreur : Fari ne
@@ -568,19 +683,21 @@ erreur. Sans unité, Fari ne peut pas voir une erreur d'unité.
 ## Sources
 
 Lus pour vérifier les formules et les exemples : Bland et Altman (1986),
-Giavarina (2015) et Fagerland et al. (2013), en entier ; la documentation
-de SAS/STAT (PROC FREQ et PROC LOGISTIC) et celle de R 4.7.0 ; le manuel de
-statistique du NIST ; un article de SUGI 22 (kappa pondéré) ; le code des
-paquets R epiR et contingencytables. Les tests de Fari recalculent leurs
-exemples chiffrés. Les tests de comparaison de groupes ont aussi été
-comparés à SciPy sur des données tirées au hasard.
+Giavarina (2015), Fagerland et al. (2013) et Peto et al. (1977), en entier ;
+la documentation de SAS/STAT (PROC FREQ, PROC LOGISTIC et PROC LIFETEST) et
+celle de R 4.7.0 ; le manuel de statistique du NIST ; un article de SUGI 22
+(kappa pondéré) ; le code des paquets R epiR et contingencytables. Les tests
+de Fari recalculent leurs exemples chiffrés. Les tests de comparaison de groupes ont aussi été
+comparés à SciPy, et ceux de survie à statsmodels, sur des données tirées au
+hasard.
 
 Pour les autres articles, seuls la référence et, quand il existe, le résumé
 ont été vérifiés (dans PubMed le plus souvent), pas le texte complet. C'est
 le cas de Simel, de DeLong, de Cohen, de Fleiss et de Newcombe : leurs
 formules ont été vérifiées dans les textes ci-dessus et par des exemples
 publiés. C'est aussi le cas des articles d'origine des tests de comparaison
-(Fisher, Mann et Whitney, Wilcoxon, Welch, Kruskal et Wallis…).
+(Fisher, Mann et Whitney, Wilcoxon, Welch, Kruskal et Wallis…) et de
+survie (Kaplan et Meier, Mantel, Brookmeyer et Crowley, Berry).
 
 - D. G. Altman et J. M. Bland, BMJ, 1994, 308:1552,
   [doi:10.1136/bmj.308.6943.1552](https://doi.org/10.1136/bmj.308.6943.1552),
@@ -649,3 +766,16 @@ publiés. C'est aussi le cas des articles d'origine des tests de comparaison
 - R Core Team, documentation de R 4.7.0 : `fisher.test`, `wilcox.test`,
   `kruskal.test`, `oneway.test`. Les données de Hollander et Wolfe (1973)
   en viennent.
+- E. L. Kaplan et P. Meier, J Am Stat Assoc, 1958, 53:457-481,
+  [doi:10.1080/01621459.1958.10501452](https://doi.org/10.1080/01621459.1958.10501452).
+- R. Brookmeyer et J. Crowley, Biometrics, 1982, 38:29,
+  [doi:10.2307/2530286](https://doi.org/10.2307/2530286).
+- E. J. Freireich et al., Blood, 1963, 21:699-716,
+  [doi:10.1182/blood.V21.6.699.699](https://doi.org/10.1182/blood.V21.6.699.699).
+  Les données viennent du jeu `gehan` de R (paquet MASS).
+- N. Mantel, Cancer Chemother Rep, 1966, 50:163-170 (PubMed 5910392).
+- R. Peto, M. C. Pike, P. Armitage et al., Br J Cancer, 1977, 35:1-39,
+  [doi:10.1038/bjc.1977.1](https://doi.org/10.1038/bjc.1977.1).
+- G. Berry, R. M. Kitchin et P. A. Mock, Stat Med, 1991, 10:749-755,
+  [doi:10.1002/sim.4780100510](https://doi.org/10.1002/sim.4780100510).
+- MedCalc et GraphPad Prism, documentation en ligne (survie).

@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, epidemiologie as e, groupes as g, physiologie as p};
+use super::{biostatistique as b, epidemiologie as e, groupes as g, physiologie as p, survie as s};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -19,6 +19,10 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["test_wilcoxon", "wilcoxon"], g::test_wilcoxon, Toujours),
     (&["anova", "analyse_variance"], g::anova, Toujours),
     (&["test_kruskal_wallis", "kruskal_wallis"], g::test_kruskal_wallis, Toujours),
+    // Survie
+    (&["kaplan_meier", "courbe_survie"], s::kaplan_meier, Toujours),
+    (&["test_logrank", "logrank"], s::test_logrank, Toujours),
+    (&["rapport_risques_instantanes", "hazard_ratio"], s::rapport_risques_instantanes, Toujours),
     // Épidémiologie
     (&["prevalence", "prévalence"], e::prevalence, Toujours),
     (&["incidence"], e::incidence, Toujours),

@@ -101,10 +101,11 @@ ci fine
 - **Médecine** — biostatistique (sensibilité et spécificité, rapports de
   vraisemblance, courbe ROC, accord kappa, concordance de Bland et Altman ;
   tests de McNemar, Fisher, Mann-Whitney, Wilcoxon, Kruskal-Wallis, analyse
-  de variance), épidémiologie (prévalence, incidence, comparaison de
-  risques), physiologie (pression moyenne, débit cardiaque, potentiel de
-  membrane, IMC). Un outil de calcul et d'apprentissage, **pas un outil de
-  soin** — voir [`MEDECINE.md`](MEDECINE.md)
+  de variance ; survie de Kaplan-Meier, log-rank), épidémiologie
+  (prévalence, incidence, comparaison de risques), physiologie (pression
+  moyenne, débit cardiaque, potentiel de membrane, IMC). Un outil de calcul
+  et d'apprentissage, **pas un outil de soin** — voir
+  [`MEDECINE.md`](MEDECINE.md)
 - **Astronomie** — positions du Soleil, de la Lune, des planètes, des
   comètes et de 2 896 étoiles ; levers et couchers, saisons, phases,
   éclipses, almanach, carte du ciel ; coordonnées ; astrophysique et

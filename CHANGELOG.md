@@ -32,6 +32,10 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   maintenant un **tableau** : test d'indépendance, avec le V de Cramér ; son
   emploi pour la conformité ne change pas. Les valeurs p sous 0,0001
   s'affichent en puissances de dix.
+- **Survie** : `kaplan_meier` (courbe, bornes, médiane et son intervalle,
+  survie à des durées choisies), `test_logrank` (deux groupes ou plus),
+  `rapport_risques_instantanes`. Les durées censurées s'écrivent avec
+  `{"temps": [...], "evenements": [vrai, faux, ...]}`.
 - **Documentation** : une page d'accueil et trois pages par thème,
   [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
   [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md) et

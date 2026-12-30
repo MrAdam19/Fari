@@ -1,0 +1,37 @@
+# Combien de temps avant la rechute ? Courbes de survie et log-rank.
+# Outil de calcul et d'apprentissage, pas de soin. Données publiées :
+# E. J. Freireich et al., Blood, 1963 (21 enfants par groupe ; semaines de
+# rémission ; faux : toujours en rémission à la dernière visite).
+# Lancer : fari exemples/medecine/survie.fari
+
+quet traites <- {"temps": [6 sem, 6 sem, 6 sem, 6 sem, 7 sem, 9 sem, 10 sem, 10 sem, 11 sem, 13 sem, 16 sem, 17 sem, 19 sem, 20 sem, 22 sem, 23 sem, 25 sem, 32 sem, 32 sem, 34 sem, 35 sem], "evenements": [vrai, vrai, vrai, faux, vrai, faux, vrai, faux, faux, vrai, vrai, faux, faux, faux, vrai, vrai, faux, faux, faux, faux, faux]}
+quet placebo <- {"temps": [t * 1 sem por cadhuna t in [1, 1, 2, 2, 3, 4, 4, 5, 5, 8, 8, 8, 8, 11, 11, 12, 12, 15, 17, 22, 23]], "evenements": [vrai por cadhuna i in intervalle(1, 22)]}
+
+dire "1. Part des enfants encore en rémission (groupe traité)"
+quet k <- kaplan_meier(traites, {"aux_temps": [10 sem, 20 sem]})
+por cadhuna i in intervalle(1, longueur(k["temps"]) + 1)
+    dire "   à partir de {k['temps'][i]} : {arrondir(100 * k['survie'][i], 1)} % ({k['a_risque'][i]} suivis juste avant ; rechutes : {k['survenus'][i]})"
+ci fine
+dire "   à 10 et 20 semaines : {k['survie_aux_temps']}"
+
+dire ""
+dire "2. Durée médiane de rémission"
+dire "   traités : {k['mediane']} (intervalle à {k['niveau']} : {k['intervalle_mediane']})"
+quet p <- kaplan_meier(placebo)
+dire "   placebo : {p['mediane']} (intervalle à {p['niveau']} : {p['intervalle_mediane']})"
+por cadhuna raison in k["indefinis"]
+    dire "   nul : {raison}"
+ci fine
+
+dire ""
+dire "3. Les deux courbes diffèrent-elles ?"
+quet t <- test_logrank({"traités": traites, "placebo": placebo})
+dire "   rechutes observées {t['observes']}, attendues si le risque était le même {t['attendus']}"
+dire "   khi-deux = {t['khi2']}, p = {t['p_valeur']}"
+
+dire ""
+dire "4. Combien de fois la rechute est plus fréquente sous placebo, à un moment donné"
+quet r <- rapport_risques_instantanes(placebo, traites)
+dire "   par les O/E : {r['rapport']} (intervalle {r['intervalle_rapport']})"
+dire "   de Peto : {r['rapport_peto']} (intervalle {r['intervalle_peto']})"
+dire "   Les deux s'écartent : loin de 1, ces formules simples se trompent."

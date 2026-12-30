@@ -355,3 +355,17 @@ pub(super) fn tableau(v: &Value, quoi: &str, carre: bool) -> FariResult<Vec<Vec<
     }
     lignes.iter().enumerate().map(|(i, l)| l.iter().enumerate().map(|(j, x)| effectif(x, quoi, &format!("ligne {}, colonne {}", i + 1, j + 1))).collect()).collect()
 }
+
+/// Un groupe de données : son nom (ou son numéro), le même pour un message
+/// d'erreur, et ce qui a été donné.
+pub(super) type Brut = (Value, String, Value);
+
+/// Groupes nommés (`{"A": …, "B": …}`) ou non (`[…, …]`).
+pub(super) fn groupes_bruts(v: Option<&Value>, quoi: &str, usage: &str) -> FariResult<Vec<Brut>> {
+    let bruts: Vec<Brut> = match v {
+        Some(Value::Dict(d)) => d.0.verrou().iter().map(|(k, x)| (Value::Str(k.to_string()), format!("groupe « {k} »"), x.clone())).collect(),
+        Some(l @ (Value::List(_) | Value::Matrice(_))) => elements(Some(l), quoi, "groupes")?.into_iter().enumerate().map(|(i, x)| (Value::Int(i as i64 + 1), format!("groupe {}", i + 1), x)).collect(),
+        _ => return Err(err(format!("{quoi} : groupes attendus, reçu {} — {usage}", v.map_or("rien".into(), montrer)))),
+    };
+    Ok(bruts)
+}

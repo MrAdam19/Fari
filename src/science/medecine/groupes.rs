@@ -10,7 +10,7 @@ use crate::science::grandeur::{self, Grandeur};
 use crate::science::{en_grandeur, err, normaliser};
 use crate::value::Value;
 
-fn phrase(t: String) -> Value {
+pub(super) fn phrase(t: String) -> Value {
     Value::Str(t)
 }
 
@@ -164,11 +164,7 @@ pub(super) fn test_wilcoxon(_: &mut Interpreter, a: &[Value]) -> FariResult<Valu
 
 /// Groupes de mesures, avec leurs noms (ou leurs numéros).
 fn groupes(v: Option<&Value>, quoi: &str, usage: &str) -> FariResult<(Vec<Value>, Vec<Vec<Grandeur>>)> {
-    let bruts: Vec<(Value, String, Value)> = match v {
-        Some(Value::Dict(d)) => d.0.verrou().iter().map(|(k, x)| (Value::Str(k.to_string()), format!("groupe « {k} »"), x.clone())).collect(),
-        Some(l @ (Value::List(_) | Value::Matrice(_))) => elements(Some(l), quoi, "groupes")?.into_iter().enumerate().map(|(i, x)| (Value::Int(i as i64 + 1), format!("groupe {}", i + 1), x)).collect(),
-        _ => return Err(err(format!("{quoi} : groupes attendus, reçu {} — {usage}", v.map_or("rien".into(), montrer)))),
-    };
+    let bruts = groupes_bruts(v, quoi, usage)?;
     let (mut noms, mut series) = (Vec::new(), Vec::<Vec<Grandeur>>::new());
     for (nom, texte, x) in bruts {
         let modele = series.first().map(|s| s[0].clone());
