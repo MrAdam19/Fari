@@ -880,6 +880,106 @@ fn rein_erreurs_claires() {
     }
 }
 
+// ─── Lot 9 : cellule et énergie ──────────────────────────────────────────
+
+#[test]
+fn cellule_influx_de_1952() {
+    // Hodgkin et Huxley (1952), figure 12 : à 6 °C, une dépolarisation de
+    // 7 mV déclenche l'influx, une de 6 mV non ; ni 15 ni 90 ne l'agrandissent.
+    assert_eq!(lignes("por cadhuna d in [90 mV, 15 mV, 7 mV, 6 mV]
+    quet r <- influx_nerveux({\"depolarisation\": d, \"temperature\": 6 °C})
+    dire \"{r[\"influx\"]} {r[\"sommet\"].chiffres(4)}\"
+ci fine"), ["1 43.56 mV", "1 40.50 mV", "1 37.30 mV", "0 -59.00 mV"]);
+    // Seuil entre 6.5 et 6.6 mV à 6.3 °C ; SciPy (DOP853, 1e-11) : -58.016 et
+    // -55.526 mV sans influx, 35.2436 mV avec.
+    assert_eq!(lignes("dist influx_nerveux({\"depolarisation\": 6.5 mV})[\"influx\"]
+dist influx_nerveux({\"depolarisation\": 6.6 mV})[\"influx\"]
+dist influx_nerveux({\"depolarisation\": 6.6 mV})[\"sommet\"].chiffres(6)"), ["0", "1", "35.2436 mV"]);
+    // Le sommet tombe entre deux pas de calcul ; SciPy : 40.414922453 mV à
+    // 1.1593394 ms, et 31.922078533 mV à 0.4906616 ms.
+    assert_eq!(lignes("quet r <- influx_nerveux({\"depolarisation\": 15 mV})
+dist r[\"sommet\"].chiffres(7)
+dist r[\"instant_sommet\"].chiffres(5)
+quet r <- influx_nerveux({\"depolarisation\": 15 mV, \"temperature\": 18.5 °C})
+dist r[\"sommet\"].chiffres(7)
+dist r[\"instant_sommet\"].chiffres(4)"), ["40.41492 mV", "1.1593 ms", "31.92208 mV", "0.4907 ms"]);
+}
+
+#[test]
+fn cellule_influx_courant() {
+    // SciPy : un courant faible ne donne qu'un influx, un courant fort un
+    // train ; 6 influx en 100 ms à 7 µA/cm², 7 à 10 µA/cm².
+    assert_eq!(lignes("por cadhuna i in [5 µA/cm², 7 µA/cm², 10 µA/cm²]
+    dist influx_nerveux({\"courant\": i, \"duree\": 100 ms})[\"influx\"]
+ci fine
+# Sans canaux sodium, plus d'influx.
+dist influx_nerveux({\"depolarisation\": 15 mV, \"conductance_sodium\": 0 mS/cm²})[\"influx\"]
+# Au repos, il ne se passe presque rien (SciPy : -64.9928 mV au plus).
+quet r <- influx_nerveux({\"depolarisation\": 0 mV})
+dist r[\"influx\"]
+dist r[\"sommet\"].chiffres(4)
+# Les courbes vont ensemble.
+dist longueur(r[\"temps\"]) = longueur(r[\"potentiel\"]) et longueur(r[\"m\"]) = longueur(r[\"h\"])
+dist longueur(r[\"temps\"])
+dist r[\"temps\"][1]
+dist r[\"temps\"][-1]
+dist arrondir(r[\"m\"][1], 5)
+dist arrondir(r[\"h\"][1], 5)
+dist arrondir(r[\"n\"][1], 5)
+# Plus chaud, l'influx est plus bref et plus petit.
+dist influx_nerveux({\"depolarisation\": 15 mV, \"temperature\": 18.5 °C})[\"sommet\"] < influx_nerveux({\"depolarisation\": 15 mV})[\"sommet\"]"), ["1", "6", "7", "0", "0", "-64.99 mV", "vrai", "401", "0 ms", "20 ms", "0.05293", "0.59612", "0.31768", "vrai"]);
+}
+
+#[test]
+fn cellule_constante_d_espace() {
+    // Gerstner et al., Neuronal Dynamics, 3.2 : rayon de 1 µm, 30 kΩ·cm² et
+    // 100 Ω·cm.
+    assert_eq!(lignes("dist constante_espace(2 µm, 30 kΩ·cm², 100 Ω·cm).chiffres(6)
+# Quatre fois plus gros : deux fois plus loin.
+dist arrondir(constante_espace(8 µm, 30 kΩ·cm², 100 Ω·cm) / constante_espace(2 µm, 30 kΩ·cm², 100 Ω·cm), 9)
+dist constante_espace(0.002 mm, 3 Ω·m², 1 Ω·m).chiffres(4)"), ["1.22474 mm", "2.0", "1.225 mm"]);
+}
+
+#[test]
+fn cellule_energie_exemples_publies() {
+    // Équations chimiques : glucose, 6 CO₂ pour 6 O₂ ; acide palmitique,
+    // 16 CO₂ pour 23 O₂.
+    assert_eq!(lignes("dist quotient_respiratoire(6 mol, 6 mol)
+dist arrondir(quotient_respiratoire(23 mol, 16 mol), 4)
+# Mtaweh et al. (2018), cas clinique : 0.71 et 3336 kcal/j (volumes arrondis).
+dist arrondir(quotient_respiratoire(0.49 L/min, 0.35 L/min), 2)
+dist depense_energie(0.49 L/min, 0.35 L/min).chiffres(6)
+# Mehta et al. (2015) : 5.534 kcal par litre de CO₂ à un quotient de 0.89.
+dist (depense_energie((1 / 0.89) * 1 L/min, 1 L/min) / (1 L/min) en kcal/L).chiffres(4)
+# L'azote de l'urine retire 2.17 kcal par gramme.
+dist (depense_energie(360 L/j, 288 L/j) - depense_energie(360 L/j, 288 L/j, {\"azote\": 12 g/j})).chiffres(5)
+dist (depense_energie(250 mL/min, 200 mL/min) en W).chiffres(4)"), ["1.0", "0.6957", "0.71", "3338.19 kcal/j", "5.534 kcal/L", "26.040 kcal/j", "84.13 W"]);
+}
+
+#[test]
+fn cellule_erreurs_claires() {
+    for (src, attendus) in [
+        ("influx_nerveux({\"depolarisation\": 15})", &["la dépolarisation", "avec son unité", "15 mV"][..]),
+        ("influx_nerveux({\"depolarisation\": 15 V})", &["hors des bornes", "15 mV ?"]),
+        ("influx_nerveux({\"courant\": 7 µA})", &["le courant", "µA/cm²"]),
+        ("influx_nerveux({\"voltage\": 15 mV})", &["« voltage » inconnu", "depolarisation"]),
+        ("influx_nerveux({\"depolarisation\": 15 mV, \"duree\": 10 s})", &["hors des bornes", "10 ms ?"]),
+        ("influx_nerveux()", &["depolarisation", "courant"]),
+        ("constante_espace(2, 30 kΩ·cm², 100 Ω·cm)", &["le diamètre", "avec son unité"]),
+        ("constante_espace(2 µm, 100 Ω·cm, 30 kΩ·cm²)", &["la résistance de la membrane", "kΩ·cm²"]),
+        ("constante_espace(2 m, 30 kΩ·cm², 100 Ω·cm)", &["hors des bornes", "2 µm ?"]),
+        ("quotient_respiratoire(0.49, 0.35)", &["avec son unité"]),
+        ("quotient_respiratoire(0 L/min, 0.35 L/min)", &["indéfini", "diviser par zéro"]),
+        ("quotient_respiratoire(6 mol, 134 L)", &["même nature", "6 mol", "134 L"]),
+        ("depense_energie(250 L/min, 200 L/min)", &["hors des bornes", "250 mL/min ?"]),
+        ("depense_energie(250 mL/min)", &["le CO₂", "rien"]),
+        ("depense_energie(250 mL/min, 200 mL/min, {\"azote\": 12 g})", &["l'azote", "g/j"]),
+        ("depense_energie(200 mL/min, 20 mL/min, {\"azote\": 2000 g/j})", &["hors des bornes"]),
+    ] {
+        contient(src, attendus);
+    }
+}
+
 // ─── Les pages ───────────────────────────────────────────────────────────
 
 /// Ancre d'un titre, comme GitHub la fabrique.

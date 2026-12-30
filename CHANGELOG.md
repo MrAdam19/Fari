@@ -59,6 +59,8 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   `reabsorption_renale`, `echange_capillaire` (Starling, avec la correction
   de Levick et Michel), `pression_osmotique` (van 't Hoff, ou protéines du
   plasma), `ph_sang` (Henderson-Hasselbalch).
+- **Cellule et énergie** : `influx_nerveux` (modèle de Hodgkin et Huxley),
+  `constante_espace`, `quotient_respiratoire`, `depense_energie` (Weir).
 - **Documentation** : une page d'accueil et trois pages par thème,
   [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
   [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md) et

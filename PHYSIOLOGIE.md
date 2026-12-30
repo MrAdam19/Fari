@@ -6,10 +6,11 @@
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
-Vingt fonctions : pression moyenne, débit cardiaque, potentiel de membrane,
-indice de masse corporelle, la respiration, la circulation, le rein et les
-liquides du corps. Les règles communes (unités, cases à zéro, intervalles)
-et les autres pages sont dans [`MEDECINE.md`](MEDECINE.md).
+Vingt-quatre fonctions : pression moyenne, débit cardiaque, potentiel de
+membrane, indice de masse corporelle, la respiration, la circulation, le
+rein et les liquides du corps, l'influx nerveux et l'énergie. Les règles
+communes (unités, cases à zéro, intervalles) et les autres pages sont dans
+[`MEDECINE.md`](MEDECINE.md).
 
 - [Pression artérielle moyenne](#pression-artérielle-moyenne)
 - [Débit cardiaque](#débit-cardiaque)
@@ -31,6 +32,10 @@ et les autres pages sont dans [`MEDECINE.md`](MEDECINE.md).
 - [Échanges à travers un capillaire](#échanges-à-travers-un-capillaire)
 - [Pression osmotique](#pression-osmotique)
 - [pH du sang](#ph-du-sang)
+- [Influx nerveux](#influx-nerveux)
+- [Constante d'espace](#constante-despace)
+- [Quotient respiratoire](#quotient-respiratoire)
+- [Dépense d'énergie](#dépense-dénergie)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -648,6 +653,128 @@ pourquoi l'une a changé, et Fari ne nomme aucun trouble.
 Source : Binks, *Pulmonary Physiology*, chapitre 12 (formule, constantes et
 trois premiers exemples).
 
+## Influx nerveux
+
+`influx_nerveux(options)` : le modèle de Hodgkin et Huxley (1952), qui
+calcule l'influx de l'axone géant de calmar à partir de ses canaux à sodium
+et à potassium.
+
+> Formule : C·dV/dt = I − gNa·m³·h·(V − ENa) − gK·n⁴·(V − EK) − gF·(V − EF)
+>
+> Chaque porte x (m, h ou n) suit dx/dt = αx(V)·(1 − x) − βx(V)·x. Les α et
+> β sont ceux de l'article ; ils triplent tous les 10 °C.
+
+Il faut au moins `depolarisation` ou `courant`.
+
+| Option | Sens | Sinon |
+|--------|------|-------|
+| `depolarisation` | écart au repos à l'instant 0 | 0 mV |
+| `courant` | courant envoyé, par surface de membrane | 0 µA/cm² |
+| `debut`, `duree_courant` | quand le courant commence, et combien de temps il dure | 0 ms, toute la durée |
+| `duree` | durée calculée | 20 ms |
+| `temperature` | température | 6.3 °C, celle de l'article |
+| `points` | nombre d'intervalles dans les courbes | 400 |
+| `conductance_sodium`, `conductance_potassium`, `conductance_fuite` | gNa, gK, gF | 120, 36 et 0.3 mS/cm² |
+
+Résultat : les listes `temps`, `potentiel`, `m`, `h` et `n`, le nombre
+d'influx (`influx`), le plus haut potentiel (`sommet`) et son moment
+(`instant_sommet`).
+
+```
+dist influx_nerveux({"depolarisation": 6 mV, "temperature": 6 °C})["influx"]   # → 0
+quet r <- influx_nerveux({"depolarisation": 7 mV, "temperature": 6 °C})
+dist r["influx"]                                 # → 1
+dist r["sommet"].chiffres(3)                     # → 37.3 mV
+dist influx_nerveux({"courant": 10 µA/cm², "duree": 100 ms})["influx"]   # → 7
+dist influx_nerveux({"depolarisation": 15 mV, "conductance_sodium": 0 mS/cm²})["influx"]   # → 0
+dist influx_nerveux({"depolarisation": 15 V})    # → ✦ 15 mV ?
+```
+
+C'est tout ou rien : 6 mV ne déclenchent rien, 7 mV déclenchent un influx
+entier, comme dans la figure 12 de l'article. Sans canaux à sodium, plus
+d'influx. `tracer(r["temps"], r["potentiel"])` le dessine.
+
+**Limites.** Le modèle décrit un axone de calmar, avec un potentiel égal
+partout le long de la fibre : l'influx ne s'y déplace pas. Les neurones
+humains ont d'autres canaux et d'autres valeurs. L'article compte les
+potentiels à partir du repos ; Fari place ce repos à −65 mV. Un influx est
+compté quand le potentiel monte encore à plus de 50 mV au-dessus du repos.
+
+Source : Hodgkin et Huxley, 1952 (équations 7, 12, 13, 15, 16, 20, 21, 23,
+24 et 26, et table 3).
+
+## Constante d'espace
+
+`constante_espace(diametre, resistance_membrane, resistivite_interieure)`, en
+mm : la distance au bout de laquelle un signal qui s'étale le long d'une fibre,
+sans influx, tombe à 37 % (1/e).
+
+> Formule : λ = √[d·Rm / (4·Ri)]
+
+```
+dist constante_espace(2 µm, 30 kΩ·cm², 100 Ω·cm).chiffres(3)   # → 1.22 mm
+dist constante_espace(8 µm, 30 kΩ·cm², 100 Ω·cm).chiffres(3)   # → 2.45 mm
+dist constante_espace(2 m, 30 kΩ·cm², 100 Ω·cm)  # → ✦ 2 µm ?
+```
+
+À une distance x, il reste e^(−x/λ) du signal. Une fibre quatre fois plus
+grosse porte deux fois plus loin.
+
+**Limites.** La formule vaut pour un courant constant, dans un long cylindre
+régulier dont la membrane garde la même résistance, et néglige la résistance
+du liquide autour. Une vraie fibre se ramifie, et ses canaux s'ouvrent.
+
+Source : Gerstner et al., *Neuronal Dynamics*, 3.2 (première ligne : 1 µm de
+rayon).
+
+## Quotient respiratoire
+
+`quotient_respiratoire(oxygene_consomme, co2_produit)` : un nombre sans unité.
+Les deux valeurs sont deux débits, deux volumes ou deux quantités.
+
+> Formule : QR = CO₂ produit / O₂ consommé
+
+```
+dist quotient_respiratoire(6 mol, 6 mol)         # → 1.0
+dist arrondir(quotient_respiratoire(23 mol, 16 mol), 3)   # → 0.696
+dist quotient_respiratoire(250 mL/min, 200 mL/min)   # → 0.8
+```
+
+Les deux premières lignes suivent les équations chimiques : brûler du glucose
+prend 6 O₂ et rend 6 CO₂ ; une graisse, l'acide palmitique, prend 23 O₂ et
+rend 16 CO₂. Un mélange des deux se place entre 0.7 et 1.
+
+**Limites.** Mesuré à la bouche, ce rapport n'est celui des cellules qu'en
+régime stable : respirer plus fort chasse du CO₂ sans en produire.
+
+Source : Mtaweh et al., 2018.
+
+## Dépense d'énergie
+
+`depense_energie(oxygene_consomme, co2_produit, {"azote": …})`, en kcal par
+jour, d'après les gaz respirés.
+
+> Formule de Weir : E = 3.941·VO₂ + 1.106·VCO₂ − 2.17·N, en kcal, avec les
+> volumes en litres et l'azote de l'urine en grammes, sur la même durée
+
+```
+dist depense_energie(0.49 L/min, 0.35 L/min).chiffres(4)   # → 3338 kcal/j
+dist depense_energie(360 L/j, 288 L/j, {"azote": 12 g/j}).chiffres(4)   # → 1711 kcal/j
+dist (depense_energie(250 mL/min, 200 mL/min) en W).chiffres(3)   # → 84.1 W
+dist depense_energie(250 L/min, 200 L/min)       # → ✦ 250 mL/min ?
+```
+
+Sans `azote`, le dernier terme est laissé de côté : ici, 26 kcal sur 1737.
+
+**Limites.** Les volumes doivent être ramenés aux conditions normales (0 °C,
+1 atm, gaz sec). C'est une mesure du moment, pas un besoin en nourriture.
+Mtaweh et al. impriment la formule avec des volumes par minute et l'azote par
+jour ; les trois doivent porter sur la même durée, et Fari s'en charge.
+
+Sources : Weir, 1949 ; Mtaweh et al., 2018 (formule ; leur exemple de la
+première ligne donne 3336, avec des volumes arrondis) ; Mehta et al., 2015
+(5.534 kcal par litre de CO₂ à un quotient de 0.89, que la formule redonne).
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Bornes acceptées |
@@ -712,6 +839,18 @@ trois premiers exemples).
 | `ph_sang` | bicarbonate | quantité par volume : `mM` | 0.1 à 200 mM |
 | | pression de CO₂ | pression | 1 à 250 mmHg |
 | | `pk` ; `solubilite` | aucune ; `mM/mmHg` | 5.5 à 6.5 ; 0.01 à 0.1 mM/mmHg |
+| `influx_nerveux` | `depolarisation` | potentiel : `mV` | −100 à 100 mV |
+| | `courant` | courant par surface : `µA/cm²` | −1000 à 1000 µA/cm² |
+| | `duree` ; `duree_courant` ; `debut` | durée : `ms` | 0.1 à 1000 ms ; `debut` dès 0 |
+| | `temperature` | température : `°C`, `K` | 0 à 40 °C |
+| | `conductance_…` | conductance par surface : `mS/cm²` | 0 à 1000 mS/cm² |
+| | `points` | aucune | entier, 10 à 20 000 |
+| `constante_espace` | diamètre | longueur : `µm`, `mm` | 0.01 à 5000 µm |
+| | résistance de la membrane | résistance × surface : `Ω·cm²`, `kΩ·cm²` | 1 à 10⁷ Ω·cm² |
+| | résistivité de l'intérieur | résistance × longueur : `Ω·cm` | 0.1 à 10⁵ Ω·cm |
+| `quotient_respiratoire` | oxygène, CO₂ | débit, volume ou quantité : `mL/min`, `L`, `mol` | positifs, de même nature |
+| `depense_energie` | oxygène, CO₂ | volume par temps : `mL/min`, `L/j` | 0 à 10 000 mL/min |
+| | `azote` | masse par temps : `g/j` | 0 à 100 g/j |
 
 Les bornes servent à attraper une erreur d'unité (`175 m`, `70 L`). Elles
 sont volontairement larges : une valeur acceptée peut être impossible.
@@ -719,10 +858,11 @@ sont volontairement larges : une valeur acceptée peut être impossible.
 ## Sources
 
 Lus pour vérifier les formules : OpenStax, Ermentrout et Terman, OMS, Binks,
-Dash et al., Mosing et al., Grinnan et Truwit, Zhang et al., Robson. Quand
-ils donnent un exemple chiffré, les tests de Fari le recalculent. Pour les
-autres articles, seuls la référence et, quand il existe, le résumé ont été
-vérifiés (dans PubMed le plus souvent), pas le texte complet.
+Dash et al., Mosing et al., Grinnan et Truwit, Zhang et al., Robson, Hodgkin
+et Huxley, Gerstner et al., Mtaweh et al. Quand ils donnent un exemple
+chiffré, les tests de Fari le recalculent. Pour les autres articles, seuls
+la référence et, quand il existe, le résumé ont été vérifiés (dans PubMed le
+plus souvent), pas le texte complet.
 
 - OpenStax, *Anatomy and Physiology 2e*,
   [19.4](https://openstax.org/books/anatomy-and-physiology-2e/pages/19-4-cardiac-physiology)
@@ -787,3 +927,14 @@ vérifiés (dans PubMed le plus souvent), pas le texte complet.
   [openstax.org](https://openstax.org/books/chemistry-2e/pages/11-4-colligative-properties).
 - S. Nitta et al., Tohoku J Exp Med, 1981, 135:43-49,
   [doi:10.1620/tjem.135.43](https://doi.org/10.1620/tjem.135.43).
+- A. L. Hodgkin et A. F. Huxley, J Physiol, 1952, 117:500-544,
+  [doi:10.1113/jphysiol.1952.sp004764](https://doi.org/10.1113/jphysiol.1952.sp004764).
+- W. Gerstner, W. M. Kistler, R. Naud et L. Paninski, *Neuronal Dynamics*,
+  Cambridge University Press, 2014, section 3.2,
+  [neuronaldynamics.epfl.ch](https://neuronaldynamics.epfl.ch/online/Ch3.S2.html).
+- J. B. de V. Weir, J Physiol, 1949, 109:1-9,
+  [doi:10.1113/jphysiol.1949.sp004363](https://doi.org/10.1113/jphysiol.1949.sp004363).
+- H. Mtaweh et al., Front Pediatr, 2018, 6:257,
+  [doi:10.3389/fped.2018.00257](https://doi.org/10.3389/fped.2018.00257).
+- N. M. Mehta et al., Clin Nutr, 2015, 34:151-155,
+  [doi:10.1016/j.clnu.2014.02.008](https://doi.org/10.1016/j.clnu.2014.02.008).

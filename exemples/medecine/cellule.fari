@@ -1,0 +1,32 @@
+# Cellule et énergie : un influx nerveux, puis l'énergie dépensée au repos.
+# Outil de calcul et d'apprentissage, pas de soin ; valeurs inventées.
+# Lancer : fari exemples/medecine/cellule.fari
+
+dire "Tout ou rien : l'axone de calmar de Hodgkin et Huxley"
+por cadhuna choc in [3 mV, 6 mV, 7 mV, 15 mV, 40 mV]
+    quet r <- influx_nerveux({"depolarisation": choc})
+    dire "  {choc} : sommet à {r["sommet"].chiffres(3)}, {r["influx"]} influx"
+ci fine
+
+dire ""
+dire "Plus le courant est fort, plus les influx se suivent (en 100 ms)"
+por cadhuna i in [3, 7, 10, 20, 40]
+    quet r <- influx_nerveux({"courant": i * (1 µA/cm²), "duree": 100 ms})
+    dire "  {i} µA/cm² : {r["influx"]}"
+ci fine
+
+dire ""
+dire "Sans influx, un signal s'éteint avec la distance"
+quet lambda <- constante_espace(4 µm, 20 kΩ·cm², 150 Ω·cm)
+dire "  constante d'espace : {lambda.chiffres(3)}"
+por cadhuna x in [0.5 mm, 1 mm, 2 mm]
+    dire "  à {x}, il en reste {(exp(-(x / lambda)) * (100 %)).chiffres(2)}"
+ci fine
+
+dire ""
+quet o2 <- 250 mL/min
+quet co2 <- 205 mL/min
+dire "Énergie : {o2} d'oxygène, {co2} de CO₂"
+dire "  quotient respiratoire : {quotient_respiratoire(o2, co2)}"
+quet e <- depense_energie(o2, co2)
+dire "  {e.chiffres(4)}, soit {(e en W).chiffres(2)}"

@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, circulation as c, epidemiologie as e, etudes as n, groupes as g, physiologie as p, populations as o, rein as r, respiration as a, survie as s};
+use super::{biostatistique as b, cellule as l, circulation as c, epidemiologie as e, etudes as n, groupes as g, physiologie as p, populations as o, rein as r, respiration as a, survie as s};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -62,4 +62,9 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["echange_capillaire", "échange_capillaire"], r::echange_capillaire, Toujours),
     (&["pression_osmotique"], r::pression_osmotique, Toujours),
     (&["ph_sang"], r::ph_sang, Toujours),
+    // Cellule et énergie
+    (&["influx_nerveux"], l::influx_nerveux, Toujours),
+    (&["constante_espace"], l::constante_espace, Toujours),
+    (&["quotient_respiratoire"], l::quotient_respiratoire, Toujours),
+    (&["depense_energie", "dépense_énergie"], l::depense_energie, Toujours),
 ];
