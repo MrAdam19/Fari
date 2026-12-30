@@ -10,6 +10,7 @@
 pub mod api;
 mod biostatistique;
 pub mod calculs;
+mod circulation;
 mod comparaisons;
 pub mod durees;
 mod epidemiologie;

@@ -1,0 +1,23 @@
+# Circulation : débit, résistance et tension de paroi.
+# Outil de calcul et d'apprentissage, pas de soin ; valeurs inventées.
+# Lancer : fari exemples/medecine/circulation.fari
+
+dire "Le même débit, mesuré de deux façons"
+quet coeur <- ejection_coeur(120 mL, 50 mL, {"frequence": 72 min⁻¹})
+quet arteriel <- contenu_oxygene(15 g/dL, 98 %, 95 mmHg)
+quet veineux <- contenu_oxygene(15 g/dL, 73 %, 39 mmHg)
+quet fick <- debit_fick(262 mL/min, arteriel, veineux)
+dire "  images du cœur : {coeur["debit"].chiffres(3)} ({coeur["fraction"].chiffres(3)} éjectés)"
+dire "  oxygène (Fick) : {fick.chiffres(3)}"
+
+dire ""
+dire "Même débit dans tout le corps et dans les poumons, mais pas la même résistance"
+dire "  corps   : {resistance_vasculaire(93 mmHg, 3 mmHg, fick).chiffres(3)}"
+dire "  poumons : {resistance_vasculaire(15 mmHg, 8 mmHg, fick).chiffres(3)}"
+
+dire ""
+dire "Loi de Laplace : à 120 mmHg, plus le ventricule est large, plus sa paroi est tendue"
+por cadhuna rayon in [20 mm, 25 mm, 30 mm, 35 mm]
+    dire "  rayon {rayon} : {tension_paroi(120 mmHg, rayon, 10 mm).chiffres(3)}"
+ci fine
+dire "Une paroi plus épaisse compense : {tension_paroi(120 mmHg, 35 mm, 14 mm).chiffres(3)} pour 35 mm et 14 mm d'épaisseur"

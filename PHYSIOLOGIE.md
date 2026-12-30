@@ -6,10 +6,10 @@
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
-Dix fonctions : pression moyenne, débit cardiaque, potentiel de membrane,
-indice de masse corporelle, et la respiration. Les règles communes (unités, cases à
-zéro, intervalles) et les autres pages sont dans
-[`MEDECINE.md`](MEDECINE.md).
+Quatorze fonctions : pression moyenne, débit cardiaque, potentiel de
+membrane, indice de masse corporelle, la respiration et la circulation. Les
+règles communes (unités, cases à zéro, intervalles) et les autres pages sont
+dans [`MEDECINE.md`](MEDECINE.md).
 
 - [Pression artérielle moyenne](#pression-artérielle-moyenne)
 - [Débit cardiaque](#débit-cardiaque)
@@ -21,6 +21,10 @@ zéro, intervalles) et les autres pages sont dans
 - [Espace mort](#espace-mort)
 - [Shunt pulmonaire](#shunt-pulmonaire)
 - [Compliance](#compliance)
+- [Éjection du cœur](#éjection-du-cœur)
+- [Débit par la méthode de Fick](#débit-par-la-méthode-de-fick)
+- [Résistance vasculaire](#résistance-vasculaire)
+- [Tension de paroi](#tension-de-paroi)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -334,6 +338,126 @@ du sens (gonfler ou dégonfler).
 
 Source : Grinnan et Truwit, 2005 (formules et premier exemple).
 
+## Éjection du cœur
+
+`ejection_coeur(volume_rempli, volume_restant, options)` : ce qu'un
+ventricule éjecte à chaque battement, à partir de son volume en fin de
+remplissage (télédiastolique, VTD) et en fin de contraction
+(télésystolique, VTS).
+
+> Formules : volume éjecté = VTD − VTS ; fraction d'éjection = (VTD − VTS) / VTD
+
+```
+quet c <- ejection_coeur(120 mL, 50 mL, {"frequence": 75 min⁻¹})
+dist c["volume"]                                 # → 70 mL
+dist c["fraction"].chiffres(3)                   # → 58.3 %
+dist c["debit"]                                  # → 5.25 L/min
+dist ejection_coeur(120 ± 5 mL, 50 ± 5 mL)["fraction"]   # → (58.3 ± 4.5) %
+dist ejection_coeur(50 mL, 120 mL)               # → ✦ le plus grand d'abord
+```
+
+Sans `frequence`, seuls `volume` et `fraction` sont donnés.
+
+**Limites.** Les deux volumes viennent d'images du cœur ; l'avant-dernière
+ligne montre ce que devient une erreur de 5 mL sur chacun. Si une valve
+fuit, une partie du volume éjecté repart en arrière : le débit calculé est
+plus grand que celui qui arrive aux organes. Une même fraction peut
+correspondre à des volumes très différents.
+
+Source : OpenStax, *Anatomy and Physiology 2e*, 19.4 (formules, volume
+moyen de 70 mL et fraction moyenne de 58 %).
+
+## Débit par la méthode de Fick
+
+`debit_fick(consommation_o2, contenu_arteriel, contenu_veineux)`, en L/min.
+L'oxygène pris par le corps en une minute, divisé par ce que chaque litre de
+sang en a donné, dit combien de litres sont passés.
+
+> Formule : Q = VO₂ / (CaO₂ − CvO₂)
+
+```
+dist debit_fick(250 mL/min, 20 mL/dL, 15 mL/dL)  # → 5 L/min
+quet ca <- contenu_oxygene(15 g/dL, 98 %, 95 mmHg)
+quet cv <- contenu_oxygene(15 g/dL, 73 %, 39 mmHg)
+dist debit_fick(260 mL/min, ca, cv).chiffres(3)  # → 5.01 L/min
+dist debit_fick(250 mL/min, 15 mL/dL, 20 mL/dL)  # → ✦ le sang artériel d'abord
+```
+
+**Limites.** Le corps doit être en régime stable, et le sang veineux bien
+mélangé (pris dans l'artère pulmonaire). La consommation d'oxygène doit être
+mesurée : chez des personnes atteintes d'insuffisance cardiaque, l'estimer
+par une formule donnait souvent plus de 25 % d'erreur (Grafton et al.,
+2020). Fari n'en propose donc aucune.
+
+Sources : Sigurdsson et Lindberg, 2020 (formule) ; Grafton et al., 2020
+(limites).
+
+## Résistance vasculaire
+
+`resistance_vasculaire(pression_entree, pression_sortie, debit)`, en
+mmHg·min/L, l'« unité Wood ». Pour tout le corps : pression artérielle
+moyenne et pression dans l'oreillette droite. Pour les poumons : pression
+moyenne de l'artère pulmonaire et pression dans l'oreillette gauche.
+
+> Formule : R = (P entrée − P sortie) / Q
+
+```
+dist resistance_vasculaire(93 mmHg, 3 mmHg, 5 L/min)       # → 18 mmHg·min/L
+dist resistance_vasculaire(15 mmHg, 9 mmHg, 5 L/min)       # → 1.2 mmHg·min/L
+quet r <- resistance_vasculaire(93 mmHg, 3 mmHg, 5 L/min)
+dist (r en dyn·s·cm⁻⁵).chiffres(4)                # → 1440 dyn·s/cm⁵
+dist resistance_vasculaire(3 mmHg, 93 mmHg, 5 L/min)       # → ✦ l'entrée d'abord
+```
+
+L'avant-dernière ligne donne le même résultat en dyn·s·cm⁻⁵, l'autre unité
+courante : une unité Wood en vaut presque 80.
+
+**Limites.** C'est la loi d'Ohm appliquée au sang. Elle suppose un débit
+régulier et proportionnel à la différence de pression, ce que les vaisseaux
+réels ne font pas : ils se dilatent et se recrutent quand la pression monte.
+Pour les poumons, le sens même de ce nombre est discuté (Naeije, 2003).
+
+Sources : OpenStax, *Anatomy and Physiology 2e*, 20.2 ; Naeije, 2003.
+
+## Tension de paroi
+
+`tension_paroi(pression, rayon, epaisseur, options)`, en kPa : la force par
+surface que supporte la paroi du cœur ou d'un vaisseau (loi de Laplace). Le
+rayon est celui du creux.
+
+> Sphère (le cœur) : σ = P·r / [h·(2 + h/r)], ou P·r / (2h) si la paroi est
+> mince
+>
+> Cylindre (un vaisseau) : σ = P·r / h
+
+| Option | Valeurs | Sinon |
+|--------|---------|-------|
+| `forme` | `"sphere"` ou `"cylindre"` | `"sphere"` |
+| `paroi` | `"epaisse"` ou `"mince"` (h négligeable devant r) | `"epaisse"` |
+
+```
+dist tension_paroi(120 mmHg, 25 mm, 10 mm).chiffres(3)     # → 16.7 kPa
+dist tension_paroi(120 mmHg, 25 mm, 10 mm, {"paroi": "mince"}).chiffres(3)   # → 20.0 kPa
+dist tension_paroi(120 mmHg, 35 mm, 10 mm).chiffres(3)     # → 24.5 kPa
+dist tension_paroi(100 mmHg, 12.5 mm, 2 mm, {"forme": "cylindre"}).chiffres(3)   # → 83.3 kPa
+dist tension_paroi(120 mmHg, 25 m, 10 mm)        # → ✦ 25 mm ?
+```
+
+À pression égale, un cœur plus large (troisième ligne) a une paroi plus
+tendue. Les formules viennent de l'équilibre des forces : la pression sur le
+creux, π·r², est tenue par l'anneau de paroi, π·[(r + h)² − r²]. Dans un
+cylindre, l'équilibre donne P·r/h quelle que soit l'épaisseur : `paroi` n'y
+change rien.
+
+**Limites.** C'est une moyenne dans l'épaisseur, pour une forme parfaite. Le
+cœur n'est ni une sphère ni un cylindre, et ses fibres ne tirent pas toutes
+dans le même sens : comparée à un calcul détaillé sur des cœurs de mouton, la
+formule pour paroi épaisse s'en approche plus que l'autre, mais reste loin de
+la tension des fibres (Zhang et al., 2011).
+
+Source : Zhang et al., 2011 (équations 2 et 3 ; leur équation 1 est imprimée
+sans le « − r² » de l'anneau, et l'équation 2 est juste).
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Bornes acceptées |
@@ -369,6 +493,17 @@ Source : Grinnan et Truwit, 2005 (formules et premier exemple).
 | `shunt_pulmonaire` | les trois contenus | volume par volume : `mL/dL`, `mL/L` | 0 à 45 mL/dL, dans l'ordre |
 | `compliance` | volume | volume | 0 à 10 000 mL |
 | | pression | pression : `cmH2O`, `kPa` | 0.01 à 200 cmH2O |
+| `ejection_coeur` | volume rempli | volume : `mL`, `L` | 0.1 à 2000 mL |
+| | volume restant | volume | 0 à 2000 mL, pas plus que l'autre |
+| | `frequence` | par temps : `min⁻¹` | 1 à 600 min⁻¹ |
+| `debit_fick` | consommation d'oxygène | volume par temps : `mL/min` | 0.1 à 10 000 mL/min |
+| | contenus artériel et veineux | volume par volume : `mL/dL`, `mL/L` | 0 à 45 mL/dL, dans l'ordre |
+| `resistance_vasculaire` | pression d'entrée | pression | 0 à 600 mmHg |
+| | pression de sortie | pression | −50 à 600 mmHg, pas plus que l'entrée |
+| | débit | volume par temps : `L/min` | 10⁻⁶ à 100 L/min |
+| `tension_paroi` | pression | pression | 0 à 600 mmHg |
+| | rayon | longueur : `mm`, `cm`, `µm` | 0.001 à 200 mm |
+| | épaisseur | longueur | 0.0001 à 100 mm |
 
 Les bornes servent à attraper une erreur d'unité (`175 m`, `70 L`). Elles
 sont volontairement larges : une valeur acceptée peut être impossible.
@@ -376,8 +511,8 @@ sont volontairement larges : une valeur acceptée peut être impossible.
 ## Sources
 
 Lus pour vérifier les formules : OpenStax, Ermentrout et Terman, OMS, Binks,
-Dash et al., Mosing et al., Grinnan et Truwit. Quand
-ils donnent un exemple chiffré, les tests de Fari le recalculent. Pour les
+Dash et al., Mosing et al., Grinnan et Truwit, Zhang et al. Quand ils
+donnent un exemple chiffré, les tests de Fari le recalculent. Pour les
 autres articles, seuls la référence et, quand il existe, le résumé ont été
 vérifiés (dans PubMed le plus souvent), pas le texte complet.
 
@@ -426,3 +561,11 @@ vérifiés (dans PubMed le plus souvent), pas le texte complet.
   [doi:10.1183/09031936.00037014](https://doi.org/10.1183/09031936.00037014).
 - D. C. Grinnan et J. D. Truwit, Crit Care, 2005, 9:472-484,
   [doi:10.1186/cc3516](https://doi.org/10.1186/cc3516).
+- T. S. Sigurdsson et L. Lindberg, Pediatr Cardiol, 2020, 41:149-154,
+  [doi:10.1007/s00246-019-02238-5](https://doi.org/10.1007/s00246-019-02238-5).
+- G. Grafton et al., J Card Fail, 2020, 26:664-672,
+  [doi:10.1016/j.cardfail.2019.02.004](https://doi.org/10.1016/j.cardfail.2019.02.004).
+- R. Naeije, Intensive Care Med, 2003, 29:526-529,
+  [doi:10.1007/s00134-003-1693-3](https://doi.org/10.1007/s00134-003-1693-3).
+- Z. Zhang et al., Ann Thorac Surg, 2011, 91:150-156,
+  [doi:10.1016/j.athoracsur.2010.06.132](https://doi.org/10.1016/j.athoracsur.2010.06.132).

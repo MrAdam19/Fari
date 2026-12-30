@@ -699,6 +699,81 @@ fn respiration_nombres_seulement() {
     }
 }
 
+// ─── Lot 7 : circulation ─────────────────────────────────────────────────
+
+#[test]
+fn circulation_exemples_publies() {
+    // OpenStax, 19.4 : 70 mL éjectés, 75 battements par minute, 5.25 L/min ;
+    // fraction moyenne de 58 %.
+    assert_eq!(valeurs("ejection_coeur(120 mL, 50 mL, {\"frequence\": 75 min⁻¹})", &["volume", "fraction", "debit"]), ["70 mL", "58.33 %", "5.25 L/min"]);
+    // Sigurdsson et Lindberg (2020) : VO₂ = Q × (CaO₂ − CvO₂), à l'envers.
+    assert_eq!(une("debit_fick(250 mL/min, 20 mL/dL, 15 mL/dL)"), "5 L/min");
+    // OpenStax, 20.2 : débit = différence de pression / résistance.
+    assert_eq!(une("resistance_vasculaire(93 mmHg, 3 mmHg, 5 L/min)"), "18 mmHg·min/L");
+    // Zhang et al. (2011), équations 2 et 3 : la paroi mince surestime.
+    assert_eq!(lignes("quet mince <- {\"paroi\": \"mince\"}
+quet p <- tension_paroi(120 mmHg, 25 mm, 10 mm)
+dist p.chiffres(6)
+dist tension_paroi(120 mmHg, 25 mm, 10 mm, mince).chiffres(6)
+# h/r = 0.22 : rapport de 1 + 0.22/2.
+dist tension_paroi(2 kPa, 100 mm, 22 mm, mince) / tension_paroi(2 kPa, 100 mm, 22 mm)"), ["16.6653 kPa", "19.9984 kPa", "1.11"]);
+}
+
+#[test]
+fn circulation_coherence() {
+    // Équilibre des forces : pression sur le creux, tension dans la paroi.
+    assert_eq!(lignes("quet t <- tension_paroi(16 kPa, 2.5 cm, 1 cm)
+quet creux <- (2.5 cm) ** 2
+quet paroi <- (3.5 cm) ** 2 - (2.5 cm) ** 2
+dist abs(t * paroi / creux - 16 kPa) < 0.000001 kPa
+quet v <- tension_paroi(100 mmHg, 12.5 mm, 2 mm, {\"forme\": \"cylindre\"})
+dist v.chiffres(4)
+dist abs(v * 2 * 2 mm / (2 * 12.5 mm) - 100 mmHg) < 0.000001 mmHg
+# Le débit par Fick, la résistance puis la pression se suivent.
+quet q <- debit_fick(260 mL/min, contenu_oxygene(15 g/dL, 98 %, 95 mmHg), contenu_oxygene(15 g/dL, 73 %, 39 mmHg))
+dist abs(resistance_vasculaire(95 mmHg, 5 mmHg, q) * q - 90 mmHg) < 0.000001 mmHg
+# Deux résistances en parallèle : le débit se partage.
+quet a <- resistance_vasculaire(93 mmHg, 3 mmHg, 2 L/min)
+quet b <- resistance_vasculaire(93 mmHg, 3 mmHg, 3 L/min)
+dist 1 / (1 / a + 1 / b)"), ["vrai", "83.33 kPa", "vrai", "vrai", "18 mmHg·min/L"]);
+}
+
+#[test]
+fn circulation_unites() {
+    let r = lignes("dist (resistance_vasculaire(93 mmHg, 3 mmHg, 5 L/min) en dyn·s·cm⁻⁵).chiffres(4)
+dist resistance_vasculaire(12.4 kPa, 0.4 kPa, 5 L/min).chiffres(4)
+dist resistance_vasculaire(93 mmHg, 3 mmHg, 83.3333333333 mL/s).chiffres(4)
+dist debit_fick(0.25 L/min, 200 mL/L, 15 mL/dL)
+dist ejection_coeur(0.12 L, 50 mL)[\"volume\"]
+dist ejection_coeur(120 ± 5 mL, 50 ± 5 mL)[\"fraction\"]
+dist tension_paroi(120 mmHg, 2.5 cm, 10 mm).chiffres(3)");
+    assert_eq!(r, ["1440 dyn·s/cm⁵", "18.00 mmHg·min/L", "18.00 mmHg·min/L", "5 L/min", "0.07 L", "(58.3 ± 4.5) %", "16.7 kPa"]);
+}
+
+#[test]
+fn circulation_erreurs_claires() {
+    for (src, attendus) in [
+        ("ejection_coeur(50 mL, 120 mL)", &["fin de remplissage", "plus petit", "s'écrit en premier"][..]),
+        ("ejection_coeur(120, 50)", &["avec son unité", "120 mL"]),
+        ("ejection_coeur(120 L, 50 mL)", &["hors des bornes", "120 mL ?"]),
+        ("ejection_coeur(120 mL, 50 mL, {\"rythme\": 3})", &["« rythme » inconnu", "frequence"]),
+        ("debit_fick(250 mL/min, 15 mL/dL, 20 mL/dL)", &["veineux", "dépasse", "artériel"]),
+        ("debit_fick(250 mL/min, 20 mL/dL, 20 mL/dL)", &["indéfini"]),
+        ("debit_fick(250 mL, 20 mL/dL, 15 mL/dL)", &["la consommation d'oxygène", "volume"]),
+        ("debit_fick(250 L/min, 20 mL/dL, 15 mL/dL)", &["hors des bornes", "250 mL/min ?"]),
+        ("resistance_vasculaire(3 mmHg, 93 mmHg, 5 L/min)", &["sortie", "dépasse", "s'écrit en premier"]),
+        ("resistance_vasculaire(93 mmHg, 3 mmHg, 0 L/min)", &["le débit"]),
+        ("resistance_vasculaire(93, 3, 5)", &["avec son unité"]),
+        ("tension_paroi(120 mmHg, 25 mm, 0 mm)", &["l'épaisseur"]),
+        ("tension_paroi(120 mmHg, 25 m, 10 mm)", &["hors des bornes", "25 mm ?"]),
+        ("tension_paroi(120 mmHg, 25 mm, 10 mm, {\"forme\": \"cube\"})", &["« forme »", "sphere", "cylindre", "cube"]),
+        ("tension_paroi(120 mmHg, 25 mm, 10 mm, {\"paroi\": \"fine\"})", &["« paroi »", "epaisse", "mince"]),
+        ("tension_paroi(120 mmHg, 25 mm)", &["l'épaisseur", "rien"]),
+    ] {
+        contient(src, attendus);
+    }
+}
+
 // ─── Les pages ───────────────────────────────────────────────────────────
 
 /// Ancre d'un titre, comme GitHub la fabrique.

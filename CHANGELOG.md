@@ -52,6 +52,9 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   pH, le CO₂, la température et le 2,3-DPG), `contenu_oxygene`,
   `espace_mort` (Bohr et Enghoff), `shunt_pulmonaire`, `compliance`.
   Nouvelle unité de pression : `cmH2O`, le centimètre d'eau.
+- **Circulation** : `ejection_coeur` (volume et fraction d'éjection),
+  `debit_fick`, `resistance_vasculaire`, `tension_paroi` (loi de Laplace,
+  paroi épaisse ou mince).
 - **Documentation** : une page d'accueil et trois pages par thème,
   [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
   [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md) et
