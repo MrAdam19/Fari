@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, epidemiologie as e, etudes as n, groupes as g, physiologie as p, populations as o, survie as s};
+use super::{biostatistique as b, epidemiologie as e, etudes as n, groupes as g, physiologie as p, populations as o, respiration as a, survie as s};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -43,4 +43,11 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["debit_cardiaque", "débit_cardiaque"], p::debit_cardiaque, Toujours),
     (&["potentiel_membrane"], p::potentiel_membrane, Toujours),
     (&["imc", "indice_masse_corporelle"], p::imc, Toujours),
+    // Respiration
+    (&["air_alveolaire", "air_alvéolaire"], a::air_alveolaire, Toujours),
+    (&["saturation_oxygene", "saturation_oxygène"], a::saturation_oxygene, Toujours),
+    (&["contenu_oxygene", "contenu_oxygène"], a::contenu_oxygene, Toujours),
+    (&["espace_mort"], a::espace_mort, Toujours),
+    (&["shunt_pulmonaire"], a::shunt_pulmonaire, Toujours),
+    (&["compliance"], a::compliance, Toujours),
 ];

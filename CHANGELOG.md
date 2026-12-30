@@ -47,6 +47,11 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   exact), `mesures_impact` (parts attribuables et évitées, sujets par cas),
   `mantel_haenszel` (mesures communes à des strates, homogénéité),
   `table_mortalite` (table abrégée de Chiang, espérance de vie).
+- **Respiration** : `air_alveolaire` (équation complète ou simple),
+  `saturation_oxygene` (courbe de l'hémoglobine de Dash et al. 2016, selon le
+  pH, le CO₂, la température et le 2,3-DPG), `contenu_oxygene`,
+  `espace_mort` (Bohr et Enghoff), `shunt_pulmonaire`, `compliance`.
+  Nouvelle unité de pression : `cmH2O`, le centimètre d'eau.
 - **Documentation** : une page d'accueil et trois pages par thème,
   [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
   [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md) et

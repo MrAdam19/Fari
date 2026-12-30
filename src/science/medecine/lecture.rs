@@ -362,3 +362,74 @@ pub(super) fn groupes_bruts(v: Option<&Value>, quoi: &str, usage: &str) -> FariR
     };
     Ok(bruts)
 }
+
+// ─── Calcul sur des grandeurs : l'incertitude suit ───────────────────────
+
+pub(super) fn plus(a: &Grandeur, b: &Grandeur) -> FariResult<Grandeur> {
+    r(grandeur::ajouter(a, b, 1.0))
+}
+
+pub(super) fn moins(a: &Grandeur, b: &Grandeur) -> FariResult<Grandeur> {
+    r(grandeur::ajouter(a, b, -1.0))
+}
+
+pub(super) fn fois(a: &Grandeur, b: &Grandeur) -> FariResult<Grandeur> {
+    r(grandeur::multiplier(a, b))
+}
+
+pub(super) fn sur(a: &Grandeur, b: &Grandeur) -> FariResult<Grandeur> {
+    r(grandeur::diviser(a, b))
+}
+
+/// f(a), avec la dérivée qui porte l'incertitude.
+pub(super) fn image(a: &Grandeur, f: fn(f64) -> f64, df: fn(f64) -> f64) -> FariResult<Grandeur> {
+    r(grandeur::fonction(a, f, df))
+}
+
+pub(super) fn en(g: &Grandeur, unite: &str) -> FariResult<Grandeur> {
+    r(g.convertir(&u(unite)))
+}
+
+/// La valeur dans une unité, comme un simple nombre : c'est ce que
+/// demandent les formules ajustées sur des mesures.
+pub(super) fn nombre_en(g: &Grandeur, unite: &str) -> FariResult<Grandeur> {
+    Ok(Grandeur { unite: Unite::default(), ..en(g, unite)? })
+}
+
+// ─── Options de physiologie ──────────────────────────────────────────────
+
+/// Option présente et non nulle.
+pub(super) fn donnee(v: &mut Option<Value>) -> Option<Value> {
+    v.take().filter(|v| !matches!(v, Value::Null))
+}
+
+/// Grandeur facultative ; `defaut` est dans l'unité de `attendue`.
+pub(super) fn ou_defaut(v: &mut Option<Value>, attendue: &Attendue, defaut: f64, quoi: &str) -> FariResult<Grandeur> {
+    match donnee(v) {
+        None => Ok(Grandeur::new(defaut, u(attendue.unite))),
+        Some(v) => attendue.lire(Some(&v), quoi),
+    }
+}
+
+/// Nombre facultatif, sans unité et entre deux bornes (pH, quotient).
+pub(super) fn nombre_ou(v: &mut Option<Value>, nom: &str, defaut: f64, (min, max): (f64, f64), quoi: &str) -> FariResult<Grandeur> {
+    let Some(v) = donnee(v) else { return Ok(Grandeur::nombre(defaut)) };
+    let g = match &v {
+        Value::Int(_) | Value::Float(_) | Value::Grand(_) | Value::Fraction(_) | Value::Science(_) => en_grandeur(&v),
+        _ => None,
+    };
+    match g {
+        Some(g) if g.unite.est_vide() && (min..=max).contains(&g.v) => Ok(g.brute()),
+        _ => Err(err(format!("{quoi} : {nom} : nombre sans unité de {min} à {max} attendu, reçu {}", montrer(&v)))),
+    }
+}
+
+/// Rang du mot choisi parmi `mots` ; le premier si rien n'est écrit.
+pub(super) fn choix(v: &mut Option<Value>, nom: &str, mots: &[&str], quoi: &str) -> FariResult<usize> {
+    let Some(v) = donnee(v) else { return Ok(0) };
+    let rang = match &v {
+        Value::Str(s) => mots.iter().position(|m| *m == normaliser(s)),
+        _ => None,
+    };
+    rang.ok_or_else(|| err(format!("{quoi} : « {nom} » : {} attendu, reçu {}", mots.iter().map(|m| format!("\"{m}\"")).collect::<Vec<_>>().join(" ou "), montrer(&v))))
+}

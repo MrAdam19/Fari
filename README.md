@@ -105,7 +105,9 @@ ci fine
   puissance), épidémiologie (prévalence, incidence, comparaison de risques
   et de taux, standardisation sur l'âge, Mantel-Haenszel, mesures d'impact,
   table de mortalité), physiologie (pression moyenne, débit cardiaque,
-  potentiel de membrane, IMC). Un outil de calcul et d'apprentissage, **pas un outil de soin** —
+  potentiel de membrane, IMC ; air alvéolaire, saturation et contenu du
+  sang en oxygène, espace mort, shunt, compliance). Un outil de calcul et
+  d'apprentissage, **pas un outil de soin** —
   voir [`MEDECINE.md`](MEDECINE.md)
 - **Astronomie** — positions du Soleil, de la Lune, des planètes, des
   comètes et de 2 896 étoiles ; levers et couchers, saisons, phases,

@@ -1,0 +1,33 @@
+# Respiration : de l'air des alvéoles à l'oxygène du sang.
+# Outil de calcul et d'apprentissage, pas de soin ; valeurs inventées.
+# Lancer : fari exemples/medecine/respiration.fari
+
+dire "Monter en altitude : l'air garde 21 % d'oxygène, mais la pression baisse"
+por cadhuna pression in [760 mmHg, 630 mmHg, 520 mmHg]
+    quet o2 <- air_alveolaire(40 mmHg, {"pression": pression})
+    quet s <- saturation_oxygene(o2)
+    dire "  {pression} : alvéoles {o2.chiffres(3)}, saturation {s.chiffres(3)}"
+ci fine
+
+dire ""
+dire "La courbe de l'hémoglobine n'est pas une droite"
+por cadhuna p in [20, 40, 60, 80, 100]
+    quet s <- saturation_oxygene(p * 1 mmHg)
+    quet c <- contenu_oxygene(15 g/dL, s, p * 1 mmHg)
+    dire "  {p} mmHg : {s.chiffres(3)}, {c.chiffres(3)} d'oxygène"
+ci fine
+
+# Un muscle qui travaille est plus chaud et plus acide : le sang y lâche
+# davantage d'oxygène, à pression égale.
+dire ""
+dire "À 40 mmHg, au repos puis dans un muscle qui travaille"
+quet repos <- saturation_oxygene(40 mmHg)
+quet effort <- saturation_oxygene(40 mmHg, {"ph": 7.2, "pression_co2": 55 mmHg, "temperature": 39 °C})
+dire "  {repos.chiffres(3)}, puis {effort.chiffres(3)}"
+
+dire ""
+dire "Respirer 5 L par minute, lentement ou vite, avec 150 mL d'espace mort"
+quet lent <- espace_mort(500 mL, 40 mmHg, 28 mmHg, {"frequence": 10 min⁻¹})
+quet vite <- espace_mort(250 mL, 40 mmHg, 16 mmHg, {"frequence": 20 min⁻¹})
+dire "  lentement : {lent["ventilation_alveolaire"]} utiles"
+dire "  vite : {vite["ventilation_alveolaire"]} utiles"

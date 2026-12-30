@@ -417,7 +417,7 @@ dist meme_dimension("J", "N·m")       # → vrai
 | Températures | `°C`, `°F` (repérées), `K` |
 | Durées | `min`, `h`, `j` (jour), `sem`, `a` (année julienne : `ka`, `Ma`, `Ga`) |
 | Volumes, surfaces, masses | `L` (ou `l`), `ha`, `are`, `t` (tonne), `Da` (ou `u`) |
-| Énergie, puissance, pression | `eV`, `cal`, `Cal`, `Wh`, `erg`, `dyn`, `kgf`, `bar`, `atm`, `mmHg`, `Torr`, `psi`, `cv`, `hp` |
+| Énergie, puissance, pression | `eV`, `cal`, `Cal`, `Wh`, `erg`, `dyn`, `kgf`, `bar`, `atm`, `mmHg`, `cmH2O`, `Torr`, `psi`, `cv`, `hp` |
 | Électricité, chimie, radioactivité | `Ah`, `M` (mol/L), `Ci` |
 | Astronomie, atomes | `ua`, `al`, `pc`, `Å` |
 | Angles | `deg` (ou `°`), `′`, `″`, `mas`, `tr`, `rpm` |

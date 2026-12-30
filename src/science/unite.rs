@@ -143,6 +143,7 @@ pub static DEFS: &[Def] = &[
     u("bar", &[], &["bar"], 1e5, PRESSION, Tous),
     u("atm", &[], &["atmosphere"], 101_325.0, PRESSION, Aucun),
     u("mmHg", &[], &["millimetre de mercure"], 133.322_387_415, PRESSION, Aucun),
+    u("cmH2O", &[], &["centimetre d'eau", "centimetre d eau"], 98.0665, PRESSION, Aucun),
     u("Torr", &["torr"], &["torr"], 101_325.0 / 760.0, PRESSION, Aucun),
     u("psi", &[], &["psi"], 6_894.757_293_168_361, PRESSION, Aucun),
     u("cv", &["ch"], &["cheval vapeur", "cheval"], 735.498_75, PUISSANCE, Aucun),
@@ -556,6 +557,11 @@ fn jetons(texte: &str) -> Result<Vec<Jeton>, String> {
             while i < cs.len() && est_lettre(cs[i]) && !(i > debut && cs[i] == '°') {
                 i += 1;
             }
+            // Le centimètre d'eau : ici, le 2 n'est pas un exposant.
+            let suite = |k: usize| cs.get(i + k).copied();
+            if cs[debut..i] == ['c', 'm', 'H'] && suite(0) == Some('2') && suite(1) == Some('O') && !suite(2).is_some_and(est_lettre) {
+                i += 2;
+            }
             v.push(Jeton::Sym(cs[debut..i].iter().collect()));
             // `m2`, `s-1` : exposant collé (écriture sans caractères surélevés).
             if i < cs.len() && (cs[i].is_ascii_digit() || (matches!(cs[i], '-' | '−') && i + 1 < cs.len() && cs[i + 1].is_ascii_digit())) {
@@ -848,6 +854,15 @@ mod tests {
         assert!(lire("xyz").is_err());
         assert!(lire("m/").is_err());
         assert!(lire("ma").is_err());
+    }
+
+    #[test]
+    fn centimetre_d_eau() {
+        assert_eq!(simple("cmH2O").map(|s| s.facteur), Some(98.0665));
+        assert_eq!(s("mL/cmH2O"), "mL/cmH2O");
+        // Un chiffre collé est un exposant, comme partout : mmHg2, m2.
+        assert_eq!(s("cmH2O2"), "cmH2O²");
+        assert!(lire("cmH2").is_err() && lire("cmH2Ox").is_err());
     }
 
     #[test]

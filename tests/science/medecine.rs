@@ -575,6 +575,130 @@ fn epidemio_nombres_seulement() {
     }
 }
 
+// ─── Lot 6 : respiration ─────────────────────────────────────────────────
+
+#[test]
+fn respiration_exemples_publies() {
+    // Binks (2022), chapitre 14 : 150 − 40/0.8 = 100 mmHg, en arrondissant
+    // la pression inspirée (149.73).
+    assert_eq!(une("air_alveolaire(40 mmHg, {\"formule\": \"simple\"})"), "99.73 mmHg");
+    // Binks, chapitre 15 : 20, 18 et 14 mL d'oxygène, soit un tiers.
+    assert_eq!(une("shunt_pulmonaire(20 mL/dL, 18 mL/dL, 14 mL/dL)"), "33.33 %");
+    // Binks, équation 3.3 : 150 mL d'espace mort, même ventilation par
+    // minute, 3500 contre 2000 mL utiles.
+    assert_eq!(valeurs("espace_mort(500 mL, 40 mmHg, 28 mmHg, {\"frequence\": 10 min⁻¹})", &["fraction", "volume", "ventilation_minute", "ventilation_alveolaire"]),
+        ["30.00 %", "150 mL", "5 L/min", "3.5 L/min"]);
+    assert_eq!(valeurs("espace_mort(250 mL, 40 mmHg, 16 mmHg, {\"frequence\": 20 min⁻¹})", &["volume", "ventilation_minute", "ventilation_alveolaire"]), ["150 mL", "5 L/min", "2 L/min"]);
+    // Grinnan et Truwit (2005) : 0.5 L pour 25 − 5 cmH2O.
+    assert_eq!(une("compliance(0.5 L, 25 cmH2O - 5 cmH2O)"), "25 mL/cmH2O");
+    // Severinghaus (1979), équation 1 : écart de moins de 0.4 point avec le
+    // modèle de Dash et al. (2016), de 1 à 700 mmHg.
+    assert_eq!(une("max([abs(saturation_oxygene(p * 1 mmHg) / (1 %) - 100 / (23400 / (p ** 3 + 150 * p) + 1)) por cadhuna p in intervalle(1, 701)]) < 0.4"), "vrai");
+    // P50 = 26.8 mmHg dans les conditions habituelles (Dash et al.).
+    assert_eq!(une("saturation_oxygene(26.8 mmHg)"), "50.00 %");
+}
+
+/// mpmath, 25 chiffres.
+#[test]
+fn respiration_recalculee_hors_de_fari() {
+    for (appel, attendu) in [
+        ("100 mmHg", "97.617 %"),
+        ("40 mmHg", "75.189 %"),
+        ("10 mmHg", "9.6075 %"),
+        ("400 mmHg", "99.951 %"),
+        ("40 mmHg, {\"ph\": 7.2}", "66.675 %"),
+        ("40 mmHg, {\"pression_co2\": 60 mmHg}", "70.128 %"),
+        ("40 mmHg, {\"temperature\": 40 °C}", "65.961 %"),
+        ("40 mmHg, {\"dpg\": 6 mM}", "73.175 %"),
+        ("30 mmHg, {\"ph\": 7.1, \"pression_co2\": 70 mmHg, \"temperature\": 39.5 °C, \"dpg\": 5.5 mM}", "24.981 %"),
+        ("95 mmHg, {\"temperature\": 303.15 K}", "99.008 %"),
+    ] {
+        assert_eq!(une(&format!("saturation_oxygene({appel}).chiffres(5)")), attendu, "{appel}");
+    }
+    assert_eq!(une("air_alveolaire(40 mmHg)"), "101.83 mmHg");
+    assert_eq!(une("air_alveolaire(28 mmHg, {\"pression\": 523 mmHg})"), "66.43 mmHg");
+    assert_eq!(une("air_alveolaire(40 mmHg, {\"fraction_oxygene\": 100 %})"), "673 mmHg");
+    assert_eq!(une("contenu_oxygene(15 g/dL, 98 %, 100 mmHg)"), "19.998 mL/dL");
+    assert_eq!(une("contenu_oxygene(15 g/dL, 0.75, 40 mmHg, {\"pouvoir\": 1.39 mL/g, \"solubilite\": 0.0031 mL/dL/mmHg})"), "15.7615 mL/dL");
+}
+
+/// L'azote n'est ni pris ni rendu : ce bilan redonne la formule complète.
+#[test]
+fn respiration_coherence() {
+    let r = lignes("quet f <- 0.3
+quet co2 <- 45
+quet q <- 0.85
+quet o2 <- air_alveolaire(45 mmHg, {\"fraction_oxygene\": f, \"quotient\": q}) / (1 mmHg)
+quet azote <- 713 - co2 - o2
+# Pour 1 volume inspiré, l'azote dit combien de volume est expiré.
+quet expire <- (1 - f) * 713 / azote
+dist abs(expire * co2 / (f * 713 - expire * o2) - q) < 0.000000001
+# Échanges égaux (quotient 1) : les deux formules se rejoignent.
+quet un <- {\"quotient\": 1}
+dist abs(air_alveolaire(60 mmHg, un) - air_alveolaire(60 mmHg, {\"quotient\": 1, \"formule\": \"simple\"})) < 0.000000001 mmHg
+# Deux élastiques en série : poumon et cage thoracique.
+quet poumon <- compliance(400 mL, 2 cmH2O)
+quet cage <- compliance(400 mL, 2 cmH2O)
+dist poumon * cage / (poumon + cage)
+dist contenu_oxygene(15 g/dL, 0 %, 100 mmHg)
+dist saturation_oxygene(0 mmHg) == 0 %");
+    assert_eq!(r, ["vrai", "vrai", "100 mL/cmH2O", "0.3 mL/dL", "vrai"]);
+}
+
+#[test]
+fn respiration_unites() {
+    let r = lignes("dist 1 cmH2O en Pa
+dist 10 cmH2O en mmHg
+dist (1 kPa en cmH2O).chiffres(4)
+dist 25 mL/cmH2O en L/kPa
+dist air_alveolaire(5.33 kPa).chiffres(4)
+dist air_alveolaire(5.33 kPa, {\"pression\": 1013 hPa, \"vapeur\": 6.27 kPa}).chiffres(4)
+dist saturation_oxygene(13.3322387415 kPa)
+dist contenu_oxygene(150 g/L, 98 %, 100 mmHg)
+dist compliance(500 ± 10 mL, 20 ± 1 cmH2O)
+dist shunt_pulmonaire(200 mL/L, 18 mL/dL, 14 mL/dL)
+dist espace_mort(0.5 L, 5 kPa, 3.5 kPa)[\"volume\"]");
+    assert_eq!(r, ["98.0665 Pa", "7.35559135277 mmHg", "10.20 cmH2O", "0.254929053244 L/kPa", "13.58 kPa", "13.57 kPa", "97.62 %", "19.998 mL/dL", "(25.0 ± 1.3) mL/cmH2O", "33.33 %", "0.15 L"]);
+}
+
+#[test]
+fn respiration_erreurs_claires() {
+    for (src, attendus) in [
+        ("air_alveolaire(40)", &["la pression de CO₂", "avec son unité", "40 mmHg"][..]),
+        ("air_alveolaire(40 kPa)", &["hors des bornes", "40 mmHg ?"]),
+        ("air_alveolaire(40 mmHg, {\"fraction_oxygene\": 21})", &["21 %", "0.21"]),
+        ("air_alveolaire(40 mmHg, {\"formule\": \"courte\"})", &["« courte »", "complete", "simple"]),
+        ("air_alveolaire(200 mmHg)", &["impossible", "pas assez d'oxygène"]),
+        ("air_alveolaire(40 mmHg, {\"quotient\": 0})", &["quotient", "0.3 à 3"]),
+        ("air_alveolaire(40 mmHg, {\"fio2\": 0.21, \"fraction_oxygene\": 0.3})", &["deux fois"]),
+        ("saturation_oxygene(98 %)", &["la pression d'oxygène", "mmHg"]),
+        ("saturation_oxygene(100 mmHg, {\"ph\": 74})", &["pH", "6.5 à 8.5"]),
+        ("saturation_oxygene(100 mmHg, {\"temperature\": 37 K})", &["hors des bornes", "37 °C ?"]),
+        ("contenu_oxygene(15, 98 %, 100 mmHg)", &["hémoglobine", "avec son unité", "15 g/dL"]),
+        ("contenu_oxygene(150 g/dL, 98 %, 100 mmHg)", &["hors des bornes", "150 g/L ?"]),
+        ("contenu_oxygene(15 g/dL, 98, 100 mmHg)", &["saturation", "98 %"]),
+        ("contenu_oxygene(15 g/dL, 98 %)", &["la pression d'oxygène", "rien"]),
+        ("espace_mort(500 mL, 28 mmHg, 40 mmHg)", &["40 mmHg", "dépasse", "28 mmHg", "s'écrit en premier"]),
+        ("espace_mort(500 L, 40 mmHg, 28 mmHg)", &["hors des bornes", "500 mL ?"]),
+        ("shunt_pulmonaire(18 mL/dL, 20 mL/dL, 14 mL/dL)", &["capillaire", "artériel", "veineux"]),
+        ("shunt_pulmonaire(14 mL/dL, 14 mL/dL, 14 mL/dL)", &["indéfini"]),
+        ("shunt_pulmonaire(20, 18, 14)", &["avec son unité", "20 mL/dL"]),
+        ("compliance(500 mL, 0 cmH2O)", &["différence de pression"]),
+        ("compliance(20 cmH2O, 500 mL)", &["la variation de volume", "pression"]),
+        ("compliance(500 mL, 20 cmH2O, 3)", &["en trop"]),
+    ] {
+        contient(src, attendus);
+    }
+}
+
+#[test]
+fn respiration_nombres_seulement() {
+    let r = une("espace_mort(500 mL, 40 mmHg, 10 mmHg, {\"frequence\": 40 min⁻¹})").to_lowercase();
+    for mot in ["normal", "anormal", "grave", "malade", "risque", "conseil"] {
+        assert!(!r.contains(mot), "{mot} : {r}");
+    }
+}
+
 // ─── Les pages ───────────────────────────────────────────────────────────
 
 /// Ancre d'un titre, comme GitHub la fabrique.

@@ -6,8 +6,8 @@
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
-Quatre fonctions : pression moyenne, débit cardiaque, potentiel de
-membrane, indice de masse corporelle. Les règles communes (unités, cases à
+Dix fonctions : pression moyenne, débit cardiaque, potentiel de membrane,
+indice de masse corporelle, et la respiration. Les règles communes (unités, cases à
 zéro, intervalles) et les autres pages sont dans
 [`MEDECINE.md`](MEDECINE.md).
 
@@ -15,6 +15,12 @@ zéro, intervalles) et les autres pages sont dans
 - [Débit cardiaque](#débit-cardiaque)
 - [Potentiel de membrane](#potentiel-de-membrane)
 - [Indice de masse corporelle](#indice-de-masse-corporelle)
+- [Air alvéolaire](#air-alvéolaire)
+- [Saturation en oxygène](#saturation-en-oxygène)
+- [Contenu du sang en oxygène](#contenu-du-sang-en-oxygène)
+- [Espace mort](#espace-mort)
+- [Shunt pulmonaire](#shunt-pulmonaire)
+- [Compliance](#compliance)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -119,6 +125,215 @@ Sources : OMS, *Obesity and overweight* (formule) ; Keys et al., 1972 (qui
 lui donnent son nom ; l'idée est d'Adolphe Quetelet, au XIXᵉ siècle) ;
 Nuttall, 2015 (limites).
 
+## Air alvéolaire
+
+`air_alveolaire(pression_co2, options)` : la pression d'oxygène dans les
+alvéoles, dans l'unité de la pression de CO₂ artérielle donnée.
+
+> Formule complète : PAO₂ = FIO₂·(PB − PH₂O) − PaCO₂·[FIO₂ + (1 − FIO₂)/R]
+>
+> Formule simple : PAO₂ = FIO₂·(PB − PH₂O) − PaCO₂/R
+
+| Option | Sens | Sinon |
+|--------|------|-------|
+| `fraction_oxygene` | FIO₂, part d'oxygène de l'air inspiré sec | 0.21 |
+| `pression` | PB, pression atmosphérique | 760 mmHg |
+| `vapeur` | PH₂O, vapeur d'eau dans les voies aériennes à 37 °C | 47 mmHg |
+| `quotient` | R, CO₂ rendu pour un volume d'oxygène pris | 0.8 |
+| `formule` | `"complete"` ou `"simple"` | `"complete"` |
+
+```
+dist air_alveolaire(40 mmHg).chiffres(4)         # → 101.8 mmHg
+dist air_alveolaire(40 mmHg, {"formule": "simple"}).chiffres(4)   # → 99.73 mmHg
+dist air_alveolaire(40 mmHg, {"pression": 500 mmHg}).chiffres(4)  # → 47.23 mmHg
+dist (air_alveolaire(40 mmHg) - 90 mmHg).chiffres(3)   # → 11.8 mmHg
+dist air_alveolaire(200 mmHg)                    # → ✦ pas assez d'oxygène
+```
+
+La quatrième ligne est la différence entre l'air alvéolaire et le sang
+artériel, pour une pression artérielle d'oxygène de 90 mmHg.
+
+**D'où vient la formule.** L'azote n'est ni pris ni rendu par le sang. Quand
+R n'est pas égal à 1, le volume expiré diffère du volume inspiré, et l'azote
+permet de le savoir : c'est le terme entre crochets. La formule simple, celle
+de beaucoup de cours, l'oublie. Elle donne 2 mmHg de moins à l'air ambiant,
+10 mmHg de moins avec de l'oxygène pur ; les deux sont égales si R = 1.
+
+**Limites.** C'est la valeur moyenne d'un poumon idéal, en régime stable,
+sans CO₂ dans l'air inspiré. La pression de CO₂ alvéolaire est supposée égale
+à celle du sang artériel. R dépend de ce que le corps brûle (0,7 pour les
+graisses, 1 pour les sucres) et 0,8 n'est qu'une moyenne.
+
+Sources : Fenn, Rahn et Otis, 1946 ; Curran-Everett, 2006 ; Wang et al.,
+2020 (le bilan de matière) ; Binks, 2022, chapitre 14 (formule simple).
+
+## Saturation en oxygène
+
+`saturation_oxygene(pression_o2, options)`, en % : la part de l'hémoglobine
+qui porte de l'oxygène, selon la pression d'oxygène dans le sang.
+
+> Formule : S = (P/P₅₀)ⁿ / [1 + (P/P₅₀)ⁿ], avec n = 2,82 − 1,20·10^(−P/29,25)
+>
+> P₅₀ = 26,8 mmHg × f(pH) × f(PCO₂) × f(2,3-DPG) × f(température)
+
+| Option | Sens | Sinon | Une augmentation |
+|--------|------|-------|------------------|
+| `ph` | pH du plasma | 7.4 | augmente la saturation |
+| `pression_co2` | pression de CO₂ | 40 mmHg | la diminue |
+| `temperature` | température du sang | 37 °C | la diminue |
+| `dpg` | 2,3-DPG dans les globules rouges | 4.65 mM | la diminue |
+
+```
+dist saturation_oxygene(100 mmHg).chiffres(3)    # → 97.6 %
+dist saturation_oxygene(40 mmHg).chiffres(3)     # → 75.2 %
+dist saturation_oxygene(26.8 mmHg).chiffres(3)   # → 50.0 %
+dist saturation_oxygene(40 mmHg, {"ph": 7.2}).chiffres(3)   # → 66.7 %
+dist saturation_oxygene(40 mmHg, {"temperature": 40 °C}).chiffres(3)   # → 66.0 %
+dist saturation_oxygene(98 %)                    # → ✦ une pression est attendue
+```
+
+Les quatre facteurs sont des polynômes ajustés sur des mesures. Avec d,
+l'écart à la valeur habituelle :
+
+| Facteur | P₅₀ en mmHg, les trois autres étant habituels |
+|---------|-----------------------------------------------|
+| pH | 26,8 − 25,535 d + 10,646 d² − 1,764 d³, d = 0,795·(pH − 7,4) |
+| PCO₂ | 26,8 + 0,1273 d + 0,0001083 d², d en mmHg |
+| 2,3-DPG | 26,8 + 795,63 d − 19 660,89 d², d en mol/L |
+| température | 26,8 + 1,435 d + 0,04163 d² + 0,000686 d³, d en °C |
+
+**Limites.** C'est la courbe moyenne d'un sang humain adulte, pas celle
+d'une personne. L'hémoglobine du fœtus, une hémoglobine modifiée ou le
+monoxyde de carbone la changent, et Fari n'en tient pas compte. Comparée à
+l'équation de Severinghaus (1979), autre référence, elle s'en écarte de
+0,37 point au plus : les décimales au-delà ne veulent rien dire. Loin des
+conditions habituelles, le modèle est moins sûr. Ce n'est pas la mesure
+d'un oxymètre.
+
+Sources : Dash, Korman et Bassingthwaighte, 2016 (équations 6, 9, 10 et 11,
+tableau 1) ; Severinghaus, 1979 (contrôle) ; Collins et al., 2015.
+
+## Contenu du sang en oxygène
+
+`contenu_oxygene(hemoglobine, saturation, pression_o2, options)`, en mL
+d'oxygène par dL de sang.
+
+> Formule : C = Hb × 1,34 mL/g × S + 0,003 mL/(dL·mmHg) × PO₂
+
+```
+dist contenu_oxygene(15 g/dL, 98 %, 100 mmHg).chiffres(3)   # → 20.0 mL/dL
+dist contenu_oxygene(15 g/dL, 75 %, 40 mmHg).chiffres(3)    # → 15.2 mL/dL
+dist contenu_oxygene(15 g/dL, 0 %, 100 mmHg)     # → 0.3 mL/dL
+quet s <- saturation_oxygene(60 mmHg)
+dist contenu_oxygene(15 g/dL, s, 60 mmHg).chiffres(3)       # → 18.4 mL/dL
+dist contenu_oxygene(150 g/dL, 98 %, 100 mmHg)   # → ✦ 150 g/L ?
+```
+
+La troisième ligne ne garde que l'oxygène dissous : presque tout est porté
+par l'hémoglobine. Les options `pouvoir` (1.34 mL/g) et `solubilite`
+(0.003 mL/dL/mmHg) changent les deux constantes.
+
+**Limites.** Le pouvoir oxyphorique varie selon les sources : le calcul à
+partir de la masse de l'hémoglobine donne 1,39 mL/g, et les mesures un peu
+moins, parce qu'une partie de l'hémoglobine ne fixe pas l'oxygène. La
+saturation à écrire est la part de toute l'hémoglobine. Le contenu ne dit
+pas combien d'oxygène arrive aux organes : il faut aussi le débit du sang.
+
+Source : Binks, 2022, chapitre 16. Le livre écrit l'hémoglobine en mg/dL :
+c'est une faute, son calcul n'est juste qu'en g/dL.
+
+## Espace mort
+
+`espace_mort(volume_courant, pression_co2, pression_co2_expiree, options)` :
+la part de chaque respiration qui ne sert pas aux échanges. La pression de
+CO₂ expirée est celle de **tout** l'air expiré, mélangé.
+
+> Formule (Bohr, modifiée par Enghoff) :
+> VD/VT = (PaCO₂ − PĒCO₂) / PaCO₂
+>
+> Ventilation alvéolaire = fréquence × (VT − VD)
+
+```
+quet e <- espace_mort(500 mL, 40 mmHg, 28 mmHg, {"frequence": 10 min⁻¹})
+dist e["fraction"].chiffres(3)                   # → 30.0 %
+dist e["volume"]                                 # → 150 mL
+dist e["ventilation_minute"]                     # → 5 L/min
+dist e["ventilation_alveolaire"]                 # → 3.5 L/min
+quet vite <- espace_mort(250 mL, 40 mmHg, 16 mmHg, {"frequence": 20 min⁻¹})
+dist vite["ventilation_minute"]                  # → 5 L/min
+dist vite["ventilation_alveolaire"]              # → 2 L/min
+dist espace_mort(500 mL, 28 mmHg, 40 mmHg)       # → ✦ le sang artériel d'abord
+```
+
+Même ventilation par minute dans les deux cas, mais des respirations courtes
+et rapides ventilent surtout l'espace mort. Sans `frequence`, seuls
+`fraction` et `volume` sont donnés.
+
+**Limites.** Bohr utilisait le CO₂ alvéolaire ; Enghoff l'a remplacé par
+celui du sang artériel, plus facile à mesurer. Le résultat compte alors aussi
+le sang qui passe sans rencontrer d'air, et surestime l'espace mort (Mosing
+et al., 2018 ; Robertson, 2015). La pression de CO₂ en fin d'expiration n'est
+pas celle de l'air expiré mélangé : elle donnerait un autre nombre.
+
+Sources : Mosing et al., 2018 (les deux formules) ; Binks, 2022, chapitre 3
+(équation 3.3 et exemple) ; Robertson, 2015.
+
+## Shunt pulmonaire
+
+`shunt_pulmonaire(capillaire, arteriel, veineux)`, en % : la part du sang
+qui traverse les poumons sans rencontrer d'air. Les trois arguments sont des
+contenus en oxygène : capillaire (sang qui a traversé des alvéoles
+ventilées), artériel, veineux (mêlé).
+
+> Formule : Qs/Qt = (Cc − Ca) / (Cc − Cv)
+
+```
+dist shunt_pulmonaire(20 mL/dL, 18 mL/dL, 14 mL/dL).chiffres(3)   # → 33.3 %
+quet o2 <- air_alveolaire(40 mmHg)
+quet cc <- contenu_oxygene(15 g/dL, saturation_oxygene(o2), o2)
+quet ca <- contenu_oxygene(15 g/dL, 96 %, 85 mmHg)
+quet cv <- contenu_oxygene(15 g/dL, 73 %, 39 mmHg)
+dist shunt_pulmonaire(cc, ca, cv).chiffres(2)    # → 7.7 %
+dist shunt_pulmonaire(18 mL/dL, 20 mL/dL, 14 mL/dL)   # → ✦ mauvais ordre
+```
+
+**Limites.** Le contenu capillaire ne se mesure pas : on le calcule, comme
+ci-dessus, à partir de l'air alvéolaire. Le modèle sépare le poumon en deux,
+des alvéoles parfaites et un passage sans air. Des alvéoles mal ventilées
+comptent donc comme un shunt partiel (« mélange veineux »), sauf avec de
+l'oxygène pur. Quand Cc et Ca sont proches, une petite erreur de mesure
+change beaucoup le résultat.
+
+Sources : Binks, 2022, chapitre 15 (formule et premier exemple) ; Riley et
+Cournand, 1949 ; Petersson et Glenny, 2014.
+
+## Compliance
+
+`compliance(volume, pression)`, en mL/cmH2O : de combien de volume se gonfle
+le poumon, ou tout le thorax, pour une différence de pression.
+
+> Formule : C = ΔV / ΔP
+
+```
+dist compliance(0.5 L, 25 cmH2O - 5 cmH2O)       # → 25 mL/cmH2O
+dist compliance(500 ± 10 mL, 20 ± 1 cmH2O)       # → (25.0 ± 1.3) mL/cmH2O
+dist compliance(500 mL, 0.5 kPa).chiffres(3)     # → 98.1 mL/cmH2O
+quet poumon <- compliance(500 mL, 2.5 cmH2O)
+quet cage <- compliance(500 mL, 2.5 cmH2O)
+dist poumon * cage / (poumon + cage)             # → 100 mL/cmH2O
+```
+
+Les trois dernières lignes montent en série le poumon et la cage thoracique,
+qui se gonflent ensemble : C = C₁·C₂ / (C₁ + C₂), plus petite que chacune des
+deux. L'unité `cmH2O` (centimètre d'eau) vaut 98,0665 Pa.
+
+**Limites.** Les pressions doivent être mesurées quand l'air ne bouge pas ;
+sinon, la résistance des voies aériennes s'ajoute. La courbe de volume et de
+pression n'est pas une droite : la compliance dépend du volume de départ, et
+du sens (gonfler ou dégonfler).
+
+Source : Grinnan et Truwit, 2005 (formules et premier exemple).
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Bornes acceptées |
@@ -132,13 +347,36 @@ Nuttall, 2015 (limites).
 | | `temperature` | `°C` ou `K` ; 37 °C sinon | −5 à 60 °C |
 | `imc` | masse | masse : `kg`, `g`, `lb` | 0.1 à 1000 kg |
 | | taille | longueur : `m`, `cm`, `ft` | 0.2 à 3 m |
+| `air_alveolaire` | pression de CO₂ | pression : `mmHg`, `kPa` | 1 à 250 mmHg |
+| | `fraction_oxygene` | aucune, ou `%` | 0 à 1 |
+| | `pression` | pression | 50 à 3000 mmHg |
+| | `vapeur` | pression | 0 à 100 mmHg, moins que l'atmosphère |
+| | `quotient` | aucune | 0.3 à 3 |
+| `saturation_oxygene` | pression d'oxygène | pression | 0 à 800 mmHg |
+| | `ph` | aucune | 6.5 à 8.5 |
+| | `pression_co2` | pression | 1 à 250 mmHg |
+| | `temperature` | `°C` ou `K` | 15 à 45 °C |
+| | `dpg` | concentration : `mM`, `µM` | 0 à 15 mM |
+| `contenu_oxygene` | hémoglobine | masse par volume : `g/dL`, `g/L` | 0 à 30 g/dL |
+| | saturation | aucune, ou `%` | 0 à 1 |
+| | pression d'oxygène | pression | 0 à 800 mmHg |
+| | `pouvoir` | volume par masse : `mL/g` | 1 à 1.5 mL/g |
+| | `solubilite` | `mL/dL/mmHg` | 0.001 à 0.01 mL/dL/mmHg |
+| `espace_mort` | volume courant | volume | 1 à 10 000 mL |
+| | pression de CO₂ artérielle | pression | 1 à 250 mmHg |
+| | pression de CO₂ expirée | pression | 0 à 250 mmHg, pas plus que l'artérielle |
+| | `frequence` | par temps : `min⁻¹` | 1 à 300 min⁻¹ |
+| `shunt_pulmonaire` | les trois contenus | volume par volume : `mL/dL`, `mL/L` | 0 à 45 mL/dL, dans l'ordre |
+| `compliance` | volume | volume | 0 à 10 000 mL |
+| | pression | pression : `cmH2O`, `kPa` | 0.01 à 200 cmH2O |
 
 Les bornes servent à attraper une erreur d'unité (`175 m`, `70 L`). Elles
 sont volontairement larges : une valeur acceptée peut être impossible.
 
 ## Sources
 
-Lus pour vérifier les formules : OpenStax, Ermentrout et Terman, OMS. Quand
+Lus pour vérifier les formules : OpenStax, Ermentrout et Terman, OMS, Binks,
+Dash et al., Mosing et al., Grinnan et Truwit. Quand
 ils donnent un exemple chiffré, les tests de Fari le recalculent. Pour les
 autres articles, seuls la référence et, quand il existe, le résumé ont été
 vérifiés (dans PubMed le plus souvent), pas le texte complet.
@@ -162,3 +400,29 @@ vérifiés (dans PubMed le plus souvent), pas le texte complet.
   [doi:10.1097/NT.0000000000000092](https://doi.org/10.1097/NT.0000000000000092).
 - Organisation mondiale de la santé,
   [*Obesity and overweight*](https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight).
+- A. Binks, *Pulmonary Physiology for Pre-Clinical Students*, Virginia Tech,
+  2022, [en accès libre](https://pressbooks.lib.vt.edu/pulmonaryphysiology/),
+  chapitres 3, 14, 15 et 16.
+- W. O. Fenn, H. Rahn et A. B. Otis, Am J Physiol, 1946, 146:637-653,
+  [doi:10.1152/ajplegacy.1946.146.5.637](https://doi.org/10.1152/ajplegacy.1946.146.5.637).
+- D. Curran-Everett, Adv Physiol Educ, 2006, 30:58-62,
+  [doi:10.1152/advan.00076.2005](https://doi.org/10.1152/advan.00076.2005).
+- M. C. Wang et al., Adv Physiol Educ, 2020, 44:145-152,
+  [doi:10.1152/advan.00064.2019](https://doi.org/10.1152/advan.00064.2019).
+- R. K. Dash, B. Korman et J. B. Bassingthwaighte, Eur J Appl Physiol, 2016,
+  116:97-113,
+  [doi:10.1007/s00421-015-3228-3](https://doi.org/10.1007/s00421-015-3228-3).
+- J. W. Severinghaus, J Appl Physiol, 1979, 46:599-602,
+  [doi:10.1152/jappl.1979.46.3.599](https://doi.org/10.1152/jappl.1979.46.3.599).
+- J.-A. Collins et al., Breathe, 2015, 11:194-201,
+  [doi:10.1183/20734735.001415](https://doi.org/10.1183/20734735.001415).
+- M. Mosing et al., Front Vet Sci, 2018, 5:58,
+  [doi:10.3389/fvets.2018.00058](https://doi.org/10.3389/fvets.2018.00058).
+- H. T. Robertson, Eur Respir J, 2015, 45:1704-1716,
+  [doi:10.1183/09031936.00137614](https://doi.org/10.1183/09031936.00137614).
+- R. L. Riley et A. Cournand, J Appl Physiol, 1949, 1:825-847,
+  [doi:10.1152/jappl.1949.1.12.825](https://doi.org/10.1152/jappl.1949.1.12.825).
+- J. Petersson et R. W. Glenny, Eur Respir J, 2014, 44:1023-1041,
+  [doi:10.1183/09031936.00037014](https://doi.org/10.1183/09031936.00037014).
+- D. C. Grinnan et J. D. Truwit, Crit Care, 2005, 9:472-484,
+  [doi:10.1186/cc3516](https://doi.org/10.1186/cc3516).
