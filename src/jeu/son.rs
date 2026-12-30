@@ -1301,6 +1301,15 @@ pub fn appeler(nom: &str, args: &[Value], line: usize) -> FariResult<Value> {
 mod tests {
     use super::*;
 
+    /// Ailleurs que sous Linux : pas d'ALSA, et le message le dit.
+    #[test]
+    fn alsa_ailleurs_que_sous_linux() {
+        use super::super::son_alsa_absent::{Alsa, AlsaCapture};
+        for e in [Alsa::ouvrir().err().unwrap(), AlsaCapture::ouvrir().err().unwrap()] {
+            assert!(e.starts_with("pas disponible sur ce système ("), "{e}");
+        }
+    }
+
     #[test]
     fn notes_francaises_et_anglaises() {
         let f = |s: &str| frequence_note(&Value::Str(s.into())).unwrap();

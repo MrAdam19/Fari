@@ -112,8 +112,10 @@ régression pour chaque fonctionnalité/correction (dans
   vecteurs, bruit), `monde.rs` (objets, physique, scènes), `ecs.rs`,
   `son.rs` (décodage symphonia, mélangeur, synthèse), `son_pulse.rs`
   (protocole natif PulseAudio/PipeWire en Rust, crate `pulseaudio`),
-  `son_alsa.rs` (ALSA directe par les ioctl du noyau, sans libasound),
-  `manettes.rs` (evdev `/dev/input`),
+  `son_alsa.rs` (ALSA directe par les ioctl du noyau, sans libasound ;
+  Linux seulement, `son_alsa_absent.rs` ailleurs),
+  `manettes.rs` (noms, états, manettes simulées), `manettes_linux.rs`
+  (evdev `/dev/input`), `manettes_absentes.rs` (autres systèmes),
   `ui.rs` (boutons, cases, curseurs), `trois_d/` (`math.rs`,
   `maillage.rs`, `gpu.rs` WGSL, `logiciel.rs` rastériseur identique)
 - `maths/` — mathématiques (voir [`MATHS.md`](MATHS.md)) : `mod.rs`

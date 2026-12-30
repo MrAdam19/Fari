@@ -42,6 +42,7 @@ thread_local! {
 }
 
 /// X11 plutôt que Wayland ? Oui si `DISPLAY` est défini, sauf `FARI_WAYLAND=1`.
+#[cfg(target_os = "linux")]
 fn x11_prefere() -> bool {
     let wayland_demande = std::env::var("FARI_WAYLAND").is_ok_and(|v| !v.is_empty() && v != "0");
     !wayland_demande && std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())

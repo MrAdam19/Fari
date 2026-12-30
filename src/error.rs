@@ -54,6 +54,22 @@ pub fn suggest<'a, I: IntoIterator<Item = &'a str>>(target: &str, candidates: I)
     fari_commun::suggestion::suggerer(target, candidates)
 }
 
+/// Ce que disent, ailleurs que sous Linux, les parties de Fari qui parlent au
+/// noyau Linux (manettes, ALSA, ports série). L'appelant nomme la partie.
+pub(crate) fn pas_disponible() -> String {
+    let systeme = match std::env::consts::OS {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        autre => autre,
+    };
+    format!("pas disponible sur ce système ({systeme}), seulement sous Linux")
+}
+
+/// Erreur [`pas_disponible`] ailleurs que sous Linux ; rien sous Linux.
+pub(crate) fn linux_seulement() -> Result<(), String> {
+    if cfg!(target_os = "linux") { Ok(()) } else { Err(pas_disponible()) }
+}
+
 impl std::error::Error for FariError {}
 
 pub type FariResult<T> = Result<T, FariError>;

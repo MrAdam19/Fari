@@ -437,6 +437,10 @@ Toutes s'écrivent aussi en méthodes : `carte.allumer(13)`,
   Fari le rappelle si l'accès est refusé.
 - **Sous ChromeOS**, une carte branchée doit d'abord être partagée avec
   Linux, dans les paramètres de ChromeOS (section Linux, appareils USB).
+- **Ailleurs que sous Linux**, les ports série ne sont pas disponibles :
+  `arduino()` et `port_serie()` donnent une erreur qui le dit,
+  `ports_serie()` est vide et `trouver_arduino()` vaut `nul`. La carte et le
+  port simulés ne demandent aucun matériel.
 - Un port ne s'ouvre que dans **un programme à la fois** : fermer le
   moniteur série de l'IDE Arduino avant de lancer Fari.
 - Une carte Uno ou Nano **redémarre** quand le port s'ouvre :

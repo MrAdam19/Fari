@@ -36,7 +36,14 @@ pub mod monde;
 mod raster;
 mod sans_fenetre;
 pub mod son;
+#[cfg(target_os = "linux")]
 pub(crate) mod son_alsa;
+// Ailleurs : ALSA n'existe pas (compilé aussi pour les tests).
+#[cfg(any(test, not(target_os = "linux")))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(crate) mod son_alsa_absent;
+#[cfg(not(target_os = "linux"))]
+pub(crate) use son_alsa_absent as son_alsa;
 pub(crate) mod son_pulse;
 pub mod trois_d;
 pub mod ui;

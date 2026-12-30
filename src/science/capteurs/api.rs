@@ -12,7 +12,7 @@ use super::appareil::{CarteFari, CarteInterne, PortFari, PortInterne, PortSimule
 use super::firmata::{self, nom_mode};
 use super::valeurs::{self, Champ};
 use super::{serie, systeme};
-use crate::error::FariResult;
+use crate::error::{linux_seulement, FariResult};
 use crate::interpreter::Interpreter;
 use crate::musique::api::{opt, options, verifier_options, Noms};
 use crate::science::grandeur::{self as gr, Grandeur};
@@ -223,6 +223,13 @@ fn port_probable() -> Option<String> {
 
 const AIDE_PORT: &str = "aucun port série USB trouvé — carte branchée ? Sous ChromeOS, partager d'abord l'appareil USB avec Linux (paramètres de ChromeOS, section Linux) ; sous Linux, l'utilisateur doit être dans le groupe « dialout »";
 
+/// Le port à ouvrir quand le script n'en nomme pas. `suite` complète le message
+/// d'erreur.
+fn port_par_defaut(q: &str, suite: &str) -> FariResult<String> {
+    linux_seulement().map_err(|e| err(format!("{q} : {e}{suite}")))?;
+    port_probable().ok_or_else(|| err(format!("{q} : {AIDE_PORT}{suite}")))
+}
+
 fn trouver_arduino(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     if !a.is_empty() {
         return Err(err("trouver_arduino : pas d'argument"));
@@ -243,7 +250,7 @@ fn port_serie(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let chemin = match a.first() {
         Some(Value::Str(s)) if k > 0 => s.clone(),
         Some(v) if k > 0 => return Err(err(format!("{q} : chemin du port attendu (\"/dev/ttyACM0\"), reçu {}", v.to_display()))),
-        _ => port_probable().ok_or_else(|| err(format!("{q} : {AIDE_PORT}")))?,
+        _ => port_par_defaut(q, "")?,
     };
     if est_simule(&chemin) {
         let f = opt(&o, &["lignes", "generateur"]).cloned();
@@ -404,7 +411,7 @@ fn arduino(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let chemin = match a.first() {
         Some(Value::Str(s)) if k > 0 => s.clone(),
         Some(v) if k > 0 => return Err(err(format!("{q} : chemin du port attendu (\"/dev/ttyACM0\"), reçu {}", v.to_display()))),
-        _ => port_probable().ok_or_else(|| err(format!("{q} : {AIDE_PORT} (ou arduino(\"simulee\") pour une carte simulée)")))?,
+        _ => port_par_defaut(q, " (ou arduino(\"simulee\") pour une carte simulée)")?,
     };
     let carte = if est_simule(&chemin) {
         CarteFari::simulee()

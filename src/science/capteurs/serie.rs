@@ -1,11 +1,16 @@
 //! Port série (USB-série d'une carte Arduino, d'un module GPS, d'un
 //! multimètre…) par les appels du système (termios), sans libudev : les
 //! ports se trouvent dans `/sys/class/tty`.
+//!
+//! Linux seulement : ailleurs, [`Port::ouvrir`] le dit et [`ports`] est vide.
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::time::{Duration, Instant};
 
-/// Vitesses permises (bauds) et leurs constantes termios.
+use crate::error::linux_seulement;
+
+/// Vitesses permises (bauds) et leurs constantes termios. Au-delà de 230 400,
+/// les constantes n'existent pas sur tous les systèmes.
 const VITESSES: &[(u32, libc::speed_t)] = &[
     (300, libc::B300),
     (600, libc::B600),
@@ -18,10 +23,15 @@ const VITESSES: &[(u32, libc::speed_t)] = &[
     (57600, libc::B57600),
     (115200, libc::B115200),
     (230400, libc::B230400),
+    #[cfg(target_os = "linux")]
     (460800, libc::B460800),
+    #[cfg(target_os = "linux")]
     (500000, libc::B500000),
+    #[cfg(target_os = "linux")]
     (921600, libc::B921600),
+    #[cfg(target_os = "linux")]
     (1000000, libc::B1000000),
+    #[cfg(target_os = "linux")]
     (2000000, libc::B2000000),
 ];
 
@@ -50,6 +60,7 @@ pub struct Port {
 
 impl Port {
     pub fn ouvrir(chemin: &str, vitesse: u32) -> Result<Port, String> {
+        linux_seulement()?;
         let b = VITESSES.iter().find(|v| v.0 == vitesse).map(|v| v.1).ok_or_else(|| {
             format!("vitesse {vitesse} non prise en charge ({})", vitesses().iter().map(u32::to_string).collect::<Vec<_>>().join(", "))
         })?;

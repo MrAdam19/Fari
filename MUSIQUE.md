@@ -828,7 +828,8 @@ sur une aiguille, la trace de la hauteur, la corde visée.
 - **Sur un Chromebook**, le micro n'est donné à Linux qu'avec le réglage
   ChromeOS qui l'y autorise ; sinon il ne capte que du silence
   (`micro_niveau()` vaut −∞ dB).
-- Fari cherche le micro et la sortie son par PulseAudio, puis ALSA.
+- Fari cherche le micro et la sortie son par PulseAudio, puis ALSA (Linux
+  seulement).
 - Variables d'environnement utiles pour essayer sans matériel :
   `FARI_SON=silencieux` (pas de son), `FARI_MICRO=fichier:chant.wav`
   (le micro « entend » un fichier, en temps réel),

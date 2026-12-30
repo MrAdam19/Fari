@@ -235,6 +235,10 @@ Les manettes branchées en cours de jeu sont reconnues dans la seconde.
 Lire `/dev/input` demande en général d'être dans le groupe `input` (ou une
 session locale) ; `manette_diagnostic()` le dit quand c'est le cas.
 
+Ailleurs que sous Linux, les manettes ne sont pas disponibles : `manettes()`
+est vide, `manette_diagnostic()` le dit, et `manette_simuler` marche quand
+même.
+
 ## Géométrie et collisions
 
 Formes : rectangle `[x, y, l, h]`, cercle `{"x", "y", "r"}`, polygone
@@ -339,9 +343,9 @@ temps, `-` = silence). `son_depuis_echantillons(liste, taux)`,
 Le son sort par PulseAudio ou PipeWire, sinon directement par la carte
 son (ALSA, première carte libre) ; sans eux, le jeu tourne en silence.
 Tout est en Rust : Fari parle lui-même au serveur de son ou au pilote de
-la carte, sans libpulse ni libasound. `son_sortie()` dit quelle sortie
-joue (« PulseAudio », « ALSA hw:0,0 (…, 48000 Hz, 2 canaux, s32) » ou
-« silencieuse (raison) »).
+la carte, sans libpulse ni libasound. La sortie directe (ALSA) n'existe que
+sous Linux. `son_sortie()` dit quelle sortie joue (« PulseAudio »,
+« ALSA hw:0,0 (…, 48000 Hz, 2 canaux, s32) » ou « silencieuse (raison) »).
 
 ## 3D
 

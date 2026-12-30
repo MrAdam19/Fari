@@ -68,6 +68,20 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   une organisation sans conservation (« zero data retention ») peut recevoir
   une erreur 400.
 
+### Compiler Fari sur un Mac
+
+- Le programme `fari` ne se compilait pas sous macOS : des parties qui
+  parlent au noyau Linux y étaient compilées aussi. **Les manettes, la sortie
+  son et le micro directs (ALSA), les ports série et le choix X11 ou Wayland
+  sont maintenant réservés à Linux.** Rien ne change sous Linux.
+- Ailleurs, ouvrir un port série, une carte Arduino ou une sortie ALSA donne
+  une erreur claire (« pas disponible sur ce système (macOS), seulement sous
+  Linux »). Les listes (`manettes()`, `ports_serie()`) sont vides et
+  `trouver_arduino()` vaut `nul` : un script qui passe alors à la version
+  simulée marche encore. `manette_diagnostic()` donne la raison.
+- **L'interpréteur n'est pas encore essayé sur un Mac**, seulement les
+  programmes compilés par `fari compiler`.
+
 ## 2.32.0 (2026-12-28) — Compilation native
 
 ### Ce qui peut changer un ancien script

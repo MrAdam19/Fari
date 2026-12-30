@@ -19,6 +19,8 @@ use std::sync::Arc;
 
 use session::Commande;
 
+use crate::error::linux_seulement;
+
 pub const AIDE: &str = "\
 fari --terminal [options] [-e programme [arguments…]]
 
@@ -107,6 +109,7 @@ fn analyser(args: &[String]) -> Result<Option<Options>, String> {
                 i += 1;
             }
             "--wayland" => {
+                linux_seulement().map_err(|e| format!("--wayland : {e}."))?;
                 wayland = true;
                 arguments_fenetre.push(a.to_string());
             }
@@ -134,8 +137,26 @@ fn analyser(args: &[String]) -> Result<Option<Options>, String> {
 /// sauf demande contraire : sous ChromeOS (sommelier), une fenêtre Wayland
 /// d'egui ne reçoit jamais le focus (ni clavier ni clics) et se redessine
 /// mal au survol, alors que la même fenêtre passée par X11 marche.
+#[cfg(target_os = "linux")]
 fn x11_force(wayland_demande: bool, display: Option<std::ffi::OsString>) -> bool {
     !wayland_demande && display.is_some_and(|d| !d.is_empty())
+}
+
+/// Réglage de la fenêtre avant son ouverture : X11 si [`x11_force`].
+#[cfg(target_os = "linux")]
+fn preparer_fenetre(wayland_demande: bool) -> Option<eframe::EventLoopBuilderHook> {
+    x11_force(wayland_demande, std::env::var_os("DISPLAY")).then(|| -> eframe::EventLoopBuilderHook {
+        Box::new(|b| {
+            use winit::platform::x11::EventLoopBuilderExtX11;
+            b.with_x11();
+        })
+    })
+}
+
+/// X11 et Wayland n'existent que sous Linux : ailleurs, la fenêtre du système.
+#[cfg(not(target_os = "linux"))]
+fn preparer_fenetre(_wayland_demande: bool) -> Option<eframe::EventLoopBuilderHook> {
+    None
 }
 
 fn dans_path(nom: &str) -> bool {
@@ -169,12 +190,7 @@ pub fn lancer(args: &[String]) -> i32 {
             .with_app_id("fari-terminal")
             .with_inner_size(taille_fenetre)
             .with_min_inner_size([240.0, 140.0]),
-        event_loop_builder: x11_force(options.wayland, std::env::var_os("DISPLAY")).then(|| -> eframe::EventLoopBuilderHook {
-            Box::new(|b| {
-                use winit::platform::x11::EventLoopBuilderExtX11;
-                b.with_x11();
-            })
-        }),
+        event_loop_builder: preparer_fenetre(options.wayland),
         ..Default::default()
     };
     let code = Arc::new(AtomicI32::new(0));
@@ -223,6 +239,7 @@ mod tests {
         assert_eq!(o.arguments_fenetre, a(&["--wayland"]));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn choix_x11() {
         assert!(x11_force(false, Some(":0".into())));
