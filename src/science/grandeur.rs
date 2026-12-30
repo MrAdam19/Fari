@@ -387,10 +387,6 @@ fn placer(chiffres: &str, e: i32, garder_zeros: bool) -> String {
     s
 }
 
-fn exposant(e: i32) -> String {
-    unite::exposant(e.clamp(-128, 127) as i8)
-}
-
 fn signe(x: f64) -> &'static str {
     if x < 0.0 { "-" } else { "" }
 }
@@ -403,6 +399,21 @@ fn non_fini(x: f64) -> Option<String> {
     } else {
         None
     }
+}
+
+/// `x` arrondi à `n` chiffres significatifs.
+pub fn arrondi_sig(x: f64, n: i32) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let p = n - 1 - x.abs().log10().floor() as i32;
+    // 10²² est la dernière puissance de dix exacte en virgule flottante :
+    // plus loin, multiplier fausserait le dernier chiffre (ou déborderait).
+    if p.abs() > 22 {
+        return format!("{:.*e}", (n - 1).max(0) as usize, x).parse().unwrap_or(x);
+    }
+    let facteur = 10f64.powi(p.abs());
+    if p < 0 { (x / facteur).round() * facteur } else { (x * facteur).round() / facteur }
 }
 
 /// Nombre à 12 chiffres significatifs au plus ; notation scientifique hors
@@ -418,7 +429,7 @@ pub fn fmt_nombre(x: f64) -> String {
     if (-4..9).contains(&e) {
         format!("{}{}", signe(x), placer(&c, e, false))
     } else {
-        format!("{}{}×10{}", signe(x), placer(&c, 0, false), exposant(e))
+        format!("{}{}×10{}", signe(x), placer(&c, 0, false), unite::exposant(e))
     }
 }
 
@@ -433,7 +444,7 @@ pub fn fmt_chiffres(x: f64, n: usize) -> String {
     }
     let (c, e) = decomposer(x, n);
     if e >= n as i32 || !(-4..9).contains(&e) {
-        format!("{}{}×10{}", signe(x), placer(&c, 0, true), exposant(e))
+        format!("{}{}×10{}", signe(x), placer(&c, 0, true), unite::exposant(e))
     } else {
         format!("{}{}", signe(x), placer(&c, e, true))
     }
@@ -467,7 +478,7 @@ pub fn fmt_mesure(v: f64, u: f64) -> String {
     // Notation scientifique, exposant commun.
     let p = 10f64.powi(e);
     let d = (e - pos).max(0) as usize;
-    format!("({:.*} ± {:.*})×10{}", d, v / p, d, u / p, exposant(e))
+    format!("({:.*} ± {:.*})×10{}", d, v / p, d, u / p, unite::exposant(e))
 }
 
 fn colle(u: &Unite) -> bool {
@@ -518,6 +529,31 @@ mod tests {
         assert_eq!(fmt_chiffres(1234.0, 2), "1.2×10³");
         assert_eq!(fmt_chiffres(1234.0, 4), "1234");
         assert_eq!(fmt_chiffres(0.004_567, 2), "0.0046");
+    }
+
+    #[test]
+    fn exposants_a_trois_chiffres() {
+        assert_eq!(fmt_nombre(1e200), "1×10²⁰⁰");
+        assert_eq!(fmt_nombre(-2.5e-200), "-2.5×10⁻²⁰⁰");
+        assert_eq!(fmt_nombre(1e128), "1×10¹²⁸");
+        assert_eq!(fmt_nombre(1.5e-129), "1.5×10⁻¹²⁹");
+        assert_eq!(fmt_nombre(f64::MAX), "1.79769313486×10³⁰⁸");
+        assert_eq!(fmt_chiffres(1.234e-187, 3), "1.23×10⁻¹⁸⁷");
+        assert_eq!(fmt_mesure(3e150, 2e149), "(3.0 ± 0.2)×10¹⁵⁰");
+    }
+
+    #[test]
+    fn arrondi_pres_de_zero() {
+        assert_eq!(arrondi_sig(1.234_567e-305, 4), 1.235e-305);
+        assert_eq!(arrondi_sig(-9.876_54e-320, 3), -9.88e-320);
+        assert_eq!(arrondi_sig(1.234_567e308, 3), 1.23e308);
+        // 10²³ n'est déjà plus exact : multiplier par lui fausserait le dernier chiffre.
+        assert_eq!(arrondi_sig(1.234_567_8e-200, 6), 1.23457e-200);
+        assert_eq!(arrondi_sig(-7.006_442_226e-255, 6), -7.00644e-255);
+        assert_eq!(arrondi_sig(9.876_543_2e280, 5), 9.8765e280);
+        assert_eq!(arrondi_sig(7_654_321_987.0, 3), 7_650_000_000.0);
+        assert_eq!(arrondi_sig(1234.5678, 6), 1234.57);
+        assert_eq!(arrondi_sig(0.0, 6), 0.0);
     }
 
     #[test]

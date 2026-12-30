@@ -5,6 +5,7 @@ use super::calculs::Mesure;
 use crate::error::FariResult;
 use crate::musique::api::Noms;
 use crate::musique::valeur::montrer;
+pub(super) use crate::science::grandeur::arrondi_sig;
 use crate::science::grandeur::{self, fmt_nombre, nature_ou_dim, Grandeur, R};
 use crate::science::unite::{self, Unite};
 use crate::science::{en_grandeur, err, g_toujours, g_v, normaliser};
@@ -26,14 +27,6 @@ pub(super) fn dict(paires: Vec<(&str, Value)>) -> Value {
 
 pub(super) fn liste(v: Vec<Value>) -> Value {
     Value::List(FariList::nouvelle(v))
-}
-
-pub(super) fn arrondi_sig(x: f64, n: i32) -> f64 {
-    if x == 0.0 || !x.is_finite() {
-        return x;
-    }
-    let k = 10f64.powi(n - 1 - x.abs().log10().floor() as i32);
-    (x * k).round() / k
 }
 
 /// Grandeur calculée, débarrassée du bruit d'arrondi (12 chiffres).

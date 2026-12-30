@@ -51,6 +51,16 @@ fn une(src: &str) -> String {
 }
 
 #[test]
+fn puissances_de_dix_extremes() {
+    assert_eq!(une("1e200 m"), "1×10²⁰⁰ m");
+    assert_eq!(une("1e-200 m"), "1×10⁻²⁰⁰ m");
+    assert_eq!(une("(2e130 kg) + (1e130 kg)"), "3×10¹³⁰ kg");
+    // Résultats arrondis à 12 chiffres, même tout près de zéro.
+    assert_eq!(une("energie_cinetique(2e-300 kg, 1e-4 m/s)"), "1×10⁻³⁰⁸ J");
+    assert_eq!(une("comparer_taux({\"cas_exposes\": 2000, \"temps_exposes\": 1000 an, \"cas_non_exposes\": 300, \"temps_non_exposes\": 1000 an})[\"p_valeur\"]"), "1.48854×10⁻³⁰⁷");
+}
+
+#[test]
 fn ecritures_du_code() {
     assert_eq!(une("30 km/h"), "30 km/h");
     assert_eq!(une("20°C"), "20 °C");
@@ -446,7 +456,7 @@ fn biologie_de_bout_en_bout() {
 /// chaque page commence par l'avertissement.
 #[test]
 fn reference_medecine_md() {
-    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 20), ("EPIDEMIOLOGIE.md", 4), ("PHYSIOLOGIE.md", 4)] {
+    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 20), ("EPIDEMIOLOGIE.md", 11), ("PHYSIOLOGIE.md", 4)] {
         verifier_md(page, blocs);
         let doc = std::fs::read_to_string(format!("{}/{page}", env!("CARGO_MANIFEST_DIR"))).expect(page);
         assert!(doc.lines().take(4).any(|l| l == "> **C'est un outil de calcul et d'apprentissage, pas un outil de soin.**"), "{page} : avertissement absent");

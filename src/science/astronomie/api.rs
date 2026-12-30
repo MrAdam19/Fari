@@ -14,7 +14,7 @@ use super::temps::{self, Zone};
 use crate::error::FariResult;
 use crate::interpreter::Interpreter;
 use crate::musique::api::{opt, options, verifier_options, Noms};
-use crate::science::grandeur::{self, Grandeur};
+use crate::science::grandeur::{self, arrondi_sig, Grandeur};
 use crate::science::unite::{self, Unite};
 use crate::science::{constantes, en_grandeur, err, g_toujours, normaliser, normaliser_espaces, Api, Quand};
 use crate::value::{FariDict, FariList, Value, Verrou as _};
@@ -126,15 +126,6 @@ fn gr(v: f64, unite: &str) -> Grandeur {
 
 fn arrondi(x: f64, decimales: i32) -> f64 {
     let k = 10f64.powi(decimales);
-    (x * k).round() / k
-}
-
-fn arrondi_sig(x: f64, n: i32) -> f64 {
-    if x == 0.0 || !x.is_finite() {
-        return x;
-    }
-    let e = x.abs().log10().floor() as i32;
-    let k = 10f64.powi(n - 1 - e);
     (x * k).round() / k
 }
 

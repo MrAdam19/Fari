@@ -832,9 +832,9 @@ fn graduations_log(lo: f64, hi: f64) -> Vec<(f64, String)> {
                 let texte = if (-3..=4).contains(&k) {
                     fmt_graduation(m * 10f64.powi(k as i32), 10f64.powi(k as i32))
                 } else if *m == 1.0 {
-                    format!("10{}", crate::science::unite::exposant(k as i8))
+                    format!("10{}", crate::science::unite::exposant(k as i32))
                 } else {
-                    format!("{m}·10{}", crate::science::unite::exposant(k as i8))
+                    format!("{m}·10{}", crate::science::unite::exposant(k as i32))
                 };
                 v.push((x, texte));
             }
@@ -1446,4 +1446,16 @@ fn afficher(i: &mut Interpreter) -> FariResult<Value> {
 fn zoomer(v: Vue, k: f64) -> Vue {
     let (cx, cy) = (0.5 * (v.x0 + v.x1), 0.5 * (v.y0 + v.y1));
     Vue { x0: cx + (v.x0 - cx) * k, x1: cx + (v.x1 - cx) * k, y0: cy + (v.y0 - cy) * k, y1: cy + (v.y1 - cy) * k }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::graduations_log;
+
+    #[test]
+    fn graduations_logarithmiques_extremes() {
+        let textes = |lo, hi| graduations_log(lo, hi).into_iter().map(|(_, t)| t).collect::<Vec<_>>();
+        assert_eq!(textes(200.0, 201.0), ["10²⁰⁰", "2·10²⁰⁰", "3·10²⁰⁰", "5·10²⁰⁰", "10²⁰¹"]);
+        assert_eq!(textes(-150.0, -149.0)[0], "10⁻¹⁵⁰");
+    }
 }

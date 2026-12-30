@@ -36,9 +36,13 @@ pub fn newcombe(x1: f64, n1: f64, x2: f64, n2: f64, z: f64) -> (f64, f64) {
 /// χ²(α/2 ; 2x)/2 et χ²(1 − α/2 ; 2x + 2)/2.
 pub fn garwood(x: f64, niveau: f64) -> (f64, f64) {
     let demi_alpha = (1.0 - niveau) / 2.0;
-    let marge = 10.0 * x.sqrt() + 10.0;
-    let borne = |a: f64, p: f64| proba::quantile_numerique(&|m| proba::gamma_inc(a, m), p, (a - marge).max(0.0), a + marge);
-    (if x == 0.0 { 0.0 } else { borne(x, demi_alpha) }, borne(x + 1.0, 1.0 - demi_alpha))
+    (if x == 0.0 { 0.0 } else { quantile_gamma(x, demi_alpha) }, quantile_gamma(x + 1.0, 1.0 - demi_alpha))
+}
+
+/// Quantile de la loi gamma de forme `a` et d'échelle 1.
+pub fn quantile_gamma(a: f64, p: f64) -> f64 {
+    let marge = 10.0 * a.sqrt() + 10.0;
+    proba::quantile_numerique(&|m| proba::gamma_inc(a, m), p, (a - marge).max(0.0), a + marge)
 }
 
 /// Mesure d'association : la valeur et son intervalle, et la raison quand

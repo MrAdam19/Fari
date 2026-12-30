@@ -102,9 +102,10 @@ ci fine
   vraisemblance, courbe ROC, accord kappa, concordance de Bland et Altman ;
   tests de McNemar, Fisher, Mann-Whitney, Wilcoxon, Kruskal-Wallis, analyse
   de variance ; survie de Kaplan-Meier, log-rank ; nombre de sujets et
-  puissance), épidémiologie (prévalence, incidence, comparaison de risques),
-  physiologie (pression moyenne, débit cardiaque, potentiel de membrane,
-  IMC). Un outil de calcul et d'apprentissage, **pas un outil de soin** —
+  puissance), épidémiologie (prévalence, incidence, comparaison de risques
+  et de taux, standardisation sur l'âge, Mantel-Haenszel, mesures d'impact,
+  table de mortalité), physiologie (pression moyenne, débit cardiaque,
+  potentiel de membrane, IMC). Un outil de calcul et d'apprentissage, **pas un outil de soin** —
   voir [`MEDECINE.md`](MEDECINE.md)
 - **Astronomie** — positions du Soleil, de la Lune, des planètes, des
   comètes et de 2 896 étoiles ; levers et couchers, saisons, phases,

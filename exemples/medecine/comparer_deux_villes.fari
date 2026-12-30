@@ -1,0 +1,41 @@
+# Comparer deux villes dont les habitants n'ont pas le même âge.
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/comparer_deux_villes.fari
+
+# Décès d'une année, à 0, 20, 40, 60 et 80 ans et plus.
+quet ages <- [0, 20, 40, 60, 80]
+quet port <- {"cas": [6, 12, 45, 240, 400], "personnes_temps": [n * 1 an por cadhuna n in [16000, 18000, 15000, 9000, 3000]]}
+quet montagne <- {"cas": [2, 5, 30, 330, 1200], "personnes_temps": [n * 1 an por cadhuna n in [6000, 8000, 11000, 14000, 10000]]}
+
+dire "1. Taux bruts"
+quet type <- [24000, 25000, 26000, 18000, 7000]
+port["population_type"] <- type
+montagne["population_type"] <- type
+quet p <- standardisation_directe(port)
+quet m <- standardisation_directe(montagne)
+dire "   le port : {arrondir(p['taux_brut'] * 1000 an, 1)} décès pour 1000 habitants et par an ; la montagne : {arrondir(m['taux_brut'] * 1000 an, 1)}"
+dire "   On meurt plus à la montagne… où les habitants sont plus vieux."
+
+dire ""
+dire "2. À âges égaux"
+dire "   le port : {arrondir(p['taux'] * 1000 an, 1)} ; la montagne : {arrondir(m['taux'] * 1000 an, 1)}"
+dire "   intervalles : {p['intervalle']} et {m['intervalle']}"
+
+dire ""
+dire "3. Avec les taux du port, combien de décès à la montagne ?"
+quet i <- standardisation_indirecte({"cas": montagne["cas"], "personnes_temps": montagne["personnes_temps"], "cas_reference": port["cas"], "temps_reference": port["personnes_temps"]})
+dire "   {arrondir(i['attendus'])} attendus, {i['observes']} observés : rapport {i['rapport']}, de {i['intervalle'][1]} à {i['intervalle'][2]}"
+
+dire ""
+dire "4. Espérance de vie à la naissance"
+por cadhuna ville in [["le port", port], ["la montagne", montagne]]
+    quet t <- table_mortalite({"ages": ages, "deces": ville[2]["cas"], "personnes_temps": ville[2]["personnes_temps"]})
+    dire "   {ville[1]} : {t['esperance']} (de {t['intervalle'][1]} à {t['intervalle'][2]})"
+ci fine
+
+dire ""
+dire "5. La même chose avec deux métiers et deux tranches d'âge"
+quet strates <- {"moins de 40 ans": [[8, 392], [5, 295]], "40 ans et plus": [[30, 170], [60, 440]]}
+quet h <- mantel_haenszel(strates)
+dire "   rapport de cotes en mélangeant tout : {h['rapport_cotes_brut']}"
+dire "   par tranche d'âge : {h['rapports_cotes_strates']}, et en commun : {h['rapport_cotes']}"

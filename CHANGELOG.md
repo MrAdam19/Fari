@@ -41,6 +41,12 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   (loi de Student décentrée, groupes ou paires), `sujets_deux_survies`
   (Schoenfeld ou Freedman). Avec l'option `sujets`, les mêmes fonctions
   rendent la puissance.
+- **Populations** : `standardisation_directe` et `standardisation_indirecte`
+  (taux ajustés sur l'âge, avec les intervalles de Fay et Feuer et de
+  Garwood), `comparer_taux` (différence et rapport de deux taux, test
+  exact), `mesures_impact` (parts attribuables et évitées, sujets par cas),
+  `mantel_haenszel` (mesures communes à des strates, homogénéité),
+  `table_mortalite` (table abrégée de Chiang, espérance de vie).
 - **Documentation** : une page d'accueil et trois pages par thème,
   [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
   [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md) et
@@ -54,6 +60,11 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   nombres. Le résultat était imprécis à partir d'une moyenne de Poisson de
   50 000 ou de 100 000 degrés de liberté, et faux au-delà du million :
   0,34 au lieu de 0,50 pour `khi2_repartition(2000000, 2000000)`.
+- Corrigé (sciences) : un nombre au-delà de 10¹²⁷ ou sous 10⁻¹²⁸ était
+  affiché avec un mauvais exposant (`1e200 m` donnait `1×10¹²⁷ m`). Le
+  calcul était juste ; le défaut datait de la version 2.31.0. Les
+  graduations logarithmiques des courbes avaient le même défaut. Et un
+  résultat plus petit que 10⁻³⁰⁰ s'affiche au lieu de donner « indéfini ».
 
 ### Agents IA : Claude Opus 5.6 par défaut
 

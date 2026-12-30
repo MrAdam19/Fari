@@ -455,7 +455,8 @@ impl Unite {
 }
 
 /// Exposant en caractères surélevés : 2 → « ² », -1 → « ⁻¹ ».
-pub fn exposant(n: i8) -> String {
+pub fn exposant(n: impl Into<i32>) -> String {
+    let n: i32 = n.into();
     n.to_string()
         .chars()
         .map(|c| match c {

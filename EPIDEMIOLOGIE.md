@@ -6,13 +6,19 @@
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
-Trois fonctions : prévalence, incidence, comparaison de risques. Les règles
-communes (unités, cases à zéro, intervalles) et les autres pages sont dans
+Neuf fonctions : compter les cas, comparer deux groupes, tenir compte de l'âge
+ou d'un autre facteur, calculer une espérance de vie. Les règles communes
+(unités, cases à zéro, intervalles) et les autres pages sont dans
 [`MEDECINE.md`](MEDECINE.md).
 
 - [Prévalence](#prévalence)
 - [Incidence](#incidence)
 - [Comparer des risques](#comparer-des-risques)
+- [Comparer des taux](#comparer-des-taux)
+- [Mesures d'impact](#mesures-dimpact)
+- [Taux standardisés](#taux-standardisés)
+- [Mantel et Haenszel](#mantel-et-haenszel)
+- [Table de mortalité](#table-de-mortalité)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -128,6 +134,251 @@ dist comparer_risques({"cas_exposes": 0, "total_exposes": 0, "cas_non_exposes": 
 Sources : Newcombe, 1998 ; Katz et al., 1978 ; Woolf, 1955 ; CDC, leçon 3
 (cas-témoins) ; Bland, cours de l'université d'York (exemple).
 
+## Comparer des taux
+
+`comparer_taux({"cas_exposes", "temps_exposes", "cas_non_exposes",
+"temps_non_exposes"})` : comme `comparer_risques`, quand les personnes ne
+sont pas suivies aussi longtemps. Les `temps` sont des personnes-temps,
+comme pour [`incidence`](#incidence).
+
+> Formules, avec x₁ cas pour t₁ personnes-temps et x₂ pour t₂ : rapport
+> (x₁/t₁) / (x₂/t₂), intervalle exact à nombre total de cas fixé (x₁ suit
+> alors une loi binomiale : bornes de Clopper et Pearson, 1934). Différence
+> x₁/t₁ − x₂/t₂, intervalle qui combine ceux du score des deux taux (Zou et
+> Donner, 2008), comme la méthode de Newcombe pour deux risques. p : somme
+> des probabilités des résultats aussi peu probables que celui observé, ou
+> moins.
+
+```
+quet t <- comparer_taux({"cas_exposes": 11, "temps_exposes": 800 an, "cas_non_exposes": 21, "temps_non_exposes": 3011 an})
+dist [t["taux_exposes"], t["taux_non_exposes"]]  # → [0.01375 a⁻¹, 0.006974 a⁻¹]
+dist t["rapport_taux"]                           # → 1.97149
+dist t["intervalle_rapport"]                     # → [0.858426, 4.27727]
+dist t["intervalle_difference"]                  # → [-0.0003288 a⁻¹, 0.01791 a⁻¹]
+dist t["p_valeur"]                               # → 0.0796686
+```
+
+Ce sont des cancers du poumon à Fredericia et dans trois autres villes
+danoises ; R donne les mêmes nombres (`poisson.test` : 1,97, de 0,858 à
+4,277, p = 0,0797). Sans aucun cas chez les non exposés, le rapport vaut
+`nul`, et `indefinis` donne la borne basse de son intervalle.
+
+**Limites.** Suppose des cas indépendants et un risque constant pendant le
+suivi, comme `incidence`. L'intervalle exact est prudent : il est souvent
+plus large que nécessaire.
+
+Sources : Clopper et Pearson, 1934 ; Zou et Donner, 2008 ; documentation de
+R, `poisson.test`.
+
+## Mesures d'impact
+
+`mesures_impact(données, options)` : les mêmes données que
+[`comparer_risques`](#comparer-des-risques), pour une autre question :
+combien de cas l'exposition ajoute-t-elle, ou évite-t-elle ?
+
+| Résultat | Formule | Intervalle |
+|----------|---------|------------|
+| `part_attribuable` : part des cas des exposés en trop | 1 − 1/RR | celui du risque relatif (Katz), transformé |
+| `part_evitee` : part des cas évités chez les exposés | 1 − RR | le même |
+| `part_population` : part de tous les cas en trop | 1 − (risque des non exposés) / (risque de tous) | Jewell (2004), sur le logarithme de 1 − part |
+| la même, avec l'option `part_exposee` = p | p(RR − 1) / (1 + p(RR − 1)) (Levin, 1953) | bornes du risque relatif, transformées |
+| `sujets_par_cas` : combien d'exposés pour un cas de plus ou de moins | 1 / \|différence de risques\| | inverse de celui de Newcombe (Altman, 1998) |
+
+```
+quet chats <- {"cas_exposes": 13, "total_exposes": 2176, "cas_non_exposes": 5, "total_non_exposes": 3354}
+quet m <- mesures_impact(chats)
+dist [m["part_attribuable"], m["intervalle_attribuable"]]   # → [75.05 %, [30.11 %, 91.09 %]]
+dist [m["part_population"], m["intervalle_population"]]     # → [54.20 %, [3.614 %, 78.24 %]]
+dist [m["sujets_par_cas"], m["sens"]]            # → [223.04, "un cas de plus"]
+quet v <- mesures_impact({"cas_exposes": 18, "total_exposes": 152, "cas_non_exposes": 3, "total_non_exposes": 7})
+dist [v["part_evitee"], v["sens"]]               # → [72.37 %, "un cas de moins"]
+```
+
+Le premier exemple est celui de la documentation d'epiR (croquettes et
+maladie urinaire du chat). Le second est celui du CDC, leçon 3 : une
+épidémie de varicelle où les « exposés » sont les vaccinés.
+
+Options : `part_exposee` (la part d'exposés dans la population, si on la
+connaît) ; `etude`, `"cohorte"` ou `"cas-temoins"` : dans ce dernier cas le
+rapport de cotes remplace le risque relatif, les témoins représentent la
+population, et `sujets_par_cas` vaut `nul`.
+
+Quand la différence de risques peut être nulle, l'intervalle de
+`sujets_par_cas` passe par l'infini : il vaut `nul`, et `indefinis` donne ses
+deux bouts.
+
+```
+quet n <- mesures_impact({"cas_exposes": 15, "total_exposes": 100, "cas_non_exposes": 20, "total_non_exposes": 100})
+dist [n["sujets_par_cas"], n["intervalle_sujets"]]   # → [20.0, nul]
+dist n["indefinis"][1]                           # → intervalle du nombre de sujets indéfini : les deux risques sont peut-être égaux ; il va de un cas de moins pour 6.43 exposés à un cas de plus pour 17.76 exposés, en passant par l'infini (aucun effet)
+```
+
+**Limites.**
+
+- « En trop » n'a de sens que si l'exposition est **la cause** des cas : le
+  calcul ne le montre pas. Une part négative veut dire l'inverse : si
+  `part_attribuable` est négative, lire `part_evitee`.
+- Sans `part_exposee`, `part_population` suppose que l'étude a la même part
+  d'exposés que la population. C'est faux quand l'enquête a choisi la taille
+  des deux groupes, comme dans un essai.
+- Avec `part_exposee`, l'intervalle ne tient compte que de l'incertitude du
+  risque relatif.
+- `sujets_par_cas` vaut pour la durée de l'étude et le risque de ses
+  participants, pas ailleurs.
+
+Sources : Miettinen, 1974 ; Levin, 1953 ; Hanley, 2001 ; Altman, 1998 ;
+epiR (formules de Jewell) ; CDC, leçon 3.
+
+## Taux standardisés
+
+Une population âgée a plus de décès qu'une population jeune, même si l'on y
+meurt moins à chaque âge. Standardiser, c'est comparer « à âges égaux ».
+
+### Standardisation directe
+
+`standardisation_directe({"cas", "personnes_temps", "population_type"})` :
+trois listes, une valeur par tranche d'âge, dans le même ordre. Le taux
+obtenu est celui qu'aurait la population si elle avait les âges de la
+population type.
+
+> Formules : Σ wᵢ·(casᵢ/tempsᵢ), où wᵢ est la part de la tranche i dans la
+> population type. Intervalle « gamma » de Fay et Feuer (1997), plutôt trop
+> large que trop étroit.
+
+```
+quet type <- [319933, 931318, 786511, 488235, 237863, 61313]
+quet rang1 <- {"cas": [107, 141, 60, 40, 39, 25], "personnes_temps": [n * 1 an por cadhuna n in [230061, 329449, 114920, 39487, 14208, 3052]], "population_type": type}
+quet s <- standardisation_directe(rang1)
+dist (s["taux"] * 100000).chiffres(4)            # → 92.30 a⁻¹
+dist s["intervalle"]                             # → [0.0008044 a⁻¹, 0.001058 a⁻¹]
+dist (s["taux_brut"] * 100000).chiffres(4)       # → 56.35 a⁻¹
+```
+
+C'est la première ligne du tableau 1 de Fay et Feuer : la trisomie 21 chez
+les premiers-nés du Michigan, selon l'âge de la mère, pour 100 000
+naissances (92,3, de 80,4 à 105,8). Une naissance y compte pour « 1 an ».
+`taux_tranches` donne le taux de chaque tranche.
+
+**Limites.** Le taux standardisé dépend de la population type : il sert à
+comparer des populations entre elles, avec la **même**, pas à dire combien
+de personnes tombent malades. Il peut cacher une différence qui change de
+sens selon l'âge : regarder aussi `taux_tranches`.
+
+### Standardisation indirecte
+
+`standardisation_indirecte(données)` : combien de cas aurait-on eus avec les
+taux d'une population de référence ? À préférer quand il y a peu de cas par
+tranche, ou quand on n'en connaît que le total.
+
+| Nom | Contenu |
+|-----|---------|
+| `cas` | le total, ou une liste par tranche |
+| `personnes_temps` | une liste par tranche |
+| `cas_reference` et `temps_reference` | deux listes par tranche ; |
+| ou `taux_reference` | ou les taux eux-mêmes : `12 / (1000 an)` |
+
+> Formules : attendus = Σ tempsᵢ × taux de référenceᵢ ; rapport =
+> observés / attendus (souvent noté SMR). Intervalle exact de Garwood
+> (1936), divisé par les attendus (Ulm, 1990) ; p exacte (Poisson). Taux
+> ajusté = rapport × taux brut de la référence.
+
+```
+quet i <- standardisation_indirecte({"cas": 25, "personnes_temps": [9000 an, 4000 an], "cas_reference": [20, 240], "temps_reference": [90000 an, 60000 an]})
+dist [i["observes"], i["attendus"]]              # → [25, 18.0]
+dist [i["rapport"], i["intervalle"]]             # → [1.38889, [0.898816, 2.05027]]
+dist i["p_valeur"]                               # → 0.0986265
+```
+
+**Limites.** Un rapport compare une population à la référence. Deux rapports
+ne se comparent pas entre eux si les âges des deux populations diffèrent
+beaucoup. L'intervalle fait comme si les taux de référence étaient connus
+exactement.
+
+Sources : Fay et Feuer, 1997 ; Ulm, 1990 ; documentation du paquet R
+epitools (données de Fleiss et de Selvin).
+
+## Mantel et Haenszel
+
+`mantel_haenszel(strates)` : comparer exposés et non exposés à l'intérieur
+de groupes semblables (même âge, même hôpital…), les **strates**, puis
+réunir ces comparaisons en une seule mesure. Une strate est un tableau
+`[[cas, non-cas], [cas, non-cas]]`, exposés d'abord, ou les quatre effectifs
+de `comparer_risques`.
+
+> Formules, avec a, b (cas et non-cas exposés), c, d (non exposés),
+> n₁ = a + b, n₂ = c + d et n = n₁ + n₂ dans chaque strate :
+> rapport de cotes Σ(ad/n) / Σ(bc/n), intervalle de Robins, Breslow et
+> Greenland (1986) ; risque relatif Σ(a·n₂/n) / Σ(c·n₁/n), intervalle de
+> Greenland et Robins (1985) ; différence Σ((a·n₂ − c·n₁)/n) / Σ(n₁n₂/n),
+> variance de Sato. χ² de Mantel et Haenszel (1959), sans puis avec
+> correction de continuité. `homogeneite` : test de Breslow et Day (1980),
+> corrigé par Tarone (1985).
+
+```
+quet berkeley <- {"A": [[512, 313], [89, 19]], "B": [[353, 207], [17, 8]], "C": [[120, 205], [202, 391]], "D": [[138, 279], [131, 244]], "E": [[53, 138], [94, 299]], "F": [[22, 351], [24, 317]]}
+quet m <- mantel_haenszel(berkeley)
+dist m["rapport_cotes_brut"]                     # → 1.84108
+dist [m["rapport_cotes"], m["intervalle_rapport_cotes"]]   # → [0.904697, [0.771907, 1.06033]]
+dist m["rapports_cotes_strates"]                 # → [0.349212, 0.802501, 1.13306, 0.921284, 1.22163, 0.827873]
+dist [m["khi2_corrige"], m["p_corrigee"]]        # → [1.42695, 0.232263]
+dist [m["homogeneite"], m["ddl_homogeneite"], m["p_homogeneite"]]   # → [18.8255, 5, 0.0020714]
+```
+
+Un exemple célèbre : les admissions à l'université de Berkeley en 1973,
+hommes d'abord, « cas » voulant dire « admis ». En tout, les hommes
+semblaient bien plus souvent admis (1,84) ; département par département, non
+(0,90) : les femmes demandaient plus souvent les départements difficiles.
+R donne les mêmes nombres (`mantelhaen.test`).
+
+**Limites.** Une seule mesure ne résume bien les strates que si l'effet est
+à peu près le même partout. Le test d'homogénéité le contrôle, mais il voit
+mal les différences quand les strates sont petites ; ici, il les voit
+(département A). La méthode ne corrige que ce qui définit les strates. En
+étude cas-témoins, seul le rapport de cotes est interprétable. Une strate
+où il manque les exposés, les non-exposés, les cas ou les non-cas ne dit
+rien du rapport de cotes : Fari le dit dans `remarques`.
+
+Sources : Mantel et Haenszel, 1959 ; Robins, Breslow et Greenland, 1986 ;
+Greenland et Robins, 1985 ; Breslow et Day, 1980 ; Tarone, 1985 ;
+documentation de R, `mantelhaen.test` ; epiR.
+
+## Table de mortalité
+
+`table_mortalite({"ages", "deces", "personnes_temps"})` : l'espérance de
+vie, d'après les décès d'une année. `ages` est le début de chaque tranche, en
+années ; la dernière est ouverte (« 80 ans et plus »).
+
+> Formules (Chiang), avec m = décès / personnes-années, n la largeur de la
+> tranche et f la part de la tranche vécue par ceux qui y meurent :
+> quotient q = n·m / (1 + n(1 − f)m) ; années vécues
+> L = n·(survivants à la fin + f × décès), et survivants / m dans la dernière
+> tranche ; espérance = années restant à vivre / survivants. f = 0,5, sauf
+> pour la première année de la vie : 0,1. Intervalle : variance de Chiang,
+> avec celle de Silcocks et al. (2001) pour la dernière tranche.
+
+```
+quet t <- table_mortalite({"ages": [0, 20, 40, 60, 80], "deces": [30, 40, 120, 900, 2000], "personnes_temps": [20000 an, 25000 an, 24000 an, 20000 an, 9000 an]})
+dist [t["esperance"], t["intervalle"]]           # → [69.89 a, [68.98 a, 70.80 a]]
+dist t["quotients"]                              # → [0.0295567, 0.0314961, 0.0952381, 0.62069, 1.0]
+dist t["survivants"]                             # → [100000.0, 97044.3, 93987.8, 85036.6, 32255.3]
+dist t["esperances"]                             # → [69.89 a, 51.71 a, 33.07 a, 15.50 a, 4.500 a]
+```
+
+`survivants` part de 100 000 naissances ; `esperances` donne les années
+restant à vivre à chaque âge. Ces données sont inventées. Les tests de Fari
+refont l'exemple de Santé publique d'Angleterre (80,17 ans, de 79,88 à
+80,46). L'option `fractions` remplace f : une valeur par tranche fermée.
+
+**Limites.** Ce n'est pas une prédiction : c'est la durée de vie moyenne de
+gens qui connaîtraient toute leur vie la mortalité de **cette** année-là.
+Des tranches très larges, comme ici, donnent un résultat grossier : prendre
+0, 1, 5, 10… 85 ou 90 ans. Sous 5 000 personnes-années, l'espérance est
+surestimée et son intervalle peu sûr (Eayres et Williams, 2004) : Fari le dit
+dans `remarques`.
+
+Sources : Silcocks et al., 2001 ; Eayres et Williams, 2004 ; paquet R
+PHEindicatormethods (formules et exemple).
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Bornes acceptées |
@@ -136,18 +387,41 @@ Sources : Newcombe, 1998 ; Katz et al., 1978 ; Woolf, 1955 ; CDC, leçon 3
 | `incidence` | cas | aucune (effectif entier) | 0 à 10 milliards |
 | | personnes-temps | durée : `an`, `j`… | plus de 0 |
 | `comparer_risques` | les quatre effectifs | aucune (effectifs entiers) | cas ≤ total |
+| `comparer_taux` | cas | aucune (effectifs entiers) | 0 à 10 milliards |
+| | temps | durée : `an`, `j`… | plus de 0 |
+| `mesures_impact` | les quatre effectifs | aucune (effectifs entiers) | cas ≤ total |
+| | `part_exposee` | aucune, ou `%` | 0 à 1 |
+| `standardisation_directe` | `cas` | aucune (effectifs entiers) | 0 à 10 milliards |
+| | `personnes_temps` | durée : `an`, `j`… | plus de 0 |
+| | `population_type` | aucune (personnes ou poids) | 0 ou plus, pas tous nuls |
+| `standardisation_indirecte` | `cas`, `cas_reference` | aucune (effectifs entiers) | 0 à 10 milliards |
+| | `personnes_temps`, `temps_reference` | durée : `an`, `j`… | plus de 0 |
+| | `taux_reference` | inverse d'une durée : `12 / (1000 an)` | 0 ou plus |
+| `mantel_haenszel` | les cases | aucune (effectifs entiers) | 0 à 10 milliards |
+| `table_mortalite` | `ages` | aucune (années), ou durée | 0 à 150 ans, croissants |
+| | `deces` | aucune (effectifs entiers) | au moins 1 dans la dernière tranche |
+| | `personnes_temps` | durée : `an`, `j`… | plus de 0 |
+| | `fractions` | aucune, ou `%` | 0 à 1 |
 | tous les intervalles | `niveau` | aucune, ou `%` ; 95 % sinon | entre 0 et 1, exclus |
 
 ## Sources
 
 Lus pour vérifier les formules : CDC, Bland, Wilson, Garwood, Fagerland et
-al. Quand ils donnent un exemple chiffré, les tests de Fari le recalculent.
+al. ; la documentation et le code de R (`poisson.test`, `mantelhaen.test`) et
+de ses paquets epitools, asht, epiR et PHEindicatormethods. Quand ils donnent
+un exemple chiffré, les tests de Fari le recalculent. Les six dernières
+fonctions ont aussi été comparées à SciPy et statsmodels, sur des données
+tirées au hasard.
 
 Pour les autres articles, seuls la référence et, quand il existe, le résumé
 ont été vérifiés (dans PubMed le plus souvent), pas le texte complet. C'est
 le cas de Newcombe (1998), de son erratum, de Katz et de Woolf : leurs
 méthodes ont été vérifiées dans Fagerland et al., qui les décrivent et en
-donnent un exemple.
+donnent un exemple. C'est aussi le cas de Fay et Feuer, Ulm, Zou et Donner,
+Miettinen, Levin, Hanley, Altman, Mantel et Haenszel, Robins et al.,
+Greenland et Robins, Breslow et Day, Tarone, Silcocks et al., Eayres et
+Williams : leurs formules ont été vérifiées dans les paquets R ci-dessus. Le
+livre de Jewell et la variance de Sato sont cités d'après epiR.
 
 - E. B. Wilson, J Am Stat Assoc, 1927, 22:209-212,
   [doi:10.1080/01621459.1927.10502953](https://doi.org/10.1080/01621459.1927.10502953).
@@ -167,3 +441,39 @@ donnent un exemple.
   [leçon 3](https://archive.cdc.gov/www_cdc_gov/csels/dsepd/ss1978/lesson3/section2.html).
 - J. M. Bland, [notes de cours](https://www-users.york.ac.uk/~mb55/msc/applbio/week8/relodds_text.pdf),
   université d'York, 2006.
+- C. J. Clopper et E. S. Pearson, Biometrika, 1934, 26:404-413,
+  [doi:10.1093/biomet/26.4.404](https://doi.org/10.1093/biomet/26.4.404).
+- G. Y. Zou et A. Donner, Stat Med, 2008, 27:1693-1702,
+  [doi:10.1002/sim.3095](https://doi.org/10.1002/sim.3095).
+- O. S. Miettinen, Am J Epidemiol, 1974, 99:325-332,
+  [doi:10.1093/oxfordjournals.aje.a121617](https://doi.org/10.1093/oxfordjournals.aje.a121617).
+- M. L. Levin, Acta Unio Int Contra Cancrum, 1953, 9:531-541 (PubMed
+  13124110).
+- J. A. Hanley, J Epidemiol Community Health, 2001, 55:508-514,
+  [doi:10.1136/jech.55.7.508](https://doi.org/10.1136/jech.55.7.508).
+- D. G. Altman, BMJ, 1998, 317:1309-1312,
+  [doi:10.1136/bmj.317.7168.1309](https://doi.org/10.1136/bmj.317.7168.1309).
+- N. P. Jewell, *Statistics for Epidemiology*, Chapman & Hall/CRC, 2004,
+  p. 84-85 (cité par epiR).
+- M. P. Fay et E. J. Feuer, Stat Med, 1997, 16:791-801 (PubMed 9131766).
+- K. Ulm, Am J Epidemiol, 1990, 131:373-375,
+  [doi:10.1093/oxfordjournals.aje.a115507](https://doi.org/10.1093/oxfordjournals.aje.a115507).
+- N. Mantel et W. Haenszel, J Natl Cancer Inst, 1959, 22:719-748 (PubMed
+  13655060).
+- J. Robins, N. Breslow et S. Greenland, Biometrics, 1986, 42:311-323
+  (PubMed 3741973).
+- S. Greenland et J. M. Robins, Biometrics, 1985, 41:55-68 (PubMed 4005387).
+- N. E. Breslow et N. E. Day, IARC Sci Publ, 1980, 32:5-338 (PubMed 7216345).
+- R. E. Tarone, Biometrika, 1985, 72:91-95,
+  [doi:10.1093/biomet/72.1.91](https://doi.org/10.1093/biomet/72.1.91).
+- P. B. S. Silcocks, D. A. Jenner et R. Reza, J Epidemiol Community Health,
+  2001, 55:38-43,
+  [doi:10.1136/jech.55.1.38](https://doi.org/10.1136/jech.55.1.38).
+- D. Eayres et E. S. Williams, J Epidemiol Community Health, 2004,
+  58:243-249,
+  [doi:10.1136/jech.2003.009654](https://doi.org/10.1136/jech.2003.009654).
+- R Core Team, documentation de R 4.7.0 : `poisson.test`, `mantelhaen.test`,
+  `UCBAdmissions`.
+- Paquets R [epitools](https://cran.r-project.org/package=epitools),
+  [epiR](https://cran.r-project.org/package=epiR) et
+  [PHEindicatormethods](https://cran.r-project.org/package=PHEindicatormethods).

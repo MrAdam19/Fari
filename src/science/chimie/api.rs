@@ -17,7 +17,7 @@ use crate::error::FariResult;
 use crate::interpreter::Interpreter;
 use crate::musique::api::{opt, options, verifier_options, Noms};
 use crate::science::dimension::Dim;
-use crate::science::grandeur::{self, fmt_nombre, Grandeur};
+use crate::science::grandeur::{self, arrondi_sig, fmt_nombre, Grandeur};
 use crate::science::unite::{self, Unite};
 use crate::science::{en_grandeur, err, g_toujours, g_v, normaliser, Api, Quand, Valeur};
 use crate::value::{FariDict, FariList, Value, Verrou as _};
@@ -734,16 +734,6 @@ fn g_demi_vie(d: &nucleaire::Donnees, inc: bool) -> Grandeur {
         g.inc = vec![(grandeur::nouvelle_source(), d.incertitude / k)];
     }
     g
-}
-
-/// Arrondi à `n` chiffres significatifs (enlève le bruit des conversions).
-fn arrondi_sig(x: f64, n: i32) -> f64 {
-    if x == 0.0 || !x.is_finite() {
-        return x;
-    }
-    let e = x.abs().log10().floor() as i32;
-    let k = 10f64.powi(n - 1 - e);
-    (x * k).round() / k
 }
 
 fn donnees_instables(n: Noyau, quoi: &str) -> FariResult<nucleaire::Donnees> {

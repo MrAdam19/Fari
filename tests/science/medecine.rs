@@ -328,6 +328,253 @@ fn sujets_erreurs_claires() {
     contient("sujets_deux_survies(0.4, 1)", &["bornes exclues"]);
 }
 
+// ─── Lot 5 : épidémiologie ───────────────────────────────────────────────
+
+/// Naissances d'enfants trisomiques dans le Michigan (Fleiss, dans Fay et
+/// Feuer, 1997), selon l'âge de la mère ; une naissance compte pour 1 an.
+const NAISSANCES: &str = "quet type <- [319933, 931318, 786511, 488235, 237863, 61313]
+quet rang1 <- {\"cas\": [107, 141, 60, 40, 39, 25], \"personnes_temps\": [n * 1 an por cadhuna n in [230061, 329449, 114920, 39487, 14208, 3052]], \"population_type\": type}
+quet rang5 <- {\"cas\": [0, 8, 63, 112, 262, 295], \"personnes_temps\": [n * 1 an por cadhuna n in [327, 30666, 123419, 149919, 104088, 34392]], \"population_type\": type}
+";
+
+/// Décès par cancer aux États-Unis en 1960 et 1940 (Selvin, dans la
+/// documentation du paquet R epitools).
+const CANCERS: &str = "quet d60 <- [141, 926, 1253, 1080, 1869, 4891, 14956, 30888, 41725, 26501, 5928]
+quet p60 <- [1784033, 7065148, 15658730, 10482916, 9939972, 10563872, 9114202, 6850263, 4702482, 1874619, 330915]
+quet d40 <- [45, 201, 320, 670, 1126, 3160, 9723, 17935, 22179, 13461, 2238]
+quet t40 <- [n * 1 an por cadhuna n in [906897, 3794573, 10003544, 10629526, 9465330, 8249558, 7294330, 5022499, 2920220, 1019504, 142532]]
+quet t60 <- [n * 1 an por cadhuna n in p60]
+";
+
+/// Admissions à Berkeley en 1973 (`UCBAdmissions` de R) : hommes admis et
+/// refusés, femmes admises et refusées, dans six départements.
+const BERKELEY: &str = "{\"A\": [[512, 313], [89, 19]], \"B\": [[353, 207], [17, 8]], \"C\": [[120, 205], [202, 391]], \"D\": [[138, 279], [131, 244]], \"E\": [[53, 138], [94, 299]], \"F\": [[22, 351], [24, 317]]}";
+
+/// Pénicilline et lapins (Agresti, dans la documentation de R).
+const LAPINS: &str = "[[[0, 6], [0, 5]], [[3, 3], [0, 6]], [[6, 0], [2, 4]], [[5, 1], [6, 0]], [[2, 0], [5, 0]]]";
+
+/// Table de l'essai du paquet R PHEindicatormethods.
+const MORTALITE: &str = "quet ages <- [0, 1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90]
+quet deces <- [17, 9, 4, 8, 20, 15, 24, 33, 50, 71, 100, 163, 263, 304, 536, 872, 1390, 1605, 1936, 1937]
+quet temps <- [n * 1 an por cadhuna n in [7060, 35059, 46974, 48489, 43219, 38561, 46009, 57208, 61435, 55601, 50209, 56416, 46411, 39820, 37978, 37039, 33288, 23306, 11936, 11936]]
+";
+
+const PETITE_TABLE: &str = "{\"ages\": [0, 20, 40, 60, 80], \"deces\": [30, 40, 120, 900, 2000], \"personnes_temps\": [20000 an, 25000 an, 24000 an, 20000 an, 9000 an]}";
+
+/// Comme `valeurs`, après des définitions.
+fn valeurs_avec(avant: &str, appel: &str, cles: &[&str]) -> Vec<String> {
+    lignes(&format!("{avant}quet r <- {appel}\n{}", cles.iter().map(|c| format!("dist r[\"{c}\"]\n")).collect::<String>()))
+}
+
+#[test]
+fn epidemio_taux_standardises_publies() {
+    // Fay et Feuer (1997), tableau 1 : 92.3 (80.4 à 105.8) et 75.5 (67.7 à
+    // 188.3) pour 100 000.
+    let cles = ["taux", "intervalle", "taux_brut"];
+    assert_eq!(valeurs_avec(NAISSANCES, "standardisation_directe(rang1)", &cles), ["0.0009230 a⁻¹", "[0.0008044 a⁻¹, 0.001058 a⁻¹]", "0.0005635 a⁻¹"]);
+    assert_eq!(valeurs_avec(NAISSANCES, "standardisation_directe(rang5)", &cles), ["0.0007553 a⁻¹", "[0.0006770 a⁻¹, 0.001883 a⁻¹]", "0.001671 a⁻¹"]);
+    assert_eq!(valeurs_avec(NAISSANCES, "standardisation_directe(rang5)", &["taux_tranches", "niveau"]),
+        ["[0.000 a⁻¹, 0.0002609 a⁻¹, 0.0005105 a⁻¹, 0.0007471 a⁻¹, 0.002517 a⁻¹, 0.008578 a⁻¹]", "95 %"]);
+    // Selvin : 139.25 (138.21 à 140.29) pour 100 000 en 1940, avec les âges
+    // de 1960.
+    assert_eq!(valeurs_avec(CANCERS, "standardisation_directe({\"cas\": d40, \"personnes_temps\": t40, \"population_type\": p60})", &cles),
+        ["0.001393 a⁻¹", "[0.001382 a⁻¹, 0.001403 a⁻¹]", "0.001195 a⁻¹"]);
+    // Et 0.83 fois les décès attendus avec les taux de 1960.
+    assert_eq!(valeurs_avec(CANCERS, "standardisation_indirecte({\"cas\": d40, \"personnes_temps\": t40, \"cas_reference\": d60, \"temps_reference\": t60})",
+        &["observes", "attendus", "rapport", "intervalle", "p_valeur", "taux_ajuste", "intervalle_taux_ajuste", "indefinis"]),
+        ["71058", "85556.9", "0.830535", "[0.82444, 0.836665]", "0.0", "0.001379 a⁻¹", "[0.001369 a⁻¹, 0.001390 a⁻¹]", "[]"]);
+    // R, poisson.test(137, 24.19893) : ouvriers du nickel au pays de Galles.
+    assert_eq!(valeurs("standardisation_indirecte({\"cas\": 137, \"personnes_temps\": [2419893 an], \"taux_reference\": [1 / (100000 an)]})", &["attendus", "rapport", "intervalle", "p_valeur", "taux_ajuste"]),
+        ["24.1989", "5.66141", "[4.75312, 6.69271]", "2.84523×10⁻⁵⁶", "nul"]);
+}
+
+#[test]
+fn epidemio_comparer_taux_publies() {
+    let cles = ["taux_exposes", "taux_non_exposes", "difference_taux", "intervalle_difference", "rapport_taux", "intervalle_rapport", "p_valeur"];
+    let appel = |x1: &str, t1: &str, x2: &str, t2: &str| valeurs(&format!("comparer_taux({{\"cas_exposes\": {x1}, \"temps_exposes\": {t1}, \"cas_non_exposes\": {x2}, \"temps_non_exposes\": {t2}}})"), &cles);
+    // R, poisson.test : cancers du poumon à Fredericia et dans trois villes.
+    assert_eq!(appel("11", "800 an", "21", "3011 an"), ["0.01375 a⁻¹", "0.006974 a⁻¹", "0.006776 a⁻¹", "[-0.0003288 a⁻¹, 0.01791 a⁻¹]", "1.97149", "[0.858426, 4.27727]", "0.0796686"]);
+    // Cancers du sein et radioscopies (Rothman et Greenland), dans statsmodels.
+    assert_eq!(appel("41", "28010 an", "15", "19017 an"), ["0.001464 a⁻¹", "0.0007888 a⁻¹", "0.0006750 a⁻¹", "[3.398×10⁻⁵ a⁻¹, 0.001282 a⁻¹]", "1.85576", "[1.00568, 3.6093]", "0.040852"]);
+}
+
+#[test]
+fn epidemio_impact_publie() {
+    let appel = |e: [i32; 4], options: &str, cles: &[&str]| valeurs(&format!("mesures_impact({{\"cas_exposes\": {}, \"total_exposes\": {}, \"cas_non_exposes\": {}, \"total_non_exposes\": {}}}{options})", e[0], e[1], e[2], e[3]), cles);
+    // epiR, chats et croquettes : 75 % chez les exposés, 54 % en tout.
+    assert_eq!(appel([13, 2176, 5, 3354], "", &["mesure", "part_attribuable", "intervalle_attribuable", "part_population", "intervalle_population", "sujets_par_cas", "sens", "intervalle_sujets"]),
+        ["risque relatif", "75.05 %", "[30.11 %, 91.09 %]", "54.20 %", "[3.614 %, 78.24 %]", "223.04", "un cas de plus", "[113.769, 768.403]"]);
+    // CDC, leçon 3 : varicelle, 42.9 % sans vaccin et 11.8 % avec, 72 % évités.
+    assert_eq!(appel([18, 152, 3, 7], "", &["part_evitee", "intervalle_evitee", "sujets_par_cas", "sens", "intervalle_sujets"]), ["72.37 %", "[27.90 %, 89.41 %]", "3.22424", "un cas de moins", "[1.57758, 30.3006]"]);
+    // epiR, poids de naissance et tabac.
+    assert_eq!(appel([30, 74, 29, 115], "", &["part_attribuable", "part_population", "intervalle_population"]), ["37.80 %", "19.22 %", "[-0.2129 %, 34.88 %]"]);
+    // Levin : la part d'exposés de la population est connue.
+    assert_eq!(appel([30, 200, 12, 200], ", {\"part_exposee\": 30 %}", &["part_attribuable", "part_population", "intervalle_population", "sujets_par_cas"]), ["60.00 %", "31.03 %", "[8.711 %, 52.89 %]", "11.1111"]);
+    // Cas-témoins : le rapport de cotes, et pas de nombre de sujets.
+    let r = appel([26, 273, 44, 1046], ", {\"etude\": \"cas-temoins\"}", &["mesure", "part_attribuable", "intervalle_attribuable", "part_population", "intervalle_population", "sujets_par_cas", "indefinis"]);
+    assert_eq!(r[..6], ["rapport de cotes", "58.28 %", "[30.92 %, 74.81 %]", "21.65 %", "[5.992 %, 34.70 %]", "nul"]);
+    assert!(r[6].contains("cas-témoins ne donne pas les risques"), "{r:?}");
+}
+
+#[test]
+fn epidemio_mantel_haenszel_publie() {
+    // R, mantelhaen.test : 0.9047 (0.7719 à 1.0603), khi-deux corrigé
+    // 1.4269, p = 0.2323.
+    assert_eq!(valeurs(&format!("mantel_haenszel({BERKELEY})"), &["strates", "rapport_cotes", "intervalle_rapport_cotes", "khi2", "p_valeur", "khi2_corrige", "p_corrigee"]),
+        ["[\"A\", \"B\", \"C\", \"D\", \"E\", \"F\"]", "0.904697", "[0.771907, 1.06033]", "1.52461", "0.216924", "1.42695", "0.232263"]);
+    // Sans les départements, l'écart paraît bien plus grand.
+    assert_eq!(valeurs(&format!("mantel_haenszel({BERKELEY})"), &["rapport_cotes_brut", "risque_relatif_brut", "rapports_cotes_strates", "homogeneite", "ddl_homogeneite", "p_homogeneite"]),
+        ["1.84108", "1.46664", "[0.349212, 0.802501, 1.13306, 0.921284, 1.22163, 0.827873]", "18.8255", "5", "0.0020714"]);
+    // R : 7 (1.026713 à 47.725133), khi-deux corrigé 3.9286, p = 0.04747.
+    assert_eq!(valeurs(&format!("mantel_haenszel({LAPINS})"), &["strates", "rapport_cotes", "intervalle_rapport_cotes", "khi2_corrige", "p_corrigee", "homogeneite", "ddl_homogeneite", "p_homogeneite"]),
+        ["[1, 2, 3, 4, 5]", "7.0", "[1.02671, 47.7251]", "3.92857", "0.0474723", "8.35832", "2", "0.0153114"]);
+    // epiR, poids de naissance, tabac et origine : 3.09 (1.49 à 6.39) et 2.15
+    // (1.29 à 3.58).
+    assert_eq!(valeurs("mantel_haenszel([[[19, 33], [4, 40]], [[6, 4], [5, 11]], [[5, 7], [20, 35]]])", &["rapport_cotes", "intervalle_rapport_cotes", "risque_relatif", "intervalle_risque_relatif", "difference_risques", "intervalle_difference", "remarques", "indefinis"]),
+        ["3.08638", "[1.49074, 6.38995]", "2.15139", "[1.29276, 3.58031]", "22.17 %", "[8.504 %, 35.84 %]", "[]", "[]"]);
+}
+
+#[test]
+fn epidemio_table_de_mortalite_publiee() {
+    let r = valeurs_avec(MORTALITE, "table_mortalite({\"ages\": ages, \"deces\": deces, \"personnes_temps\": temps})", &["esperance", "intervalle", "esperances", "remarques"]);
+    assert_eq!(r[..2], ["80.17 a", "[79.88 a, 80.46 a]"]);
+    assert_eq!(r[2], "[80.17 a, 79.36 a, 75.44 a, 70.47 a, 65.53 a, 60.68 a, 55.79 a, 50.93 a, 46.07 a, 41.25 a, 36.49 a, 31.83 a, 27.26 a, 22.97 a, 18.77 a, 14.96 a, 11.52 a, 8.619 a, 6.164 a, 6.162 a]");
+    assert_eq!(r[3], "[]");
+}
+
+/// Recalculés avec NumPy et SciPy.
+#[test]
+fn epidemio_recalcules_hors_de_fari() {
+    let petit = "{\"cas\": [5, 20], \"personnes_temps\": [9000 an, 4000 an], \"population_type\": [60000, 40000]}";
+    assert_eq!(valeurs(&format!("standardisation_directe({petit})"), &["taux", "intervalle", "taux_brut", "taux_tranches"]), ["0.002333 a⁻¹", "[0.001503 a⁻¹, 0.003465 a⁻¹]", "0.001923 a⁻¹", "[0.0005556 a⁻¹, 0.005000 a⁻¹]"]);
+    assert_eq!(valeurs(&format!("standardisation_directe({petit}, {{\"niveau\": 90 %}})"), &["intervalle", "niveau"]), ["[0.001616 a⁻¹, 0.003276 a⁻¹]", "90 %"]);
+    let indirect = "{\"cas\": 25, \"personnes_temps\": [9000 an, 4000 an], \"cas_reference\": [50, 300], \"temps_reference\": [90000 an, 60000 an]}";
+    assert_eq!(valeurs(&format!("standardisation_indirecte({indirect})"), &["attendus", "rapport", "intervalle", "p_valeur", "taux_brut", "taux_ajuste", "intervalle_taux_ajuste"]),
+        ["25.0", "1.0", "[0.647147, 1.4762]", "1.0", "0.001923 a⁻¹", "0.002333 a⁻¹", "[0.001510 a⁻¹, 0.003444 a⁻¹]"]);
+    assert_eq!(valeurs(&format!("table_mortalite({PETITE_TABLE})"), &["ages", "taux", "quotients", "survivants", "deces_table", "annees_vecues", "esperances", "bornes_basses", "bornes_hautes"]), [
+        "[0 a, 20 a, 40 a, 60 a, 80 a]",
+        "[0.001500 a⁻¹, 0.001600 a⁻¹, 0.005000 a⁻¹, 0.04500 a⁻¹, 0.2222 a⁻¹]",
+        "[0.0295567, 0.0314961, 0.0952381, 0.62069, 1.0]",
+        "[100000.0, 97044.3, 93987.8, 85036.6, 32255.3]",
+        "[2955.67, 3056.51, 8951.22, 52781.3, 32255.3]",
+        "[1970440.0, 1910320.0, 1790240.0, 1172920.0, 145149.0]",
+        "[69.89 a, 51.71 a, 33.07 a, 15.50 a, 4.500 a]",
+        "[68.98 a, 51.05 a, 32.54 a, 15.13 a, 4.303 a]",
+        "[70.80 a, 52.38 a, 33.60 a, 15.87 a, 4.697 a]",
+    ]);
+}
+
+/// Des fonctions différentes disent la même chose du même calcul.
+#[test]
+fn epidemio_coherence() {
+    // Une seule tranche : l'incidence ordinaire, avec le même intervalle.
+    let r = lignes("quet s <- standardisation_directe({\"cas\": [16], \"personnes_temps\": [6400 an], \"population_type\": [1]})\nquet i <- incidence(16, 6400 an)\ndist s[\"taux\"] == i[\"taux\"]\ndist [s[\"intervalle\"], i[\"intervalle\"]]");
+    assert_eq!(r, ["vrai", "[[0.001429 a⁻¹, 0.004060 a⁻¹], [0.001429 a⁻¹, 0.004060 a⁻¹]]"]);
+    // Une seule strate : les mesures de comparer_risques.
+    let r = lignes("quet m <- mantel_haenszel([[[26, 247], [44, 1002]]])\nquet c <- comparer_risques({\"cas_exposes\": 26, \"total_exposes\": 273, \"cas_non_exposes\": 44, \"total_non_exposes\": 1046})\npor cadhuna k in [\"rapport_cotes\", \"intervalle_rapport_cotes\", \"risque_relatif\", \"intervalle_risque_relatif\", \"difference_risques\"]\n    dist texte(m[k]) == texte(c[k])\nci fine\ndist m[\"rapport_cotes_brut\"] == m[\"rapport_cotes\"]");
+    assert_eq!(r, ["vrai"; 6]);
+    // La même strate avec les noms de comparer_risques.
+    assert_eq!(une("mantel_haenszel([{\"cas_exposes\": 26, \"total_exposes\": 273, \"cas_non_exposes\": 44, \"total_non_exposes\": 1046}])[\"rapport_cotes\"]"), "2.39713");
+    // Le khi-deux de Mantel et Haenszel sur une strate : Pearson × (n − 1)/n.
+    assert_eq!(une("arrondir(mantel_haenszel([[[26, 247], [44, 1002]]])[\"khi2\"] * 1319 / 1318 - test_khi2([[26, 247], [44, 1002]])[\"khi2\"], 4)"), "0.0");
+}
+
+#[test]
+fn epidemio_unites() {
+    // Des jours ou des années : le même calcul.
+    let r = lignes("quet a <- comparer_taux({\"cas_exposes\": 11, \"temps_exposes\": 800 an, \"cas_non_exposes\": 21, \"temps_non_exposes\": 3011 * 365.25 * 1 j})\ndist a[\"taux_non_exposes\"]\ndist a[\"p_valeur\"]");
+    assert_eq!(r, ["0.006974 a⁻¹", "0.0796686"]);
+    let r = lignes(&format!("quet t <- table_mortalite({PETITE_TABLE})\nquet v <- table_mortalite({{\"ages\": [0 an, 20 an, 40 an, 60 an, 80 an], \"deces\": [30, 40, 120, 900, 2000], \"personnes_temps\": [n * 365.25 * 1 j por cadhuna n in [20000, 25000, 24000, 20000, 9000]]}})\ndist [t[\"esperance\"], v[\"esperance\"]]"));
+    assert_eq!(r, ["[69.89 a, 69.89 a]"]);
+    contient("comparer_taux({\"cas_exposes\": 11, \"temps_exposes\": 800, \"cas_non_exposes\": 21, \"temps_non_exposes\": 3011 an})", &["n'ont pas d'unité", "6400 an"]);
+    contient("comparer_taux({\"cas_exposes\": 11, \"temps_exposes\": 800 m, \"cas_non_exposes\": 21, \"temps_non_exposes\": 3011 an})", &["reçu 800 m"]);
+    contient("standardisation_directe({\"cas\": [5, 20], \"personnes_temps\": [9000, 4000], \"population_type\": [6, 4]})", &["tranche 1", "n'ont pas d'unité", "n * 1 an por cadhuna"]);
+    contient("standardisation_directe({\"cas\": [5, 20], \"personnes_temps\": [9000 an, 4000 an], \"population_type\": [6 kg, 4 kg]})", &["sans unité"]);
+    contient("standardisation_indirecte({\"cas\": 25, \"personnes_temps\": [9000 an], \"taux_reference\": [0.001]})", &["tranche 1", "12 / (1000 an)"]);
+    contient("standardisation_indirecte({\"cas\": 25, \"personnes_temps\": [9000 an], \"taux_reference\": [5 an]})", &["12 / (1000 an)"]);
+    contient("table_mortalite({\"ages\": [0 m, 20 m], \"deces\": [1, 2], \"personnes_temps\": [10000 an, 10000 an]})", &["des âges en années"]);
+    contient("mesures_impact({\"cas_exposes\": 30, \"total_exposes\": 200, \"cas_non_exposes\": 12, \"total_non_exposes\": 200}, {\"part_exposee\": 30})", &["30 % ou 0.3"]);
+}
+
+/// Cases à zéro : `nul` et la raison, ou une erreur ; jamais de correction.
+#[test]
+fn epidemio_cas_limites() {
+    let taux = |x1: i32, x2: i32, cles: &[&str]| valeurs(&format!("comparer_taux({{\"cas_exposes\": {x1}, \"temps_exposes\": 100 an, \"cas_non_exposes\": {x2}, \"temps_non_exposes\": 100 an}})"), cles);
+    assert_eq!(taux(0, 5, &["rapport_taux", "intervalle_rapport", "intervalle_difference", "p_valeur", "indefinis"]), ["0.0", "[0.0, 1.09128]", "[-0.1171 a⁻¹, -0.002082 a⁻¹]", "0.0625", "[]"]);
+    let r = taux(5, 0, &["rapport_taux", "intervalle_rapport", "p_valeur", "indefinis"]);
+    assert_eq!(r[..3], ["nul", "nul", "0.0625"]);
+    assert!(r[3].contains("de 0.916356 à l'infini"), "{r:?}");
+    let r = taux(0, 0, &["rapport_taux", "p_valeur", "difference_taux", "indefinis"]);
+    assert!(r[0] == "nul" && r[1] == "1.0" && r[2] == "0.000 a⁻¹" && r[3].contains("aucun cas dans les deux groupes"), "{r:?}");
+    contient("comparer_taux({\"cas_exposes\": 0, \"temps_exposes\": 0 an, \"cas_non_exposes\": 1, \"temps_non_exposes\": 1 an})", &["aucune personne suivie chez les exposés"]);
+    // Aucun cas : 0, avec une borne haute.
+    assert_eq!(valeurs("standardisation_directe({\"cas\": [0, 0], \"personnes_temps\": [9000 an, 4000 an], \"population_type\": [60000, 40000]})", &["taux", "intervalle"]), ["0.000 a⁻¹", "[0.000 a⁻¹, 0.0003689 a⁻¹]"]);
+    assert_eq!(valeurs("standardisation_indirecte({\"cas\": 0, \"personnes_temps\": [9000 an, 4000 an], \"cas_reference\": [50, 300], \"temps_reference\": [90000 an, 60000 an]})", &["rapport", "intervalle", "p_valeur"]), ["0.0", "[0.0, 0.147555]", "3.36972×10⁻¹¹"]);
+    contient("standardisation_indirecte({\"cas\": 3, \"personnes_temps\": [9000 an], \"cas_reference\": [0], \"temps_reference\": [1000 an]})", &["aucun cas attendu"]);
+    // L'intervalle de la différence de risques contient 0.
+    let impact = |e: [i32; 4], options: &str, cles: &[&str]| valeurs(&format!("mesures_impact({{\"cas_exposes\": {}, \"total_exposes\": {}, \"cas_non_exposes\": {}, \"total_non_exposes\": {}}}{options})", e[0], e[1], e[2], e[3]), cles);
+    let r = impact([15, 100, 20, 100], "", &["sujets_par_cas", "sens", "intervalle_sujets", "indefinis"]);
+    assert_eq!(r[..3], ["20.0", "un cas de moins", "nul"]);
+    assert!(r[3].contains("un cas de moins pour 6.43 exposés à un cas de plus pour 17.76 exposés, en passant par l'infini"), "{r:?}");
+    let r = impact([5, 50, 0, 50], "", &["part_attribuable", "part_evitee", "part_population", "intervalle_population", "indefinis"]);
+    assert!(r[..4] == ["nul", "nul", "100.0 %", "nul"] && r[4].contains("risque relatif indéfini"), "{r:?}");
+    let r = impact([0, 50, 5, 50], "", &["part_attribuable", "part_evitee", "indefinis"]);
+    assert!(r[..2] == ["nul", "100.0 %"] && r[2].contains("aucun cas chez les exposés"), "{r:?}");
+    let r = impact([0, 50, 0, 50], "", &["part_population", "sujets_par_cas", "indefinis"]);
+    assert!(r[..2] == ["nul", "nul"] && r[2].contains("les deux risques sont égaux"), "{r:?}");
+    let r = impact([5, 50, 0, 50], ", {\"etude\": \"cas-témoins\"}", &["part_attribuable", "indefinis"]);
+    assert!(r[0] == "nul" && r[1].contains("rapport de cotes indéfini"), "{r:?}");
+    // Strates qui ne renseignent pas.
+    let r = valeurs(&format!("mantel_haenszel({LAPINS})"), &["remarques", "rapports_cotes_strates"]);
+    assert!(r[0].contains("strate 1") && r[0].contains("strate 5") && !r[0].contains("strate 2"), "{r:?}");
+    assert_eq!(r[1], "[nul, nul, nul, 0.0, nul]");
+    let r = valeurs("mantel_haenszel([[[5, 5], [0, 10]], [[3, 7], [0, 10]]])", &["rapport_cotes", "risque_relatif", "difference_risques", "khi2", "homogeneite", "indefinis"]);
+    assert!(r[0] == "nul" && r[1] == "nul" && r[2] == "40.00 %" && r[3] != "nul" && r[4] == "nul", "{r:?}");
+    assert!(r[5].contains("rapport de cotes commun indéfini") && r[5].contains("test d'homogénéité indéfini"), "{r:?}");
+    contient("mantel_haenszel([[[0, 0], [0, 0]], [[3, 7], [0, 10]]])", &["strate 1", "la retirer"]);
+    contient("mantel_haenszel([[[3, 4], [0, 0]], [[3, 7], [0, 0]]])", &["groupe des non exposés"]);
+    // Table de mortalité : aucun décès dans une tranche fermée, ou tous.
+    let r = valeurs("table_mortalite({\"ages\": [0, 1, 5, 20], \"deces\": [5, 0, 2, 40], \"personnes_temps\": [1000 an, 4000 an, 9000 an, 2000 an]})", &["quotients", "esperances", "intervalle"]);
+    assert_eq!(r, ["[0.0049776, 0.0, 0.00332779, 1.0]", "[69.46 a, 68.81 a, 64.81 a, 50.00 a]", "[54.09 a, 84.83 a]"]);
+    let r = valeurs("table_mortalite({\"ages\": [0, 50, 60], \"deces\": [10, 900, 5], \"personnes_temps\": [5000 an, 1000 an, 100 an]})", &["quotients", "survivants", "esperances", "remarques"]);
+    assert!(r[0].ends_with("1.0, 1.0]") && r[1].ends_with("0.0]") && r[2].ends_with("nul]") && r[3].contains("tranche 2"), "{r:?}");
+    let r = valeurs("table_mortalite({\"ages\": [0, 50], \"deces\": [10, 50], \"personnes_temps\": [3000 an, 1000 an]})", &["remarques"]);
+    assert!(r[0].contains("4000 personnes-années en tout, moins de 5000"), "{r:?}");
+    contient("table_mortalite({\"ages\": [0, 50], \"deces\": [10, 0], \"personnes_temps\": [5000 an, 1000 an]})", &["aucun décès dans la dernière tranche"]);
+}
+
+#[test]
+fn epidemio_erreurs_claires() {
+    contient("standardisation_directe([1, 2])", &["données nommées attendues", "\"population_type\""]);
+    contient("standardisation_directe({\"cas\": [5, 20], \"personnes_temps\": [9000 an, 4000 an]})", &["« population_type » manque"]);
+    contient("standardisation_directe({\"cas\": [5, 20, 3], \"personnes_temps\": [9000 an, 4000 an], \"population_type\": [6, 4]})", &["3 valeurs dans « cas » et 2 dans « personnes_temps »", "une par tranche d'âge"]);
+    contient("standardisation_directe({\"cas\": [5, 20], \"personnes_temps\": [9000 an, 0 an], \"population_type\": [6, 4]})", &["tranche 2", "aucune personne suivie"]);
+    contient("standardisation_directe({\"cas\": [5, 20], \"personnes_temps\": [9000 an, 4000 an], \"population_type\": [0, 0]})", &["tous les poids sont nuls"]);
+    contient("standardisation_directe({\"cas\": [5, 20], \"personnes_temps\": [9000 an, 4000 an], \"population_type\": [6, -4]})", &["tranche 2", "positif"]);
+    contient("standardisation_indirecte({\"cas\": 25, \"personnes_temps\": [9000 an]})", &["« cas_reference » manque"]);
+    contient("standardisation_indirecte({\"cas\": 25, \"personnes_temps\": [9000 an], \"cas_reference\": [5]})", &["« temps_reference » manque"]);
+    contient("standardisation_indirecte({\"cas\": 25, \"personnes_temps\": [9000 an], \"cas_reference\": [5], \"taux_reference\": [1 / (1000 an)]})", &["pas les deux"]);
+    contient("comparer_taux({\"cas_exposes\": 1.5, \"temps_exposes\": 1 an, \"cas_non_exposes\": 21, \"temps_non_exposes\": 1 an})", &["nombre entier"]);
+    let impact = "{\"cas_exposes\": 30, \"total_exposes\": 200, \"cas_non_exposes\": 12, \"total_non_exposes\": 200}";
+    contient(&format!("mesures_impact({impact}, {{\"etude\": \"essai\"}})"), &["\"cohorte\" ou \"cas-temoins\""]);
+    contient("mesures_impact({\"cas_exposes\": 30, \"total_exposes\": 20, \"cas_non_exposes\": 12, \"total_non_exposes\": 200})", &["dépasse"]);
+    contient("mantel_haenszel([[[19, 33], [4, 40]], [[6, 4, 1], [5, 11, 1]]])", &["strate 2", "2 colonnes"]);
+    contient("mantel_haenszel({\"jeunes\": [[19, 33], [4, -40]]})", &["strate « jeunes »", "négatif"]);
+    contient("mantel_haenszel([[19, 33], [4, 40]])", &["strate 1"]);
+    contient("table_mortalite({\"ages\": [0, 20, 10], \"deces\": [1, 2, 3], \"personnes_temps\": [10000 an, 10000 an, 10000 an]})", &["10 vient après 20"]);
+    contient("table_mortalite({\"ages\": [0], \"deces\": [1], \"personnes_temps\": [10000 an]})", &["au moins 2 tranches"]);
+    contient("table_mortalite({\"ages\": [0, 200], \"deces\": [1, 2], \"personnes_temps\": [10000 an, 10000 an]})", &["de 0 à 150 ans"]);
+    contient("table_mortalite({\"ages\": [0, 20], \"deces\": [1, 2], \"personnes_temps\": [10000 an, 10000 an]}, {\"fractions\": [0.1, 0.5]})", &["une par tranche fermée, soit 1, reçu 2"]);
+}
+
+#[test]
+fn epidemio_nombres_seulement() {
+    let r = lignes(&format!("{NAISSANCES}{MORTALITE}dist standardisation_directe(rang5)\ndist mantel_haenszel({BERKELEY})\ndist mesures_impact({{\"cas_exposes\": 18, \"total_exposes\": 152, \"cas_non_exposes\": 3, \"total_non_exposes\": 7}})\ndist table_mortalite({{\"ages\": ages, \"deces\": deces, \"personnes_temps\": temps}})\ndist comparer_taux({{\"cas_exposes\": 11, \"temps_exposes\": 800 an, \"cas_non_exposes\": 21, \"temps_non_exposes\": 3011 an}})")).join("\n").to_lowercase();
+    for mot in ["significati", "conclusion", "efficace", "dangereu", "cause", "protég", "traiter", "confusion"] {
+        assert!(!r.contains(mot), "« {mot} » dans\n{r}");
+    }
+}
+
 // ─── Les pages ───────────────────────────────────────────────────────────
 
 /// Ancre d'un titre, comme GitHub la fabrique.

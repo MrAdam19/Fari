@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, epidemiologie as e, etudes as n, groupes as g, physiologie as p, survie as s};
+use super::{biostatistique as b, epidemiologie as e, etudes as n, groupes as g, physiologie as p, populations as o, survie as s};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -32,6 +32,12 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["prevalence", "prévalence"], e::prevalence, Toujours),
     (&["incidence"], e::incidence, Toujours),
     (&["comparer_risques"], e::comparer_risques, Toujours),
+    (&["comparer_taux"], e::comparer_taux, Toujours),
+    (&["mesures_impact"], e::mesures_impact, Toujours),
+    (&["mantel_haenszel"], e::mantel_haenszel, Toujours),
+    (&["standardisation_directe"], o::standardisation_directe, Toujours),
+    (&["standardisation_indirecte"], o::standardisation_indirecte, Toujours),
+    (&["table_mortalite", "table_mortalité"], o::table_mortalite, Toujours),
     // Physiologie
     (&["pression_moyenne", "pression_arterielle_moyenne", "pression_artérielle_moyenne"], p::pression_moyenne, Toujours),
     (&["debit_cardiaque", "débit_cardiaque"], p::debit_cardiaque, Toujours),
