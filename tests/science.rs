@@ -456,7 +456,7 @@ fn biologie_de_bout_en_bout() {
 /// chaque page commence par l'avertissement.
 #[test]
 fn reference_medecine_md() {
-    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 20), ("EPIDEMIOLOGIE.md", 11), ("PHYSIOLOGIE.md", 14)] {
+    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 20), ("EPIDEMIOLOGIE.md", 11), ("PHYSIOLOGIE.md", 20)] {
         verifier_md(page, blocs);
         let doc = std::fs::read_to_string(format!("{}/{page}", env!("CARGO_MANIFEST_DIR"))).expect(page);
         assert!(doc.lines().take(4).any(|l| l == "> **C'est un outil de calcul et d'apprentissage, pas un outil de soin.**"), "{page} : avertissement absent");

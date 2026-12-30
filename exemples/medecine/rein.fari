@@ -1,0 +1,29 @@
+# Rein et liquides : ce qui est filtré, ce qui revient, et le pH du sang.
+# Outil de calcul et d'apprentissage, pas de soin ; valeurs inventées.
+# Lancer : fari exemples/medecine/rein.fari
+
+quet urine <- 1.5 mL/min
+quet filtration <- clairance(80 mM, urine, 1 mM)
+dire "Clairance d'une substance seulement filtrée : {filtration} filtrés"
+dire "  soit {(filtration en L/j).chiffres(3)}, pour {(urine en L/j).chiffres(3)} d'urine"
+dire "  part du plasma filtrée : {fraction_filtration(filtration, 1150 mL/min, {"hematocrite": 45 %}).chiffres(3)}"
+
+dire ""
+dire "Que deviennent trois substances ?"
+por cadhuna s in [["sodium", 140 mM, 90 mM], ["glucose", 5 mM, 0 mM], ["potassium", 4 mM, 60 mM]]
+    quet r <- reabsorption_renale(filtration, s[2], s[3], urine)
+    dire "  {s[1]} : {r["filtre"].chiffres(3)} filtrés, {r["fraction_reabsorbee"].chiffres(3)} réabsorbés"
+ci fine
+
+dire ""
+dire "Pression des protéines du plasma, qui retient l'eau dans les vaisseaux"
+quet oncotique <- pression_osmotique({"albumine": 4.3 g/dL, "globulines": 2.6 g/dL})
+dire "  {oncotique.chiffres(3)}"
+quet e <- echange_capillaire(33 mmHg, 0 mmHg, oncotique, 10 mmHg)
+dire "  pression nette vers le tissu : {e["pression_nette"].chiffres(2)} ({e["sens"]})"
+
+dire ""
+dire "pH du sang : seul compte le rapport du bicarbonate au CO₂"
+por cadhuna c in [[24 mM, 40 mmHg], [24 mM, 60 mmHg], [36 mM, 60 mmHg]]
+    dire "  {c[1]} et {c[2]} : pH {arrondir(ph_sang(c[1], c[2]), 2)}"
+ci fine

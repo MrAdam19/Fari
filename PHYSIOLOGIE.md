@@ -6,10 +6,10 @@
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
-Quatorze fonctions : pression moyenne, débit cardiaque, potentiel de
-membrane, indice de masse corporelle, la respiration et la circulation. Les
-règles communes (unités, cases à zéro, intervalles) et les autres pages sont
-dans [`MEDECINE.md`](MEDECINE.md).
+Vingt fonctions : pression moyenne, débit cardiaque, potentiel de membrane,
+indice de masse corporelle, la respiration, la circulation, le rein et les
+liquides du corps. Les règles communes (unités, cases à zéro, intervalles)
+et les autres pages sont dans [`MEDECINE.md`](MEDECINE.md).
 
 - [Pression artérielle moyenne](#pression-artérielle-moyenne)
 - [Débit cardiaque](#débit-cardiaque)
@@ -25,6 +25,12 @@ dans [`MEDECINE.md`](MEDECINE.md).
 - [Débit par la méthode de Fick](#débit-par-la-méthode-de-fick)
 - [Résistance vasculaire](#résistance-vasculaire)
 - [Tension de paroi](#tension-de-paroi)
+- [Clairance](#clairance)
+- [Fraction de filtration](#fraction-de-filtration)
+- [Réabsorption](#réabsorption)
+- [Échanges à travers un capillaire](#échanges-à-travers-un-capillaire)
+- [Pression osmotique](#pression-osmotique)
+- [pH du sang](#ph-du-sang)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -458,6 +464,190 @@ la tension des fibres (Zhang et al., 2011).
 Source : Zhang et al., 2011 (équations 2 et 3 ; leur équation 1 est imprimée
 sans le « − r² » de l'anneau, et l'équation 2 est juste).
 
+## Clairance
+
+`clairance(concentration_urine, debit_urine, concentration_plasma)`, en
+mL/min : le volume de plasma que les reins débarrassent d'une substance
+chaque minute.
+
+> Formule : C = U·V / P
+
+```
+dist clairance(42 mM, 15 mL/min, 5 mM)           # → 126 mL/min
+dist clairance(10 mg/mL, 3 mL/min, 25 mg/dL)     # → 120 mL/min
+dist clairance(42 ± 1 mM, 15 mL/min, 5.0 ± 0.1 mM)   # → (126.0 ± 3.9) mL/min
+dist clairance(42 mM, 15 mL/min, 5 mg/mL)        # → ✦ deux natures différentes
+```
+
+Pour une substance seulement filtrée, comme l'inuline, la clairance est le
+débit de filtration des reins. Plus petite, la substance est réabsorbée ;
+plus grande, elle est sécrétée.
+
+**Limites.** La formule suppose un régime stable et une urine recueillie en
+entier pendant la durée comptée. Fari calcule une clairance **mesurée** : il
+n'estime pas la fonction des reins à partir d'une prise de sang.
+
+Source : Robson, *Evaluating Renal Function in Humans*. Son premier exemple
+imprime les deux concentrations à l'envers (5 × 15 / 42 donne 1.8, pas 126) ;
+la première ligne ci-dessus les remet en ordre.
+
+## Fraction de filtration
+
+`fraction_filtration(debit_filtration, debit_plasma, options)` : la part du
+plasma arrivant aux reins qui est filtrée. Avec l'option `hematocrite`, le
+second débit est celui du **sang**.
+
+> Formules : fraction = débit de filtration / débit de plasma ; plasma =
+> sang × (1 − hématocrite)
+
+```
+dist fraction_filtration(125 mL/min, 660 mL/min).chiffres(3)   # → 18.9 %
+dist fraction_filtration(110 mL/min, 1050 mL/min, {"hematocrite": 45 %}).chiffres(3)   # → 19.0 %
+dist fraction_filtration(125 mL/min, 1200 mL/min, {"hematocrite": 45})   # → ✦ 45 % ?
+```
+
+**Limites.** Le débit de plasma se mesure d'habitude par la clairance d'une
+substance presque toute éliminée en un passage ; « presque » le sous-estime
+un peu, et la fraction calculée est alors un peu trop grande.
+
+Source : OpenStax, *Anatomy and Physiology 2e*, 25.5 (deuxième ligne).
+
+## Réabsorption
+
+`reabsorption_renale(debit_filtration, concentration_plasma,
+concentration_urine, debit_urine)` : ce que deviennent, chaque minute, les
+quantités filtrées d'une substance.
+
+> Formules : filtré = P·DFG ; excrété = U·V ; réabsorbé = filtré − excrété
+
+```
+quet na <- reabsorption_renale(120.5 mL/min, 139 mM, 13.8 mM, 12.5 mL/min)
+dist na["filtre"]                                # → 16.7495 mmol/min
+dist na["excrete"]                               # → 0.1725 mmol/min
+dist na["reabsorbe"]                             # → 16.577 mmol/min
+dist na["fraction_excretee"]                     # → 1.030 %
+dist na["fraction_reabsorbee"]                   # → 98.97 %
+dist na["sens"]                                  # → réabsorption
+dist reabsorption_renale(120 mL/min, 1 mM, 200 mM, 1 mL/min)["sens"]   # → sécrétion
+```
+
+Si l'urine emporte plus que ce qui a été filtré, `reabsorbe` est négatif et
+`sens` vaut `"sécrétion"` : le tube en a ajouté.
+
+**Limites.** C'est un bilan : une substance à la fois réabsorbée et sécrétée
+n'en montre que la différence. La formule suppose aussi que la substance
+passe librement le filtre ; une partie liée aux protéines ne le fait pas.
+
+Source : Robson, *Evaluating Renal Function in Humans* (formules, et cet
+exemple pour le sodium).
+
+## Échanges à travers un capillaire
+
+`echange_capillaire(pression_capillaire, pression_tissu,
+oncotique_capillaire, oncotique_tissu, options)` : la pression qui pousse
+l'eau hors du capillaire (positive) ou l'y ramène (négative).
+
+> Formule : pression nette = (Pc − Pt) − σ·(πc − πt) ; débit = Kf × pression
+> nette
+
+| Option | Sens | Sinon |
+|--------|------|-------|
+| `reflexion` | σ, de 0 (la paroi laisse passer les protéines) à 1 (elle les arrête toutes) | 1 |
+| `coefficient` | Kf, débit par unité de pression ; ajoute `debit` | pas de débit |
+
+```
+dist echange_capillaire(35 mmHg, 0 mmHg, 25 mmHg, 0 mmHg)["pression_nette"]   # → 10 mmHg
+dist echange_capillaire(18 mmHg, 0 mmHg, 25 mmHg, 0 mmHg)["pression_nette"]   # → -7 mmHg
+dist echange_capillaire(55 mmHg, 15 mmHg, 30 mmHg, 0 mmHg)["pression_nette"]  # → 10 mmHg
+quet e <- echange_capillaire(25 mmHg, -3 mmHg, 28 mmHg, 8 mmHg, {"reflexion": 0.9, "coefficient": 0.01 mL/min/mmHg})
+dist e["debit"]                                  # → 0.1 mL/min
+```
+
+Les deux premières lignes sont les deux bouts d'un capillaire, la troisième
+le filtre d'un rein.
+
+**Limites, importantes ici.** Beaucoup de manuels disent, d'après la deuxième
+ligne, que l'eau revient dans le capillaire par son bout veineux. Dans la
+plupart des tissus, ce retour ne dure pas : la pression oncotique qui compte
+est celle du liquide juste sous le glycocalyx, la couche qui tapisse la
+paroi, et elle s'ajuste jusqu'à ce que la filtration reprenne doucement. Le
+liquide filtré repart surtout par la lymphe (Levick et Michel, 2010). Le rein
+et l'intestin, eux, réabsorbent vraiment. La formule reste juste pour un
+instant donné ; `oncotique_tissu` doit être la valeur sous le glycocalyx, pas
+celle du tissu entier.
+
+Sources : Starling, 1896 ; Levick et Michel, 2010 ; OpenStax, *Anatomy and
+Physiology 2e*, 20.3 et 25.5 (exemples).
+
+## Pression osmotique
+
+`pression_osmotique(concentration, options)`, en mmHg, pour une substance
+dissoute.
+
+> Formule de van 't Hoff : Π = φ·n·c·R·T
+
+| Option | Sens | Sinon |
+|--------|------|-------|
+| `temperature` | température de la solution | 37 °C |
+| `particules` | n, nombre de morceaux par molécule (2 pour NaCl) | 1 |
+| `coefficient` | φ, coefficient osmotique, l'écart au cas idéal | 1 |
+
+```
+dist (pression_osmotique(0.30 M) en atm).chiffres(2)       # → 7.6 atm
+dist pression_osmotique(1 mM).chiffres(4)        # → 19.34 mmHg
+dist pression_osmotique(154 mM, {"particules": 2, "coefficient": 0.93}).chiffres(4)   # → 5540 mmHg
+```
+
+`pression_osmotique({"albumine": …, "globulines": …})` donne la pression des
+protéines du plasma, dite oncotique. Elles sont loin du cas idéal : leur
+formule est ajustée sur des mesures.
+
+> Nitta et al. (1981) : Π = (A/c)·(2.8c + 0.18c² + 0.012c³) +
+> (G/c)·(0.9c + 0.12c² + 0.004c³), en mmHg, avec A et G en g/dL et c = A + G
+
+```
+dist pression_osmotique({"albumine": 4.5 g/dL, "globulines": 2.5 g/dL}).chiffres(3)   # → 25.8 mmHg
+dist pression_osmotique({"albumine": 45 g/dL})   # → ✦ 45 g/L ?
+```
+
+**Limites.** Van 't Hoff vaut pour une solution diluée. Une pression
+osmotique ne se voit qu'à travers une paroi qui arrête la substance : le sel
+traverse la paroi des capillaires, et seules les protéines y comptent
+vraiment. La formule de Nitta vaut pour du plasma humain ; elle ne prend ni
+température ni nombre de particules.
+
+Sources : OpenStax, *Chemistry 2e*, 11.4 (formule et premier exemple) ;
+Nitta et al., 1981.
+
+## pH du sang
+
+`ph_sang(bicarbonate, pression_co2, options)` : l'équation de
+Henderson-Hasselbalch, un nombre sans unité.
+
+> Formule : pH = pK + log₁₀(HCO₃⁻ / (s·PCO₂)), avec pK = 6.1 et
+> s = 0.03 mM/mmHg
+
+```
+dist arrondir(ph_sang(24 mM, 40 mmHg), 2)        # → 7.4
+dist arrondir(ph_sang(24 mM, 50 mmHg), 2)        # → 7.3
+dist arrondir(ph_sang(30 mM, 50 mmHg), 2)        # → 7.4
+dist ph_sang(24 ± 1 mM, 40 ± 2 mmHg)             # → 7.401 ± 0.028
+dist ph_sang(24 M, 40 mmHg)                      # → ✦ 24 mM ?
+```
+
+Seul le rapport compte : en deuxième ligne le CO₂ monte et le pH baisse ; en
+troisième, le bicarbonate monte aussi et le pH revient.
+
+Les options `pk` et `solubilite` changent les deux constantes, qui dépendent
+un peu de la température et du sang. Ne pas confondre avec `ph()` de la
+chimie, qui travaille dans l'eau pure à 25 °C.
+
+**Limites.** Le calcul relie trois valeurs entre elles ; il ne dit pas
+pourquoi l'une a changé, et Fari ne nomme aucun trouble.
+
+Source : Binks, *Pulmonary Physiology*, chapitre 12 (formule, constantes et
+trois premiers exemples).
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Bornes acceptées |
@@ -504,6 +694,24 @@ sans le « − r² » de l'anneau, et l'équation 2 est juste).
 | `tension_paroi` | pression | pression | 0 à 600 mmHg |
 | | rayon | longueur : `mm`, `cm`, `µm` | 0.001 à 200 mm |
 | | épaisseur | longueur | 0.0001 à 100 mm |
+| `clairance` | concentrations (urine, plasma) | quantité ou masse par volume : `mM`, `µM`, `mg/mL`, `mg/dL` | 0 à 5000 mM ou 0 à 1000 mg/mL, de même nature |
+| | débit d'urine | volume par temps : `mL/min` | 0 à 500 mL/min |
+| `fraction_filtration` | débit de filtration | volume par temps : `mL/min`, `L/j` | 0.001 à 2000 mL/min, pas plus que le plasma |
+| | débit de plasma (ou de sang) | volume par temps | 0.001 à 20 000 mL/min |
+| | `hematocrite` | aucune ou `%` | 0 à 1, sans 1 |
+| `reabsorption_renale` | débit de filtration, débit d'urine | comme ci-dessus | l'urine pas plus que le filtré |
+| | concentrations (plasma, urine) | comme `clairance` | comme `clairance` |
+| `echange_capillaire` | pression dans le capillaire, pressions oncotiques | pression : `mmHg`, `kPa` | 0 à 200 mmHg |
+| | pression dans le tissu | pression | −50 à 200 mmHg |
+| | `reflexion` | aucune ou `%` | 0 à 1 |
+| | `coefficient` | volume par temps et par pression : `mL/min/mmHg` | 0 à 1000 mL/min/mmHg |
+| `pression_osmotique` | concentration | quantité par volume : `mM`, `M` | 0 à 6000 mM |
+| | `temperature` | température : `°C`, `K` | 0 à 100 °C |
+| | `particules` ; `coefficient` | aucune | 1 à 10 ; 0.1 à 2 |
+| | `albumine`, `globulines` | masse par volume : `g/dL`, `g/L` | 0 à 15 g/dL |
+| `ph_sang` | bicarbonate | quantité par volume : `mM` | 0.1 à 200 mM |
+| | pression de CO₂ | pression | 1 à 250 mmHg |
+| | `pk` ; `solubilite` | aucune ; `mM/mmHg` | 5.5 à 6.5 ; 0.01 à 0.1 mM/mmHg |
 
 Les bornes servent à attraper une erreur d'unité (`175 m`, `70 L`). Elles
 sont volontairement larges : une valeur acceptée peut être impossible.
@@ -511,8 +719,8 @@ sont volontairement larges : une valeur acceptée peut être impossible.
 ## Sources
 
 Lus pour vérifier les formules : OpenStax, Ermentrout et Terman, OMS, Binks,
-Dash et al., Mosing et al., Grinnan et Truwit, Zhang et al. Quand ils
-donnent un exemple chiffré, les tests de Fari le recalculent. Pour les
+Dash et al., Mosing et al., Grinnan et Truwit, Zhang et al., Robson. Quand
+ils donnent un exemple chiffré, les tests de Fari le recalculent. Pour les
 autres articles, seuls la référence et, quand il existe, le résumé ont été
 vérifiés (dans PubMed le plus souvent), pas le texte complet.
 
@@ -569,3 +777,13 @@ vérifiés (dans PubMed le plus souvent), pas le texte complet.
   [doi:10.1007/s00134-003-1693-3](https://doi.org/10.1007/s00134-003-1693-3).
 - Z. Zhang et al., Ann Thorac Surg, 2011, 91:150-156,
   [doi:10.1016/j.athoracsur.2010.06.132](https://doi.org/10.1016/j.athoracsur.2010.06.132).
+- L. Robson, *Evaluating Renal Function in Humans*, University of Sheffield,
+  [sheffield.pressbooks.pub/renalfunction](https://sheffield.pressbooks.pub/renalfunction/).
+- E. H. Starling, J Physiol, 1896, 19:312-326,
+  [doi:10.1113/jphysiol.1896.sp000596](https://doi.org/10.1113/jphysiol.1896.sp000596).
+- J. R. Levick et C. C. Michel, Cardiovasc Res, 2010, 87:198-210,
+  [doi:10.1093/cvr/cvq062](https://doi.org/10.1093/cvr/cvq062).
+- OpenStax, *Chemistry 2e*, section 11.4,
+  [openstax.org](https://openstax.org/books/chemistry-2e/pages/11-4-colligative-properties).
+- S. Nitta et al., Tohoku J Exp Med, 1981, 135:43-49,
+  [doi:10.1620/tjem.135.43](https://doi.org/10.1620/tjem.135.43).

@@ -22,6 +22,7 @@ pub mod mortalite;
 mod physiologie;
 mod populations;
 pub mod puissance;
+mod rein;
 mod respiration;
 pub mod strates;
 mod survie;

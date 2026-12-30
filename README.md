@@ -107,8 +107,9 @@ ci fine
   table de mortalité), physiologie (pression moyenne, débit cardiaque,
   potentiel de membrane, IMC ; air alvéolaire, saturation et contenu du sang
   en oxygène, espace mort, shunt, compliance ; éjection du cœur, débit de
-  Fick, résistance vasculaire, tension de paroi). Un outil de calcul et
-  d'apprentissage, **pas un outil de soin** — voir
+  Fick, résistance vasculaire, tension de paroi ; clairance, filtration,
+  réabsorption, échanges capillaires, pression osmotique, pH du sang). Un
+  outil de calcul et d'apprentissage, **pas un outil de soin** — voir
   [`MEDECINE.md`](MEDECINE.md)
 - **Astronomie** — positions du Soleil, de la Lune, des planètes, des
   comètes et de 2 896 étoiles ; levers et couchers, saisons, phases,

@@ -774,6 +774,112 @@ fn circulation_erreurs_claires() {
     }
 }
 
+// ─── Lot 8 : rein et liquides ────────────────────────────────────────────
+
+#[test]
+fn rein_exemples_publies() {
+    // Robson (Sheffield), « Clearance & GFR » : 126 mL/min. Les deux
+    // concentrations y sont imprimées à l'envers (5 × 15 / 42 = 1.8).
+    assert_eq!(une("clairance(42 mM, 15 mL/min, 5 mM)"), "126 mL/min");
+    // Même livre, « Example calculations » : 120.5 mL/min, sodium et
+    // bicarbonate, 1.03 % et 1.00 % excrétés.
+    assert_eq!(une("clairance(0.8 mM, 12.5 mL/min, 83 µM).chiffres(4)"), "120.5 mL/min");
+    let cles = &["filtre", "excrete", "reabsorbe", "fraction_excretee", "fraction_reabsorbee", "sens"];
+    assert_eq!(valeurs("reabsorption_renale(120.5 mL/min, 139 mM, 13.8 mM, 12.5 mL/min)", cles), ["16.7495 mmol/min", "0.1725 mmol/min", "16.577 mmol/min", "1.030 %", "98.97 %", "réabsorption"]);
+    assert_eq!(valeurs("reabsorption_renale(120.5 mL/min, 25 mM, 2.4 mM, 12.5 mL/min)", &["filtre", "excrete", "reabsorbe"]), ["3.0125 mmol/min", "0.03 mmol/min", "2.9825 mmol/min"]);
+    // OpenStax, 25.5 : plasma = sang × (1 − hématocrite), 19 % filtrés.
+    assert_eq!(une("fraction_filtration(110 mL/min, 1050 mL/min, {\"hematocrite\": 45 %}).chiffres(2)"), "19 %");
+    // OpenStax, 25.5 (glomérule, 55 − 15 − 30) et 20.3 (capillaire).
+    assert_eq!(valeurs("echange_capillaire(55 mmHg, 15 mmHg, 30 mmHg, 0 mmHg)", &["pression_nette", "sens"]), ["10 mmHg", "filtration"]);
+    assert_eq!(valeurs("echange_capillaire(35 mmHg, 0 mmHg, 25 mmHg, 0 mmHg)", &["pression_nette", "sens"]), ["10 mmHg", "filtration"]);
+    assert_eq!(valeurs("echange_capillaire(18 mmHg, 0 mmHg, 25 mmHg, 0 mmHg)", &["pression_nette", "sens"]), ["-7 mmHg", "réabsorption"]);
+    // OpenStax, Chemistry 2e, 11.4 : 0.30 M de glucose à 37 °C, 7.6 atm.
+    assert_eq!(une("(pression_osmotique(0.30 M) en atm).chiffres(2)"), "7.6 atm");
+    // Même chapitre : 10.0 g d'hémoglobine dans 0.500 L, 5.9 torr à 22 °C.
+    assert_eq!(une("(pression_osmotique((20 g/L) / (62000 g/mol), {\"temperature\": 22 °C}) en Torr).chiffres(2)"), "5.9 Torr");
+    // Binks, chapitre 12 : 7.4, 7.3, 7.4.
+    assert_eq!(lignes("dist arrondir(ph_sang(24 mM, 40 mmHg), 2)
+dist arrondir(ph_sang(24 mM, 50 mmHg), 2)
+dist arrondir(ph_sang(30 mM, 50 mmHg), 2)"), ["7.4", "7.3", "7.4"]);
+}
+
+#[test]
+fn rein_recalcule_hors_de_fari() {
+    // mpmath, 30 chiffres.
+    assert_eq!(lignes("dist pression_osmotique(1 mM).chiffres(6)
+dist pression_osmotique(154 mM, {\"particules\": 2, \"coefficient\": 0.93}).chiffres(6)
+# Nitta et al. (1981), équation du résumé.
+dist pression_osmotique({\"albumine\": 4.5 g/dL, \"globulines\": 2.5 g/dL}).chiffres(5)
+dist pression_osmotique({\"albumine\": 50 g/L}).chiffres(5)
+dist arrondir(ph_sang(24 mM, 40 mmHg), 6)
+dist arrondir(ph_sang(24 mM, 50 mmHg), 6)"), ["19.3421 mmHg", "5540.34 mmHg", "25.756 mmHg", "20.000 mmHg", "7.40103", "7.30412"]);
+}
+
+#[test]
+fn rein_coherence() {
+    assert_eq!(lignes("# Ce qui est filtré = ce qui est excrété + ce qui est réabsorbé.
+quet r <- reabsorption_renale(120 mL/min, 5 mM, 40 mM, 1 mL/min)
+dist abs(r[\"filtre\"] - r[\"excrete\"] - r[\"reabsorbe\"]) < 0.000001 mmol/min
+# Fraction excrétée = clairance de la substance / débit de filtration.
+dist abs(clairance(40 mM, 1 mL/min, 5 mM) / (120 mL/min) - r[\"fraction_excretee\"]) < 0.000001
+# Plus excrété que filtré : le tube en a ajouté.
+quet s <- reabsorption_renale(120 mL/min, 1 mM, 200 mM, 1 mL/min)
+dist s[\"reabsorbe\"]
+dist s[\"sens\"]
+# Une masse par volume marche aussi.
+dist reabsorption_renale(125 mL/min, 1 mg/mL, 0 mg/mL, 1 mL/min)[\"filtre\"]
+# Débit à travers la paroi, et réflexion partielle.
+quet e <- echange_capillaire(25 mmHg, -3 mmHg, 28 mmHg, 8 mmHg, {\"reflexion\": 0.9, \"coefficient\": 0.01 mL/min/mmHg})
+dist e[\"pression_nette\"]
+dist e[\"debit\"]
+# Doubler le bicarbonate et le CO₂ ne change pas le pH.
+dist abs(ph_sang(24 mM, 40 mmHg) - ph_sang(48 mM, 80 mmHg)) < 0.000001
+# Le mélange de protéines est compris entre les deux.
+quet a <- pression_osmotique({\"albumine\": 7 g/dL})
+quet g <- pression_osmotique({\"globulines\": 7 g/dL})
+quet m <- pression_osmotique({\"albumine\": 4 g/dL, \"globulines\": 3 g/dL})
+dist g < m et m < a"), ["vrai", "vrai", "-0.08 mmol/min", "sécrétion", "125 mg/min", "10 mmHg", "0.1 mL/min", "vrai", "vrai"]);
+}
+
+#[test]
+fn rein_unites() {
+    assert_eq!(lignes("dist clairance(10 mg/mL, 3 mL/min, 25 mg/dL)
+dist clairance(10 g/L, 180 mL/h, 0.25 g/L)
+dist fraction_filtration(180 L/j, 0.66 L/min).chiffres(3)
+dist echange_capillaire(4 kPa, 0 kPa, 3 kPa, 0 kPa)[\"pression_nette\"].chiffres(3)
+dist arrondir(ph_sang(24 mmol/L, 5.3328955 kPa), 4)
+dist ph_sang(24 ± 1 mM, 40 ± 2 mmHg)
+dist clairance(42 ± 1 mM, 15 mL/min, 5.0 ± 0.1 mM)"), ["120 mL/min", "120 mL/min", "18.9 %", "7.50 mmHg", "7.401", "7.401 ± 0.028", "(126.0 ± 3.9) mL/min"]);
+}
+
+#[test]
+fn rein_erreurs_claires() {
+    for (src, attendus) in [
+        ("clairance(42, 15 mL/min, 5 mM)", &["la concentration dans l'urine", "avec son unité"][..]),
+        ("clairance(42 mM, 15 mL/min, 5 mg/mL)", &["même nature", "42 mM", "5 mg/mL"]),
+        ("clairance(42 mM, 15 mL/min, 0 mM)", &["indéfini", "diviser par zéro"]),
+        ("clairance(42 mM, 15 L/min, 5 mM)", &["hors des bornes", "15 mL/min ?"]),
+        ("clairance(42 mM, 5 mM, 15 mL/min)", &["le débit d'urine"]),
+        ("fraction_filtration(125 mL/min, 100 mL/min)", &["dépasse", "plasma"]),
+        ("fraction_filtration(125 mL/min, 1200 mL/min, {\"hematocrite\": 45})", &["hematocrite", "0 à 1", "45 %"]),
+        ("fraction_filtration(125 mL/min, 1200 mL/min, {\"hematocrite\": 1})", &["hematocrite"]),
+        ("reabsorption_renale(120 mL/min, 0 mM, 0 mM, 1 mL/min)", &["indéfini"]),
+        ("reabsorption_renale(120 mL/min, 5 mM, 40 mM, 200 mL/min)", &["débit d'urine", "dépasse"]),
+        ("echange_capillaire(35 mmHg, 0 mmHg, 25 mmHg, 0 mmHg, {\"reflexion\": 1.2})", &["reflexion", "0 à 1"]),
+        ("echange_capillaire(35 mmHg, 0 mmHg, 25 mmHg)", &["le tissu", "rien"]),
+        ("pression_osmotique(0.3)", &["avec son unité"]),
+        ("pression_osmotique({})", &["albumine", "globulines"]),
+        ("pression_osmotique({\"albumine\": 45 g/dL})", &["hors des bornes", "45 g/L ?"]),
+        ("pression_osmotique({\"albumine\": 4 g/dL}, {\"temperature\": 20 °C})", &["temperature", "protéines"]),
+        ("pression_osmotique(1 mM, {\"particules\": 0})", &["particules"]),
+        ("ph_sang(24 mM, 0 mmHg)", &["hors des bornes"]),
+        ("ph_sang(40 mmHg, 24 mM)", &["le bicarbonate"]),
+        ("ph_sang(24 M, 40 mmHg)", &["hors des bornes", "24 mM ?"]),
+    ] {
+        contient(src, attendus);
+    }
+}
+
 // ─── Les pages ───────────────────────────────────────────────────────────
 
 /// Ancre d'un titre, comme GitHub la fabrique.

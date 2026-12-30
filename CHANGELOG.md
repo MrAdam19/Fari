@@ -55,6 +55,10 @@ diagnostic, ni dose, ni conseil, ni catégorie.
 - **Circulation** : `ejection_coeur` (volume et fraction d'éjection),
   `debit_fick`, `resistance_vasculaire`, `tension_paroi` (loi de Laplace,
   paroi épaisse ou mince).
+- **Rein et liquides** : `clairance`, `fraction_filtration`,
+  `reabsorption_renale`, `echange_capillaire` (Starling, avec la correction
+  de Levick et Michel), `pression_osmotique` (van 't Hoff, ou protéines du
+  plasma), `ph_sang` (Henderson-Hasselbalch).
 - **Documentation** : une page d'accueil et trois pages par thème,
   [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
   [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md) et
