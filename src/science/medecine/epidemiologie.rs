@@ -257,7 +257,7 @@ pub(super) fn mesures_impact(_: &mut Interpreter, a: &[Value]) -> FariResult<Val
 
 /// Une strate : tableau `[[cas, non-cas], [cas, non-cas]]`, exposés d'abord,
 /// ou les quatre effectifs nommés de `comparer_risques`.
-fn strate(v: &Value, quoi: &str, usage: &str) -> FariResult<Strate> {
+pub(super) fn strate(v: &Value, quoi: &str, usage: &str) -> FariResult<Strate> {
     if let Value::Dict(_) = v {
         let [x1, n1, x2, n2] = effectifs_nommes(Some(v), quoi, usage)?;
         return Ok([x1, n1 - x1, x2, n2 - x2]);

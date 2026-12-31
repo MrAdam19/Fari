@@ -980,6 +980,151 @@ fn cellule_erreurs_claires() {
     }
 }
 
+// ─── Lot 10 : synthèse d'études et modèles ───────────────────────────────
+
+/// Six essais repris par DerSimonian et Kacker (2007) : cas et non-cas,
+/// traités d'abord.
+const ESSAIS: &str = "quet essais <- [[[5, 151], [8, 66]], [[5, 298], [17, 286]], [[12, 553], [9, 468]], [[69, 1501], [94, 1471]], [[9, 94], [11, 94]], [[313, 4346], [352, 4298]]]\n";
+
+#[test]
+fn synthese_exemple_publie() {
+    // DerSimonian et Kacker (2007) : μ = −0.3240, erreur-type 0.1540,
+    // τ = 0.2323 ; ici, les exponentielles.
+    let cles = ["effet", "intervalle", "p_valeur", "tau", "q", "ddl", "p_heterogeneite", "i2", "prediction"];
+    assert_eq!(valeurs_avec(ESSAIS, "meta_analyse(essais)", &cles), ["0.723253", "[0.534811, 0.978091]", "0.0353953", "0.232306", "9.67787", "5", "0.0848946", "48.34 %", "[0.33359, 1.56808]"]);
+    assert_eq!(valeurs_avec(ESSAIS, "meta_analyse(essais)", &["effet_fixe", "intervalle_fixe", "p_fixe", "poids", "poids_fixes", "effets"]), [
+        "0.820906", "[0.716551, 0.940459]", "0.00444233",
+        "[5.918 %, 7.420 %, 9.398 %, 29.48 %, 8.554 %, 39.23 %]",
+        "[1.388 %, 1.811 %, 2.426 %, 18.17 %, 2.155 %, 74.05 %]",
+        "[0.273179, 0.282274, 1.12839, 0.719371, 0.818182, 0.879384]"]);
+    let v: Vec<f64> = valeurs_avec(ESSAIS, "meta_analyse(essais)", &["effet", "intervalle"]).join(" ").replace(|c: char| "[],".contains(c), " ").split_whitespace().map(|x| x.parse::<f64>().unwrap()).collect::<Vec<_>>();
+    assert!((v[0].ln() + 0.3240).abs() < 5e-5, "{v:?}");
+    assert!(((v[2] / v[1]).ln() / 3.919928 - 0.1540).abs() < 5e-5, "{v:?}");
+}
+
+#[test]
+fn synthese_autres_mesures() {
+    let cles = ["effet", "intervalle", "p_valeur", "tau", "i2", "prediction"];
+    assert_eq!(valeurs_avec(ESSAIS, "meta_analyse(essais, {\"mesure\": \"risque_relatif\"})", &cles), ["0.737275", "[0.554008, 0.981167]", "0.0365859", "0.219947", "48.41 %", "[0.354351, 1.534]"]);
+    assert_eq!(valeurs_avec(ESSAIS, "meta_analyse(essais, {\"mesure\": \"difference_risques\"})", &["effet", "p_valeur", "q"]), ["-1.37465714267 %", "0.0318976", "9.42173"]);
+    // Des moyennes, avec leur unité ; les noms des études reviennent.
+    let moyennes = "{\"noms\": [\"Lyon\", \"Oslo\", \"Porto\", \"Turin\"], \"effets\": [-3.1 mmHg, -5.4 mmHg, -0.8 mmHg, -4.2 mmHg], \"erreurs_types\": [1.2 mmHg, 1.9 mmHg, 1.1 mmHg, 2.4 mmHg]}";
+    assert_eq!(valeurs(&format!("meta_analyse({moyennes})"), &["etudes", "poids", "p_valeur", "q", "i2"]), ["[\"Lyon\", \"Oslo\", \"Porto\", \"Turin\"]", "[32.14 %, 19.39 %, 34.55 %, 13.91 %]", "0.00478987", "5.46365", "45.09 %"]);
+    assert_eq!(lignes(&format!("quet r <- meta_analyse({moyennes}, {{\"niveau\": 0.9}})\ndist r[\"effet\"].chiffres(6)\ndist r[\"tau\"].chiffres(6)\ndist [r[\"intervalle\"][1].chiffres(6), r[\"intervalle\"][2].chiffres(6)]\ndist [r[\"prediction\"][1].chiffres(6), r[\"prediction\"][2].chiffres(6)]")),
+        ["-2.90421 mmHg", "1.36294 mmHg", "[-4.59768 mmHg, -1.21074 mmHg]", "[-7.89183 mmHg, 2.08341 mmHg]"]);
+    // Rapports déjà publiés, avec leurs intervalles à 95 %.
+    let publies = "{\"rapports\": [0.72, 0.95, 0.60, 0.81], \"intervalles\": [[0.51, 1.02], [0.70, 1.29], [0.38, 0.95], [0.66, 0.99]]}";
+    assert_eq!(valeurs(&format!("meta_analyse({publies})"), &["effet", "intervalle", "p_valeur", "tau", "i2", "remarques"]), ["0.797484", "[0.687938, 0.924474]", "0.00268555", "0.0283727", "3.148 %", "[]"]);
+}
+
+#[test]
+fn synthese_refus_et_limites() {
+    contient("meta_analyse({\"A\": [[5, 10], [0, 12]], \"B\": [[5, 10], [3, 12]]})", &["étude « A »", "case à zéro", "mantel_haenszel"]);
+    contient("meta_analyse({\"A\": [[5, 10], [3, 12]]})", &["au moins 2 études"]);
+    contient("meta_analyse({\"effets\": [1, 2], \"erreurs_types\": [1, 0]})", &["« erreurs_types », valeur 2", "positive"]);
+    contient("meta_analyse({\"effets\": [1, 2], \"erreurs_types\": [1]})", &["2 effets et 1 erreurs-types"]);
+    contient("meta_analyse({\"effets\": [1 mmHg, 2 mmHg], \"erreurs_types\": [1, 1]})", &["unité"]);
+    contient("meta_analyse({\"effets\": [1, 2]})", &["« erreurs_types » ou « intervalles »"]);
+    contient("meta_analyse({\"rapports\": [-0.5, 2], \"erreurs_types\": [1, 1]})", &["un rapport est positif"]);
+    contient("meta_analyse({\"rapports\": [0.5, 2], \"intervalles\": [[0.6, 0.9], [1, 4]]})", &["étude 1", "entre les deux bornes"]);
+    contient("meta_analyse({\"effets\": [1, 2], \"erreurs_types\": [1, 1]}, {\"mesure\": \"risque_relatif\"})", &["« mesure » ne sert qu'avec des tableaux"]);
+    assert_eq!(valeurs("meta_analyse({\"effets\": [3, 3], \"erreurs_types\": [1, 2]})", &["effet", "tau", "i2", "prediction", "indefinis"]),
+        ["3.0", "0.0", "nul", "nul", "[\"intervalle de prédiction indéfini : il faut au moins 3 études\", \"i2 indéfini : toutes les études ont le même effet (division par zéro)\"]"]);
+    // 0.13 au lieu de 1.3 : une faute de frappe se voit à l'intervalle.
+    let r = valeurs("meta_analyse({\"rapports\": [0.95, 0.8], \"intervalles\": [[0.13, 1.29], [0.5, 1.28]]})", &["remarques"]);
+    assert!(r[0].contains("étude 1 : l'effet n'est pas au milieu de son intervalle (en logarithme)"), "{r:?}");
+    assert!(!r[0].contains("étude 2"), "{r:?}");
+}
+
+/// Spector et Mazzeo (1980), repris par Greene et par statsmodels.
+const SPECTOR: &str = "quet spector <- {\"issues\": [0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1, 0, 1], \"facteurs\": {\"GPA\": [2.66, 2.89, 3.28, 2.92, 4.0, 2.86, 2.76, 2.87, 3.03, 3.92, 2.63, 3.32, 3.57, 3.26, 3.53, 2.74, 2.75, 2.83, 3.12, 3.16, 2.06, 3.62, 2.89, 3.51, 3.54, 2.83, 3.39, 2.67, 3.65, 4.0, 3.1, 2.39], \"TUCE\": [20, 22, 24, 12, 21, 17, 17, 21, 25, 29, 20, 23, 23, 25, 26, 19, 25, 19, 23, 25, 22, 28, 14, 26, 24, 27, 17, 24, 21, 23, 21, 19], \"PSI\": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]}}\n";
+
+#[test]
+fn logistique_exemple_publie() {
+    // statsmodels : 2.8261 (1.263), 0.0952 (0.142), 2.3787 (1.065),
+    // constante −13.0213 (4.931) ; −12.890 ; p du modèle 0.001502.
+    assert_eq!(valeurs_avec(SPECTOR, "regression_logistique(spector)", &["sujets", "evenements", "coefficients", "erreurs_types", "p_valeurs"]), [
+        "32", "11",
+        "{constante: -13.0213, GPA: 2.82611, TUCE: 0.0951577, PSI: 2.37869}",
+        "{constante: 4.93132, GPA: 1.26294, TUCE: 0.141554, PSI: 1.06456}",
+        "{constante: 0.00827746, GPA: 0.0252391, TUCE: 0.501434, PSI: 0.0254552}"]);
+    assert_eq!(valeurs_avec(SPECTOR, "regression_logistique(spector)", &["rapports_cotes", "intervalles", "log_vraisemblance", "log_vraisemblance_nulle", "khi2", "ddl", "p_valeur"]), [
+        "{GPA: 16.8797, TUCE: 1.09983, PSI: 10.7907}",
+        "{GPA: [1.42019, 200.624], TUCE: [0.833365, 1.4515], PSI: [1.33934, 86.938]}",
+        "-12.8896", "-20.5917", "15.4042", "3", "0.00150188"]);
+    assert_eq!(lignes(&format!("{SPECTOR}quet p <- regression_logistique(spector)[\"probabilites\"]\ndist [longueur(p), p[1], p[2], p[3], p[4]]")), ["[32, 0.026578, 0.0595013, 0.18726, 0.0259016]"]);
+}
+
+#[test]
+fn logistique_et_tableau() {
+    // Un facteur oui/non : le rapport de cotes de `comparer_risques`.
+    let avant = "quet x <- [vrai] * 17 + [faux] * 28\nquet y <- [vrai] * 12 + [faux] * 5 + [vrai] * 7 + [faux] * 21\nquet m <- regression_logistique({\"issues\": y, \"facteurs\": {\"fumeur\": x}})\nquet t <- comparer_risques({\"cas_exposes\": 12, \"total_exposes\": 17, \"cas_non_exposes\": 7, \"total_non_exposes\": 28})\n";
+    assert_eq!(lignes(&format!("{avant}dist m[\"rapports_cotes\"][\"fumeur\"] = t[\"rapport_cotes\"]\ndist m[\"rapports_cotes\"]")), ["vrai", "{fumeur: 7.2}"]);
+    // Le coefficient suit l'unité du facteur : par an, ou par mois.
+    let ages = |unite: &str, k: f64| format!("{{\"issues\": [0, 0, 1, 0, 1, 1], \"facteurs\": {{\"âge\": [{}]}}}}", [41.0, 45.0, 48.0, 52.0, 55.0, 61.0].map(|a| format!("{} {unite}", a * k)).join(", "));
+    let a = lignes(&format!("dist regression_logistique({})[\"coefficients\"][\"âge\"]", ages("a", 1.0)));
+    assert!(a[0].ends_with(" a⁻¹"), "{a:?}");
+    assert_eq!(lignes(&format!("quet a <- regression_logistique({})\nquet b <- regression_logistique({})\ndist a[\"p_valeurs\"][\"âge\"] = b[\"p_valeurs\"][\"âge\"]", ages("a", 1.0), ages("sem", 100.0))), ["vrai"]);
+}
+
+#[test]
+fn modeles_refus() {
+    let l = |issues: &str, facteurs: &str| format!("regression_logistique({{\"issues\": {issues}, \"facteurs\": {{{facteurs}}}}})");
+    contient(&l("[0, 0, 0, 1, 1, 1]", "\"dose\": [1, 2, 3, 4, 5, 6]"), &["pas de solution finie", "sépare parfaitement"]);
+    contient(&l("[0, 0, 0]", "\"a\": [1, 2, 3]"), &["la même issue chez tous les sujets"]);
+    contient(&l("[0, 1, 0, 1]", "\"a\": [1, 2, 3, 1], \"b\": [5, 5, 5, 5]"), &["facteur « b »", "la même valeur chez tous"]);
+    contient(&l("[0, 1, 0, 1, 1]", "\"a\": [1, 2, 3, 1, 4], \"b\": [3, 5, 7, 3, 9]"), &["facteur « b »", "se déduit exactement"]);
+    contient(&l("[0, 1, 0, 1]", "\"ville\": [\"Lyon\", \"Oslo\", \"Lyon\", \"Oslo\"]"), &["facteur « ville »", "un facteur vrai ou faux par catégorie"]);
+    contient(&l("[0, 1, 0, 1]", "\"a\": [1, 2, 3]"), &["facteur « a »", "3 valeurs pour 4 sujets"]);
+    contient(&l("[0, 1, 0, 2]", "\"a\": [1, 2, 3, 4]"), &["« issues », valeur 4", "vrai (ou 1)"]);
+    contient(&l("[0, 1, 0, 1]", "\"a\": [1, nul, 3, 4]"), &["facteur « a »", "la valeur 2 manque"]);
+    contient(&l("[0, 1, 0, 1]", "\"a\": [70 kg, 65, 80 kg, 71 kg]"), &["facteur « a », valeur 2", "unité"]);
+    contient(&l("[0, 1, 0, 1]", "\"constante\": [1, 2, 3, 4]"), &["celui de la constante du modèle"]);
+    contient(&l("[0, 1, 0, 1]", ""), &["au moins un facteur"]);
+    let c = |evenements: &str, facteurs: &str| format!("modele_cox({{\"temps\": [1, 2, 3, 4], \"evenements\": {evenements}, \"facteurs\": {{{facteurs}}}}})");
+    contient(&c("[0, 0, 0, 0]", "\"a\": [1, 2, 3, 4]"), &["aucun événement"]);
+    contient(&c("[1, 1, 0, 0]", "\"a\": [1, 1, 0, 0]"), &["pas de solution finie"]);
+    contient(&c("[0, 1, 1, 0]", "\"a\": [1, 0, 0, 0]"), &["facteur « a »", "encore suivis au moment des événements"]);
+    contient("modele_cox({\"temps\": [1, 2, 3], \"evenements\": [1, 1, 1], \"facteurs\": {\"a\": [2, 1, 3]}}, {\"egalites\": \"exact\"})", &["\"efron\" ou \"breslow\""]);
+}
+
+#[test]
+fn modeles_trop_grands() {
+    // Un facteur compté dans une unité immense devant ses valeurs : e¹²¹⁴ ne
+    // s'écrit pas, et la borne basse est minuscule. Ni ∞ ni 0 en silence ; en
+    // unités mille fois plus petites, tout s'écrit.
+    let modele = |x: &str| format!("regression_logistique({{\"issues\": [0, 0, 1, 0, 1, 1], \"facteurs\": {{\"dose\": [{x}]}}}})");
+    let cles = ["coefficients", "rapports_cotes", "intervalles", "indefinis"];
+    assert_eq!(valeurs(&modele("0.001, 0.002, 0.003, 0.004, 0.005, 0.006"), &cles), ["{constante: -4.2491, dose: 1214.03}", "{dose: nul}", "{dose: [2.82647×10⁻²⁵⁰, nul]}",
+        "[\"facteur « dose » : rapport ou intervalle indéfini, trop grand ou trop petit pour être écrit : une unité de ce facteur est immense devant ses valeurs — le compter dans une unité plus petite\"]"]);
+    assert_eq!(valeurs(&modele("1, 2, 3, 4, 5, 6"), &cles), ["{constante: -4.2491, dose: 1.21403}", "{dose: 3.36702}", "{dose: [0.562926, 20.1391]}", "[]"]);
+}
+
+/// Les 42 enfants de Freireich et al., avec le logarithme de leurs globules
+/// blancs : données de Kleinbaum et Klein, reprises par l'université de
+/// Virginie, qui donne la sortie de R.
+const GLOBULES: &str = "quet enfants <- {\"temps\": mp[\"temps\"] + temoins[\"temps\"], \"evenements\": mp[\"evenements\"] + temoins[\"evenements\"]}\nquet placebo <- [i >= 21 por cadhuna i in intervalle(42)]\nquet globules <- [2.31, 4.06, 3.28, 3.20, 4.43, 2.80, 2.96, 2.70, 2.60, 2.88, 3.60, 2.16, 2.05, 2.01, 2.32, 2.57, 1.78, 2.20, 2.53, 1.47, 1.45, 2.80, 5.00, 4.91, 4.48, 4.01, 4.36, 2.42, 3.49, 3.97, 3.52, 3.05, 2.32, 3.26, 3.49, 2.12, 1.50, 3.06, 2.30, 2.95, 2.73, 1.97]\n";
+
+#[test]
+fn cox_exemples_publies() {
+    let avant = format!("{REMISSIONS}{GLOBULES}enfants[\"facteurs\"] <- {{\"placebo\": placebo}}\n");
+    // R : 1.5721 (0.4124), 4.817 (2.147 à 10.81), p = 0.000138 ; rapport
+    // des vraisemblances 16.35.
+    assert_eq!(valeurs_avec(&avant, "modele_cox(enfants)", &["sujets", "evenements", "coefficients", "erreurs_types", "rapports_risques", "intervalles", "p_valeurs", "log_vraisemblance", "log_vraisemblance_nulle", "khi2", "ddl", "p_valeur"]), [
+        "42", "30", "{placebo: 1.57213}", "{placebo: 0.412397}", "{placebo: 4.81687}", "{placebo: [2.14651, 10.8093]}", "{placebo: 0.000137754}", "-85.0084", "-93.1843", "16.3517", "1", "5.26092×10⁻⁵"]);
+    assert_eq!(valeurs_avec(&avant, "modele_cox(enfants, {\"egalites\": \"breslow\"})", &["coefficients", "erreurs_types", "khi2"]), ["{placebo: 1.50919}", "{placebo: 0.409564}", "15.2109"]);
+    // R, à deux facteurs : 1.3861 (0.4248) et 1.6909 (0.3359) ; 46.71.
+    let avant = format!("{REMISSIONS}{GLOBULES}enfants[\"facteurs\"] <- {{\"placebo\": placebo, \"globules\": globules}}\n");
+    assert_eq!(valeurs_avec(&avant, "modele_cox(enfants)", &["coefficients", "erreurs_types", "rapports_risques", "intervalles", "khi2", "p_valeur"]), [
+        "{placebo: 1.38608, globules: 1.69089}", "{placebo: 0.424798, globules: 0.335898}", "{placebo: 3.99912, globules: 5.42431}",
+        "{placebo: [1.73931, 9.19505], globules: [2.8082, 10.4776]}", "46.7123", "7.18695×10⁻¹¹"]);
+    // Therneau, « validate » du paquet survival : ln((3 + √33) / 2) =
+    // 1.475285, vraisemblances −3.824750 et −4.564348.
+    let petit = "{\"temps\": [1 sem, 1 sem, 6 sem, 6 sem, 8 sem, 9 sem], \"evenements\": [1, 0, 1, 1, 0, 1], \"facteurs\": {\"x\": [1, 1, 1, 0, 0, 0]}}";
+    assert_eq!(valeurs(&format!("modele_cox({petit}, {{\"egalites\": \"breslow\"}})"), &["coefficients", "log_vraisemblance", "log_vraisemblance_nulle"]), ["{x: 1.47528}", "-3.82475", "-4.56435"]);
+    assert_eq!(valeurs(&format!("modele_cox({petit})"), &["coefficients", "log_vraisemblance", "log_vraisemblance_nulle"]), ["{x: 1.67686}", "-3.35897", "-4.27667"]);
+}
+
 // ─── Les pages ───────────────────────────────────────────────────────────
 
 /// Ancre d'un titre, comme GitHub la fabrique.

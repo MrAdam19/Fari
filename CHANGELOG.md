@@ -61,6 +61,10 @@ diagnostic, ni dose, ni conseil, ni catégorie.
   plasma), `ph_sang` (Henderson-Hasselbalch).
 - **Cellule et énergie** : `influx_nerveux` (modèle de Hodgkin et Huxley),
   `constante_espace`, `quotient_respiratoire`, `depense_energie` (Weir).
+- **Synthèse et modèles** : `meta_analyse` (DerSimonian et Laird, effet fixe,
+  hétérogénéité, intervalle de prédiction ; tableaux d'effectifs, différences
+  ou rapports déjà publiés), `regression_logistique`, `modele_cox` (Efron ou
+  Breslow). Un coefficient infini est une erreur, dite clairement.
 - **Documentation** : une page d'accueil et trois pages par thème,
   [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
   [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md) et

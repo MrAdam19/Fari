@@ -57,13 +57,18 @@ pub(super) fn rapport(x: f64) -> Value {
     Value::Float(arrondi_sig(x, 6))
 }
 
-/// Valeur p. Sous 0.0001, une grandeur sans unité : un réel s'affiche avec
-/// dix décimales, et 7.8×10⁻²² deviendrait « 0.0 ».
-pub(super) fn probabilite(p: f64) -> Value {
-    if p == 0.0 || p >= 1e-4 {
-        return rapport(p);
+/// Nombre à six chiffres. Sous 0.0001, une grandeur sans unité : un réel
+/// s'affiche avec dix décimales, et 7.8×10⁻²² deviendrait « 0.0 ».
+pub(super) fn reel(x: f64) -> Value {
+    if x == 0.0 || x.abs() >= 1e-4 {
+        return rapport(x);
     }
-    g_toujours(Grandeur::new(arrondi_sig(p, 6), Unite::default()))
+    g_toujours(Grandeur::new(arrondi_sig(x, 6), Unite::default()))
+}
+
+/// Valeur p.
+pub(super) fn probabilite(p: f64) -> Value {
+    reel(p)
 }
 
 /// Valeur et intervalle d'une mesure (`nul` s'ils n'existent pas) ; la raison

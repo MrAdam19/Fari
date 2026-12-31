@@ -1,0 +1,30 @@
+# Synthèse d'études et modèles de plusieurs facteurs.
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/modeles.fari
+
+dire "Quatre études, un effet moyen"
+quet etudes <- {"Lyon": [[12, 88], [20, 80]], "Oslo": [[30, 170], [41, 159]], "Porto": [[8, 42], [9, 41]], "Turin": [[25, 275], [52, 248]]}
+quet m <- meta_analyse(etudes, {"mesure": "risque_relatif"})
+por cadhuna i in intervalle(longueur(m["etudes"]))
+    dire "  {m["etudes"][i + 1]} : {arrondir(m["effets"][i + 1], 2)}, poids {m["poids"][i + 1]}"
+ci fine
+dire "  ensemble : {arrondir(m["effet"], 2)} ({arrondir(m["intervalle"][1], 2)} à {arrondir(m["intervalle"][2], 2)})"
+dire "  dispersion que le hasard n'explique pas : {m["i2"]}"
+
+dire ""
+dire "Un même facteur, seul puis avec l'âge"
+quet ages <- [34, 41, 45, 48, 50, 52, 55, 57, 60, 62, 65, 68, 70, 73, 38, 44, 59, 66]
+quet fume <- [0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1]
+quet malade <- [0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0]
+quet seul <- regression_logistique({"issues": malade, "facteurs": {"fumeur": fume}})
+quet deux <- regression_logistique({"issues": malade, "facteurs": {"fumeur": fume, "âge": ages}})
+dire "  fumeur seul : rapport de cotes {arrondir(seul["rapports_cotes"]["fumeur"], 2)}"
+dire "  à âge égal : {arrondir(deux["rapports_cotes"]["fumeur"], 2)}"
+dire "  dix-huit personnes, c'est peu : de {arrondir(deux["intervalles"]["fumeur"][1], 1)} à {arrondir(deux["intervalles"]["fumeur"][2], 1)}"
+
+dire ""
+dire "Des durées de suivi : le modèle de Cox"
+quet suivi <- {"temps": [5 sem, 8 sem, 9 sem, 12 sem, 15 sem, 16 sem, 20 sem, 24 sem, 25 sem, 30 sem], "evenements": [vrai, vrai, faux, vrai, vrai, faux, vrai, vrai, faux, faux]}
+suivi["facteurs"] <- {"groupe B": [vrai, vrai, faux, vrai, faux, vrai, faux, faux, vrai, faux]}
+quet c <- modele_cox(suivi)
+dire "  rapport des risques : {arrondir(c["rapports_risques"]["groupe B"], 2)}, p = {arrondir(c["p_valeurs"]["groupe B"], 2)}"

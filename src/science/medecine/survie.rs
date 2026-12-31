@@ -33,18 +33,23 @@ pub(super) fn suivis(v: Option<&Value>, quoi: &str, modele: Option<&Grandeur>) -
             return Err(err(format!("{quoi} : « temps », valeur {} : un temps de suivi ne peut pas être négatif, reçu {}", i + 1, t.afficher())));
         }
     }
-    let evenements = elements(Some(&lus[1]), quoi, "« evenements »")?.iter().enumerate().map(|(i, x)| match x {
-        Value::Bool(b) => Ok(*b),
-        Value::Int(0) => Ok(false),
-        Value::Int(1) => Ok(true),
-        _ => Err(err(format!("{quoi} : « evenements », valeur {} : vrai (ou 1) si l'événement a eu lieu, faux (ou 0) si le suivi s'est arrêté avant, reçu {}", i + 1, montrer(x)))),
-    }).collect::<FariResult<Vec<bool>>>()?;
+    let evenements = oui_ou_non(&lus[1], quoi, "« evenements »", "si l'événement a eu lieu", "si le suivi s'est arrêté avant")?;
     if temps.len() != evenements.len() {
         let s = if evenements.len() > 1 { "s" } else { "" };
         return Err(err(format!("{quoi} : {} temps et {} événement{s} — il en faut un de chaque par sujet, dans le même ordre", temps.len(), evenements.len())));
     }
     // 21 j et 3 sem sont la même durée, malgré l'arrondi de la conversion.
     Ok(Lus { suivis: temps.iter().map(|t| arrondi_sig(t.v, 12)).zip(evenements).collect(), modele: temps[0].clone() })
+}
+
+/// Liste de vrai (ou 1) et de faux (ou 0).
+pub(super) fn oui_ou_non(v: &Value, quoi: &str, nom: &str, oui: &str, non: &str) -> FariResult<Vec<bool>> {
+    elements(Some(v), quoi, nom)?.iter().enumerate().map(|(i, x)| match x {
+        Value::Bool(b) => Ok(*b),
+        Value::Int(0) => Ok(false),
+        Value::Int(1) => Ok(true),
+        _ => Err(err(format!("{quoi} : {nom}, valeur {} : vrai (ou 1) {oui}, faux (ou 0) {non}, reçu {}", i + 1, montrer(x)))),
+    }).collect()
 }
 
 /// Courbe de survie et sa médiane.

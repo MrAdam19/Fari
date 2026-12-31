@@ -7,8 +7,9 @@
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
 Ce que vaut un test, un jugement ou une méthode de mesure ; comparer des
-groupes ; durées de survie ; nombre de sujets d'une étude. Les règles
-communes (unités, cases à zéro, intervalles) et les autres pages sont dans
+groupes ; durées de survie ; nombre de sujets d'une étude ; synthèse de
+plusieurs études ; modèles de plusieurs facteurs. Les règles communes
+(unités, cases à zéro, intervalles) et les autres pages sont dans
 [`MEDECINE.md`](MEDECINE.md).
 
 - [Performance d'un test](#performance-dun-test)
@@ -27,6 +28,9 @@ communes (unités, cases à zéro, intervalles) et les autres pages sont dans
 - [Test du log-rank](#test-du-log-rank)
 - [Rapport des risques instantanés](#rapport-des-risques-instantanés)
 - [Combien de sujets ?](#combien-de-sujets-)
+- [Synthèse d'études](#synthèse-détudes)
+- [Régression logistique](#régression-logistique)
+- [Modèle de Cox](#modèle-de-cox)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -642,7 +646,8 @@ est-il plus fréquent dans le premier groupe ? L'exemple est ci-dessus.
 Les deux estimations sont proches quand le rapport est voisin de 1. Dans
 les simulations de Berry, Kitchin et Mock (1991), la première était la moins
 biaisée des deux ; au-delà d'un rapport de 3 (ou sous ⅓), les deux se
-trompent, et il faut un modèle de Cox. C'est le cas de cet exemple.
+trompent, et il faut un [modèle de Cox](#modèle-de-cox). C'est le cas de
+cet exemple.
 
 **Limites.** Un seul nombre ne résume bien deux courbes que si le rapport
 des risques reste le même pendant tout le suivi. Ce n'est ni un rapport de
@@ -804,6 +809,176 @@ ou que les groupes sont très inégaux.
 
 Sources : Schoenfeld, 1981 et 1983 ; Freedman, 1982.
 
+## Synthèse d'études
+
+`meta_analyse(etudes)` : réunir plusieurs études sur la même question en un
+seul effet moyen. Trois façons de donner les études :
+
+| Ce qu'on a | À écrire |
+|------------|----------|
+| des effectifs | `{"Étude A": [[cas, non-cas], [cas, non-cas]], …}`, exposés (ou traités) d'abord ; `mesure` : `"rapport_cotes"` (par défaut), `"risque_relatif"` ou `"difference_risques"` |
+| des différences, avec ou sans unité | `{"effets": […], "erreurs_types": […]}` ou `{"effets": […], "intervalles": [[b, h], …]}` |
+| des rapports (de cotes, de risques…) | `{"rapports": […], "intervalles": [[b, h], …]}` ou `{"rapports": […], "erreurs_types": […]}`, erreurs-types des **logarithmes** |
+
+> Formules (DerSimonian et Laird, 1986), avec yᵢ l'effet de l'étude i, sᵢ son
+> erreur-type et wᵢ = 1/sᵢ² : effet fixe ȳ = Σwᵢyᵢ / Σwᵢ ;
+> Q = Σwᵢ(yᵢ − ȳ)² ; τ² = (Q − (k − 1)) / (Σwᵢ − Σwᵢ²/Σwᵢ), ou 0 si c'est
+> négatif ; effet aléatoire : même moyenne, avec les poids 1/(sᵢ² + τ²).
+> I² = (Q − (k − 1)) / Q (Higgins et Thompson, 2002). Les rapports sont
+> calculés sur leurs logarithmes, puis remis en rapports.
+
+```
+quet essais <- [[[5, 151], [8, 66]], [[5, 298], [17, 286]], [[12, 553], [9, 468]], [[69, 1501], [94, 1471]], [[9, 94], [11, 94]], [[313, 4346], [352, 4298]]]
+quet m <- meta_analyse(essais)
+dist [m["effet"], m["intervalle"]]               # → [0.723253, [0.534811, 0.978091]]
+dist m["poids"]                                  # → [5.918 %, 7.420 %, 9.398 %, 29.48 %, 8.554 %, 39.23 %]
+dist [m["i2"], m["tau"], m["p_heterogeneite"]]   # → [48.34 %, 0.232306, 0.0848946]
+dist m["prediction"]                             # → [0.33359, 1.56808]
+dist [m["effet_fixe"], m["intervalle_fixe"]]     # → [0.820906, [0.716551, 0.940459]]
+```
+
+Ces six essais sont l'exemple de DerSimonian et Kacker (2007), qui trouvent
+−0,3240 pour le logarithme de l'effet, 0,1540 pour son erreur-type et
+0,2323 pour τ : les mêmes nombres.
+
+- `effet` suppose que le véritable effet **varie** d'une étude à l'autre
+  (autres lieux, autres personnes) : c'est la moyenne de ces effets, et
+  `tau` leur écart type.
+- `effet_fixe` suppose que toutes les études mesurent **le même** effet. Les
+  grandes études y comptent plus : ici, la dernière pèse 74 %, au lieu de
+  39 %.
+- `i2` est la part de la dispersion que le hasard n'explique pas ;
+  `prediction` dit où tomberait l'effet d'une étude de plus (Higgins et al.,
+  2009). Il est bien plus large que l'intervalle de la moyenne : ici, il
+  contient 1.
+
+```
+quet publies <- {"rapports": [0.72, 0.95, 0.60, 0.81], "intervalles": [[0.51, 1.02], [0.70, 1.29], [0.38, 0.95], [0.66, 0.99]]}
+quet m <- meta_analyse(publies)
+dist [m["effet"], m["intervalle"], m["i2"]]      # → [0.797484, [0.687938, 0.924474], 3.148 %]
+dist meta_analyse({"A": [[5, 10], [0, 12]], "B": [[5, 10], [3, 12]]})   # → ✦ case à zéro
+```
+
+Les intervalles des études sont lus comme des intervalles à 95 % ; sinon,
+écrire `{"niveau_etudes": 0.9}`. Un effet loin du milieu de son intervalle
+est signalé dans `remarques` : c'est souvent une faute de copie.
+
+**Limites.** Une moyenne ne vaut pas mieux que les études qu'elle réunit, ni
+que la façon de les choisir : les études sans résultat net sont moins
+souvent publiées, et Fari ne peut pas le voir. Avec peu d'études, τ est mal
+connu et l'intervalle est trop étroit. Le test d'hétérogénéité voit mal les
+différences quand les études sont peu nombreuses. I² ne dit pas si les
+effets diffèrent beaucoup : `tau` et `prediction` le disent. Une étude avec
+une case à zéro est refusée : Fari n'ajoute pas ½ en silence ;
+[`mantel_haenszel`](EPIDEMIOLOGIE.md#mantel-et-haenszel) l'accepte.
+
+Sources : DerSimonian et Laird, 1986 ; DerSimonian et Kacker, 2007 ; Higgins
+et Thompson, 2002 ; Higgins, Thompson et Spiegelhalter, 2009 ;
+documentation du paquet R metafor.
+
+## Régression logistique
+
+`regression_logistique({"issues", "facteurs"})` : une issue, oui ou non,
+selon **plusieurs** facteurs à la fois. Le rapport de cotes d'un facteur est
+alors calculé à valeurs égales des autres.
+
+> Modèle : ln(p / (1 − p)) = b₀ + b₁x₁ + b₂x₂ + … Les coefficients rendent
+> les données les plus vraisemblables (maximum de vraisemblance, par la
+> méthode de Newton). Rapport de cotes d'un facteur : eᵇ ; intervalle :
+> e^(b ± z·s) ; valeurs p de Wald, par b / s.
+
+```
+quet ages <- [34, 41, 45, 48, 50, 52, 55, 57, 60, 62, 65, 68, 70, 73, 38, 44, 59, 66]
+quet fume <- [0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1]
+quet malade <- [0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0]
+quet m <- regression_logistique({"issues": malade, "facteurs": {"âge": [x * (1 a) por cadhuna x in ages], "fumeur": fume}})
+dist m["coefficients"]                           # → {constante: -5.6925, âge: 0.0882802 a⁻¹, fumeur: 1.23019}
+dist m["rapports_cotes"]                         # → {âge: 1.09229, fumeur: 3.42187}
+dist m["intervalles"]                            # → {âge: [0.981521, 1.21557], fumeur: [0.391922, 29.8763]}
+dist m["p_valeurs"]["fumeur"]                    # → 0.26583
+dist [m["khi2"], m["ddl"], m["p_valeur"]]        # → [5.08789, 2, 0.078556]
+```
+
+- Un facteur est une liste de mesures, ou de `vrai` et `faux` (1 et 0), dans
+  l'ordre des sujets. Pour des catégories, écrire un facteur vrai ou faux
+  par catégorie, sauf une, à laquelle les autres sont comparées.
+- Le rapport de cotes d'une mesure est celui d'**une unité** de plus : ici,
+  1,09 par an, soit 1,09¹⁰ ≈ 2,4 pour dix ans.
+- Si le facteur est compté dans une unité immense devant ses valeurs (des
+  grammes pour des nanogrammes), son rapport peut dépasser ce qu'un nombre
+  peut écrire : il vaut alors `nul`, et `indefinis` dit pourquoi.
+- `khi2`, `ddl` et `p_valeur` comparent le modèle entier à un modèle sans
+  aucun facteur (rapport des vraisemblances).
+- `probabilites` est la probabilité calculée pour chaque sujet de l'étude ;
+  [`courbe_roc`](#courbe-roc) peut la juger.
+
+Avec un seul facteur oui ou non, on retrouve le rapport de cotes de
+[`comparer_risques`](EPIDEMIOLOGIE.md#comparer-des-risques) et son
+intervalle.
+
+**Limites.** Il faut assez d'événements pour chaque facteur : avec moins
+d'une dizaine, les coefficients et leurs intervalles sont peu fiables
+(Peduzzi et al., 1996) ; les 8 malades de l'exemple ne suffisent pas pour
+deux facteurs. Le modèle suppose que chaque unité de plus a le même effet, et
+qu'un facteur n'en change pas un autre. Il ne corrige que les facteurs
+qu'on lui donne, et ne prouve pas une cause. Un rapport de cotes n'est pas
+un risque relatif quand l'événement est fréquent. Si un facteur sépare
+parfaitement les malades des autres, le coefficient serait infini : c'est
+une erreur, dite clairement. Les probabilités décrivent les sujets de
+l'étude ; ce ne sont pas des prévisions pour une personne.
+
+Sources : Cox, 1958 ; documentation de SAS/STAT, PROC LOGISTIC (existence
+d'une solution) ; statsmodels (exemple de Spector et Mazzeo) ; Peduzzi et
+al., 1996.
+
+## Modèle de Cox
+
+`modele_cox({"temps", "evenements", "facteurs"})` : la même idée pour des
+durées de suivi. Les temps et les événements s'écrivent comme pour
+[`kaplan_meier`](#courbe-de-survie), les facteurs comme pour
+[`regression_logistique`](#régression-logistique).
+
+> Modèle (Cox, 1972) : le risque instantané est h₀(t)·e^(b₁x₁ + b₂x₂ + …), où
+> h₀, le risque de base, peut avoir n'importe quelle forme. À chaque
+> événement, on compare le sujet touché à tous ceux encore suivis ; les
+> coefficients rendent ces comparaisons les plus vraisemblables. Événements
+> à la même date : Efron (1977), comme R, ou `{"egalites": "breslow"}`
+> (Breslow, 1974).
+
+```
+quet temps <- [6, 6, 6, 6, 7, 9, 10, 10, 11, 13, 16, 17, 19, 20, 22, 23, 25, 32, 32, 34, 35, 1, 1, 2, 2, 3, 4, 4, 5, 5, 8, 8, 8, 8, 11, 11, 12, 12, 15, 17, 22, 23]
+quet rechute <- [1, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0] + [1 por cadhuna i in intervalle(21)]
+quet placebo <- [i >= 21 por cadhuna i in intervalle(42)]
+quet globules <- [2.31, 4.06, 3.28, 3.20, 4.43, 2.80, 2.96, 2.70, 2.60, 2.88, 3.60, 2.16, 2.05, 2.01, 2.32, 2.57, 1.78, 2.20, 2.53, 1.47, 1.45, 2.80, 5.00, 4.91, 4.48, 4.01, 4.36, 2.42, 3.49, 3.97, 3.52, 3.05, 2.32, 3.26, 3.49, 2.12, 1.50, 3.06, 2.30, 2.95, 2.73, 1.97]
+quet seul <- modele_cox({"temps": temps, "evenements": rechute, "facteurs": {"placebo": placebo}})
+dist [seul["rapports_risques"], seul["intervalles"]]   # → [{placebo: 4.81687}, {placebo: [2.14651, 10.8093]}]
+quet deux <- modele_cox({"temps": temps, "evenements": rechute, "facteurs": {"placebo": placebo, "globules": globules}})
+dist deux["rapports_risques"]                    # → {placebo: 3.99912, globules: 5.42431}
+dist [deux["khi2"], deux["ddl"], deux["p_valeur"]]   # → [46.7123, 2, 7.18695×10⁻¹¹]
+```
+
+Ce sont les 42 enfants de la [courbe de survie](#courbe-de-survie), avec le
+logarithme de leurs globules blancs (données du manuel de Kleinbaum et
+Klein). R donne les mêmes nombres : 4,817 (2,147 à 10,81), puis 3,999 et
+5,424. À globules égaux, le rapport passe de 4,8 à 4,0 : une partie de
+l'écart entre les deux groupes venait des globules.
+
+`rapports_risques` est un rapport de risques **instantanés**, pour une unité
+de plus du facteur. `khi2` compare le modèle entier à un modèle sans
+facteur.
+
+**Limites.** Le rapport des risques doit rester le même pendant tout le
+suivi : si deux courbes de `kaplan_meier` se croisent, le modèle ne convient
+pas. Fari ne le vérifie pas. Les facteurs sont ceux du début du suivi. Pour
+le reste, mêmes limites que la régression logistique : assez d'événements
+par facteur (Peduzzi et al., 1995), pas de preuve d'une cause, et une erreur
+claire si un coefficient serait infini. Le modèle ne donne pas la durée de
+vie d'une personne.
+
+Sources : Cox, 1972 ; Efron, 1977 ; Breslow, 1974 ; Peduzzi et al., 1995 ;
+Therneau, « validate » du paquet R survival (exemples calculés à la main) ;
+université de Virginie, *Statistical Modeling Examples in R*.
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Valeurs acceptées |
@@ -833,6 +1008,13 @@ Sources : Schoenfeld, 1981 et 1983 ; Freedman, 1982.
 | | `rapport`, `methode` | aucune | plus de 0, sauf 1 ; `"schoenfeld"` (par défaut) ou `"freedman"` |
 | les trois comparaisons | `puissance`, `alpha` | aucune, ou `%` | entre 0 et 1, exclus ; `puissance` > `alpha` |
 | | `ratio`, `sujets`, `bilateral`, `apparies` | aucune | 0,01 à 100 ; effectifs entiers ; `vrai` ou `faux` |
+| `meta_analyse` | tableaux | aucune (effectifs entiers) | 2 × 2, exposés d'abord ; au moins 2 études |
+| | `effets`, `erreurs_types` | la même sorte partout, ou aucune | erreurs-types positives |
+| | `rapports` | aucune | plus de 0 |
+| | `intervalles` | comme les effets | [basse, haute], l'effet entre les deux |
+| `regression_logistique` | `issues` | aucune | `vrai` ou 1, `faux` ou 0 ; les deux au moins une fois |
+| `modele_cox` | `temps`, `evenements` | comme `kaplan_meier` | au moins un événement |
+| les deux modèles | `facteurs` | libre ; dans un facteur, la même sorte partout, ou aucune | nombres, ou `vrai` et `faux` ; un par sujet |
 | tous les intervalles | `niveau` | aucune, ou `%` ; 95 % sinon | entre 0 et 1, exclus |
 
 Une mesure manquante (`nul`) dans une liste est une erreur : Fari ne
@@ -849,8 +1031,8 @@ celle de R 4.7.0 ; le manuel de statistique du NIST ; un article de SUGI 22
 (kappa pondéré) ; le code des paquets R epiR et contingencytables.
 Les tests de Fari recalculent leurs exemples chiffrés. Les tests de
 comparaison de groupes, le nombre de sujets et la puissance ont aussi été
-comparés à SciPy, et la survie à statsmodels, sur des données tirées au
-hasard.
+comparés à SciPy ; la survie, les modèles et la synthèse d'études, à
+statsmodels, sur des données tirées au hasard.
 
 Pour les autres articles, seuls la référence et, quand il existe, le résumé
 ont été vérifiés (dans PubMed le plus souvent), pas le texte complet. C'est
@@ -953,3 +1135,33 @@ sur le nombre de sujets (Casagrande, Fleiss, Schoenfeld, Freedman).
   [doi:10.1002/sim.4780010204](https://doi.org/10.1002/sim.4780010204).
 - Paquets R epiR (`epi.sssimpleestb`, `epi.sscomps`) et powerSurvEpi
   (`ssizeCT`), code et documentation ; NIST, 7.2.4.2.
+- R. DerSimonian et N. Laird, Control Clin Trials, 1986, 7:177-188,
+  [doi:10.1016/0197-2456(86)90046-2](https://doi.org/10.1016/0197-2456%2886%2990046-2).
+- R. DerSimonian et R. Kacker, Contemp Clin Trials, 2007, 28:105-114,
+  [doi:10.1016/j.cct.2006.04.004](https://doi.org/10.1016/j.cct.2006.04.004).
+- J. P. T. Higgins et S. G. Thompson, Stat Med, 2002, 21:1539-1558,
+  [doi:10.1002/sim.1186](https://doi.org/10.1002/sim.1186).
+- J. P. T. Higgins, S. G. Thompson et D. J. Spiegelhalter, J R Stat Soc A,
+  2009, 172:137-159,
+  [doi:10.1111/j.1467-985X.2008.00552.x](https://doi.org/10.1111/j.1467-985X.2008.00552.x).
+- W. Viechtbauer, J Stat Softw, 2010, 36(3),
+  [doi:10.18637/jss.v036.i03](https://doi.org/10.18637/jss.v036.i03), et le
+  site du paquet metafor.
+- D. R. Cox, J R Stat Soc B, 1958, 20:215-232,
+  [doi:10.1111/j.2517-6161.1958.tb00292.x](https://doi.org/10.1111/j.2517-6161.1958.tb00292.x),
+  et 1972, 34:187-202,
+  [doi:10.1111/j.2517-6161.1972.tb00899.x](https://doi.org/10.1111/j.2517-6161.1972.tb00899.x).
+- L. C. Spector et M. Mazzeo, J Econ Educ, 1980, 11:37-44,
+  [doi:10.1080/00220485.1980.10844952](https://doi.org/10.1080/00220485.1980.10844952).
+- N. Breslow, Biometrics, 1974, 30:89,
+  [doi:10.2307/2529620](https://doi.org/10.2307/2529620).
+- B. Efron, J Am Stat Assoc, 1977, 72:557-565,
+  [doi:10.1080/01621459.1977.10480613](https://doi.org/10.1080/01621459.1977.10480613).
+- P. Peduzzi et al., J Clin Epidemiol, 1995, 48:1503-1510,
+  [doi:10.1016/0895-4356(95)00048-8](https://doi.org/10.1016/0895-4356%2895%2900048-8),
+  et 1996, 49:1373-1379,
+  [doi:10.1016/S0895-4356(96)00236-3](https://doi.org/10.1016/S0895-4356%2896%2900236-3).
+- T. Therneau, paquet R survival : vignette `validate`, aide de `coxph`.
+- University of Virginia Library, *Statistical Modeling Examples in R*,
+  « Survival Analysis » : les données de Freireich avec les globules blancs,
+  d'après le manuel de Kleinbaum et Klein.
