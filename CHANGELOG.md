@@ -34,6 +34,12 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   imparfait), `annees_vie_perdues` (jusqu'à une limite d'âge, ou selon la table
   de l'OMS), `biais_publication` (Egger, Begg, études ajoutées par symétrie) et
   `tracer_entonnoir`.
+- **Médecine, physique de l'imagerie**, avec une nouvelle page,
+  [`IMAGERIE.md`](IMAGERIE.md) : `attenuation_rayons_x` (dix matières, tableaux
+  du NIST, de 10 keV à 1 MeV), `unites_hounsfield`, `frequence_larmor`,
+  `signal_irm` (écho de spin, inversion, écho de gradient), `echo_ultrasons`,
+  `reflexion_ultrasons` et `doppler_sang` (avec le repliement). Aucune dose de
+  rayonnement.
 
 ## 2.33.0 (2026-12-30) — Médecine
 

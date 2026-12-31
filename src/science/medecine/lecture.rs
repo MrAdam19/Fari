@@ -317,12 +317,22 @@ pub(super) fn borner((bas, haut): (f64, f64), (min, max): (f64, f64), quoi: &str
     (bas.max(min), haut.min(max))
 }
 
+/// Grandeur calculée, affichée avec `n` chiffres (sauf si une incertitude
+/// les fixe) ; la valeur garde ses douze chiffres.
+pub(super) fn chiffres(g: Grandeur, n: u8) -> Value {
+    g_toujours(Grandeur { v: arrondi_sig(g.v, 12), chiffres: Some(n), ..g })
+}
+
+/// Résultat sans unité : un nombre à six chiffres, ou une mesure si une
+/// incertitude l'accompagne.
+pub(super) fn nombre(g: Grandeur) -> Value {
+    if g.inc.is_empty() { reel(g.v) } else { resultat(g) }
+}
+
 /// Écart d'une mesure à une autre, à quatre chiffres, dans l'unité des
 /// écarts (des °C se comparent en K).
 pub(super) fn court(x: f64, unite: &Unite) -> Value {
-    let mut g = Grandeur::new(arrondi_sig(x, 12), unite.clone());
-    g.chiffres = Some(4);
-    g_toujours(g)
+    chiffres(Grandeur::new(x, unite.clone()), 4)
 }
 
 /// Unité de la différence de deux mesures d'une série.
@@ -427,6 +437,25 @@ pub(super) fn nombre_ou(v: &mut Option<Value>, nom: &str, defaut: f64, (min, max
         Some(g) if g.unite.est_vide() && (min..=max).contains(&g.v) => Ok(g.brute()),
         _ => Err(err(format!("{quoi} : {nom} : nombre sans unité de {min} à {max} attendu, reçu {}", montrer(&v)))),
     }
+}
+
+/// Angle de 0° à 180°, en radians. `60°` est un nombre de radians dans Fari ;
+/// `60` tout court est refusé, car c'est presque toujours un degré oublié.
+pub(super) fn angle(v: &Value, quoi: &str) -> FariResult<Grandeur> {
+    let refuse = |pourquoi: String| Err(err(format!("{quoi} : « angle » : {pourquoi}")));
+    let g = match v {
+        Value::Int(n) if *n != 0 => return refuse(format!("un angle s'écrit avec son unité ({n}° ou 1.05 rad), reçu {n} sans unité")),
+        Value::Int(_) | Value::Float(_) | Value::Fraction(_) | Value::Sym(_) | Value::Science(_) => en_grandeur(v),
+        _ => None,
+    };
+    let radians = g.and_then(|g| if g.unite.est_vide() { Some(g) } else if g.unite.a_des_angles() { nombre_en(&g, "rad").ok() } else { None });
+    let Some(x) = radians else { return refuse(format!("angle attendu (60° ou 1.05 rad), reçu {}", montrer(v))) };
+    if !(-1e-12..=std::f64::consts::PI + 1e-12).contains(&x.v) {
+        let oubli = matches!(v, Value::Float(_)) && (0.0..=180.0).contains(&x.v);
+        let aide = if oubli { format!(" — un nombre sans unité est en radians : écrire {}°", fmt_nombre(x.v)) } else { String::new() };
+        return refuse(format!("de 0° à 180° attendu, reçu {}°{aide}", fmt_nombre(arrondi_sig(x.v.to_degrees(), 6))));
+    }
+    Ok(x.brute())
 }
 
 /// Rang du mot choisi parmi `mots` ; le premier si rien n'est écrit.

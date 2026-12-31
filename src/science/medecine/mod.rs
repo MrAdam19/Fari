@@ -1,11 +1,12 @@
-//! Médecine : biostatistique, épidémiologie, physiologie.
+//! Médecine : biostatistique, épidémiologie, physiologie, physique de
+//! l'imagerie.
 //!
 //! Outil de calcul et d'apprentissage, pas de soin : les fonctions rendent
 //! des nombres, jamais un avis (ni « normal », ni catégorie, ni conseil).
 //! Une donnée impossible est une erreur ; une mesure qui n'existe pas à
 //! cause d'une case à zéro vaut `nul`, avec la raison ; aucune correction
 //! n'est ajoutée en silence. Formules, sources et limites : `MEDECINE.md`
-//! et ses trois pages, une par thème.
+//! et ses quatre pages, une par thème.
 
 pub mod api;
 mod biostatistique;
@@ -22,6 +23,7 @@ mod etudes;
 mod fiabilite;
 mod figures;
 pub(crate) mod groupes;
+mod irm;
 mod juges;
 mod lecture;
 mod liens;
@@ -33,6 +35,7 @@ mod physiologie;
 mod populations;
 mod publication;
 pub mod puissance;
+mod rayons;
 mod regression;
 mod regressions;
 mod rein;
@@ -43,3 +46,4 @@ pub mod strates;
 mod survie;
 mod synthese;
 pub mod taux;
+mod ultrasons;

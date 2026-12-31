@@ -1138,7 +1138,7 @@ fn ancre(titre: &str) -> String {
 fn pages_completes() {
     let racine = env!("CARGO_MANIFEST_DIR");
     let lire = |f: &str| std::fs::read_to_string(format!("{racine}/{f}")).unwrap_or_else(|_| panic!("{f} introuvable"));
-    let pages = ["MEDECINE.md", "BIOSTATISTIQUE.md", "EPIDEMIOLOGIE.md", "PHYSIOLOGIE.md"];
+    let pages = ["MEDECINE.md", "BIOSTATISTIQUE.md", "EPIDEMIOLOGIE.md", "PHYSIOLOGIE.md", "IMAGERIE.md"];
     for page in pages {
         let texte = lire(page);
         assert!(texte.starts_with("# Médecine en Fari"), "{page} commence par « {} »", texte.lines().next().unwrap_or_default());

@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, physiologie as p, populations as o, publication as w, regression as v, rein as r, respiration as a, risques as k, survie as s, synthese as m};
+use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, irm as i, physiologie as p, populations as o, publication as w, rayons as x, regression as v, rein as r, respiration as a, risques as k, survie as s, synthese as m, ultrasons as u};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -93,4 +93,12 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["constante_espace"], l::constante_espace, Toujours),
     (&["quotient_respiratoire"], l::quotient_respiratoire, Toujours),
     (&["depense_energie", "dépense_énergie"], l::depense_energie, Toujours),
+    // Physique de l'imagerie
+    (&["attenuation_rayons_x", "atténuation_rayons_x"], x::attenuation_rayons_x, Toujours),
+    (&["unites_hounsfield", "unités_hounsfield"], x::unites_hounsfield, Toujours),
+    (&["frequence_larmor", "fréquence_larmor"], i::frequence_larmor, Toujours),
+    (&["signal_irm"], i::signal_irm, Toujours),
+    (&["echo_ultrasons", "écho_ultrasons"], u::echo_ultrasons, Toujours),
+    (&["reflexion_ultrasons", "réflexion_ultrasons"], u::reflexion_ultrasons, Toujours),
+    (&["doppler_sang"], u::doppler_sang, Toujours),
 ];

@@ -1,0 +1,45 @@
+# Physique de l'imagerie : pourquoi une image montre ce qu'elle montre.
+# Outil de calcul et d'apprentissage, pas de soin ; T1 et T2 : AIEA, à 1.5 T.
+# Lancer : fari exemples/medecine/imagerie.fari
+
+dire "1. Rayons X : l'os se voit mieux à basse énergie"
+por cadhuna e in [30 keV, 60 keV, 100 keV]
+    quet chair <- attenuation_rayons_x(e, {"muscle": 10 cm})
+    quet avec_os <- attenuation_rayons_x(e, {"muscle": 9 cm, "os": 1 cm})
+    dire "   {e} : il passe {chair['transmission']} sans os, {avec_os['transmission']} avec 1 cm d'os"
+ci fine
+
+dire ""
+dire "2. Scanner : les unités de Hounsfield à 70 keV"
+por cadhuna tissu in ["air", "graisse", "eau", "muscle", "os"]
+    dire "   {tissu} : {unites_hounsfield(70 keV, tissu)}"
+ci fine
+
+dire ""
+dire "3. IRM : les mêmes tissus, trois réglages"
+quet noms <- ["substance blanche", "substance grise", "liquide"]
+quet tissus <- [{"t1": 790 ms, "t2": 90 ms}, {"t1": 920 ms, "t2": 100 ms}, {"t1": 4000 ms, "t2": 2000 ms}]
+quet essai <- signal_irm(tissus[3], {"sequence": "inversion", "tr": 10 s, "te": 100 ms, "ti": 1 s})
+quet eteint <- {"sequence": "inversion", "tr": 10 s, "te": 100 ms, "ti": essai["ti_annulation"]}
+quet titres <- ["TR 500 ms, TE 15 ms (contraste T1)", "TR 4 s, TE 100 ms (contraste T2)", "inversion, TI {eteint['ti']} (liquide éteint)"]
+quet reglages <- [{"tr": 500 ms, "te": 15 ms}, {"tr": 4 s, "te": 100 ms}, eteint]
+por cadhuna i in intervalle(1, 4)
+    dire "   {titres[i]}"
+    por cadhuna j in intervalle(1, 4)
+        dire "      {noms[j]} : {arrondir(signal_irm(tissus[j], reglages[i])['signal'], 3)}"
+    ci fine
+ci fine
+
+dire ""
+dire "4. Ultrasons : voir fin, ou voir loin"
+por cadhuna f in [3 MHz, 7 MHz, 15 MHz]
+    quet e <- echo_ultrasons(f, 5 cm, {"attenuation": 0.7 dB/cm/MHz})
+    dire "   {f} : longueur d'onde {e['longueur_onde']}, il revient {e['reste']} de 5 cm"
+ci fine
+
+dire ""
+dire "5. Doppler : une cadence trop lente trompe"
+por cadhuna cadence in [6 kHz, 3 kHz]
+    quet d <- doppler_sang(5 MHz, 80 cm/s, {"angle": 60°, "cadence": cadence})
+    dire "   cadence {cadence} : {d['vitesse']} en vrai, {d['vitesse_affichee']} à l'écran"
+ci fine
