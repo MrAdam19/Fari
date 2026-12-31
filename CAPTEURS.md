@@ -181,7 +181,7 @@ l'ouverture, ou temps de l'acquisition) :
 
 ```
 quet carte <- carte_simulee()
-simuler(carte, "A0", savir(t): 2.5 + sin(t))
+simuler(carte, "A0", savir(t): 2.5 + sin(t / 600))
 dist lire_tension(carte, "A0")           # → (2.5024 ± 0.0014) V
 dist carte                               # → carte Arduino simulée (Uno, 20 broches)
 ```
