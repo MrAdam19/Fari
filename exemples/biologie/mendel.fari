@@ -1,5 +1,6 @@
 # Les lois de Mendel : croisements, échiquier, test du khi-deux sur les
-# résultats de Mendel (1866). Lancer : fari exemples/biologie/mendel.fari
+# résultats de Mendel (1866), gène porté par le X (Morgan, 1910).
+# Lancer : fari exemples/biologie/mendel.fari
 
 dire "Croisement de deux hybrides Aa × Aa :"
 dist echiquier("Aa", "Aa")
@@ -25,10 +26,18 @@ altresi
 ci fine
 
 dire ""
-dire "Hémophilie (gène porté par le X) : mère conductrice × père sain"
-por cadhuna ph, part in croisement("X^H X^h", "X^H Y")["phenotypes"]
+# T. H. Morgan, « Sex limited inheritance in Drosophila », Science, 1910,
+# 32:120-122. R : yeux rouges (dominant) ; r : yeux blancs.
+dire "Yeux de la drosophile (gène porté par le X) : femelle rouge × mâle blanc"
+por cadhuna ph, part in croisement("X^R X^R", "X^r Y")["phenotypes"]
     dire "  {ph} : {part}"
 ci fine
+dire "Leurs descendants, croisés entre eux :"
+por cadhuna ph, part in croisement("X^R X^r", "X^R Y")["phenotypes"]
+    dire "  {ph} : {part}"
+ci fine
+dire "Morgan a compté 2459 femelles rouges, 1011 mâles rouges, 782 mâles blancs,"
+dire "et aucune femelle blanche : la couleur suit le chromosome X."
 
 dire ""
 dire "Équilibre de Hardy-Weinberg d'une population (groupes MN, 1 000 personnes) :"

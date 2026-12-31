@@ -51,6 +51,9 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   `heritabilite_jumeaux` et `heritabilite_parents`. Pour apprendre les lois de
   l'hérédité : ni risque d'une personne ou d'une famille, ni diagnostic, ni
   conseil génétique.
+- **Exemple `exemples/biologie/mendel.fari`** : le gène porté par le X est
+  montré avec la couleur des yeux de la drosophile (Morgan, 1910), et non plus
+  avec une maladie humaine.
 
 ## 2.33.0 (2026-12-30) — Médecine
 
