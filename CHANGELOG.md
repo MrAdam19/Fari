@@ -4,12 +4,75 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
-## 2.33.0 (en préparation) — Médecine
+## 2.33.0 (2026-12-30) — Médecine
+
+### Ce qui peut changer un ancien script
+
+Essayé avec la 2.32.0 publiée et avec cette version. Les 50 exemples du dépôt
+(hors médecine) qui tournent sans écran ni micro donnent les mêmes résultats
+avec les deux, au hasard et aux mesures de temps près. Les premiers cas ne
+touchent que les scripts qui appellent `ia_demander`, `ia_agent` ou
+`ia_creer_agent`.
+
+- **Modèle par défaut** : un script qui ne choisit pas de `modele` appelle
+  maintenant Claude Opus 5.6 au lieu de Claude Opus 5. Les réponses, leur
+  durée et leur coût peuvent changer. Pour garder l'ancien :
+  `{"modele": "claude-opus-5"}`.
+- **Conservation des données** : Anthropic exige pour Claude Opus 5.6 une
+  conservation de 30 jours. Une organisation sans conservation (« zero data
+  retention ») peut recevoir une erreur 400 : choisir alors un autre modèle.
+- **`claude-opus-5-6` déjà choisi, sans `effort`** : l'effort envoyé est
+  maintenant `high` ; avant, Fari n'envoyait rien et l'API appliquait
+  `medium`. Pour l'ancien réglage : `{"effort": "moyen"}`.
+- **Réponse coupée** : une réponse qui dépasse `max_jetons` est une erreur,
+  et arrête le script si elle n'est pas dans un `assaier`. Avant, le script
+  recevait un texte incomplet, ou vide, sans le savoir.
+- **`max_jetons`** : 16000 par défaut au lieu de 4096. Une longue réponse
+  n'est plus coupée aussi tôt, mais peut coûter plus cher.
+- **Délai** : un appel sans réponse échoue après 10 minutes au lieu de 2. En
+  session interactive, Ctrl+C n'agit qu'à la fin de l'appel, comme avant ;
+  dans un script, il arrête tout de suite.
+- **Lois de Poisson et du khi-deux** (tous les scripts) : les résultats
+  changent, et deviennent justes, pour de très grands nombres seulement (voir
+  « Corrigé » plus bas).
+- **Exposants à trois chiffres** (tous) : le texte affiché change pour un
+  nombre au-delà de 10¹²⁷ ou sous 10⁻¹²⁸, qui était mal écrit.
+
+Les nouvelles fonctions ne remplacent pas celles d'un script : une fonction
+ou une variable à vous qui s'appelle `incidence`, `compliance` ou `imc` garde
+son sens.
+
+### Limites actuelles
+
+- **Médecine : pas un outil de soin.** Ni diagnostic, ni dose, ni seuil
+  toxique, ni conseil de traitement. Les limites de chaque fonction sont sur
+  sa page.
+- Les fonctions de médecine, comme tout le module science, ne se compilent
+  pas avec `fari compiler`, qui les refuse : utiliser l'interpréteur ou
+  `fari --empaqueter`.
+- **Mac** : le programme `fari` n'est pas publié pour macOS. On sait seulement
+  que son code s'y compile ; il n'y a jamais été lancé par nos essais.
+- Fari n'est publié que pour Linux, x86-64 et ARM64. Les limites de la
+  compilation native sont celles de la 2.32.0.
+
+### Ce qui n'a pas été vérifié
+
+- Aucun médecin ni statisticien n'a relu le volet médecine. Les formules
+  viennent de sources publiées, mais beaucoup d'articles d'origine n'ont pas
+  été lus en entier : la fin de chaque page dit lesquels l'ont été.
+- L'appel d'IA le plus long essayé dure 125 secondes (serveur local) : la
+  limite de 10 minutes n'a pas été atteinte dans un essai.
+- Les jeux, les fenêtres, le son, le micro et les manettes n'ont pas été
+  essayés avec un vrai écran et de vrais appareils dans cette version.
+
+### Médecine
 
 Huitième volet du module science. Référence : [`MEDECINE.md`](MEDECINE.md),
 exemples : [`exemples/medecine/`](exemples/medecine/). **C'est un outil de
 calcul et d'apprentissage, pas un outil de soin** : des nombres, ni
 diagnostic, ni dose, ni conseil, ni catégorie.
+Cinquante-cinq fonctions, dont `test_khi2`, qui existait et accepte maintenant
+un tableau.
 
 - **Physiologie** : `pression_moyenne`, `debit_cardiaque`,
   `potentiel_membrane` (Goldman-Hodgkin-Katz, Nernst avec un seul ion ;

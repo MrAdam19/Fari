@@ -1,6 +1,6 @@
 [package]
 name = "fari-commun"
-version = "2.32.0"
+version = "2.33.0"
 edition = "2021"
 description = "Fari — calculs sur des types simples, communs à l'interpréteur et à la runtime des programmes compilés"
 license = "GPL-3.0-or-later"
