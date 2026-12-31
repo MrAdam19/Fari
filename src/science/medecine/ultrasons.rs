@@ -43,11 +43,6 @@ fn deux() -> Grandeur {
     Grandeur::nombre(2.0)
 }
 
-/// Une grandeur de cette nature ?
-fn est(v: Option<&Value>, a: &Attendue) -> bool {
-    v.and_then(en_grandeur).is_some_and(|g| g.dim() == u(a.unite).dim())
-}
-
 // ─── Écho ────────────────────────────────────────────────────────────────
 
 const USAGE_ECHO: &str = "echo_ultrasons(5 MHz, 4 cm, {\"attenuation\": 0.7 dB/cm/MHz})";

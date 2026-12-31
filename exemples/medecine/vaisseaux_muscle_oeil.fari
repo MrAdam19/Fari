@@ -1,0 +1,41 @@
+# Trois machines du corps : un vaisseau, un muscle, un œil.
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/vaisseaux_muscle_oeil.fari
+
+dire "1. Rétrécir un vaisseau : 300 mL/min sur 10 cm"
+por cadhuna rayon in [3 mm, 2 mm, 1.5 mm, 1 mm]
+    quet v <- ecoulement_vaisseau({"rayon": rayon, "longueur": 10 cm, "viscosite": 3.5 mPa·s, "debit": 300 mL/min})
+    dire "   {rayon} de rayon : il faut {v['difference_pression']}, le sang va à {v['vitesse_moyenne']}"
+ci fine
+
+dire ""
+dire "2. L'onde de pouls court plus vite dans une paroi raide"
+por cadhuna module in [0.25 MPa, 0.5 MPa, 1 MPa]
+    quet o <- onde_pouls({"module": module, "epaisseur": 1 mm, "rayon": 10 mm})
+    dire "   module {module} : {o['vitesse']}"
+ci fine
+
+dire ""
+dire "3. Un muscle : plus c'est lourd, plus c'est lent"
+quet taille <- force_muscle({"masse": 150 g, "longueur_fibres": 10 cm, "angle": 15°, "tension": 22.5 N/cm²})
+dire "   section {taille['section']}, force maximale {taille['force']}"
+quet muscle <- {"force_max": taille["force"], "vitesse_max": 0.8 m/s, "courbure": 0.25}
+por cadhuna charge in [50 N, 100 N, 200 N, 300 N]
+    quet m <- force_vitesse_muscle(muscle, charge)
+    dire "   {charge} : {m['vitesse']}, soit {m['puissance']}"
+ci fine
+dire "   le plus de puissance : {force_vitesse_muscle(muscle)['puissance_max']}, à {force_vitesse_muscle(muscle)['force_optimale']}"
+
+dire ""
+dire "4. Un sarcomère étiré perd sa prise"
+quet filaments <- {"filament_epais": 1.6 µm, "filament_fin": 1.025 µm, "zone_nue": 0.15 µm}
+por cadhuna longueur in [2.1 µm, 2.6 µm, 3.1 µm, 3.6 µm]
+    dire "   {longueur} : {tension_sarcomere(longueur, filaments)['tension']} de sa tension"
+ci fine
+
+dire ""
+dire "5. Lire à 25 cm sans accommoder : une pupille étroite réduit le flou"
+por cadhuna pupille in [6 mm, 4 mm, 2 mm]
+    quet o <- oeil_reduit(25 cm, {"taille": 2 mm, "pupille": pupille})
+    dire "   pupille de {pupille} : lettre de {o['image']} sur la rétine, tache de {o['tache']}"
+ci fine

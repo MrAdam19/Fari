@@ -323,6 +323,11 @@ pub(super) fn chiffres(g: Grandeur, n: u8) -> Value {
     g_toujours(Grandeur { v: arrondi_sig(g.v, 12), chiffres: Some(n), ..g })
 }
 
+/// Grandeur citée dans une remarque : quatre chiffres, sans incertitude.
+pub(super) fn cite(g: &Grandeur) -> String {
+    Grandeur { v: arrondi_sig(g.v, 4), inc: Vec::new(), chiffres: Some(4), ..g.clone() }.afficher()
+}
+
 /// Résultat sans unité : un nombre à six chiffres, ou une mesure si une
 /// incertitude l'accompagne.
 pub(super) fn nombre(g: Grandeur) -> Value {
@@ -416,6 +421,16 @@ pub(super) fn nombre_en(g: &Grandeur, unite: &str) -> FariResult<Grandeur> {
 /// Option présente et non nulle.
 pub(super) fn donnee(v: &mut Option<Value>) -> Option<Value> {
     v.take().filter(|v| !matches!(v, Value::Null))
+}
+
+/// Une grandeur de cette nature ?
+pub(super) fn est(v: Option<&Value>, a: &Attendue) -> bool {
+    v.and_then(en_grandeur).is_some_and(|g| g.dim() == u(a.unite).dim())
+}
+
+/// Grandeur facultative, sans valeur par défaut.
+pub(super) fn lue(v: &mut Option<Value>, attendue: &Attendue, quoi: &str) -> FariResult<Option<Grandeur>> {
+    donnee(v).map(|v| attendue.lire(Some(&v), quoi)).transpose()
 }
 
 /// Grandeur facultative ; `defaut` est dans l'unité de `attendue`.

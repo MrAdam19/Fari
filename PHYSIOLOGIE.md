@@ -6,11 +6,11 @@
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
-Vingt-quatre fonctions : pression moyenne, débit cardiaque, potentiel de
-membrane, indice de masse corporelle, la respiration, la circulation, le
-rein et les liquides du corps, l'influx nerveux et l'énergie. Les règles
-communes (unités, cases à zéro, intervalles) et les autres pages sont dans
-[`MEDECINE.md`](MEDECINE.md).
+Trente fonctions : pression moyenne, débit cardiaque, potentiel de membrane,
+indice de masse corporelle, la respiration, la circulation et les vaisseaux,
+le rein et les liquides du corps, l'influx nerveux, l'énergie, le muscle et
+l'œil. Les règles communes (unités, cases à zéro, intervalles) et les autres
+pages sont dans [`MEDECINE.md`](MEDECINE.md).
 
 - [Pression artérielle moyenne](#pression-artérielle-moyenne)
 - [Débit cardiaque](#débit-cardiaque)
@@ -26,6 +26,8 @@ communes (unités, cases à zéro, intervalles) et les autres pages sont dans
 - [Débit par la méthode de Fick](#débit-par-la-méthode-de-fick)
 - [Résistance vasculaire](#résistance-vasculaire)
 - [Tension de paroi](#tension-de-paroi)
+- [Écoulement dans un vaisseau](#écoulement-dans-un-vaisseau)
+- [Onde de pouls](#onde-de-pouls)
 - [Clairance](#clairance)
 - [Fraction de filtration](#fraction-de-filtration)
 - [Réabsorption](#réabsorption)
@@ -36,6 +38,10 @@ communes (unités, cases à zéro, intervalles) et les autres pages sont dans
 - [Constante d'espace](#constante-despace)
 - [Quotient respiratoire](#quotient-respiratoire)
 - [Dépense d'énergie](#dépense-dénergie)
+- [Force d'un muscle](#force-dun-muscle)
+- [Force et vitesse d'un muscle](#force-et-vitesse-dun-muscle)
+- [Longueur des sarcomères](#longueur-des-sarcomères)
+- [Œil réduit](#œil-réduit)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -469,6 +475,90 @@ la tension des fibres (Zhang et al., 2011).
 Source : Zhang et al., 2011 (équations 2 et 3 ; leur équation 1 est imprimée
 sans le « − r² » de l'anneau, et l'équation 2 est juste).
 
+## Écoulement dans un vaisseau
+
+`ecoulement_vaisseau(données)` : la loi de Poiseuille, dans un tube droit et
+rigide. Donner deux des trois grandeurs `rayon` (ou `diametre`), `debit` et
+`difference_pression` ; Fari calcule la troisième.
+
+> Formule : Q = π·r⁴·ΔP / (8·µ·L), donc R = ΔP/Q = 8·µ·L / (π·r⁴)
+
+| Donnée | Sens |
+|--------|------|
+| `longueur`, `viscosite` | obligatoires : L et µ |
+| `masse_volumique` | ajoute `reynolds` (2·ρ·v·r/µ) et `longueur_entree`, la distance qu'il faut à l'écoulement pour s'établir |
+| `frequence` | avec la masse volumique, ajoute `womersley`, r·√(2π·f·ρ/µ) : pour un débit qui bat |
+
+Résultat : `rayon`, `debit`, `difference_pression`, `resistance`,
+`vitesse_moyenne`, `vitesse_max` (au centre, le double), `cisaillement` (le
+frottement du sang sur la paroi, 4·µ·Q/(π·r³)), `taux_cisaillement` et
+`remarques`, la liste des raisons de se méfier du calcul.
+
+```
+quet r <- ecoulement_vaisseau({"rayon": 3 mm, "longueur": 10 cm, "viscosite": 3.5 mPa·s, "debit": 300 mL/min})
+dist r["difference_pression"]                    # → 0.4127 mmHg
+dist r["vitesse_moyenne"]                        # → 17.68 cm/s
+dist r["cisaillement"]                           # → 0.8252 Pa
+dist ecoulement_vaisseau({"rayon": 1.5 mm, "longueur": 10 cm, "viscosite": 3.5 mPa·s, "debit": 300 mL/min})["difference_pression"]   # → 6.603 mmHg
+dist ecoulement_vaisseau({"longueur": 10 cm, "viscosite": 3.5 mPa·s, "debit": 300 mL/min, "difference_pression": 1 mmHg})["rayon"]   # → 2.404 mm
+dist ecoulement_vaisseau({"rayon": 3 m, "longueur": 10 cm, "viscosite": 3.5 mPa·s, "debit": 300 mL/min})   # → ✦ 3 mm ?
+```
+
+Un rayon deux fois plus petit demande une pression seize fois plus grande
+(quatrième ligne) : c'est par leur rayon que les petits vaisseaux règlent la
+circulation.
+
+**Limites.** Aucun vaisseau ne remplit toutes les conditions. Dans les
+grosses artères, le débit bat et n'a pas la place de s'établir ; dans les plus
+petites (moins de 0.5 mm de rayon), ou quand le sang coule lentement (moins de
+100 s⁻¹ à la paroi), sa viscosité change ; et tous les vaisseaux se déforment.
+Au-dessus d'un nombre de Reynolds de 2000, l'écoulement devient instable, puis
+turbulent. `remarques` dit lesquelles de ces limites sont franchies, sauf la
+déformation, que Fari ne peut pas voir.
+
+Sources : OpenStax, *College Physics*, 12.4 et 12.5 ; Mark, cours HST.542J du
+MIT (conditions, longueur d'entrée).
+
+## Onde de pouls
+
+`onde_pouls(données)` : la vitesse à laquelle la poussée du cœur court le long
+d'une artère, bien plus vite que le sang lui-même. Donner une seule des trois
+grandeurs `module`, `distensibilite` ou `vitesse`.
+
+> Bramwell et Hill : c = 1 / √(ρ·D), où D = (dA/dP) / A est la
+> distensibilité : la part dont la section A grandit par unité de pression
+>
+> Moens et Korteweg, pour une paroi mince : D = 2·r / (E·h), donc
+> c = √[E·h / (2·ρ·r)]
+
+| Donnée | Sens | Sinon |
+|--------|------|-------|
+| `epaisseur`, `rayon` (ou `diametre`) | h et r, la paroi et le creux | obligatoires avec `module` ; avec les deux autres, donnent `module` en plus |
+| `masse_volumique` | ρ, celle du sang | 1050 kg/m³ |
+| `poisson` | coefficient de Poisson ν d'une paroi retenue dans sa longueur : E devient E/(1 − ν²) | 0 : la formule simple |
+
+```
+dist onde_pouls({"module": 0.5 MPa, "epaisseur": 1 mm, "rayon": 10 mm})["vitesse"]   # → 4.880 m/s
+dist onde_pouls({"module": 0.5 MPa, "epaisseur": 1 mm, "rayon": 10 mm, "poisson": 0.5})["vitesse"]   # → 5.634 m/s
+dist onde_pouls({"distensibilite": 0.003 mmHg⁻¹})["vitesse"]   # → 6.506 m/s
+dist onde_pouls({"vitesse": 50 cm / 80 ms})["distensibilite"]   # → 0.02438 kPa⁻¹
+dist onde_pouls({"vitesse": 6 m/s, "epaisseur": 1 mm, "rayon": 10 mm})["module"]   # → 0.7560 MPa
+dist onde_pouls({"module": 0.5 MPa})             # → ✦ épaisseur ?
+```
+
+La quatrième ligne part d'une mesure : l'onde parcourt 50 cm en 80 ms.
+
+**Limites.** Les formules supposent un sang sans frottement, une paroi mince
+(l'erreur est de l'ordre de h/r) et un module fixe, alors qu'une vraie artère
+devient plus raide quand la pression monte. Mesurée entre deux points, la
+vitesse est une moyenne sur des artères différentes. Dans l'aorte de 17
+personnes, la vitesse calculée d'après la distensibilité était en moyenne
+0.6 m/s plus basse que la vitesse mesurée (Westenberg et al., 2012). Fari ne
+dit pas si une artère est « raide ».
+
+Sources : Parker, 2021 ; Painter, 2008 ; Mark, cours HST.542J du MIT
+(tableau 5) ; OpenStax, *College Physics*, 11.2 (masse volumique du sang).
+
 ## Clairance
 
 `clairance(concentration_urine, debit_urine, concentration_plasma)`, en
@@ -775,6 +865,169 @@ Sources : Weir, 1949 ; Mtaweh et al., 2018 (formule ; leur exemple de la
 première ligne donne 3336, avec des volumes arrondis) ; Mehta et al., 2015
 (5.534 kcal par litre de CO₂ à un quotient de 0.89, que la formule redonne).
 
+## Force d'un muscle
+
+`force_muscle(données)` : la force d'un muscle d'après sa section
+physiologique, celle de toutes ses fibres mises côte à côte.
+
+> Formules : S = m·cos θ / (ρ·Lf) ; F = S·σ
+
+| Donnée | Sens | Sinon |
+|--------|------|-------|
+| `masse`, `longueur_fibres` | m et Lf | obligatoires, ou `section` à leur place |
+| `angle` | θ, entre les fibres et le tendon | 0° : fibres droites |
+| `masse_volumique` | ρ | 1.0597 g/cm³ : muscle frais |
+| `tension` | σ, la force par surface | elle, ou `force` pour la calculer |
+
+```
+quet muscle <- {"masse": 150 g, "longueur_fibres": 10 cm, "angle": 15°, "tension": 22.5 N/cm²}
+dist force_muscle(muscle)["section"]             # → 13.67 cm²
+dist force_muscle(muscle)["force"]               # → 307.6 N
+dist force_muscle({"masse": 150 g, "longueur_fibres": 5 cm, "angle": 15°, "tension": 22.5 N/cm²})["force"]   # → 615.3 N
+dist force_muscle({"section": 20 cm², "force": 500 N})["tension"]   # → 25.00 N/cm²
+dist force_muscle({"masse": 150 g, "longueur_fibres": 10 cm, "angle": 15})   # → ✦ 15° ?
+```
+
+À masse égale, des fibres deux fois plus courtes sont deux fois plus
+nombreuses : la force double (quatrième ligne), mais le muscle se raccourcit
+deux fois moins.
+
+**Limites.** Pour les muscles de la patte du cobaye, 22.5 N/cm² donnait de
+bonnes prévisions, mais 15.4 pour un muscle lent (Powell et al., 1984) : cette
+valeur dépend du muscle et de la façon de mesurer, et Fari n'en suppose
+aucune. La masse volumique de 1.0597 vient de muscles frais de lapin et de
+chien ; un muscle conservé dans le formol à 4 % en fait 1.112 (Ward et Lieber,
+2005). Le cosinus est déjà dans la section : ne pas l'appliquer une deuxième
+fois. La force suppose un muscle qui ne bouge pas, à sa meilleure longueur.
+
+Sources : Powell et al., 1984 ; Ward et Lieber, 2005 ; Ward et al., 2005
+(formule).
+
+## Force et vitesse d'un muscle
+
+`force_vitesse_muscle(muscle, valeur)` : l'équation de Hill. Plus la charge
+est lourde, plus le muscle se raccourcit lentement. `valeur` est une vitesse
+(la force est calculée) ou une force (la vitesse est calculée) ; sans elle,
+Fari rend seulement ce qui décrit le muscle.
+
+> Formule : (F + a)·(V + b) = (F₀ + a)·b, avec a = K·F₀ et b = K·Vmax
+
+Le muscle se décrit par `force_max` (F₀, sans bouger), `vitesse_max` (Vmax, à
+vide) et `courbure` (K) ; ou par `force_max`, `a` et `b`.
+
+```
+quet muscle <- {"force_max": 1000 N, "vitesse_max": 2 m/s, "courbure": 0.25}
+dist force_vitesse_muscle(muscle, 0.5 m/s)["force"]   # → 375.0 N
+dist force_vitesse_muscle(muscle, 300 N)["vitesse"]   # → 0.6364 m/s
+dist force_vitesse_muscle(muscle, 300 N)["puissance"]   # → 190.9 W
+dist force_vitesse_muscle(muscle)["puissance_max"]   # → 191.0 W
+dist force_vitesse_muscle(muscle)["force_optimale"]   # → 309.0 N
+dist force_vitesse_muscle(muscle, 1200 N)        # → ✦ plus que la force maximale
+```
+
+La puissance, force fois vitesse, est nulle aux deux bouts : sans bouger, et à
+vide. Elle est la plus grande vers 30 % de la force maximale, là où la force
+et la vitesse sont toutes deux à la fraction √(K² + K) − K de leur maximum :
+c'est pourquoi un vélo a des vitesses.
+
+**Limites.** La formule vient de mesures, pas d'une théorie. Elle est fidèle
+entre 5 et 80 % de la force maximale ; en dehors, `remarques` le signale. Elle
+vaut pour un muscle pleinement activé, à sa meilleure longueur, qui se
+raccourcit : pas pour un muscle étiré par une charge plus lourde que F₀.
+
+Source : Seow, 2013 (formule, domaine de validité et courbe de Hill, 1938,
+que les tests recalculent).
+
+## Longueur des sarcomères
+
+`tension_sarcomere(longueur, filaments)` : la part de sa tension maximale
+qu'un sarcomère peut donner à cette longueur, d'après le chevauchement de ses
+filaments.
+
+> Formule, au-delà du plateau : (A + 2·I − S) / (A − H)
+>
+> S : longueur du sarcomère ; A : `filament_epais` ; I : `filament_fin`,
+> compté depuis la ligne Z ; H : `zone_nue`, le milieu du filament épais, qui
+> n'a pas de têtes pour tirer
+
+Résultat : `tension`, `chevauchement` (de chaque côté), `plateau` (les
+longueurs où toutes les têtes servent : de 2·I à 2·I + H),
+`longueur_sans_tension` (A + 2·I) et `indefinis`.
+
+```
+quet grenouille <- {"filament_epais": 1.6 µm, "filament_fin": 1.025 µm, "zone_nue": 0.15 µm}
+dist tension_sarcomere(2.4 µm, grenouille)["plateau"]   # → [2.05 µm, 2.2 µm]
+dist tension_sarcomere(2.4 µm, grenouille)["tension"]   # → 86.21 %
+dist tension_sarcomere(3.5 µm, grenouille)["tension"]   # → 10.34 %
+dist tension_sarcomere(3.8 µm, grenouille)["tension"]   # → 0.000 %
+dist tension_sarcomere(1.8 µm, grenouille)["tension"]   # → nul
+dist tension_sarcomere(2.4 mm, grenouille)       # → ✦ 2.4 µm ?
+```
+
+Les dimensions sont à donner : elles ne sont pas les mêmes partout. Celles de
+l'exemple redonnent le plateau mesuré par Gordon et al. (1966) sur des fibres
+de grenouille, de 2.05 à 2.2 µm. Dans deux muscles humains, le filament fin
+allait de 1.19 à 1.37 µm (Gokhin et al., 2012).
+
+**Limites.** Plus court que le plateau, les filaments fins se croisent et
+gênent la traction : la tension baisse, mais ce calcul ne dit pas de combien,
+et rend `nul`. Un muscle entier résiste aussi quand on l'étire, même au repos ;
+cette tension-là n'est pas comptée.
+
+Sources : Gordon, Huxley et Julian, 1966 ; Gokhin et al., 2012.
+
+## Œil réduit
+
+`oeil_reduit(distance, options)` : l'œil ramené à une seule surface courbe
+devant un milieu transparent. Il montre où l'image se forme, sa taille et son
+flou. `distance` est celle de l'objet, ou `"infini"`.
+
+> Accommodation requise : A = n/L + 1/d − P
+>
+> Image d'un objet de taille h : h·L / (n·d)
+>
+> Tache de flou, pour une pupille p et un défaut Δ (en dioptries) : p·Δ·L/n ;
+> vue de l'œil, un angle de p·Δ radians
+
+| Option | Sens | Sinon |
+|--------|------|-------|
+| `puissance` | P, au repos | 60 δ |
+| `indice` | n, dans l'œil | 4/3 |
+| `longueur` | L, de la surface à la rétine | n/P : au repos, net à l'infini |
+| `taille` ou `angle` | de l'objet : ajoute `image` | |
+| `pupille` | son diamètre : ajoute `tache` et `angle_tache` | |
+| `accommodation` | dioptries ajoutées par l'œil | 0 δ |
+
+Résultat : `puissance`, `longueur`, `rayon_courbure` (de la surface),
+`point_eloigne` (le plus loin que l'œil voit net), `accommodation_requise`,
+`defaut` (requise moins ajoutée), `indefinis`, `remarques`.
+
+```
+quet r <- oeil_reduit(25 cm, {"taille": 5 mm, "pupille": 4 mm})
+dist r["longueur"]                               # → 22.22 mm
+dist r["image"]                                  # → 333.3 µm
+dist r["accommodation_requise"]                  # → 4.000 δ
+dist r["tache"]                                  # → 266.7 µm
+dist oeil_reduit(25 cm, {"pupille": 4 mm, "accommodation": 4 δ})["tache"]   # → 0.000 µm
+dist oeil_reduit("infini", {"longueur": 24 mm})["point_eloigne"]   # → 22.50 cm
+dist oeil_reduit("infini", {"angle": 1 arcmin})["image"]   # → 4.848 µm
+dist oeil_reduit(25 cm, {"longueur": 24 cm})     # → ✦ 24 mm ?
+```
+
+Un œil un peu plus long que n/P (sixième ligne) forme l'image des objets
+lointains devant sa rétine, et accommoder l'en éloigne encore ; un œil plus
+court la formerait derrière, et doit accommoder même pour voir au loin.
+
+**Limites.** Un vrai œil a quatre surfaces, un cristallin d'indice variable et
+des défauts optiques. Le calcul vaut près de l'axe et néglige la diffraction :
+une tache nulle ne veut pas dire une vue parfaite. **Il ne sert ni à mesurer
+une vue ni à choisir des lunettes** : Fari ne calcule aucun verre et ne prédit
+aucune acuité.
+
+Sources : Greivenkamp, cours OPTI-502 de l'université d'Arizona (modèle, avec
+60 δ et des nombres voisins) ; OpenStax, *College Physics*, 26.1 ;
+Strasburger et al., 2018 (tache de flou).
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Bornes acceptées |
@@ -821,6 +1074,18 @@ première ligne donne 3336, avec des volumes arrondis) ; Mehta et al., 2015
 | `tension_paroi` | pression | pression | 0 à 600 mmHg |
 | | rayon | longueur : `mm`, `cm`, `µm` | 0.001 à 200 mm |
 | | épaisseur | longueur | 0.0001 à 100 mm |
+| `ecoulement_vaisseau` | `rayon` ; `diametre` | longueur : `mm`, `µm` | 0.001 à 200 mm ; 0.002 à 400 mm |
+| | `longueur` | longueur : `cm`, `mm` | 0.0001 à 1000 cm |
+| | `viscosite` | pression × temps : `mPa·s` | 0.01 à 100 000 mPa·s |
+| | `debit` | volume par temps : `mL/min`, `L/min` | 0 à 100 000 mL/min |
+| | `difference_pression` | pression | 0 à 600 mmHg |
+| | `masse_volumique` | masse par volume : `kg/m³`, `g/cm³` | 100 à 20 000 kg/m³ |
+| | `frequence` | par temps : `Hz`, `min⁻¹` | 0.001 à 100 Hz |
+| `onde_pouls` | `module` | pression : `MPa`, `kPa` | 0.0001 à 100 000 MPa |
+| | `distensibilite` | par pression : `kPa⁻¹`, `mmHg⁻¹` | 10⁻⁷ à 10 kPa⁻¹ |
+| | `vitesse` | longueur par temps : `m/s` | 0.01 à 2000 m/s |
+| | `epaisseur`, `rayon`, `diametre` | longueur | 0.0001 à 100 mm ; comme ci-dessus |
+| | `poisson` | aucune | 0 à 0.5 |
 | `clairance` | concentrations (urine, plasma) | quantité ou masse par volume : `mM`, `µM`, `mg/mL`, `mg/dL` | 0 à 5000 mM ou 0 à 1000 mg/mL, de même nature |
 | | débit d'urine | volume par temps : `mL/min` | 0 à 500 mL/min |
 | `fraction_filtration` | débit de filtration | volume par temps : `mL/min`, `L/j` | 0.001 à 2000 mL/min, pas plus que le plasma |
@@ -851,6 +1116,21 @@ première ligne donne 3336, avec des volumes arrondis) ; Mehta et al., 2015
 | `quotient_respiratoire` | oxygène, CO₂ | débit, volume ou quantité : `mL/min`, `L`, `mol` | positifs, de même nature |
 | `depense_energie` | oxygène, CO₂ | volume par temps : `mL/min`, `L/j` | 0 à 10 000 mL/min |
 | | `azote` | masse par temps : `g/j` | 0 à 100 g/j |
+| `force_muscle` | `masse` | masse : `g`, `kg` | 0.001 à 100 000 g |
+| | `longueur_fibres` | longueur : `cm`, `mm` | 0.01 à 100 cm |
+| | `angle` | angle : `°`, `rad` | 0 à 90°, sans 90° |
+| | `masse_volumique` | masse par volume : `g/cm³` | 0.5 à 2 g/cm³ |
+| | `section` | surface : `cm²`, `mm²` | 0.0001 à 10 000 cm² |
+| | `tension` ; `force` | force par surface : `N/cm²`, `kPa` ; force : `N` | 0.01 à 1000 N/cm² ; 0 à 100 000 N |
+| `force_vitesse_muscle` | `force_max`, `a`, force | force : `N`, `mN` | 10⁻⁹ à 100 000 N ; la force dès 0 |
+| | `vitesse_max`, `b`, vitesse | longueur par temps : `m/s`, `mm/s` | 10⁻⁹ à 1000 m/s ; la vitesse dès 0 |
+| | `courbure` | aucune | 0.01 à 100 |
+| `tension_sarcomere` | longueur, filaments, `zone_nue` | longueur : `µm`, `nm` | 0.1 à 20 µm ; `zone_nue` dès 0 |
+| `oeil_reduit` | distance | longueur : `cm`, `m`, ou `"infini"` | 1 mm à 10¹² m |
+| | `puissance` ; `accommodation` | vergence : `δ` | 1 à 1000 δ ; 0 à 100 δ |
+| | `indice` | aucune | 1 à 2 |
+| | `longueur` ; `pupille` | longueur : `mm` | 1 à 200 mm ; 0.01 à 50 mm |
+| | `taille` ; `angle` | longueur ; angle : `°`, `′` | 10⁻⁶ à 10¹⁰ mm ; 0 à 20° |
 
 Les bornes servent à attraper une erreur d'unité (`175 m`, `70 L`). Elles
 sont volontairement larges : une valeur acceptée peut être impossible.
@@ -859,7 +1139,8 @@ sont volontairement larges : une valeur acceptée peut être impossible.
 
 Lus pour vérifier les formules : OpenStax, Ermentrout et Terman, OMS, Binks,
 Dash et al., Mosing et al., Grinnan et Truwit, Zhang et al., Robson, Hodgkin
-et Huxley, Gerstner et al., Mtaweh et al. Quand ils donnent un exemple
+et Huxley, Gerstner et al., Mtaweh et al., Mark, Parker, Painter, Seow, Ward
+et al. (congrès de 2005), Greivenkamp, Strasburger et al. Quand ils donnent un exemple
 chiffré, les tests de Fari le recalculent. Pour les autres articles, seuls
 la référence et, quand il existe, le résumé ont été vérifiés (dans PubMed le
 plus souvent), pas le texte complet.
@@ -938,3 +1219,34 @@ plus souvent), pas le texte complet.
   [doi:10.3389/fped.2018.00257](https://doi.org/10.3389/fped.2018.00257).
 - N. M. Mehta et al., Clin Nutr, 2015, 34:151-155,
   [doi:10.1016/j.clnu.2014.02.008](https://doi.org/10.1016/j.clnu.2014.02.008).
+- OpenStax, *College Physics*,
+  [11.2](https://openstax.org/books/college-physics/pages/11-2-density),
+  [12.4](https://openstax.org/books/college-physics/pages/12-4-viscosity-and-laminar-flow-poiseuilles-law),
+  [12.5](https://openstax.org/books/college-physics/pages/12-5-the-onset-of-turbulence)
+  et [26.1](https://openstax.org/books/college-physics/pages/26-1-physics-of-the-eye).
+- R. G. Mark, *Physiological Fluid Mechanics*, cours HST.542J, MIT, 2003,
+  d'après des notes de R. Kamm,
+  [ocw.mit.edu](https://ocw.mit.edu/courses/hst-542j-quantitative-physiology-organ-transport-systems-spring-2004/5384df8b0795c292af407d5cfb4a3106_fluid_mechanics.pdf).
+- K. H. Parker, *Arterial tube laws and wave speeds*, 2021,
+  [arXiv:2106.10061](https://arxiv.org/abs/2106.10061).
+- P. R. Painter, Theor Biol Med Model, 2008, 5:15,
+  [doi:10.1186/1742-4682-5-15](https://doi.org/10.1186/1742-4682-5-15).
+- J. J. M. Westenberg et al., J Cardiovasc Magn Reson, 2012, 14:2,
+  [doi:10.1186/1532-429X-14-2](https://doi.org/10.1186/1532-429X-14-2).
+- P. L. Powell et al., J Appl Physiol, 1984, 57:1715-1721,
+  [doi:10.1152/jappl.1984.57.6.1715](https://doi.org/10.1152/jappl.1984.57.6.1715).
+- S. R. Ward et R. L. Lieber, J Biomech, 2005, 38:2317-2320,
+  [doi:10.1016/j.jbiomech.2004.10.001](https://doi.org/10.1016/j.jbiomech.2004.10.001).
+- S. R. Ward et al., congrès de l'International Society of Biomechanics,
+  2005, [résumé 502](https://media.isbweb.org/images/conf/2005/abstracts/0502.pdf).
+- C. Y. Seow, J Gen Physiol, 2013, 142:561-573,
+  [doi:10.1085/jgp.201311107](https://doi.org/10.1085/jgp.201311107).
+- A. M. Gordon, A. F. Huxley et F. J. Julian, J Physiol, 1966, 184:170-192,
+  [doi:10.1113/jphysiol.1966.sp007909](https://doi.org/10.1113/jphysiol.1966.sp007909).
+- D. S. Gokhin et al., Am J Physiol Cell Physiol, 2012, 302:C555-C565,
+  [doi:10.1152/ajpcell.00299.2011](https://doi.org/10.1152/ajpcell.00299.2011).
+- J. E. Greivenkamp, *Optical Design and Instrumentation I*, cours OPTI-502,
+  université d'Arizona, 2019,
+  [chapitre 22](https://wp.optics.arizona.edu/jgreivenkamp/wp-content/uploads/sites/11/2019/08/502-22-The-Eye.pdf).
+- H. Strasburger, M. Bach et S. P. Heinrich, i-Perception, 2018, 9(2),
+  [doi:10.1177/2041669518765850](https://doi.org/10.1177/2041669518765850).

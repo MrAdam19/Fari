@@ -40,6 +40,10 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   `signal_irm` (écho de spin, inversion, écho de gradient), `echo_ultrasons`,
   `reflexion_ultrasons` et `doppler_sang` (avec le repliement). Aucune dose de
   rayonnement.
+- **Médecine, vaisseaux, muscle et œil** : `ecoulement_vaisseau` (Poiseuille,
+  avec les limites franchies), `onde_pouls`, `force_muscle`,
+  `force_vitesse_muscle` (équation de Hill), `tension_sarcomere` et
+  `oeil_reduit` (image et flou ; ni verre, ni acuité).
 
 ## 2.33.0 (2026-12-30) — Médecine
 

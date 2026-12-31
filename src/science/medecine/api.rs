@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, irm as i, physiologie as p, populations as o, publication as w, rayons as x, regression as v, rein as r, respiration as a, risques as k, survie as s, synthese as m, ultrasons as u};
+use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, irm as i, physiologie as p, populations as o, publication as w, rayons as x, regression as v, rein as r, respiration as a, risques as k, survie as s, synthese as m, ultrasons as u, muscle as t, oeil as y, vaisseaux as d};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -81,6 +81,8 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["debit_fick", "débit_fick"], c::debit_fick, Toujours),
     (&["resistance_vasculaire", "résistance_vasculaire"], c::resistance_vasculaire, Toujours),
     (&["tension_paroi"], c::tension_paroi, Toujours),
+    (&["ecoulement_vaisseau", "écoulement_vaisseau"], d::ecoulement_vaisseau, Toujours),
+    (&["onde_pouls"], d::onde_pouls, Toujours),
     // Rein et liquides
     (&["clairance"], r::clairance, Toujours),
     (&["fraction_filtration"], r::fraction_filtration, Toujours),
@@ -93,6 +95,11 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["constante_espace"], l::constante_espace, Toujours),
     (&["quotient_respiratoire"], l::quotient_respiratoire, Toujours),
     (&["depense_energie", "dépense_énergie"], l::depense_energie, Toujours),
+    // Muscle et œil
+    (&["force_muscle"], t::force_muscle, Toujours),
+    (&["force_vitesse_muscle"], t::force_vitesse_muscle, Toujours),
+    (&["tension_sarcomere", "tension_sarcomère"], t::tension_sarcomere, Toujours),
+    (&["oeil_reduit", "œil_réduit"], y::oeil_reduit, Toujours),
     // Physique de l'imagerie
     (&["attenuation_rayons_x", "atténuation_rayons_x"], x::attenuation_rayons_x, Toujours),
     (&["unites_hounsfield", "unités_hounsfield"], x::unites_hounsfield, Toujours),

@@ -114,9 +114,10 @@ ci fine
   années de vie perdues), physiologie (pression moyenne, débit cardiaque,
   potentiel de membrane, IMC ; air alvéolaire, saturation et contenu du sang
   en oxygène, espace mort, shunt, compliance ; éjection du cœur, débit de
-  Fick, résistance vasculaire, tension de paroi ; clairance, filtration,
-  réabsorption, échanges capillaires, pression osmotique, pH du sang ;
-  influx nerveux, énergie), physique de l'imagerie (atténuation des rayons X,
+  Fick, résistance vasculaire, tension de paroi, écoulement de Poiseuille,
+  onde de pouls ; clairance, filtration, réabsorption, échanges capillaires,
+  pression osmotique, pH du sang ; influx nerveux, énergie ; force du muscle ;
+  œil réduit), physique de l'imagerie (atténuation des rayons X,
   unités de Hounsfield, signal d'IRM, échos et Doppler des ultrasons ; aucune
   dose). Un outil de calcul et d'apprentissage, **pas un outil de soin** —
   voir [`MEDECINE.md`](MEDECINE.md)
