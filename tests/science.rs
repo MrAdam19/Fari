@@ -11,6 +11,8 @@ mod medecine;
 mod figures;
 #[path = "science/liens.rs"]
 mod liens;
+#[path = "science/fiabilite.rs"]
+mod fiabilite;
 
 static COMPTEUR: AtomicU32 = AtomicU32::new(0);
 
@@ -460,7 +462,7 @@ fn biologie_de_bout_en_bout() {
 /// chaque page commence par l'avertissement.
 #[test]
 fn reference_medecine_md() {
-    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 32), ("EPIDEMIOLOGIE.md", 11), ("PHYSIOLOGIE.md", 24)] {
+    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 37), ("EPIDEMIOLOGIE.md", 11), ("PHYSIOLOGIE.md", 24)] {
         verifier_md(page, blocs);
         let doc = std::fs::read_to_string(format!("{}/{page}", env!("CARGO_MANIFEST_DIR"))).expect(page);
         assert!(doc.lines().take(4).any(|l| l == "> **C'est un outil de calcul et d'apprentissage, pas un outil de soin.**"), "{page} : avertissement absent");

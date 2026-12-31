@@ -17,7 +17,10 @@ Les règles communes
 - [Valeurs prédictives](#valeurs-prédictives)
 - [Courbe ROC](#courbe-roc)
 - [Accord de deux juges](#accord-de-deux-juges)
+- [Accord de plusieurs juges](#accord-de-plusieurs-juges)
 - [Concordance de deux mesures](#concordance-de-deux-mesures)
+- [Corrélation intraclasse](#corrélation-intraclasse)
+- [Questionnaire](#questionnaire)
 - [Test de McNemar](#test-de-mcnemar)
 - [Quel test pour comparer des groupes ?](#quel-test-pour-comparer-des-groupes-)
 - [Tableaux d'effectifs](#tableaux-deffectifs)
@@ -243,6 +246,64 @@ est indéfini (`nul`).
 Sources : Cohen, 1960 et 1968 ; Fleiss, Cohen et Everitt, 1969 ; Feinstein
 et Cicchetti, 1990.
 
+## Accord de plusieurs juges
+
+`accord_juges(avis)` : au moins deux juges classent les mêmes sujets ;
+sont-ils d'accord **plus que par hasard** ? Une ligne par sujet, une colonne
+par juge (ou un dictionnaire : une liste par juge). Un avis manquant s'écrit
+`nul`. Fari donne deux coefficients, qui valent 1 pour un accord parfait et 0
+pour l'accord du hasard : le **kappa de Fleiss** et l'**alpha de
+Krippendorff**.
+
+> Formules : accord observé = part des paires d'avis semblables, en moyenne
+> sur les sujets ; accord dû au hasard = Σ (part de chaque catégorie)² ;
+> κ = (observé − hasard) / (1 − hasard). Alpha a la même forme, mais compte
+> les paires d'avis au lieu des sujets et corrige la petite taille de
+> l'échantillon. Intervalles : coefficient ± t × erreur-type de Gwet (2008,
+> 2021), avec t de Student à (sujets − 1) degrés de liberté.
+
+```
+quet avis <- [[1, 1, nul, 1], [2, 2, 3, 2], [3, 3, 3, 3], [3, 3, 3, 3], [2, 2, 2, 2], [1, 2, 3, 4], [4, 4, 4, 4], [1, 1, 2, 1], [2, 2, 2, 2], [nul, 5, 5, 5], [nul, nul, 1, 1], [nul, nul, 3, nul]]
+quet a <- accord_juges(avis)
+dist [a["sujets"], a["juges"], a["avis"]]        # → [12, 4, 41]
+dist [a["accord_observe"], a["accord_hasard"]]   # → [81.82 %, 23.87 %]
+dist [a["kappa"], a["intervalle"]]               # → [0.761169, [0.424376, 1.0]]
+dist a["alpha"]                                  # → 0.743421
+dist accord_juges(avis, {"poids": "quadratique"})["kappa"]   # → 0.864935
+```
+
+Ces douze sujets viennent de la documentation du paquet R irrCAC, qui trouve
+0,76117 (0,424 à 1), et 0,86494 avec les poids quadratiques. Les poids sont
+ceux du [kappa pondéré](#accord-de-deux-juges) ; avec des mots, l'ordre des
+catégories se donne dans `categories`.
+
+Quand on connaît seulement le **nombre** d'avis par catégorie, une ligne par
+sujet et une colonne par catégorie :
+
+```
+quet patients <- [[0, 0, 0, 6, 0], [0, 3, 0, 0, 3], [0, 1, 4, 0, 1], [0, 0, 0, 0, 6], [0, 3, 0, 3, 0], [2, 0, 4, 0, 0], [0, 0, 4, 0, 2], [2, 0, 3, 1, 0], [2, 0, 0, 4, 0], [0, 0, 0, 0, 6], [1, 0, 0, 5, 0], [1, 1, 0, 4, 0], [0, 3, 3, 0, 0], [1, 0, 0, 5, 0], [0, 2, 0, 3, 1]]
+quet p <- accord_juges(patients, {"donnees": "effectifs"})
+dist [p["kappa"], p["intervalle"]]               # → [0.413926, [0.239785, 0.588068]]
+dist [p["alpha"], p["intervalle_alpha"]]         # → [0.420438, [0.243639, 0.597238]]
+dist accord_juges([["oui", nul], [nul, "non"]])  # → ✦ aucun sujet n'a au moins deux avis
+```
+
+Quinze patients classés chacun par six psychiatres (même documentation, qui
+trouve les mêmes nombres).
+
+**Limites.** Comme le kappa de deux juges, ces coefficients baissent quand
+une catégorie est rare : lire aussi l'accord observé. Zapf et al. (2016)
+conseillent l'alpha quand des avis manquent ou que les catégories ont un
+ordre. L'intervalle demande assez de sujets : dans nos simulations, celui
+annoncé à 95 % contient la vraie valeur 93 à 96 fois sur 100 avec 30 à 100
+sujets ; avec 10 sujets et une catégorie rare, celui de kappa descend à 75.
+L'intervalle vaut pour ces juges-là, pas pour d'autres. Il n'existe pas
+quand l'accord est parfait. Avec deux juges, le kappa de Fleiss n'est pas
+celui de Cohen (`accord_kappa`) : il ne distingue pas les juges.
+
+Sources : Fleiss, 1971 ; Krippendorff, 1970 ; Hayes et Krippendorff, 2007 ;
+Gwet, 2008 et 2021 ; Zapf et al., 2016.
+
 ## Concordance de deux mesures
 
 `concordance(première, seconde)` : deux méthodes mesurent la même chose
@@ -287,6 +348,110 @@ très corrélées peuvent donner des valeurs très différentes.
 
 Sources : Bland et Altman, 1986 ; Giavarina, 2015 (second exemple vérifié) ;
 Carkeet et Goh, 2018 (limites).
+
+## Corrélation intraclasse
+
+`correlation_intraclasse(mesures)` : plusieurs juges, appareils ou jours
+mesurent les mêmes sujets ; **quelle part des écarts vient vraiment des
+sujets**, et combien vaut l'erreur d'une mesure ? Une ligne par sujet, une
+colonne par juge (ou un dictionnaire : une liste par juge).
+
+| `"modele"` | Question | Nom usuel |
+|------------|----------|-----------|
+| `"accord"` (par défaut) | Tous les juges donnent-ils la même valeur ? | ICC(2,1), ICC(A,1) |
+| `"coherence"` | Rangent-ils les sujets pareil, à un décalage près ? | ICC(3,1), ICC(C,1) |
+| `"un_facteur"` | Chaque sujet a d'autres juges que les autres | ICC(1,1) |
+
+> Formules (Shrout et Fleiss, 1979), avec n sujets, k juges et les carrés
+> moyens de l'analyse de variance : S entre sujets, J entre juges, E le
+> reste, D dans les sujets.
+> Accord : (S − E) / (S + (k − 1)·E + k·(J − E)/n) ; cohérence :
+> (S − E) / (S + (k − 1)·E) ; un facteur : (S − D) / (S + (k − 1)·D).
+> `icc_moyenne` est celle de la moyenne des k mesures.
+
+```
+quet notes <- [[9, 2, 5, 8], [6, 1, 3, 2], [8, 4, 6, 8], [7, 1, 2, 6], [10, 5, 6, 9], [6, 2, 4, 7]]
+quet i <- correlation_intraclasse(notes)
+dist [i["icc"], i["intervalle"]]                 # → [0.289764, [0.0187865, 0.761084]]
+dist [i["icc_moyenne"], i["intervalle_moyenne"]]   # → [0.620051, [0.0711368, 0.927232]]
+dist correlation_intraclasse(notes, {"modele": "coherence"})["icc"]    # → 0.714841
+dist correlation_intraclasse(notes, {"modele": "un_facteur"})["icc"]   # → 0.165742
+dist i["moyennes"]                               # → [7.667, 2.500, 4.333, 6.667]
+```
+
+Ce sont les six sujets et quatre juges de l'article de Shrout et Fleiss, qui
+trouve 0,29, 0,71 et 0,17. Les juges rangent les sujets à peu près pareil
+(cohérence), mais leurs moyennes vont de 2,5 à 7,7 : l'accord est bas.
+
+L'**erreur de mesure** est dans l'unité de la mesure. Le **changement
+détectable** est l'écart entre deux mesures d'un même sujet que l'erreur
+seule dépasse rarement (5 fois sur 100 au niveau 95 %).
+
+> Formules : erreur = √(variance des juges + E) pour l'accord, √E pour la
+> cohérence, √D pour un facteur ; changement détectable = z × √2 × erreur.
+
+```
+quet tension <- {"matin": [120 mmHg, 135 mmHg, 110 mmHg, 142 mmHg, 128 mmHg, 117 mmHg], "soir": [118 mmHg, 131 mmHg, 113 mmHg, 140 mmHg, 131 mmHg, 116 mmHg]}
+quet t <- correlation_intraclasse(tension)
+dist t["icc"]                                    # → 0.971928
+dist [t["erreur_mesure"], t["changement_detectable"]]   # → [2.037 mmHg, 5.647 mmHg]
+dist correlation_intraclasse([[1, 2], [3, nul]])   # → ✦ juge 2, valeur 2 : nul
+```
+
+**Limites.** L'icc dépend des sujets choisis : la même erreur de mesure donne
+un icc élevé chez des sujets très différents et bas chez des sujets
+semblables (de Vet et al., 2006). Il ne se compare donc pas d'un groupe à
+l'autre ; l'erreur de mesure, elle, décrit l'appareil. Annoncer toujours le
+modèle : sur les mêmes notes, il fait passer l'icc de 0,17 à 0,71.
+`icc_moyenne` ne vaut que si l'on se servira vraiment de la moyenne de k
+mesures. Un changement plus grand que le changement détectable n'est pas
+forcément important pour la personne. Un icc négatif est laissé tel quel :
+c'est une estimation très imprécise de 0. Les intervalles supposent des
+écarts répartis selon la loi normale. Fari ne traduit pas l'icc en mots.
+
+Sources : Shrout et Fleiss, 1979 ; McGraw et Wong, 1996 ; de Vet et al.,
+2006 ; Mokkink et al., 2023 ; Koo et Li, 2016 ; Weir, 2005.
+
+## Questionnaire
+
+`alpha_cronbach(reponses)` : on additionne les réponses à plusieurs questions
+pour faire un score ; **varient-elles ensemble** ? Une ligne par personne, une
+colonne par question (ou un dictionnaire : une liste par question).
+
+> Formule (Cronbach, 1951), avec k questions : α = k / (k − 1) × (1 − somme
+> des variances des questions / variance du total). Intervalle de Feldt
+> (1965), par la loi de Fisher.
+
+```
+quet reponses <- [[4, 5, 3, 4], [2, 3, 2, 3], [5, 5, 4, 4], [3, 2, 3, 1], [4, 4, 5, 5], [1, 2, 2, 3], [3, 4, 3, 3], [5, 4, 5, 4]]
+quet c <- alpha_cronbach(reponses)
+dist [c["alpha"], c["intervalle"]]               # → [0.885457, [0.659964, 0.974272]]
+dist c["alpha_sans"]                             # → [0.825427, 0.843902, 0.852327, 0.883969]
+dist c["correlations_reste"]                     # → [0.822785, 0.775791, 0.752764, 0.663808]
+quet envers <- alpha_cronbach({"dort bien": [4, 2, 5, 3], "en forme": [5, 3, 5, 2], "fatigue": [1, 4, 1, 4]})
+dist envers["alpha"]                             # → -9.81818
+dist longueur(envers["remarques"])               # → 3
+```
+
+`alpha_sans` est l'alpha obtenu en retirant chaque question, et
+`correlations_reste` la corrélation de chaque question avec le total des
+autres. Une question posée à l'envers (« fatigue » ici) varie en sens inverse
+et peut rendre alpha négatif : Fari le signale dans `remarques` et ne retourne
+pas les réponses lui-même. Il faut le faire avant, par exemple `6 - x` pour
+des notes de 1 à 5.
+
+**Limites.** Alpha augmente avec le nombre de questions, même peu liées, et ne
+prouve pas qu'elles mesurent **une seule** chose (Tavakol et Dennick, 2011).
+Un alpha très élevé peut venir de questions qui se répètent. Il ne dit pas si
+le questionnaire mesure ce qu'il prétend mesurer, ni s'il donne le même score
+un autre jour (voir la [corrélation
+intraclasse](#corrélation-intraclasse)). Retirer des questions pour faire
+monter alpha sur les mêmes réponses donne un résultat trop beau : à vérifier
+sur d'autres personnes. L'intervalle suppose des réponses réparties à peu près
+selon la loi normale. Fari ne dit pas si un alpha est « suffisant ».
+
+Sources : Cronbach, 1951 ; Feldt, 1965 ; Feldt, Woodruff et Salih, 1987 ;
+Tavakol et Dennick, 2011.
 
 ## Test de McNemar
 
@@ -1287,6 +1452,12 @@ très léger garde 3 pixels de côté, pour rester visible.
 | | deux listes | aucune | textes, nombres ou booléens |
 | | `poids`, `categories` | aucune | voir plus haut |
 | `concordance` | les deux séries | la même sorte partout, ou aucune | nombres finis, au moins 2 paires |
+| `accord_juges` | avis | aucune | textes, nombres ou booléens ; `nul` : avis manquant ; au moins 2 sujets et 2 juges |
+| | effectifs (`"donnees": "effectifs"`) | aucune (effectifs entiers) | une ligne par sujet, une colonne par catégorie |
+| | `poids`, `categories` | aucune | comme `accord_kappa` |
+| `correlation_intraclasse` | mesures | la même sorte partout, ou aucune | nombres finis, au moins 2 sujets et 2 juges |
+| | `modele` | aucune | `"accord"` (par défaut), `"coherence"` ou `"un_facteur"` |
+| `alpha_cronbach` | réponses | la même sorte partout, ou aucune | nombres finis, au moins 2 personnes et 2 questions |
 | `test_mcnemar` | les quatre effectifs | aucune (effectifs entiers) | 0 à 10 milliards |
 | `test_fisher`, `test_khi2` | tableau | aucune (effectifs entiers) | au moins 2 × 2, sans ligne ni colonne vide |
 | `test_mann_whitney` | les deux groupes | la même sorte partout, ou aucune | nombres finis, au moins un par groupe |
@@ -1319,22 +1490,26 @@ très léger garde 3 pixels de côté, pour rester visible.
 | les deux modèles | `facteurs` | libre ; dans un facteur, la même sorte partout, ou aucune | nombres, ou `vrai` et `faux` ; un par sujet |
 | tous les intervalles | `niveau` | aucune, ou `%` ; 95 % sinon | entre 0 et 1, exclus |
 
-Une mesure manquante (`nul`) dans une liste est une erreur : Fari ne
-l'écarte pas en silence. Les unités sont converties (`g/L` et `mg/dL`
+Une mesure manquante (`nul`) dans une liste est une erreur, sauf pour
+`accord_juges`, qui compte les avis manquants et le dit : Fari n'écarte rien
+en silence. Les unités sont converties (`g/L` et `mg/dL`
 peuvent se mélanger) ; mélanger des mesures avec et sans unité est une
 erreur. Sans unité, Fari ne peut pas voir une erreur d'unité.
 
 ## Sources
 
 Lus pour vérifier les formules et les exemples : Bland et Altman (1986),
-Giavarina (2015), Fagerland et al. (2013), Lakens (2013) et Peto et al.
-(1977), en entier ;
+Giavarina (2015), Fagerland et al. (2013), Lakens (2013), Peto et al.
+(1977), Zapf et al. (2016) et Tavakol et Dennick (2011), en entier ; Mokkink
+et al. (2023), en partie ;
 la documentation de SAS/STAT (PROC FREQ, PROC LOGISTIC et PROC LIFETEST) et
 celle de R 4.7.0 ; le manuel de statistique du NIST ; un article de SUGI 22
-(kappa pondéré) ; le code des paquets R epiR et contingencytables.
+(kappa pondéré) ; le code des paquets R epiR, contingencytables
+et irrCAC.
 Les tests de Fari recalculent leurs exemples chiffrés. Les tests de
 comparaison de groupes et de corrélation, les tailles d'effet, le nombre de
-sujets et la puissance ont aussi été comparés à SciPy ; la survie, les modèles et la synthèse d'études, à
+sujets et la puissance ont aussi été comparés à SciPy ; la corrélation
+intraclasse et l'alpha de Cronbach, au paquet Python pingouin ; la survie, les modèles et la synthèse d'études, à
 statsmodels, sur des données tirées au hasard.
 
 Pour les autres articles, seuls la référence et, quand il existe, le résumé
@@ -1374,6 +1549,41 @@ sur le nombre de sujets (Casagrande, Fleiss, Schoenfeld, Freedman).
   [doi:10.11613/BM.2015.015](https://doi.org/10.11613/BM.2015.015).
 - A. Carkeet et Y. T. Goh, Stat Methods Med Res, 2018, 27:1559-1574,
   [doi:10.1177/0962280216665419](https://doi.org/10.1177/0962280216665419).
+- J. L. Fleiss, Psychol Bull, 1971, 76:378-382,
+  [doi:10.1037/h0031619](https://doi.org/10.1037/h0031619).
+- K. Krippendorff, Educ Psychol Meas, 1970, 30:61-70,
+  [doi:10.1177/001316447003000105](https://doi.org/10.1177/001316447003000105).
+- A. F. Hayes et K. Krippendorff, Commun Methods Meas, 2007, 1:77-89,
+  [doi:10.1080/19312450709336664](https://doi.org/10.1080/19312450709336664).
+- K. L. Gwet, Br J Math Stat Psychol, 2008, 61:29-48,
+  [doi:10.1348/000711006X126600](https://doi.org/10.1348/000711006X126600),
+  et Educ Psychol Meas, 2021, 81:781-790,
+  [doi:10.1177/0013164420973080](https://doi.org/10.1177/0013164420973080).
+- A. Zapf, S. Castell, L. Morawietz et A. Karch, BMC Med Res Methodol, 2016,
+  16:93, [doi:10.1186/s12874-016-0200-9](https://doi.org/10.1186/s12874-016-0200-9).
+- P. E. Shrout et J. L. Fleiss, Psychol Bull, 1979, 86:420-428,
+  [doi:10.1037/0033-2909.86.2.420](https://doi.org/10.1037/0033-2909.86.2.420).
+- K. O. McGraw et S. P. Wong, Psychol Methods, 1996, 1:30-46,
+  [doi:10.1037/1082-989X.1.1.30](https://doi.org/10.1037/1082-989X.1.1.30).
+- H. C. W. de Vet, C. B. Terwee, D. L. Knol et L. M. Bouter, J Clin
+  Epidemiol, 2006, 59:1033-1039,
+  [doi:10.1016/j.jclinepi.2005.10.015](https://doi.org/10.1016/j.jclinepi.2005.10.015).
+- L. B. Mokkink, I. Eekhout, M. Boers, C. P. M. van der Vleuten et H. C. W.
+  de Vet, Patient Relat Outcome Meas, 2023, 14:193-212,
+  [doi:10.2147/PROM.S398886](https://doi.org/10.2147/PROM.S398886).
+- T. K. Koo et M. Y. Li, J Chiropr Med, 2016, 15:155-163,
+  [doi:10.1016/j.jcm.2016.02.012](https://doi.org/10.1016/j.jcm.2016.02.012).
+- J. P. Weir, J Strength Cond Res, 2005, 19:231-240,
+  [doi:10.1519/15184.1](https://doi.org/10.1519/15184.1).
+- L. J. Cronbach, Psychometrika, 1951, 16:297-334,
+  [doi:10.1007/BF02310555](https://doi.org/10.1007/BF02310555).
+- L. S. Feldt, Psychometrika, 1965, 30:357-370,
+  [doi:10.1007/BF02289499](https://doi.org/10.1007/BF02289499).
+- L. S. Feldt, D. J. Woodruff et F. A. Salih, Appl Psychol Meas, 1987,
+  11:93-103,
+  [doi:10.1177/014662168701100107](https://doi.org/10.1177/014662168701100107).
+- M. Tavakol et R. Dennick, Int J Med Educ, 2011, 2:53-55,
+  [doi:10.5116/ijme.4dfb.8dfd](https://doi.org/10.5116/ijme.4dfb.8dfd).
 - Q. McNemar, Psychometrika, 1947, 12:153-157,
   [doi:10.1007/BF02295996](https://doi.org/10.1007/BF02295996).
 - M. W. Fagerland, S. Lydersen et P. Laake, BMC Med Res Methodol, 2013,

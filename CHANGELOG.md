@@ -18,6 +18,11 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   `test_correlation` (Pearson, Spearman, Kendall, avec p et intervalle) et
   `taille_effet` (d, g, delta de Glass, avec intervalle). `anova` donne en
   plus `omega2`.
+- **Médecine, fiabilité des mesures** : `accord_juges` (kappa de Fleiss et
+  alpha de Krippendorff, avis manquants acceptés, poids),
+  `correlation_intraclasse` (accord, cohérence ou un facteur, avec l'erreur de
+  mesure et le changement détectable) et `alpha_cronbach` (questionnaire,
+  effet de chaque question).
 
 ## 2.33.0 (2026-12-30) — Médecine
 

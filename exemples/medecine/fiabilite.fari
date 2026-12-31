@@ -1,0 +1,41 @@
+# Peut-on se fier à une mesure ? Trois juges, un appareil, un questionnaire.
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/fiabilite.fari
+
+dire "1. Trois élèves classent dix photos de cellules : normale, étirée ou ronde"
+quet photos <- {"Anne": ["normale", "ronde", "normale", "étirée", "ronde", "normale", "étirée", "normale", "ronde", "étirée"], "Bruno": ["normale", "ronde", "normale", "étirée", "normale", "normale", "étirée", "normale", "ronde", nul], "Chloé": ["normale", "ronde", "étirée", "étirée", "ronde", "normale", "étirée", "normale", "ronde", "étirée"]}
+quet a <- accord_juges(photos)
+dire "   accord observé {a['accord_observe']}, dû au hasard {a['accord_hasard']}"
+dire "   kappa de Fleiss {a['kappa']}, intervalle {a['intervalle']}"
+dire "   alpha de Krippendorff {a['alpha']}, intervalle {a['intervalle_alpha']}"
+por cadhuna r in a["remarques"]
+    dire "   remarque : {r}"
+ci fine
+
+dire ""
+dire "2. Une balance pèse huit sacs trois jours de suite"
+quet sacs <- [[12.1 kg, 12.3 kg, 12.0 kg], [8.4 kg, 8.5 kg, 8.7 kg], [15.2 kg, 15.0 kg, 15.3 kg], [9.9 kg, 10.2 kg, 10.1 kg], [11.0 kg, 11.3 kg, 11.1 kg], [13.6 kg, 13.5 kg, 13.9 kg], [7.7 kg, 7.9 kg, 7.8 kg], [10.8 kg, 10.6 kg, 10.9 kg]]
+por cadhuna m in ["accord", "coherence"]
+    quet i <- correlation_intraclasse(sacs, {"modele": m})
+    dire "   {m} : icc {i['icc']}, intervalle {i['intervalle']}, erreur de mesure {i['erreur_mesure']}"
+ci fine
+quet i <- correlation_intraclasse(sacs)
+dire "   deux pesées du même sac s'écartent rarement de plus de {i['changement_detectable']}"
+
+dire ""
+dire "3. La même balance, avec des sacs presque pareils : l'erreur reste, l'icc tombe"
+quet pareils <- [[12.1 kg, 12.3 kg, 12.0 kg], [12.2 kg, 12.3 kg, 12.5 kg], [12.4 kg, 12.2 kg, 12.5 kg], [12.0 kg, 12.3 kg, 12.2 kg], [12.1 kg, 12.4 kg, 12.2 kg], [12.3 kg, 12.2 kg, 12.6 kg]]
+quet j <- correlation_intraclasse(pareils)
+dire "   icc {j['icc']}, erreur de mesure {j['erreur_mesure']}"
+
+dire ""
+dire "4. Un questionnaire de quatre questions sur le sommeil (1 à 5), huit personnes"
+quet fatigue <- [2, 4, 1, 4, 2, 5, 3, 1]
+quet reponses <- {"dort bien": [4, 2, 5, 3, 4, 1, 3, 5], "se rendort vite": [5, 3, 5, 2, 4, 2, 4, 4], "en forme": [3, 2, 4, 3, 5, 2, 3, 5], "fatigue": fatigue}
+quet c <- alpha_cronbach(reponses)
+dire "   « fatigue » notée telle quelle : alpha {c['alpha']}"
+dire "   {c['remarques'][longueur(c['remarques'])]}"
+reponses["fatigue"] <- [6 - x por cadhuna x in fatigue]
+quet d <- alpha_cronbach(reponses)
+dire "   « fatigue » retournée (6 − note) : alpha {d['alpha']}, intervalle {d['intervalle']}"
+dire "   sans chaque question : {d['alpha_sans']}"

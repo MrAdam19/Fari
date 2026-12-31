@@ -141,17 +141,96 @@ const CATEGORIES_MAX: usize = 500;
 
 /// Avis d'un juge : texte, nombre ou booléen.
 #[derive(Clone, PartialEq)]
-enum Avis {
+pub(super) enum Avis {
     Nombre(f64),
     Autre(Value),
 }
 
+pub(super) fn avis_lu(x: &Value, quoi: &str, ici: &str) -> FariResult<Avis> {
+    match x {
+        Value::Str(_) | Value::Bool(_) => Ok(Avis::Autre(x.clone())),
+        Value::Int(_) | Value::Float(_) => Ok(Avis::Nombre(x.to_number().filter(|n| n.is_finite()).ok_or_else(|| err(format!("{quoi} : {ici} : nombre fini attendu")))?)),
+        _ => Err(err(format!("{quoi} : {ici} : texte, nombre ou booléen attendu, reçu {}", montrer(x)))),
+    }
+}
+
 fn avis(v: Option<&Value>, quoi: &str, nom: &str) -> FariResult<Vec<Avis>> {
-    elements(v, quoi, nom)?.into_iter().enumerate().map(|(i, x)| match &x {
-        Value::Str(_) | Value::Bool(_) => Ok(Avis::Autre(x)),
-        Value::Int(_) | Value::Float(_) => Ok(Avis::Nombre(x.to_number().filter(|n| n.is_finite()).ok_or_else(|| err(format!("{quoi} : {nom}, valeur {} : nombre fini attendu", i + 1)))?)),
-        _ => Err(err(format!("{quoi} : {nom}, valeur {} : texte, nombre ou booléen attendu, reçu {}", i + 1, montrer(&x)))),
-    }).collect()
+    elements(v, quoi, nom)?.iter().enumerate().map(|(i, x)| avis_lu(x, quoi, &format!("{nom}, valeur {}", i + 1))).collect()
+}
+
+pub(super) fn avis_v(c: &Avis) -> Value {
+    match c {
+        Avis::Nombre(x) if x.fract() == 0.0 && x.abs() < 1e15 => Value::Int(*x as i64),
+        Avis::Nombre(x) => Value::Float(*x),
+        Avis::Autre(v) => v.clone(),
+    }
+}
+
+/// Option « poids » : `None` si tous les désaccords se valent, sinon la
+/// puissance de la distance.
+pub(super) fn poids_lus(v: Option<&Value>, quoi: &str) -> FariResult<Option<i32>> {
+    let refuse = |recu: String| Err(err(format!("{quoi} : « poids » : \"aucun\", \"lineaire\" ou \"quadratique\", reçu {recu}")));
+    match v {
+        None => Ok(None),
+        Some(Value::Str(s)) => match normaliser(s).as_str() {
+            "aucun" => Ok(None),
+            "lineaire" => Ok(Some(1)),
+            "quadratique" => Ok(Some(2)),
+            _ => refuse(format!("« {s} »")),
+        },
+        Some(v) => refuse(montrer(v)),
+    }
+}
+
+pub(super) fn poids_v(puissance: Option<i32>) -> Value {
+    Value::Str(match puissance { None => "aucun", Some(1) => "lineaire", _ => "quadratique" }.into())
+}
+
+/// Poids de l'accord entre deux catégories. Leur place sur une échelle est
+/// leur valeur si ce sont des nombres, leur rang sinon.
+pub(super) fn poids_accord(categories: &[Avis], puissance: Option<i32>) -> impl Fn(usize, usize) -> f64 {
+    let place: Vec<f64> = categories.iter().enumerate().map(|(i, c)| match c { Avis::Nombre(x) => *x, Avis::Autre(_) => i as f64 }).collect();
+    let etendue = place.iter().copied().fold(f64::NEG_INFINITY, f64::max) - place.iter().copied().fold(f64::INFINITY, f64::min);
+    move |i, j| match puissance {
+        _ if i == j => 1.0,
+        None => 0.0,
+        Some(p) => 1.0 - ((place[i] - place[j]).abs() / etendue).powi(p),
+    }
+}
+
+/// Catégories données, ou avis rencontrés (nombres en ordre croissant).
+pub(super) fn categories_lues<'a>(vus: impl Iterator<Item = &'a Avis>, donnees: Option<&Value>, ordonnees: bool, quoi: &str) -> FariResult<Vec<Avis>> {
+    let mut categories: Vec<Avis> = Vec::new();
+    match donnees {
+        Some(d) => for c in avis(Some(d), quoi, "« categories »")? {
+            if categories.contains(&c) {
+                return Err(err(format!("{quoi} : « categories » : une catégorie est donnée deux fois")));
+            }
+            categories.push(c);
+        },
+        None => for c in vus {
+            if !categories.contains(c) {
+                categories.push(c.clone());
+            }
+        },
+    }
+    let nombre = |c: &Avis| match c { Avis::Nombre(n) => Some(*n), Avis::Autre(_) => None };
+    let en_nombres = categories.iter().filter_map(nombre).count();
+    if en_nombres != 0 && en_nombres != categories.len() {
+        return Err(err(format!("{quoi} : avis tous en nombres, ou aucun")));
+    }
+    if donnees.is_none() {
+        if en_nombres != 0 {
+            categories.sort_by(|a, b| nombre(a).unwrap_or(0.0).total_cmp(&nombre(b).unwrap_or(0.0)));
+        } else if ordonnees {
+            return Err(err(format!("{quoi} : avec des poids, l'ordre des catégories compte — le donner : {{\"poids\": \"lineaire\", \"categories\": [\"léger\", \"moyen\", \"fort\"]}}")));
+        }
+    }
+    let k = categories.len();
+    if k > CATEGORIES_MAX {
+        return Err(err(format!("{quoi} : {k} catégories différentes (au plus {CATEGORIES_MAX}) — pour comparer des mesures, voir concordance()")));
+    }
+    Ok(categories)
 }
 
 /// Kappa de Cohen, simple ou pondéré, intervalle de Fleiss, Cohen et Everitt.
@@ -165,16 +244,7 @@ pub(super) fn accord_kappa(_: &mut Interpreter, a: &[Value]) -> FariResult<Value
     let i = if deux_listes { 2 } else { 1 };
     au_plus(a, i + 1, ACCORD_KAPPA)?;
     let o = options(a.get(i), quoi, "{\"poids\": \"lineaire\", \"niveau\": 0.95}", &[&["poids"], &["categories"], NIVEAU])?;
-    let puissance = match &o[0] {
-        None => None,
-        Some(Value::Str(s)) => match normaliser(s).as_str() {
-            "aucun" => None,
-            "lineaire" => Some(1),
-            "quadratique" => Some(2),
-            _ => return Err(err(format!("{quoi} : « poids » : \"aucun\", \"lineaire\" ou \"quadratique\", reçu « {s} »"))),
-        },
-        Some(v) => return Err(err(format!("{quoi} : « poids » : \"aucun\", \"lineaire\" ou \"quadratique\", reçu {}", montrer(v)))),
-    };
+    let puissance = poids_lus(o[0].as_ref(), quoi)?;
     let niv = niveau_lu(o[2].as_ref(), quoi)?;
     let (tableau, categories) = if deux_listes {
         croiser(&a[0], &a[1], o[1].as_ref(), puissance.is_some())?
@@ -190,15 +260,7 @@ pub(super) fn accord_kappa(_: &mut Interpreter, a: &[Value]) -> FariResult<Value
     if n == 0.0 {
         return Err(err(format!("{quoi} : accord indéfini : aucun sujet (division par zéro)")));
     }
-    // Place des catégories sur une échelle : leur valeur si ce sont des
-    // nombres, leur rang sinon.
-    let place: Vec<f64> = categories.iter().enumerate().map(|(i, c)| match c { Avis::Nombre(x) => *x, Avis::Autre(_) => i as f64 }).collect();
-    let etendue = place.iter().copied().fold(f64::NEG_INFINITY, f64::max) - place.iter().copied().fold(f64::INFINITY, f64::min);
-    let poids = |i: usize, j: usize| match puissance {
-        _ if i == j => 1.0,
-        None => 0.0,
-        Some(p) => 1.0 - ((place[i] - place[j]).abs() / etendue).powi(p),
-    };
+    let poids = poids_accord(&categories, puissance);
     let r = mesures::kappa(&tableau, &poids);
     let (mut indefinis, mut remarques) = (Vec::new(), Vec::new());
     let intervalle = match (r.kappa, r.erreur_type) {
@@ -227,19 +289,14 @@ pub(super) fn accord_kappa(_: &mut Interpreter, a: &[Value]) -> FariResult<Value
             Value::Null
         }
     };
-    let nom = |c: &Avis| match c {
-        Avis::Nombre(x) if x.fract() == 0.0 && x.abs() < 1e15 => Value::Int(*x as i64),
-        Avis::Nombre(x) => Value::Float(*x),
-        Avis::Autre(v) => v.clone(),
-    };
     Ok(dict(vec![
         ("sujets", Value::Int(n as i64)),
         ("accord_observe", pourcent_de(r.observe)?),
         ("accord_hasard", pourcent_de(r.hasard)?),
         ("kappa", r.kappa.map_or(Value::Null, rapport)),
         ("intervalle", intervalle),
-        ("poids", Value::Str(match puissance { None => "aucun", Some(1) => "lineaire", _ => "quadratique" }.into())),
-        ("categories", liste(categories.iter().map(nom).collect())),
+        ("poids", poids_v(puissance)),
+        ("categories", liste(categories.iter().map(avis_v).collect())),
         ("tableau", liste(tableau.iter().map(|l| liste(l.iter().map(|x| Value::Int(*x as i64)).collect())).collect())),
         ("niveau", niveau_v(niv)),
         ("indefinis", liste(indefinis)),
@@ -247,44 +304,15 @@ pub(super) fn accord_kappa(_: &mut Interpreter, a: &[Value]) -> FariResult<Value
     ]))
 }
 
-/// Tableau croisé de deux listes d'avis, et ses catégories : celles données,
-/// ou les avis rencontrés (nombres en ordre croissant).
+/// Tableau croisé de deux listes d'avis, et ses catégories.
 fn croiser(premier: &Value, second: &Value, donnees: Option<&Value>, ordonnees: bool) -> FariResult<(Vec<Vec<f64>>, Vec<Avis>)> {
     let quoi = "accord_kappa";
     let (x, y) = (avis(Some(premier), quoi, "premier juge")?, avis(Some(second), quoi, "second juge")?);
     if x.len() != y.len() {
         return Err(err(format!("{quoi} : {} avis du premier juge et {} du second — il en faut un de chacun par sujet, dans le même ordre", x.len(), y.len())));
     }
-    let mut categories: Vec<Avis> = Vec::new();
-    match donnees {
-        Some(d) => for c in avis(Some(d), quoi, "« categories »")? {
-            if categories.contains(&c) {
-                return Err(err(format!("{quoi} : « categories » : une catégorie est donnée deux fois")));
-            }
-            categories.push(c);
-        },
-        None => for c in x.iter().chain(&y) {
-            if !categories.contains(c) {
-                categories.push(c.clone());
-            }
-        },
-    }
-    let nombre = |c: &Avis| match c { Avis::Nombre(n) => Some(*n), Avis::Autre(_) => None };
-    let en_nombres = categories.iter().filter_map(nombre).count();
-    if en_nombres != 0 && en_nombres != categories.len() {
-        return Err(err(format!("{quoi} : avis tous en nombres, ou aucun")));
-    }
-    if donnees.is_none() {
-        if en_nombres != 0 {
-            categories.sort_by(|a, b| nombre(a).unwrap_or(0.0).total_cmp(&nombre(b).unwrap_or(0.0)));
-        } else if ordonnees {
-            return Err(err(format!("{quoi} : avec des poids, l'ordre des catégories compte — le donner : {{\"poids\": \"lineaire\", \"categories\": [\"léger\", \"moyen\", \"fort\"]}}")));
-        }
-    }
+    let categories = categories_lues(x.iter().chain(&y), donnees, ordonnees, quoi)?;
     let k = categories.len();
-    if k > CATEGORIES_MAX {
-        return Err(err(format!("{quoi} : {k} catégories différentes (au plus {CATEGORIES_MAX}) — pour comparer des mesures, voir concordance()")));
-    }
     let mut tableau = vec![vec![0.0; k]; k];
     let rang = |c: &Avis, juge: &str, i: usize| {
         categories.iter().position(|x| x == c).ok_or_else(|| {

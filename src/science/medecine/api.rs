@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, figures as f, groupes as g, physiologie as p, populations as o, rein as r, respiration as a, survie as s, synthese as m};
+use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, physiologie as p, populations as o, rein as r, respiration as a, survie as s, synthese as m};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -12,6 +12,9 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["courbe_roc"], b::courbe_roc, Toujours),
     (&["accord_kappa", "kappa_cohen"], b::accord_kappa, Toujours),
     (&["concordance", "bland_altman"], b::concordance, Toujours),
+    (&["accord_juges", "kappa_fleiss"], h::accord_juges, Toujours),
+    (&["correlation_intraclasse", "corrélation_intraclasse"], h::correlation_intraclasse, Toujours),
+    (&["alpha_cronbach"], h::alpha_cronbach, Toujours),
     (&["test_mcnemar", "mcnemar"], b::test_mcnemar, Toujours),
     // Comparer des groupes
     (&["test_fisher", "fisher_exact"], g::test_fisher, Toujours),

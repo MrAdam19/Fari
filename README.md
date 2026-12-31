@@ -99,7 +99,8 @@ ci fine
   (croisements, Hardy-Weinberg, khi-deux), populations, épidémies,
   enzymes — voir [`BIOLOGIE.md`](BIOLOGIE.md)
 - **Médecine** — biostatistique (sensibilité et spécificité, rapports de
-  vraisemblance, courbe ROC, accord kappa, concordance de Bland et Altman ;
+  vraisemblance, courbe ROC, accord de deux juges ou plus, concordance de
+  Bland et Altman, corrélation intraclasse, alpha de Cronbach ;
   tests de McNemar, Fisher, Mann-Whitney, Wilcoxon, Kruskal-Wallis, analyse
   de variance, comparaisons deux à deux, corrélations, taille d'un effet ;
   survie de Kaplan-Meier, log-rank ; nombre de sujets et
