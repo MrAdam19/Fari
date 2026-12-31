@@ -15,8 +15,7 @@ chaque fonctionnalité/correction (avec dates, bugs trouvés, vérifications
 effectuées) est dans [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Emplacement & build
-- Code : `/home/adampinaud/fari/` (dépôt git, branche `master`, poussé
-  sur `github.com/MrAdam19/fari.git`)
+- Code : dépôt git `github.com/MrAdam19/Fari`, branche `master`
 - Build : `cargo build --release` → binaire `target/release/fari`
 - REPL : `cargo run`
 - Fichier : `cargo run -- fichier.fari`
