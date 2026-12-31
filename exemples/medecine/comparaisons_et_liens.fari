@@ -1,0 +1,40 @@
+# Quatre salles de classe, le bruit et la mémoire : quels groupes diffèrent,
+# de combien, et deux mesures varient-elles ensemble ?
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/comparaisons_et_liens.fari
+
+quet mots <- {"silence": [14, 12, 15, 13, 16, 12, 14], "musique douce": [13, 11, 14, 12, 15, 11, 13], "conversation": [10, 9, 12, 11, 8, 10, 11], "travaux": [8, 9, 7, 10, 6, 9, 8]}
+
+dire "1. Mots retenus, selon le bruit"
+quet a <- anova(mots)
+dire "   moyennes {[arrondir(m, 2) por cadhuna m in a['moyennes']]}, F = {a['f']}, p = {a['p_valeur']}, omega2 = {a['omega2']}"
+
+dire ""
+dire "2. Quelles salles diffèrent, et de combien ? (Tukey)"
+quet t <- comparer_deux_a_deux(mots)
+por cadhuna i in intervalle(1, longueur(t["paires"]) + 1)
+    quet paire <- t["paires"][i]
+    dire "   {paire[1]} − {paire[2]} : {t['differences'][i]} mots, intervalle {t['intervalles'][i]}, p = {t['p_valeurs'][i]}"
+ci fine
+
+dire ""
+dire "3. Cinq questions posées aux mêmes élèves : cinq valeurs p, corrigées"
+quet p <- {"mots": 0.004, "calcul": 0.03, "dessin": 0.62, "lecture": 0.012, "humeur": 0.21}
+por cadhuna m in ["holm", "benjamini_hochberg"]
+    quet c <- corriger_p(p, {"methode": m})
+    dire "   {m} : {c['tests']} → {c['p_corrigees']}"
+ci fine
+
+dire ""
+dire "4. Sommeil de la veille et mots retenus, chez dix élèves"
+quet sommeil <- [6.5 h, 8.0 h, 7.2 h, 9.1 h, 5.9 h, 7.8 h, 8.4 h, 6.8 h, 7.5 h, 8.8 h]
+quet retenus <- [9, 13, 11, 15, 8, 11, 14, 10, 13, 13]
+por cadhuna m in ["pearson", "spearman", "kendall"]
+    quet r <- test_correlation(sommeil, retenus, {"methode": m})
+    dire "   {m} : r = {r['r']}, intervalle {r['intervalle']}, p = {r['p_valeur']} ({r['loi']})"
+ci fine
+
+dire ""
+dire "5. Silence ou travaux : la différence, comptée en écarts types"
+quet e <- taille_effet(mots["silence"], mots["travaux"])
+dire "   d = {e['d']}, g = {e['g']} (intervalle de g : {e['intervalle_g']})"

@@ -163,7 +163,7 @@ pub(super) fn test_wilcoxon(_: &mut Interpreter, a: &[Value]) -> FariResult<Valu
 // ─── Plusieurs groupes ───────────────────────────────────────────────────
 
 /// Groupes de mesures, avec leurs noms (ou leurs numéros).
-fn groupes(v: Option<&Value>, quoi: &str, usage: &str) -> FariResult<(Vec<Value>, Vec<Vec<Grandeur>>)> {
+pub(super) fn groupes(v: Option<&Value>, quoi: &str, usage: &str) -> FariResult<(Vec<Value>, Vec<Vec<Grandeur>>)> {
     let bruts = groupes_bruts(v, quoi, usage)?;
     let (mut noms, mut series) = (Vec::new(), Vec::<Vec<Grandeur>>::new());
     for (nom, texte, x) in bruts {
@@ -177,7 +177,7 @@ fn groupes(v: Option<&Value>, quoi: &str, usage: &str) -> FariResult<(Vec<Value>
     Ok((noms, series))
 }
 
-fn effectifs(series: &[Vec<Grandeur>]) -> Value {
+pub(super) fn effectifs(series: &[Vec<Grandeur>]) -> Value {
     liste(series.iter().map(|s| Value::Int(s.len() as i64)).collect())
 }
 
@@ -199,7 +199,7 @@ pub(super) fn anova(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let mut indefinis = Vec::new();
     let f = d.f(n as f64);
     if f.is_none() {
-        indefinis.push(phrase("F indéfini : dans chaque groupe, toutes les mesures sont égales (division par zéro)".into()));
+        indefinis.push(phrase("F et omega2 indéfinis : dans chaque groupe, toutes les mesures sont égales (division par zéro)".into()));
     }
     let w = d.welch(&tailles);
     if w.is_none() {
@@ -208,6 +208,8 @@ pub(super) fn anova(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         indefinis.push(phrase(format!("test de Welch indéfini : {nom} {}", if d.ecarts_types[i].is_none() { "d'une seule mesure, sans écart type" } else { "sans dispersion (écart type nul)" })));
     }
     let total = d.entre + d.dans;
+    // Variance dans les groupes ; omega2 (Hays) est moins optimiste que eta2.
+    let residu = d.dans / (n - k) as f64;
     if total == 0.0 {
         indefinis.push(phrase("eta2 indéfini : toutes les mesures sont égales (division par zéro)".into()));
     }
@@ -229,6 +231,7 @@ pub(super) fn anova(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
         ("f", nombre(f.as_ref().map(|f| f.f))),
         ("p_valeur", f.as_ref().map_or(Value::Null, |f| probabilite(f.p))),
         ("eta2", nombre((total > 0.0).then(|| d.entre / total))),
+        ("omega2", nombre((d.dans > 0.0).then(|| (d.entre - (k as f64 - 1.0) * residu) / (total + residu)))),
         ("f_welch", nombre(w.as_ref().map(|f| f.f))),
         ("ddl_welch", nombre(w.as_ref().map(|f| f.ddl.1))),
         ("p_welch", w.as_ref().map_or(Value::Null, |f| probabilite(f.p))),

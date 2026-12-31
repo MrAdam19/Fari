@@ -12,6 +12,12 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   forêt d'une synthèse d'études). Elles prennent les mêmes données que les
   fonctions de calcul et dessinent leurs nombres ; dans une fenêtre, ou dans
   un fichier PNG ou SVG. Voir [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md#figures).
+- **Médecine, comparaisons multiples et liens** : `comparer_deux_a_deux`
+  (Tukey et Kramer, Games et Howell, Dunn), `corriger_p` (Holm, Bonferroni,
+  Hochberg, Benjamini et Hochberg, Benjamini et Yekutieli),
+  `test_correlation` (Pearson, Spearman, Kendall, avec p et intervalle) et
+  `taille_effet` (d, g, delta de Glass, avec intervalle). `anova` donne en
+  plus `omega2`.
 
 ## 2.33.0 (2026-12-30) — Médecine
 

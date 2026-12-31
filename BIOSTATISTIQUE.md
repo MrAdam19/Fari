@@ -7,8 +7,9 @@
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
 Ce que vaut un test, un jugement ou une méthode de mesure ; comparer des
-groupes ; durées de survie ; nombre de sujets d'une étude ; synthèse de
-plusieurs études ; modèles de plusieurs facteurs ; figures. Les règles communes
+groupes ; lien entre deux mesures ; durées de survie ; nombre de sujets d'une
+étude ; synthèse de plusieurs études ; modèles de plusieurs facteurs ; figures.
+Les règles communes
 (unités, cases à zéro, intervalles) et les autres pages sont dans
 [`MEDECINE.md`](MEDECINE.md).
 
@@ -24,6 +25,9 @@ plusieurs études ; modèles de plusieurs facteurs ; figures. Les règles commun
 - [Test de Wilcoxon](#test-de-wilcoxon)
 - [Analyse de variance](#analyse-de-variance)
 - [Test de Kruskal et Wallis](#test-de-kruskal-et-wallis)
+- [Plusieurs comparaisons](#plusieurs-comparaisons)
+- [Corrélation](#corrélation)
+- [Taille d'un effet](#taille-dun-effet)
 - [Courbe de survie](#courbe-de-survie)
 - [Test du log-rank](#test-du-log-rank)
 - [Rapport des risques instantanés](#rapport-des-risques-instantanés)
@@ -345,7 +349,8 @@ celles observées. Ce n'est ni la probabilité que les groupes soient
 identiques, ni la taille de la différence. Fari n'écrit pas
 « significatif » : il donne le nombre, et quand c'est possible la
 différence avec son intervalle. Plus on fait de tests sur les mêmes
-données, plus il est probable que l'un d'eux donne un petit p par hasard.
+données, plus il est probable que l'un d'eux donne un petit p par hasard :
+voir [plusieurs comparaisons](#plusieurs-comparaisons).
 
 ## Tableaux d'effectifs
 
@@ -495,7 +500,9 @@ Sources : Wilcoxon, 1945 ; Pratt, 1959 ; Hodges et Lehmann, 1963 ; Bauer,
 > `carres_groupes` = Σ nᵢ(mᵢ − m)² ; `carres_residu` = somme des carrés des
 > écarts de chaque mesure à la moyenne de son groupe ;
 > F = (carres_groupes / (k − 1)) / (carres_residu / (n − k)) ;
-> η² = carres_groupes / (somme des deux).
+> η² = carres_groupes / (somme des deux) ;
+> ω² = (carres_groupes − (k − 1) s²) / (somme des deux + s²), avec
+> s² = carres_residu / (n − k).
 > `f_welch` : test de Welch (1951), qui pèse chaque groupe par nᵢ / sᵢ² et
 > ne suppose pas les écarts types égaux.
 
@@ -503,9 +510,9 @@ Sources : Wilcoxon, 1945 ; Pratt, 1959 ; Hodges et Lehmann, 1963 ; Bauer,
 quet a <- anova({"1": [6.9, 5.4, 5.8, 4.6, 4.0], "2": [8.3, 6.8, 7.8, 9.2, 6.5], "3": [8.0, 10.5, 8.1, 6.9, 9.3]})
 dist [arrondir(m, 2) por cadhuna m in a["moyennes"]]   # → [5.34, 7.72, 8.56]
 dist [a["f"], a["ddl_groupes"], a["ddl_residu"]]       # → [9.59111, 2, 12]
-dist [a["p_valeur"], a["eta2"]]                        # → [0.00324822, 0.615165]
+dist [a["p_valeur"], a["eta2"], a["omega2"]]           # → [0.00324822, 0.615165, 0.533904]
 dist [a["f_welch"], a["ddl_welch"], a["p_welch"]]      # → [9.02374, 7.93024, 0.0090514]
-dist anova([[1, 1], [2, 2]])["indefinis"]              # → ["F indéfini : dans chaque groupe, toutes les mesures sont égales (division par zéro)", "test de Welch indéfini : groupe 1 sans dispersion (écart type nul)"]
+dist anova([[1, 1], [2, 2]])["indefinis"]              # → ["F et omega2 indéfinis : dans chaque groupe, toutes les mesures sont égales (division par zéro)", "test de Welch indéfini : groupe 1 sans dispersion (écart type nul)"]
 ```
 
 Cet exemple vient du manuel de statistique du NIST, qui trouve F = 9,59 et
@@ -513,10 +520,12 @@ p = 0,00325. Avec deux groupes, F est le carré du t de Student, et
 `p_welch` la valeur p de `test_student`.
 
 **Limites.** Un petit p dit que les moyennes ne sont pas toutes égales, pas
-**laquelle** diffère. `p_valeur` suppose des écarts types proches ;
-`p_welch` non. Les deux supposent des mesures réparties à peu près selon la
+**laquelle** diffère : voir
+[comparer les groupes deux à deux](#comparer-les-groupes-deux-à-deux).
+`p_valeur` suppose des écarts types proches ; `p_welch` non. Les deux supposent des mesures réparties à peu près selon la
 loi normale dans chaque groupe, surtout quand ils sont petits. η² est trop
-optimiste pour les petits échantillons. Un groupe d'une seule mesure compte
+optimiste pour les petits échantillons ; ω² l'est moins, et peut être
+négatif quand les groupes diffèrent très peu : Fari le laisse tel quel. Un groupe d'une seule mesure compte
 dans F, mais rend le test de Welch indéfini.
 
 Sources : NIST/SEMATECH, 7.4.3 ; Welch, 1951.
@@ -543,12 +552,192 @@ trouve 0,7714 et 0,68.
 
 **Limites.** p est toujours une approximation, moins sûre quand un groupe a
 moins de 5 valeurs : Fari le dit dans `remarques`. Un petit p ne dit pas
-quel groupe diffère. Comme pour Mann et Whitney, ce n'est pas une
+quel groupe diffère : voir `comparer_deux_a_deux` avec la méthode `"dunn"`. Comme pour Mann et Whitney, ce n'est pas une
 comparaison des médianes.
 
 Sources : Kruskal et Wallis, 1952 ; NIST/SEMATECH, 7.4.1 (Fari retrouve son
 exemple ; le NIST donne H = 13,678 sans la correction des ex æquo, 13,690
 avec).
+
+## Plusieurs comparaisons
+
+Avec 20 comparaisons là où rien ne diffère, il y a 64 chances sur 100
+qu'au moins une donne p < 0,05 (1 − 0,95²⁰, si elles sont indépendantes).
+Deux fonctions en tiennent compte : l'une compare des groupes deux à deux,
+l'autre corrige des valeurs p déjà calculées.
+
+### Comparer les groupes deux à deux
+
+`comparer_deux_a_deux(groupes)` : après `anova` ou `test_kruskal_wallis`,
+**quels** groupes diffèrent, et de combien ? Les groupes se donnent comme
+pour `anova`.
+
+| `"methode"` | Compare | Suppose |
+|-------------|---------|---------|
+| `"tukey"` (par défaut) | les moyennes | des écarts types proches (Tukey ; Kramer pour des tailles inégales) |
+| `"games_howell"` | les moyennes | rien sur les écarts types ; mieux avec au moins 6 mesures par groupe |
+| `"dunn"` | les rangs moyens | rien sur la loi des mesures |
+
+> Formules, avec k groupes, mᵢ, sᵢ, nᵢ d'un groupe et s² la variance commune
+> (`carres_residu` / `ddl_residu` d'`anova`) :
+> q = |mᵢ − mⱼ| / √(V/2), avec V = s²(1/nᵢ + 1/nⱼ) pour Tukey et Kramer, et
+> V = sᵢ²/nᵢ + sⱼ²/nⱼ (degrés de liberté de Welch) pour Games et Howell.
+> p et l'intervalle viennent de la **plage studentisée** de k moyennes : la
+> loi de l'écart entre la plus grande et la plus petite.
+> Dunn : z = différence des rangs moyens / √(S²(1/nᵢ + 1/nⱼ)), avec S² la
+> variance des rangs, ex æquo compris ; p des deux côtés de la loi normale,
+> puis corrigée (Holm, sauf autre `"correction"`).
+
+```
+quet g <- {"A": [24.5, 23.5, 26.4, 27.1, 29.9], "B": [28.4, 34.2, 29.5, 32.2, 30.1], "C": [26.1, 28.3, 24.3, 26.2, 27.8]}
+quet t <- comparer_deux_a_deux(g)
+dist t["paires"]                                         # → [["A", "B"], ["A", "C"], ["B", "C"]]
+dist t["differences"]                                    # → [-4.600, -0.2600, 4.340]
+dist t["intervalles"]                                    # → [[-8.249, -0.9508], [-3.909, 3.389], [0.6908, 7.989]]
+dist [arrondir(p, 3) por cadhuna p in t["p_valeurs"]]    # → [0.014, 0.98, 0.02]
+dist comparer_deux_a_deux(g, {"methode": "dunn"})["p_valeurs"]   # → [0.039985, 0.943628, 0.039985]
+```
+
+Cet exemple vient de la documentation de SciPy, qui trouve les mêmes
+différences, intervalles et valeurs p (0,014, 0,980 et 0,020).
+
+**Limites.** Chaque différence est le premier groupe de la paire moins le
+second. Les intervalles sont faits ensemble : à 95 %, tous les intervalles
+contiennent la vraie différence dans 95 % des études, pas chacun à part. Le
+résultat est exact quand les groupes ont la même taille et la même
+dispersion ; avec des tailles inégales, Tukey et Kramer est un peu trop
+prudent.. `"dunn"` ne donne pas d'intervalle, et n'est qu'approchée quand un
+groupe a moins de 5 valeurs. Le programme `dunn.test` de R donne la moitié
+de ces p (un seul côté).
+
+Sources : Tukey, 1949 ; Kramer, 1956 ; Games et Howell, 1976 ; Dunn, 1964 ;
+NIST/SEMATECH, 7.4.7.1.
+
+### Corriger des valeurs p
+
+`corriger_p(valeurs)` : plusieurs tests ont donné chacun une valeur p, dans
+une liste ou avec un nom (`{"poids": 0.01, "taille": 0.04}`).
+
+| `"methode"` | Limite | Formule, valeurs rangées de la plus petite (i = 1) à la plus grande (n) |
+|-------------|--------|-------------------------------------------------------|
+| `"holm"` (par défaut) | le risque d'**au moins un** faux positif | (n − i + 1) × p, sans jamais descendre |
+| `"bonferroni"` | le même ; toujours plus sévère que Holm | n × p |
+| `"hochberg"` | le même, pour des tests indépendants ou liés dans le même sens | (n − i + 1) × p, sans jamais monter vers les petites |
+| `"benjamini_hochberg"` | la **part** de faux positifs parmi les tests retenus | n/i × p, de même |
+| `"benjamini_yekutieli"` | la même, quel que soit le lien entre les tests | (1 + 1/2 + … + 1/n) × n/i × p, de même |
+
+Une valeur corrigée ne dépasse jamais 1. Elle se compare au seuil choisi
+d'avance, comme une valeur p ordinaire.
+
+```
+quet p <- {"sommeil": 0.01, "poids": 0.04, "tension": 0.03, "humeur": 0.005, "appétit": 0.2}
+quet c <- corriger_p(p)
+dist c["tests"]                 # → ["sommeil", "poids", "tension", "humeur", "appétit"]
+dist c["p_corrigees"]           # → [0.04, 0.09, 0.09, 0.025, 0.2]
+dist corriger_p(p, {"methode": "benjamini_hochberg"})["p_corrigees"]   # → [0.025, 0.05, 0.05, 0.025, 0.2]
+```
+
+**Limites.** Fari ne peut corriger que les tests qu'on lui donne : il faut
+les compter **tous**, y compris ceux qui n'ont rien donné. Une correction
+diminue les faux positifs, mais fait manquer plus de vraies différences.
+Faut-il corriger, et sur quels tests ? Les statisticiens n'en sont pas tous
+d'accord (Perneger, 1998) ; le décider avant de voir les résultats.
+
+Sources : Holm, 1979 ; Hochberg, 1988 ; Benjamini et Hochberg, 1995 ;
+Benjamini et Yekutieli, 2001 ; documentation de `p.adjust` (R).
+
+## Corrélation
+
+`test_correlation(x, y)` : deux mesures prises sur les mêmes sujets
+varient-elles ensemble ? r va de −1 à 1 ; 0 veut dire « aucun lien de cette
+sorte ». (`correlation` donne seulement le r de Pearson.)
+
+| `"methode"` | r mesure | Valeur p |
+|-------------|----------|----------|
+| `"pearson"` (par défaut) | un lien en ligne droite | loi de Student |
+| `"spearman"` | un lien qui monte ou descend toujours : Pearson sur les rangs | exacte jusqu'à 10 paires, loi de Student au-delà |
+| `"kendall"` | la même chose, en comptant les paires de sujets rangées dans le même ordre | exacte jusqu'à 50 paires sans ex æquo, loi normale sinon |
+
+> Formules, avec n paires : t = r √((n − 2)/(1 − r²)), à n − 2 degrés de
+> liberté. Intervalle (Fisher) : tanh(atanh r ± z·e), avec e = 1/√(n − 3)
+> pour Pearson, √((1 + r²/2)/(n − 3)) pour Spearman (Bonett et Wright,
+> 2000) et √(0,437/(n − 4)) pour Kendall (Fieller, Hartley et Pearson, 1957).
+> Kendall est le « tau-b », qui tient compte des ex æquo. La p exacte compte
+> tous les ordres possibles, et double la plus petite des deux queues.
+
+```
+quet clarte <- [44.4, 45.9, 41.9, 53.3, 44.7, 44.1, 50.7, 45.2, 60.1]
+quet qualite <- [2.6, 3.1, 2.5, 5.0, 3.6, 4.0, 5.2, 2.8, 3.8]
+quet r <- test_correlation(clarte, qualite)
+dist [r["r"], r["p_valeur"]]     # → [0.571182, 0.108173]
+dist r["intervalle"]             # → [-0.149743, 0.895579]
+quet k <- test_correlation(clarte, qualite, {"methode": "kendall"})
+dist [k["r"], k["p_valeur"], k["loi"]]   # → [0.444444, 0.119439, "exacte"]
+dist test_correlation(clarte, qualite, {"methode": "spearman"})["r"]   # → 0.6
+```
+
+Ces données (Hollander et Wolfe, 1973 : neuf lots de thon) sont dans la
+documentation de R, qui cherche seulement un lien positif, et trouve pour
+Kendall la moitié de ce p : 0,05972.
+
+**Limites.** Un lien n'est pas une cause : une troisième chose peut agir
+sur les deux mesures. Un r proche de 0 n'exclut pas un lien en courbe : il
+faut regarder le nuage de points. Pearson est sensible à une seule mesure
+extrême, et sa valeur p suppose des mesures réparties selon la loi normale.
+Une forte corrélation ne dit pas non plus que deux appareils donnent la
+même valeur : pour cela, voir la
+[concordance](#concordance-de-deux-mesures). Les intervalles de Spearman et
+de Kendall sont approchés : dans 320 000 tirages de lois normales, ils
+contenaient la vraie valeur 91 à 96 fois sur 100 au lieu de 95 dès 10
+paires, mais seulement 75 fois avec 6 paires très liées. Fari le rappelle dans `remarques`
+quand il y a moins de 10 paires, ou un r au-delà de 0,8.
+
+Sources : documentation de `cor.test` (R) ; Best et Roberts, 1975 ; Bonett
+et Wright, 2000 ; Fieller, Hartley et Pearson, 1957.
+
+## Taille d'un effet
+
+`taille_effet(a, b)` : la différence de deux moyennes, comptée en écarts
+types. Une valeur p dépend du nombre de sujets ; la taille d'un effet, non.
+Elle sert à comparer des études qui ne mesurent pas dans la même unité, et
+à préparer une nouvelle étude.
+
+| Résultat | Différence divisée par |
+|----------|------------------------|
+| `d` (Cohen) | l'écart type commun des deux groupes ; avec `{"apparie": vrai}`, celui des différences |
+| `g` (Hedges) | le même ; corrige d, trop grand en moyenne pour de petits groupes |
+| `delta_glass` | l'écart type du **second** groupe (le groupe témoin) |
+| `d_moyen`, si apparié | la moyenne des deux écarts types |
+
+> Formules : g = d × Γ(ν/2) / (√(ν/2) Γ((ν − 1)/2)), avec ν degrés de liberté
+> (n₁ + n₂ − 2, ou n − 1 si apparié). Les intervalles de d et de g viennent
+> de la loi de Student décentrée : les valeurs de d pour lesquelles le t
+> observé serait juste au bord.
+
+```
+quet film1 <- [9, 7, 8, 9, 8, 9, 9, 10, 9, 9]
+quet film2 <- [9, 6, 7, 8, 7, 9, 8, 8, 8, 7]
+quet e <- taille_effet(film1, film2)
+dist [e["d"], e["intervalle"]]        # → [1.12588, [0.163077, 2.06215]]
+dist [e["g"], e["delta_glass"]]       # → [1.07819, 1.05409]
+quet memes <- taille_effet(film1, film2, {"apparie": vrai})
+dist [memes["d"], memes["d_moyen"]]   # → [1.5, 1.1287]
+```
+
+Cet exemple (deux films notés par dix personnes) vient de Lakens (2013),
+qui trouve d = 1,13 (0,16 à 2,06), g = 1,08 et, pour les mêmes personnes,
+1,50.
+
+**Limites.** Pour des mesures appariées, `d` dépend aussi du lien entre les
+deux séries : il ne se compare pas au d de deux groupes ; `d_moyen` s'en
+approche mieux. Fari ne traduit pas d en « petit » ou « grand » : les seuils
+de Cohen sont des repères arbitraires, et un effet se juge dans son
+domaine. L'intervalle suppose des lois normales de même écart type. Pour
+plus de deux groupes, voir `eta2` et `omega2` dans
+l'[analyse de variance](#analyse-de-variance).
+
+Sources : Lakens, 2013 ; Hedges, 1981 ; documentation du paquet R
+effectsize (Fari retrouve ses exemples, à deux décimales).
 
 ## Courbe de survie
 
@@ -1104,6 +1293,12 @@ très léger garde 3 pixels de côté, pour rester visible.
 | `test_wilcoxon` | les deux séries, ou une série et une valeur | la même sorte partout, ou aucune | nombres finis, un de chaque par sujet |
 | | `zeros` | aucune | `"gardes"` (par défaut) ou `"ecartes"` |
 | `anova`, `test_kruskal_wallis` | groupes | la même sorte partout, ou aucune | au moins 2 groupes, nommés ou non |
+| `comparer_deux_a_deux` | groupes | comme `anova` | au moins 2 groupes |
+| | `methode`, `correction` | aucune | voir plus haut ; `correction` seulement avec `"dunn"` |
+| `corriger_p` | valeurs p | aucune, ou `%` | 0 à 1, dans une liste ou avec un nom |
+| `test_correlation` | chaque série | libre ; dans une série, la même sorte partout, ou aucune | nombres finis, au moins 3 paires |
+| `taille_effet` | les deux séries | la même sorte partout, ou aucune | nombres finis |
+| | `apparie` | aucune | `faux` (par défaut) ou `vrai` |
 | `kaplan_meier`, `test_logrank`, `rapport_risques_instantanes` | `temps` | une durée (`sem`, `a`, `j`…), la même sorte partout, ou aucune | nombres finis, 0 ou plus |
 | | `evenements` | aucune | `vrai` ou 1, `faux` ou 0 ; un par durée |
 | `kaplan_meier` | `aux_temps` | comme `temps` | une durée ou une liste |
@@ -1132,13 +1327,14 @@ erreur. Sans unité, Fari ne peut pas voir une erreur d'unité.
 ## Sources
 
 Lus pour vérifier les formules et les exemples : Bland et Altman (1986),
-Giavarina (2015), Fagerland et al. (2013) et Peto et al. (1977), en entier ;
+Giavarina (2015), Fagerland et al. (2013), Lakens (2013) et Peto et al.
+(1977), en entier ;
 la documentation de SAS/STAT (PROC FREQ, PROC LOGISTIC et PROC LIFETEST) et
 celle de R 4.7.0 ; le manuel de statistique du NIST ; un article de SUGI 22
 (kappa pondéré) ; le code des paquets R epiR et contingencytables.
 Les tests de Fari recalculent leurs exemples chiffrés. Les tests de
-comparaison de groupes, le nombre de sujets et la puissance ont aussi été
-comparés à SciPy ; la survie, les modèles et la synthèse d'études, à
+comparaison de groupes et de corrélation, les tailles d'effet, le nombre de
+sujets et la puissance ont aussi été comparés à SciPy ; la survie, les modèles et la synthèse d'études, à
 statsmodels, sur des données tirées au hasard.
 
 Pour les autres articles, seuls la référence et, quand il existe, le résumé
@@ -1146,7 +1342,8 @@ ont été vérifiés (dans PubMed le plus souvent), pas le texte complet. C'est
 le cas de Simel, de DeLong, de Cohen, de Fleiss et de Newcombe : leurs
 formules ont été vérifiées dans les textes ci-dessus et par des exemples
 publiés. C'est aussi le cas des articles d'origine des tests de comparaison
-(Fisher, Mann et Whitney, Wilcoxon, Welch, Kruskal et Wallis…) et de
+(Fisher, Mann et Whitney, Wilcoxon, Welch, Kruskal et Wallis, Holm, Tukey,
+Dunn…) et de
 survie (Kaplan et Meier, Mantel, Brookmeyer et Crowley, Berry), et de ceux
 sur le nombre de sujets (Casagrande, Fleiss, Schoenfeld, Freedman).
 
@@ -1217,6 +1414,36 @@ sur le nombre de sujets (Casagrande, Fleiss, Schoenfeld, Freedman).
 - R Core Team, documentation de R 4.7.0 : `fisher.test`, `wilcox.test`,
   `kruskal.test`, `oneway.test`. Les données de Hollander et Wolfe (1973)
   en viennent.
+- S. Holm, Scand J Stat, 1979, 6:65-70.
+- Y. Hochberg, Biometrika, 1988, 75:800-802,
+  [doi:10.1093/biomet/75.4.800](https://doi.org/10.1093/biomet/75.4.800).
+- Y. Benjamini et Y. Hochberg, J R Stat Soc B, 1995, 57:289-300,
+  [doi:10.1111/j.2517-6161.1995.tb02031.x](https://doi.org/10.1111/j.2517-6161.1995.tb02031.x) ;
+  Y. Benjamini et D. Yekutieli, Ann Stat, 2001, 29:1165-1188,
+  [doi:10.1214/aos/1013699998](https://doi.org/10.1214/aos/1013699998).
+- T. V. Perneger, BMJ, 1998, 316:1236-1238,
+  [doi:10.1136/bmj.316.7139.1236](https://doi.org/10.1136/bmj.316.7139.1236).
+- J. W. Tukey, Biometrics, 1949, 5:99-114 ; C. Y. Kramer, Biometrics, 1956,
+  12:307-310.
+- P. A. Games et J. F. Howell, J Educ Stat, 1976, 1:113-125,
+  [doi:10.3102/10769986001002113](https://doi.org/10.3102/10769986001002113).
+- O. J. Dunn, Technometrics, 1964, 6:241-252,
+  [doi:10.1080/00401706.1964.10490181](https://doi.org/10.1080/00401706.1964.10490181).
+- D. J. Best et D. E. Roberts, Appl Stat, 1975, 24:377,
+  [doi:10.2307/2347111](https://doi.org/10.2307/2347111).
+- D. G. Bonett et T. A. Wright, Psychometrika, 2000, 65:23-28,
+  [doi:10.1007/BF02294183](https://doi.org/10.1007/BF02294183) ; exemple de
+  `ci.spear`, paquet R statpsych.
+- E. C. Fieller, H. O. Hartley et E. S. Pearson, Biometrika, 1957,
+  44:470-481 ; exemple de real-statistics.com (intervalle de Kendall).
+- D. Lakens, Front Psychol, 2013, 4:863,
+  [doi:10.3389/fpsyg.2013.00863](https://doi.org/10.3389/fpsyg.2013.00863),
+  en entier.
+- L. V. Hedges, J Educ Stat, 1981, 6:107-128,
+  [doi:10.3102/10769986006002107](https://doi.org/10.3102/10769986006002107).
+- Documentation de SciPy 1.18 (`tukey_hsd`), de R 4.6.2 (`p.adjust`,
+  `TukeyHSD`, `cor.test`), des paquets R rstatix (`games_howell_test`) et
+  effectsize (`cohens_d`) ; GraphPad Prism (test de Dunn).
 - E. L. Kaplan et P. Meier, J Am Stat Assoc, 1958, 53:457-481,
   [doi:10.1080/01621459.1958.10501452](https://doi.org/10.1080/01621459.1958.10501452).
 - R. Brookmeyer et J. Crowley, Biometrics, 1982, 38:29,

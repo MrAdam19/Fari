@@ -101,7 +101,8 @@ ci fine
 - **Médecine** — biostatistique (sensibilité et spécificité, rapports de
   vraisemblance, courbe ROC, accord kappa, concordance de Bland et Altman ;
   tests de McNemar, Fisher, Mann-Whitney, Wilcoxon, Kruskal-Wallis, analyse
-  de variance ; survie de Kaplan-Meier, log-rank ; nombre de sujets et
+  de variance, comparaisons deux à deux, corrélations, taille d'un effet ;
+  survie de Kaplan-Meier, log-rank ; nombre de sujets et
   puissance ; synthèse d'études, régression logistique, modèle de Cox ;
   figures : survie, courbe ROC, Bland et Altman, graphique en forêt),
   épidémiologie (prévalence, incidence, comparaison de risques

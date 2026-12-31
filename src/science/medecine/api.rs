@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, cellule as l, circulation as c, epidemiologie as e, etudes as n, figures as f, groupes as g, physiologie as p, populations as o, rein as r, respiration as a, survie as s, synthese as m};
+use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, figures as f, groupes as g, physiologie as p, populations as o, rein as r, respiration as a, survie as s, synthese as m};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -19,6 +19,10 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["test_wilcoxon", "wilcoxon"], g::test_wilcoxon, Toujours),
     (&["anova", "analyse_variance"], g::anova, Toujours),
     (&["test_kruskal_wallis", "kruskal_wallis"], g::test_kruskal_wallis, Toujours),
+    (&["comparer_deux_a_deux", "comparer_deux_à_deux"], q::comparer_deux_a_deux, Toujours),
+    (&["corriger_p"], q::corriger_p, Toujours),
+    (&["test_correlation", "test_corrélation"], q::test_correlation, Toujours),
+    (&["taille_effet"], q::taille_effet, Toujours),
     // Survie
     (&["kaplan_meier", "courbe_survie"], s::kaplan_meier, Toujours),
     (&["test_logrank", "logrank"], s::test_logrank, Toujours),
