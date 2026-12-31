@@ -24,7 +24,18 @@ pub(super) struct Lus {
 
 pub(super) fn suivis(v: Option<&Value>, quoi: &str, modele: Option<&Grandeur>) -> FariResult<Lus> {
     let lus = champs_requis(v, quoi, USAGE, CHAMPS)?;
-    let temps = serie(Some(&lus[0]), quoi, "« temps »", modele)?;
+    let (temps, modele) = durees_lues(&lus[0], quoi, modele)?;
+    let evenements = oui_ou_non(&lus[1], quoi, "« evenements »", "si l'événement a eu lieu", "si le suivi s'est arrêté avant")?;
+    if temps.len() != evenements.len() {
+        let s = if evenements.len() > 1 { "s" } else { "" };
+        return Err(err(format!("{quoi} : {} temps et {} événement{s} — il en faut un de chaque par sujet, dans le même ordre", temps.len(), evenements.len())));
+    }
+    Ok(Lus { suivis: temps.into_iter().zip(evenements).collect(), modele })
+}
+
+/// Durées de suivi dans l'unité de `modele` (ou de la première), et celle-ci.
+pub(super) fn durees_lues(v: &Value, quoi: &str, modele: Option<&Grandeur>) -> FariResult<(Vec<f64>, Grandeur)> {
+    let temps = serie(Some(v), quoi, "« temps »", modele)?;
     for (i, t) in temps.iter().enumerate() {
         if !t.unite.est_vide() && t.dim() != u("s").dim() {
             return Err(err(format!("{quoi} : « temps », valeur {} : une durée (6 sem, 2 a) ou un nombre sans unité attendu, reçu {}", i + 1, t.afficher())));
@@ -33,13 +44,8 @@ pub(super) fn suivis(v: Option<&Value>, quoi: &str, modele: Option<&Grandeur>) -
             return Err(err(format!("{quoi} : « temps », valeur {} : un temps de suivi ne peut pas être négatif, reçu {}", i + 1, t.afficher())));
         }
     }
-    let evenements = oui_ou_non(&lus[1], quoi, "« evenements »", "si l'événement a eu lieu", "si le suivi s'est arrêté avant")?;
-    if temps.len() != evenements.len() {
-        let s = if evenements.len() > 1 { "s" } else { "" };
-        return Err(err(format!("{quoi} : {} temps et {} événement{s} — il en faut un de chaque par sujet, dans le même ordre", temps.len(), evenements.len())));
-    }
     // 21 j et 3 sem sont la même durée, malgré l'arrondi de la conversion.
-    Ok(Lus { suivis: temps.iter().map(|t| arrondi_sig(t.v, 12)).zip(evenements).collect(), modele: temps[0].clone() })
+    Ok((temps.iter().map(|t| arrondi_sig(t.v, 12)).collect(), temps[0].clone()))
 }
 
 /// Liste de vrai (ou 1) et de faux (ou 0).

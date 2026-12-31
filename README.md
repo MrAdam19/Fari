@@ -104,7 +104,9 @@ ci fine
   tests de McNemar, Fisher, Mann-Whitney, Wilcoxon, Kruskal-Wallis, analyse
   de variance, comparaisons deux à deux, corrélations, taille d'un effet ;
   survie de Kaplan-Meier, log-rank ; nombre de sujets et
-  puissance ; synthèse d'études, régression logistique, modèle de Cox ;
+  puissance ; synthèse d'études ; régressions à plusieurs facteurs (linéaire,
+  logistique, de Poisson), modèle de Cox et sa vérification, risques
+  concurrents ;
   figures : survie, courbe ROC, Bland et Altman, graphique en forêt),
   épidémiologie (prévalence, incidence, comparaison de risques
   et de taux, standardisation sur l'âge, Mantel-Haenszel, mesures d'impact,

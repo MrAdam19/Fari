@@ -141,7 +141,7 @@ impl LogRank {
 /// uᵀ·V⁻·u et le rang de V, une matrice de covariance : elle n'est pas
 /// inversible (la somme des écarts est nulle, et un groupe peut ne jamais
 /// compter), d'où l'élimination qui s'arrête quand il ne reste rien.
-fn forme_quadratique(mut v: Vec<Vec<f64>>, mut u: Vec<f64>) -> (f64, usize) {
+pub(super) fn forme_quadratique(mut v: Vec<Vec<f64>>, mut u: Vec<f64>) -> (f64, usize) {
     let mut reste: Vec<usize> = (0..u.len()).collect();
     let seuil = 1e-10 * (0..u.len()).map(|i| v[i][i]).fold(0.0, f64::max);
     let (mut somme, mut rang) = (0.0, 0);

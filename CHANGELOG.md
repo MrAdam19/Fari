@@ -23,6 +23,12 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   `correlation_intraclasse` (accord, cohérence ou un facteur, avec l'erreur de
   mesure et le changement détectable) et `alpha_cronbach` (questionnaire,
   effet de chaque question).
+- **Médecine, modèles, suite** : `regression_multiple` (une mesure selon
+  plusieurs facteurs, avec leurs unités, l'inflation et l'influence de chaque
+  sujet), `regression_poisson` (nombre de cas selon plusieurs facteurs,
+  ajustement, dispersion), `verifier_cox` (l'effet change-t-il avec le temps ?
+  concordance), et les risques concurrents : `incidence_cumulee` et
+  `test_gray`.
 
 ## 2.33.0 (2026-12-30) — Médecine
 

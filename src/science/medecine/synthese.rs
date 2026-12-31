@@ -6,12 +6,14 @@ use super::epidemiologie::strate;
 use super::groupes::phrase;
 use super::lecture::*;
 use super::modeles::{self, Echec, Egalites, Modele};
+use super::multiples::student_bilateral;
 use super::survie;
 use crate::error::FariResult;
 use crate::interpreter::Interpreter;
 use crate::maths::fonctions::erfc;
 use crate::musique::api::Noms;
 use crate::musique::valeur::montrer;
+use crate::science::donnees::signal::student_quantile;
 use crate::science::grandeur::Grandeur;
 use crate::science::unite::Unite;
 use crate::science::{err, normaliser};
@@ -211,15 +213,41 @@ pub(super) fn meta_analyse(_: &mut Interpreter, a: &[Value]) -> FariResult<Value
 
 // ─── Modèles de plusieurs facteurs ───────────────────────────────────────
 
-struct Facteurs {
-    noms: Vec<String>,
-    valeurs: Vec<Vec<f64>>,
+pub(super) struct Facteurs {
+    pub(super) noms: Vec<String>,
+    pub(super) valeurs: Vec<Vec<f64>>,
     /// Unité d'un écart de chaque facteur.
-    unites: Vec<Unite>,
+    pub(super) unites: Vec<Unite>,
 }
 
+/// Loi qui donne les intervalles et les valeurs p : normale, ou de Student.
+#[derive(Clone, Copy)]
+pub(super) enum Seuil {
+    Normale,
+    Student(f64),
+}
+
+impl Seuil {
+    fn marge(self, niv: f64) -> f64 {
+        match self {
+            Seuil::Normale => calculs::z(niv),
+            Seuil::Student(ddl) => student_quantile((1.0 + niv) / 2.0, ddl),
+        }
+    }
+
+    fn p(self, effet: f64, erreur: f64) -> Value {
+        match self {
+            Seuil::Normale => p_wald(effet, erreur),
+            Seuil::Student(ddl) => probabilite(student_bilateral(effet / erreur, ddl)),
+        }
+    }
+}
+
+/// Pourquoi un coefficient serait infini, quand l'issue est oui ou non.
+pub(super) const SEPARE: &str = "un facteur, ou plusieurs ensemble, sépare parfaitement les sujets avec et sans l'événement (par exemple aucun événement dans une catégorie)";
+
 /// Facteurs nommés : des mesures, ou vrai et faux (1 et 0), une par sujet.
-fn facteurs(v: &Value, sujets: usize, quoi: &str) -> FariResult<Facteurs> {
+pub(super) fn facteurs(v: &Value, sujets: usize, quoi: &str) -> FariResult<Facteurs> {
     let Value::Dict(d) = v else {
         return Err(err(format!("{quoi} : « facteurs » : facteurs nommés attendus, {{\"age\": […], \"fumeur\": [vrai, faux, …]}}, reçu {}", montrer(v))));
     };
@@ -256,19 +284,20 @@ fn facteurs(v: &Value, sujets: usize, quoi: &str) -> FariResult<Facteurs> {
 }
 
 impl Facteurs {
-    fn echec(&self, e: Echec, quoi: &str) -> crate::error::FariError {
+    /// `infini` : ce qui donnerait un coefficient infini dans ce modèle.
+    pub(super) fn echec(&self, e: Echec, quoi: &str, infini: &str) -> crate::error::FariError {
         let nom = |j: usize| &self.noms[j];
         err(format!("{quoi} : {}", match e {
             Echec::Constant(j) => format!("facteur « {} » : la même valeur chez tous les sujets — il ne peut rien expliquer, le retirer", nom(j)),
             Echec::Lie(j) => format!("facteur « {} » : il se déduit exactement des précédents — leurs effets ne peuvent pas être séparés, en retirer un", nom(j)),
             Echec::Muet(j) => format!("facteur « {} » : il ne varie pas (ou se déduit des précédents) parmi les sujets encore suivis au moment des événements — le retirer", nom(j)),
-            Echec::Infini => "pas de solution finie : un facteur, ou plusieurs ensemble, sépare parfaitement les sujets avec et sans l'événement (par exemple aucun événement dans une catégorie) — un coefficient serait infini".into(),
+            Echec::Infini => format!("pas de solution finie : {infini} — un coefficient serait infini"),
         }))
     }
 
     /// Coefficients (par unité du facteur), rapports, intervalles et tests.
-    fn resultats(&self, m: &Modele, constante: bool, rapports: &'static str, niv: f64) -> Vec<(&'static str, Value)> {
-        let z = calculs::z(niv);
+    pub(super) fn resultats(&self, m: &Modele, constante: bool, rapports: &'static str, niv: f64, seuil: Seuil) -> Vec<(&'static str, Value)> {
+        let z = seuil.marge(niv);
         let decalage = usize::from(constante);
         let par_unite = |j: usize, x: f64| {
             let unite = if j < decalage { Unite::default() } else { self.unites[j - decalage].puissance(-1) };
@@ -282,20 +311,20 @@ impl Facteurs {
             ("erreurs_types", tous(&|j| par_unite(j, s[j]), 0)),
             (rapports, tous(&|j| exponentielle(b[j]), decalage)),
             ("intervalles", tous(&|j| liste(vec![exponentielle(b[j] - z * s[j]), exponentielle(b[j] + z * s[j])]), decalage)),
-            ("p_valeurs", tous(&|j| p_wald(b[j], s[j]), 0)),
+            ("p_valeurs", tous(&|j| seuil.p(b[j], s[j]), 0)),
         ]
     }
 
     /// Rapports et bornes que `resultats` n'a pas pu écrire.
-    fn indefinis(&self, m: &Modele, constante: bool, niv: f64) -> Value {
-        let z = calculs::z(niv);
+    pub(super) fn indefinis(&self, m: &Modele, constante: bool, niv: f64, seuil: Seuil) -> Vec<Value> {
+        let z = seuil.marge(niv);
         let muets = self.noms.iter().zip(m.coefficients.iter().zip(&m.erreurs).skip(usize::from(constante))).filter(|(_, (b, s))| [**b, **b - z * **s, **b + z * **s].iter().any(|x| !x.exp().is_normal()));
-        liste(muets.map(|(nom, _)| phrase(format!("facteur « {nom} » : rapport ou intervalle indéfini, trop grand ou trop petit pour être écrit : une unité de ce facteur est immense devant ses valeurs — le compter dans une unité plus petite"))).collect())
+        muets.map(|(nom, _)| phrase(format!("facteur « {nom} » : rapport ou intervalle indéfini, trop grand ou trop petit pour être écrit : une unité de ce facteur est immense devant ses valeurs — le compter dans une unité plus petite"))).collect()
     }
 }
 
 /// Ce que le modèle entier apporte : rapport des vraisemblances.
-fn ensemble(m: &Modele, ddl: usize) -> Vec<(&'static str, Value)> {
+pub(super) fn ensemble(m: &Modele, ddl: usize) -> Vec<(&'static str, Value)> {
     let (khi2, p) = m.test(ddl);
     vec![
         ("log_vraisemblance", rapport(m.ln.0)),
@@ -319,36 +348,47 @@ pub(super) fn regression_logistique(_: &mut Interpreter, a: &[Value]) -> FariRes
     if oui == 0 || oui == issues.len() {
         return Err(err(format!("{quoi} : « issues » : la même issue chez tous les sujets — rien à expliquer")));
     }
-    let (m, probabilites) = modeles::logistique(&f.valeurs, &issues).map_err(|e| f.echec(e, quoi))?;
+    let (m, probabilites) = modeles::logistique(&f.valeurs, &issues).map_err(|e| f.echec(e, quoi, SEPARE))?;
     let mut paires = vec![("sujets", Value::Int(issues.len() as i64)), ("evenements", Value::Int(oui as i64))];
-    paires.extend(f.resultats(&m, true, "rapports_cotes", niv));
+    paires.extend(f.resultats(&m, true, "rapports_cotes", niv, Seuil::Normale));
     paires.extend(ensemble(&m, f.noms.len()));
     paires.push(("probabilites", liste(probabilites.into_iter().map(rapport).collect())));
     paires.push(("niveau", niveau_v(niv)));
-    paires.push(("indefinis", f.indefinis(&m, true, niv)));
+    paires.push(("indefinis", liste(f.indefinis(&m, true, niv, Seuil::Normale))));
     Ok(dict(paires))
 }
 
-/// Durées de survie selon plusieurs facteurs.
-pub(super) fn modele_cox(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
-    let quoi = "modele_cox";
+/// Données d'un modèle de Cox : suivis, facteurs, nombre d'événements.
+pub(super) fn lire_cox(a: &[Value], quoi: &str) -> FariResult<(survie::Lus, Facteurs, usize)> {
     let usage = "{\"temps\": [6, 7, …], \"evenements\": [vrai, faux, …], \"facteurs\": {\"age\": [52, 47, …]}}";
-    au_plus(a, 2, &format!("modele_cox({usage})"))?;
+    au_plus(a, 2, &format!("{quoi}({usage})"))?;
     let c = champs_requis(a.first(), quoi, usage, &[&["temps"], &["evenements"], &["facteurs"]])?;
-    let mut o = options(a.get(1), quoi, "{\"egalites\": \"efron\", \"niveau\": 0.95}", &[&["egalites"], NIVEAU])?;
-    let niv = niveau_lu(o[1].as_ref(), quoi)?;
-    let egalites = [Egalites::Efron, Egalites::Breslow][choix(&mut o[0], "egalites", &["efron", "breslow"], quoi)?];
     let lus = survie::suivis(Some(&dict(vec![("temps", c[0].clone()), ("evenements", c[1].clone())])), quoi, None)?;
     let f = facteurs(&c[2], lus.suivis.len(), quoi)?;
     let evenements = lus.suivis.iter().filter(|s| s.1).count();
     if evenements == 0 {
         return Err(err(format!("{quoi} : aucun événement — rien à expliquer")));
     }
-    let m = modeles::cox(&f.valeurs, &lus.suivis, egalites).map_err(|e| f.echec(e, quoi))?;
+    Ok((lus, f, evenements))
+}
+
+/// Option « egalites » : événements à la même date.
+pub(super) fn egalites(v: &mut Option<Value>, quoi: &str) -> FariResult<Egalites> {
+    Ok([Egalites::Efron, Egalites::Breslow][choix(v, "egalites", &["efron", "breslow"], quoi)?])
+}
+
+/// Durées de survie selon plusieurs facteurs.
+pub(super) fn modele_cox(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
+    let quoi = "modele_cox";
+    let (lus, f, evenements) = lire_cox(a, quoi)?;
+    let mut o = options(a.get(1), quoi, "{\"egalites\": \"efron\", \"niveau\": 0.95}", &[&["egalites"], NIVEAU])?;
+    let niv = niveau_lu(o[1].as_ref(), quoi)?;
+    let egalites = egalites(&mut o[0], quoi)?;
+    let m = modeles::cox(&f.valeurs, &lus.suivis, egalites).map_err(|e| f.echec(e, quoi, SEPARE))?;
     let mut paires = vec![("sujets", Value::Int(lus.suivis.len() as i64)), ("evenements", Value::Int(evenements as i64))];
-    paires.extend(f.resultats(&m, false, "rapports_risques", niv));
+    paires.extend(f.resultats(&m, false, "rapports_risques", niv, Seuil::Normale));
     paires.extend(ensemble(&m, f.noms.len()));
     paires.push(("niveau", niveau_v(niv)));
-    paires.push(("indefinis", f.indefinis(&m, false, niv)));
+    paires.push(("indefinis", liste(f.indefinis(&m, false, niv, Seuil::Normale))));
     Ok(dict(paires))
 }

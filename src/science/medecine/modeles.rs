@@ -5,14 +5,14 @@ use crate::maths::proba;
 use crate::science::donnees::signal::student_quantile;
 
 /// Logarithme de la vraisemblance, sa pente et l'information en un point.
-struct Point {
-    ln: f64,
-    pente: Vec<f64>,
-    info: Vec<Vec<f64>>,
+pub(super) struct Point {
+    pub(super) ln: f64,
+    pub(super) pente: Vec<f64>,
+    pub(super) info: Vec<Vec<f64>>,
 }
 
 impl Point {
-    fn nul(p: usize) -> Point {
+    pub(super) fn nul(p: usize) -> Point {
         Point { ln: 0.0, pente: vec![0.0; p], info: vec![vec![0.0; p]; p] }
     }
 }
@@ -46,13 +46,33 @@ pub enum Echec {
 }
 
 /// Facteurs centrés et réduits, pour que l'arrondi ne dépende pas des unités.
-struct Reduits {
-    z: Vec<Vec<f64>>,
+pub(super) struct Reduits {
+    pub(super) z: Vec<Vec<f64>>,
     moyennes: Vec<f64>,
     echelles: Vec<f64>,
 }
 
-fn reduire(facteurs: &[Vec<f64>]) -> Result<Reduits, Echec> {
+impl Reduits {
+    /// Retour aux unités de départ d'un modèle avec constante : coefficients
+    /// et erreurs-types, d'après ceux des facteurs réduits et leur
+    /// covariance. La constante est le score quand tous les facteurs valent
+    /// zéro.
+    pub(super) fn retour(&self, b: &[f64], covariance: &[Vec<f64>]) -> (Vec<f64>, Vec<f64>) {
+        let recul: Vec<f64> = std::iter::once(1.0).chain(self.moyennes.iter().zip(&self.echelles).map(|(m, s)| -m / s)).collect();
+        let constante = produit(&recul, b);
+        // Des termes qui s'annulent exactement ne laissent qu'un arrondi.
+        let taille: f64 = recul.iter().zip(b).map(|(a, b)| (a * b).abs()).sum();
+        let mut coefficients = vec![if constante.abs() <= 1e-15 * taille { 0.0 } else { constante }];
+        let mut erreurs = vec![recul.iter().zip(covariance).map(|(a, ligne)| a * produit(ligne, &recul)).sum::<f64>().sqrt()];
+        for (j, s) in self.echelles.iter().enumerate() {
+            coefficients.push(b[j + 1] / s);
+            erreurs.push(covariance[j + 1][j + 1].sqrt() / s);
+        }
+        (coefficients, erreurs)
+    }
+}
+
+pub(super) fn reduire(facteurs: &[Vec<f64>]) -> Result<Reduits, Echec> {
     let mut r = Reduits { z: Vec::new(), moyennes: Vec::new(), echelles: Vec::new() };
     for (j, x) in facteurs.iter().enumerate() {
         let n = x.len() as f64;
@@ -71,13 +91,13 @@ fn reduire(facteurs: &[Vec<f64>]) -> Result<Reduits, Echec> {
     Ok(r)
 }
 
-fn produit(a: &[f64], b: &[f64]) -> f64 {
+pub(super) fn produit(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 /// L triangulaire, L·Lᵀ = a ; sinon le rang de la première ligne qui se
 /// déduit des précédentes, à `seuil` près.
-fn cholesky(a: &[Vec<f64>], seuil: f64) -> Result<Vec<Vec<f64>>, usize> {
+pub(super) fn cholesky(a: &[Vec<f64>], seuil: f64) -> Result<Vec<Vec<f64>>, usize> {
     let n = a.len();
     let mut l = vec![vec![0.0; n]; n];
     for i in 0..n {
@@ -96,7 +116,7 @@ fn cholesky(a: &[Vec<f64>], seuil: f64) -> Result<Vec<Vec<f64>>, usize> {
 }
 
 /// Solution de L·Lᵀ·x = b.
-fn resoudre(l: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
+pub(super) fn resoudre(l: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
     let n = b.len();
     let mut x = b.to_vec();
     for i in 0..n {
@@ -111,15 +131,15 @@ fn resoudre(l: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
 
 /// Sommet d'une vraisemblance : où il est, sa hauteur et la covariance des
 /// estimations.
-struct Sommet {
-    b: Vec<f64>,
-    ln: f64,
-    covariance: Vec<Vec<f64>>,
+pub(super) struct Sommet {
+    pub(super) b: Vec<f64>,
+    pub(super) ln: f64,
+    pub(super) covariance: Vec<Vec<f64>>,
 }
 
 /// Sommet d'une vraisemblance concave, par la méthode de Newton ; le pas est
 /// réduit de moitié tant qu'elle baisse.
-fn sommet(depart: Vec<f64>, f: &dyn Fn(&[f64]) -> Point) -> Result<Sommet, Echec> {
+pub(super) fn sommet(depart: Vec<f64>, f: &dyn Fn(&[f64]) -> Point) -> Result<Sommet, Echec> {
     let mut b = depart;
     let mut ici = f(&b);
     let seuil = 1e-12 * (0..b.len()).map(|i| ici.info[i][i]).fold(0.0, f64::max);
@@ -190,20 +210,12 @@ pub fn logistique(facteurs: &[Vec<f64>], issues: &[bool]) -> Result<(Modele, Vec
     depart[0] = (oui / non).ln();
     let Sommet { b, ln, covariance: v } = sommet(depart, &vraisemblance)?;
     let probabilites = (0..n).map(|i| 1.0 / (1.0 + (-score(&b, i)).exp())).collect();
-    // Retour aux unités de départ : la constante est le score quand tous les
-    // facteurs valent zéro.
-    let recul: Vec<f64> = std::iter::once(1.0).chain(r.moyennes.iter().zip(&r.echelles).map(|(m, s)| -m / s)).collect();
-    let mut coefficients = vec![produit(&recul, &b)];
-    let mut erreurs = vec![recul.iter().zip(&v).map(|(a, ligne)| a * produit(ligne, &recul)).sum::<f64>().sqrt()];
-    for j in 1..p {
-        coefficients.push(b[j] / r.echelles[j - 1]);
-        erreurs.push(v[j][j].sqrt() / r.echelles[j - 1]);
-    }
+    let (coefficients, erreurs) = r.retour(&b, &v);
     let nul = oui * (oui / n as f64).ln() + non * (non / n as f64).ln();
     Ok((Modele { coefficients, erreurs, ln: (ln, nul) }, probabilites))
 }
 
-fn symetriser(m: &mut [Vec<f64>]) {
+pub(super) fn symetriser(m: &mut [Vec<f64>]) {
     for i in 0..m.len() {
         for j in 0..i {
             m[j][i] = m[i][j];
@@ -242,59 +254,207 @@ impl Sommes {
     }
 }
 
-/// Modèle de Cox. `suivis` : durée, et si l'événement a eu lieu (au moins
-/// une fois).
-pub fn cox(facteurs: &[Vec<f64>], suivis: &[super::durees::Suivi], egalites: Egalites) -> Result<Modele, Echec> {
-    let r = reduire(facteurs)?;
-    let p = facteurs.len();
-    // Du dernier suivi au premier : le groupe à risque ne fait que grandir.
-    let mut ordre: Vec<usize> = (0..suivis.len()).collect();
-    ordre.sort_by(|a, b| suivis[*b].0.total_cmp(&suivis[*a].0));
-    let z: Vec<Vec<f64>> = (0..suivis.len()).map(|i| r.z.iter().map(|c| c[i]).collect()).collect();
-    let vraisemblance = |b: &[f64]| {
-        let scores: Vec<f64> = z.iter().map(|z| produit(z, b)).collect();
+/// Une date d'événement dans le modèle de Cox.
+struct Etape {
+    /// Sujets touchés à cette date.
+    touches: Vec<usize>,
+    /// Moyenne des facteurs du groupe à risque.
+    moyenne: Vec<f64>,
+    ici: Point,
+}
+
+/// Les sujets du modèle de Cox, facteurs centrés et réduits, du dernier
+/// suivi au premier : le groupe à risque ne fait que grandir.
+struct Cox<'a> {
+    r: Reduits,
+    z: Vec<Vec<f64>>,
+    ordre: Vec<usize>,
+    suivis: &'a [super::durees::Suivi],
+    egalites: Egalites,
+}
+
+impl Cox<'_> {
+    fn nouveau<'a>(facteurs: &[Vec<f64>], suivis: &'a [super::durees::Suivi], egalites: Egalites) -> Result<Cox<'a>, Echec> {
+        let r = reduire(facteurs)?;
+        let mut ordre: Vec<usize> = (0..suivis.len()).collect();
+        ordre.sort_by(|a, b| suivis[*b].0.total_cmp(&suivis[*a].0));
+        let z = (0..suivis.len()).map(|i| r.z.iter().map(|c| c[i]).collect()).collect();
+        Ok(Cox { r, z, ordre, suivis, egalites })
+    }
+
+    /// Ce que chaque date d'événement apporte, de la dernière à la première.
+    fn etapes(&self, b: &[f64], mut voir: impl FnMut(Etape)) {
+        let p = b.len();
+        let scores: Vec<f64> = self.z.iter().map(|z| produit(z, b)).collect();
         // Seuls les rapports comptent : le plus grand score ramené à 0.
         let haut = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let mut ici = Point::nul(p);
         let mut a_risque = Sommes::nulles(p);
-        for ensemble in ordre.chunk_by(|a, b| suivis[*a].0 == suivis[*b].0) {
+        for ensemble in self.ordre.chunk_by(|a, b| self.suivis[*a].0 == self.suivis[*b].0) {
             let mut morts = Sommes::nulles(p);
-            let mut d = 0;
+            let mut e = Etape { touches: Vec::new(), moyenne: vec![0.0; p], ici: Point::nul(p) };
             for &i in ensemble {
                 let w = (scores[i] - haut).exp();
-                a_risque.ajouter(w, &z[i]);
-                if suivis[i].1 {
-                    d += 1;
-                    morts.ajouter(w, &z[i]);
-                    ici.ln += scores[i] - haut;
-                    ici.pente.iter_mut().zip(&z[i]).for_each(|(g, z)| *g += z);
+                a_risque.ajouter(w, &self.z[i]);
+                if self.suivis[i].1 {
+                    e.touches.push(i);
+                    morts.ajouter(w, &self.z[i]);
+                    e.ici.ln += scores[i] - haut;
+                    e.ici.pente.iter_mut().zip(&self.z[i]).for_each(|(g, z)| *g += z);
                 }
             }
+            let d = e.touches.len();
             for l in 0..d {
-                let part = if egalites == Egalites::Efron { l as f64 / d as f64 } else { 0.0 };
+                let part = if self.egalites == Egalites::Efron { l as f64 / d as f64 } else { 0.0 };
                 let s0 = a_risque.s0 - part * morts.s0;
                 let moyenne: Vec<f64> = a_risque.s1.iter().zip(&morts.s1).map(|(a, m)| (a - part * m) / s0).collect();
-                ici.ln -= s0.ln();
+                e.ici.ln -= s0.ln();
                 for j in 0..p {
-                    ici.pente[j] -= moyenne[j];
+                    e.ici.pente[j] -= moyenne[j];
+                    e.moyenne[j] += moyenne[j] / d as f64;
                     for k in 0..=j {
-                        ici.info[j][k] += (a_risque.s2[j][k] - part * morts.s2[j][k]) / s0 - moyenne[j] * moyenne[k];
+                        e.ici.info[j][k] += (a_risque.s2[j][k] - part * morts.s2[j][k]) / s0 - moyenne[j] * moyenne[k];
                     }
                 }
             }
+            if d > 0 {
+                symetriser(&mut e.ici.info);
+                voir(e);
+            }
         }
-        symetriser(&mut ici.info);
-        ici
-    };
-    let nul = vraisemblance(&vec![0.0; p]);
-    let evenements = suivis.iter().filter(|s| s.1).count() as f64;
-    cholesky(&nul.info, 1e-10 * evenements).map_err(Echec::Muet)?;
-    let Sommet { b, ln, covariance: v } = sommet(vec![0.0; p], &vraisemblance)?;
+    }
+
+    fn vraisemblance(&self, b: &[f64]) -> Point {
+        let mut tout = Point::nul(b.len());
+        self.etapes(b, |e| {
+            tout.ln += e.ici.ln;
+            tout.pente.iter_mut().zip(&e.ici.pente).for_each(|(t, x)| *t += x);
+            cumuler(&mut tout.info, 1.0, &e.ici.info);
+        });
+        tout
+    }
+
+    fn sommet(&self) -> Result<(Sommet, f64), Echec> {
+        let depart = vec![0.0; self.r.z.len()];
+        let nul = self.vraisemblance(&depart);
+        let evenements = self.suivis.iter().filter(|s| s.1).count() as f64;
+        cholesky(&nul.info, 1e-10 * evenements).map_err(Echec::Muet)?;
+        Ok((sommet(depart, &|b| self.vraisemblance(b))?, nul.ln))
+    }
+}
+
+/// a += f·b.
+fn cumuler(a: &mut [Vec<f64>], f: f64, b: &[Vec<f64>]) {
+    for (a, b) in a.iter_mut().flatten().zip(b.iter().flatten()) {
+        *a += f * b;
+    }
+}
+
+/// Modèle de Cox. `suivis` : durée, et si l'événement a eu lieu (au moins
+/// une fois).
+pub fn cox(facteurs: &[Vec<f64>], suivis: &[super::durees::Suivi], egalites: Egalites) -> Result<Modele, Echec> {
+    let c = Cox::nouveau(facteurs, suivis, egalites)?;
+    let (Sommet { b, ln, covariance: v }, nul) = c.sommet()?;
     Ok(Modele {
-        coefficients: b.iter().zip(&r.echelles).map(|(b, s)| b / s).collect(),
-        erreurs: (0..p).map(|j| v[j][j].sqrt() / r.echelles[j]).collect(),
-        ln: (ln, nul.ln),
+        coefficients: b.iter().zip(&c.r.echelles).map(|(b, s)| b / s).collect(),
+        erreurs: v.iter().enumerate().map(|(j, v)| v[j].sqrt() / c.r.echelles[j]).collect(),
+        ln: (ln, nul),
     })
+}
+
+/// Sur quelle échelle un effet pourrait changer avec le temps.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Echelle {
+    /// Part des sujets déjà touchés, juste avant (1 − Kaplan-Meier).
+    Survie,
+    /// Rang parmi toutes les durées de suivi (moyen pour les ex æquo).
+    Rang,
+    Temps,
+    Log,
+}
+
+/// Le modèle de Cox tient-il ?
+#[derive(Debug)]
+pub struct Verification {
+    /// χ² à un degré de liberté de chaque facteur, puis χ² et degrés de
+    /// liberté de l'ensemble ; `None` si rien ne permet de les calculer.
+    pub khi2: Vec<Option<f64>>,
+    pub ensemble: Option<(f64, usize)>,
+    /// Date de chaque événement, et coefficient de chaque facteur vu à cette
+    /// date (résidus de Schoenfeld mis à l'échelle).
+    pub dates: Vec<f64>,
+    pub effets: Vec<Vec<f64>>,
+    /// Paires de sujets : le plus exposé selon le modèle est touché le
+    /// premier, ou le second, ou les deux sont à égalité.
+    pub paires: [f64; 3],
+}
+
+/// Test du score pour un effet qui changerait avec le temps (Grambsch et
+/// Therneau, 1994 ; calcul exact, comme R depuis survival 3.0).
+pub fn verifier_cox(facteurs: &[Vec<f64>], suivis: &[super::durees::Suivi], egalites: Egalites, echelle: Echelle) -> Result<Verification, Echec> {
+    let c = Cox::nouveau(facteurs, suivis, egalites)?;
+    let (Sommet { b, covariance: v, .. }, _) = c.sommet()?;
+    let p = b.len();
+    let mut etapes = Vec::new();
+    c.etapes(&b, |e| etapes.push(e));
+    etapes.reverse();
+    let temps = |e: &Etape| suivis[e.touches[0]].0;
+    let total: f64 = etapes.iter().map(|e| e.touches.len() as f64).sum();
+    let mut durees: Vec<f64> = suivis.iter().map(|s| s.0).collect();
+    durees.sort_by(f64::total_cmp);
+    let mut survie = 1.0;
+    let g: Vec<f64> = etapes.iter().map(|e| {
+        let (t, d) = (temps(e), e.touches.len() as f64);
+        let (finis, ici) = (durees.partition_point(|x| *x < t), durees.partition_point(|x| *x <= t));
+        let avant = survie;
+        survie *= 1.0 - d / (durees.len() - finis) as f64;
+        match echelle {
+            Echelle::Survie => 1.0 - avant,
+            Echelle::Rang => (finis + ici + 1) as f64 / 2.0,
+            Echelle::Temps => t,
+            Echelle::Log => t.ln(),
+        }
+    }).collect();
+    let milieu = etapes.iter().zip(&g).map(|(e, g)| e.touches.len() as f64 * g).sum::<f64>() / total;
+    let mut pente = vec![0.0; p];
+    let mut h = [vec![vec![0.0; p]; p], vec![vec![0.0; p]; p]];
+    for (e, g) in etapes.iter().zip(&g) {
+        let g = g - milieu;
+        pente.iter_mut().zip(&e.ici.pente).for_each(|(u, x)| *u += g * x);
+        cumuler(&mut h[0], g, &e.ici.info);
+        cumuler(&mut h[1], g * g, &e.ici.info);
+    }
+    // Information sur l'effet qui change, une fois les coefficients ajustés.
+    let mut info = h[1].clone();
+    for j in 0..p {
+        let vers: Vec<f64> = v.iter().map(|ligne| produit(ligne, &h[0][j])).collect();
+        for k in 0..p {
+            info[j][k] -= produit(&vers, &h[0][k]);
+        }
+    }
+    let utile = |j: usize| etapes.len() > 1 && info[j][j] > 1e-10 * h[1][j][j];
+    let khi2 = (0..p).map(|j| utile(j).then(|| pente[j] * pente[j] / info[j][j])).collect();
+    let (somme, rang) = if (0..p).any(utile) { super::durees::forme_quadratique(info.clone(), pente) } else { (0.0, 0) };
+    let mut effets = vec![Vec::new(); p];
+    let mut dates = Vec::new();
+    for e in &etapes {
+        for &i in &e.touches {
+            dates.push(temps(e));
+            let ecart: Vec<f64> = c.z[i].iter().zip(&e.moyenne).map(|(z, m)| z - m).collect();
+            for j in 0..p {
+                effets[j].push((b[j] + total * produit(&v[j], &ecart)) / c.r.echelles[j]);
+            }
+        }
+    }
+    let scores: Vec<f64> = c.z.iter().map(|z| produit(z, &b)).collect();
+    let mut paires = [0.0; 3];
+    for &i in etapes.iter().flat_map(|e| &e.touches) {
+        for (j, s) in suivis.iter().enumerate() {
+            if s.0 > suivis[i].0 || (s.0 == suivis[i].0 && !s.1) {
+                paires[if scores[i] > scores[j] { 0 } else if scores[i] < scores[j] { 1 } else { 2 }] += 1.0;
+            }
+        }
+    }
+    Ok(Verification { khi2, ensemble: (rang > 0).then_some((somme, rang)), dates, effets, paires })
 }
 
 /// Plusieurs études réunies.

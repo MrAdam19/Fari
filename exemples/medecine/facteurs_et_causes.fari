@@ -1,0 +1,45 @@
+# Plusieurs facteurs, plusieurs causes : quatre façons de regarder une étude.
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/facteurs_et_causes.fari
+
+dire "1. La tension de douze personnes, selon l'âge et le tabac"
+quet ages <- [34 a, 41 a, 45 a, 48 a, 50 a, 52 a, 55 a, 57 a, 60 a, 62 a, 65 a, 68 a]
+quet fume <- [faux, vrai, faux, faux, vrai, faux, vrai, faux, vrai, faux, vrai, faux]
+quet tension <- [118 mmHg, 127 mmHg, 121 mmHg, 125 mmHg, 131 mmHg, 124 mmHg, 135 mmHg, 129 mmHg, 138 mmHg, 131 mmHg, 142 mmHg, 133 mmHg]
+quet m <- regression_multiple({"valeurs": tension, "facteurs": {"âge": ages, "fumeur": fume}})
+por cadhuna nom in ["âge", "fumeur"]
+    dire "   {nom} : {m['coefficients'][nom]}, intervalle {m['intervalles'][nom]}"
+ci fine
+dire "   le modèle reproduit {m['r2'] * 100:.1f} % des écarts ; il se trompe d'environ {m['ecart_residuel']}"
+
+dire ""
+dire "2. Des chutes à vélo dans six quartiers, avec ou sans piste cyclable"
+quet chutes <- {"cas": [14, 22, 9, 31, 12, 27], "exposition": [5200 a, 4100 a, 3900 a, 6000 a, 4800 a, 5100 a], "facteurs": {"piste": [vrai, faux, vrai, faux, vrai, faux], "pente": [2, 3, 1, 4, 2, 3]}}
+quet p <- regression_poisson(chutes)
+dire "   rapports de taux {p['rapports_taux']}"
+dire "   attendus par le modèle {p['attendus']}"
+dire "   dispersion {p['dispersion']} (1 : les écarts du hasard), p {p['p_deviance']}"
+
+dire ""
+dire "3. Un effet qui s'use : le modèle de Cox tient-il ?"
+quet temps <- [1, 2, 3, 4, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21, 23, 24, 26, 27]
+quet panne <- [1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1]
+quet usine <- [1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1]
+quet donnees <- {"temps": temps, "evenements": panne, "facteurs": {"usine": usine}}
+quet v <- verifier_cox(donnees)
+dire "   un seul rapport pour tout le suivi : {modele_cox(donnees)['rapports_risques']['usine']}"
+dire "   test : khi2 {v['khi2']['usine']}, p {v['p_valeurs']['usine']}"
+quet effets <- v["effets"]["usine"]
+dire "   coefficient au premier événement {effets[1]}, au dernier {effets[longueur(effets)]}"
+
+dire ""
+dire "4. Deux causes qui s'excluent : les mêmes données, deux calculs"
+quet duree <- [2 a, 3 a, 3 a, 5 a, 6 a, 6 a, 7 a, 8 a, 9 a, 10 a, 12 a, 12 a]
+quet cause <- ["cœur", "autre", "cœur", faux, "cœur", "autre", faux, "cœur", "autre", "cœur", faux, "autre"]
+quet i <- incidence_cumulee({"temps": duree, "causes": cause}, {"aux_temps": 10 a})
+quet k <- kaplan_meier({"temps": duree, "evenements": [c = "cœur" por cadhuna c in cause]}, {"aux_temps": 10 a})
+dire "   touchés au cœur en 10 ans : {i['incidences_aux_temps']['cœur'][1]}, intervalle {i['intervalles_aux_temps']['cœur'][1]}"
+dire "   en oubliant l'autre cause : {1 - k['survie_aux_temps'][1]}, trop haut"
+quet autre_ville <- {"temps": [1 a, 4 a, 4 a, 5 a, 7 a, 8 a, 8 a, 10 a, 11 a, 12 a], "causes": ["autre", "autre", "cœur", faux, "autre", "cœur", "autre", faux, "autre", "cœur"]}
+quet g <- test_gray({"ici": {"temps": duree, "causes": cause}, "là-bas": autre_ville})
+dire "   ici et là-bas, test de Gray : p {g['p_valeurs']}"

@@ -8,7 +8,8 @@
 
 Ce que vaut un test, un jugement ou une méthode de mesure ; comparer des
 groupes ; lien entre deux mesures ; durées de survie ; nombre de sujets d'une
-étude ; synthèse de plusieurs études ; modèles de plusieurs facteurs ; figures.
+étude ; synthèse de plusieurs études ; modèles de plusieurs facteurs ; risques
+concurrents ; figures.
 Les règles communes
 (unités, cases à zéro, intervalles) et les autres pages sont dans
 [`MEDECINE.md`](MEDECINE.md).
@@ -36,8 +37,11 @@ Les règles communes
 - [Rapport des risques instantanés](#rapport-des-risques-instantanés)
 - [Combien de sujets ?](#combien-de-sujets-)
 - [Synthèse d'études](#synthèse-détudes)
+- [Régression à plusieurs facteurs](#régression-à-plusieurs-facteurs)
 - [Régression logistique](#régression-logistique)
+- [Régression de Poisson](#régression-de-poisson)
 - [Modèle de Cox](#modèle-de-cox)
+- [Risques concurrents](#risques-concurrents)
 - [Figures](#figures)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
@@ -1231,6 +1235,56 @@ Sources : DerSimonian et Laird, 1986 ; DerSimonian et Kacker, 2007 ; Higgins
 et Thompson, 2002 ; Higgins, Thompson et Spiegelhalter, 2009 ;
 documentation du paquet R metafor.
 
+## Régression à plusieurs facteurs
+
+`regression_multiple({"valeurs", "facteurs"})` : une **mesure** (une tension,
+un poids) selon plusieurs facteurs à la fois. L'effet d'un facteur est alors
+calculé à valeurs égales des autres. Les facteurs s'écrivent comme pour
+[`regression_logistique`](#régression-logistique). Pour un seul facteur et une
+courbe, voir `ajuster` dans [`DONNEES.md`](DONNEES.md).
+
+> Modèle : y = b₀ + b₁x₁ + b₂x₂ + … Les coefficients rendent la plus petite
+> possible la somme des carrés des résidus (moindres carrés). Intervalles et
+> valeurs p : loi de Student à n − k − 1 degrés de liberté, pour n sujets et
+> k facteurs ; modèle entier : loi de Fisher.
+
+```
+quet ages <- [34 a, 41 a, 45 a, 48 a, 50 a, 52 a, 55 a, 57 a, 60 a, 62 a, 65 a, 68 a]
+quet fume <- [faux, vrai, faux, faux, vrai, faux, vrai, faux, vrai, faux, vrai, faux]
+quet tension <- [118 mmHg, 127 mmHg, 121 mmHg, 125 mmHg, 131 mmHg, 124 mmHg, 135 mmHg, 129 mmHg, 138 mmHg, 131 mmHg, 142 mmHg, 133 mmHg]
+quet m <- regression_multiple({"valeurs": tension, "facteurs": {"âge": ages, "fumeur": fume}})
+dist m["coefficients"]                           # → {constante: 98.7942 mmHg, âge: 0.517597 mmHg/a, fumeur: 7.75203 mmHg}
+dist m["intervalles"]["fumeur"]                  # → [5.97279 mmHg, 9.53127 mmHg]
+dist m["p_valeurs"]["fumeur"]                    # → 4.03663×10⁻⁶
+dist [m["r2"], m["r2_ajuste"], m["ecart_residuel"]]   # → [0.970048, 0.963392, 1.337 mmHg]
+dist [m["f"], m["ddl"], m["p_valeur"]]           # → [145.741, [2, 9], 1.39287×10⁻⁷]
+dist m["inflation"]                              # → {âge: 1.00961, fumeur: 1.00961}
+dist [m["calculees"][1], m["residus"][1], m["influences"][1]]   # → [116.4 mmHg, 1.607 mmHg, 0.690144]
+```
+
+- L'effet d'une mesure est celui d'**une unité** de plus, dans l'unité de la
+  mesure par unité du facteur. La constante est la valeur quand tous
+  les facteurs valent zéro ; elle n'a souvent pas de sens concret.
+- `r2` est la part des écarts entre sujets que le modèle reproduit.
+  Elle monte toujours quand on ajoute un facteur, même inutile ; `r2_ajuste`
+  en tient compte.
+- `inflation` dit par combien les autres facteurs multiplient la variance de
+  chaque coefficient (1 : aucun lien entre eux). Deux facteurs qui disent
+  presque la même chose se partagent mal l'effet.
+- `influences` est la distance de Cook de chaque sujet : combien les
+  coefficients bougeraient sans lui. Un sujet qui se détache mérite qu'on
+  relise sa mesure, pas qu'on l'enlève.
+
+**Limites.** Le modèle suppose des effets en ligne droite, qui s'ajoutent, et
+des résidus de même taille partout, sans lien entre eux ; tracer les
+`residus` contre les `calculees` aide à le voir. Un effet « à valeurs égales
+des autres » ne corrige que les facteurs donnés, et ne prouve pas une cause.
+Il ne vaut pas en dehors des valeurs observées. Fari ne choisit pas les
+facteurs et ne trace pas de limite entre une bonne et une mauvaise valeur.
+
+Sources : NIST, *Statistical Reference Datasets*, jeu de Longley (résultats
+certifiés, retrouvés par les tests de Fari) ; Longley, 1967 ; statsmodels.
+
 ## Régression logistique
 
 `regression_logistique({"issues", "facteurs"})` : une issue, oui ou non,
@@ -1286,6 +1340,56 @@ Sources : Cox, 1958 ; documentation de SAS/STAT, PROC LOGISTIC (existence
 d'une solution) ; statsmodels (exemple de Spector et Mazzeo) ; Peduzzi et
 al., 1996.
 
+## Régression de Poisson
+
+`regression_poisson({"cas", "exposition", "facteurs"})` : un **nombre de cas**
+selon plusieurs facteurs, une ligne par groupe. `exposition` est la
+durée totale de suivi, ou la population, de chaque ligne ; sans elle, toutes
+les lignes comptent autant. Avec un seul facteur oui ou non et deux lignes, on
+retrouve [`comparer_taux`](EPIDEMIOLOGIE.md#comparer-des-taux).
+
+> Modèle : ln(cas attendus / exposition) = b₀ + b₁x₁ + b₂x₂ + …, et les cas
+> suivent la loi de Poisson. Rapport de taux d'un facteur : eᵇ ;
+> intervalle : e^(b ± z·s). Déviance : 2 Σ [y ln(y/m) − (y − m)] ; χ² de
+> Pearson : Σ (y − m)²/m, pour y cas observés et m attendus.
+
+```
+quet morts <- [32, 104, 206, 186, 102, 2, 12, 28, 28, 31]
+quet suivi <- [n * (1 a) por cadhuna n in [52407, 43248, 28612, 12663, 5317, 18790, 10673, 5710, 2585, 1462]]
+quet tranche <- [1, 2, 3, 4, 5, 1, 2, 3, 4, 5]
+quet facteurs <- {"fumeur": [i <= 5 por cadhuna i in intervalle(1, 11)], "45-54": [t = 2 por cadhuna t in tranche], "55-64": [t = 3 por cadhuna t in tranche], "65-74": [t = 4 por cadhuna t in tranche], "75-84": [t = 5 por cadhuna t in tranche]}
+quet m <- regression_poisson({"cas": morts, "exposition": suivi, "facteurs": facteurs})
+dist m["rapports_taux"]                          # → {fumeur: 1.42552, 45-54: 4.41058, 55-64: 13.8392, 65-74: 28.5168, 75-84: 40.4512}
+dist m["intervalles"]["fumeur"]                  # → [1.15498, 1.75942]
+dist m["taux_base"]                              # → 0.000363647 a⁻¹
+dist [m["khi2"], m["ddl"]]                       # → [922.935, 5]
+dist [m["deviance"], m["ddl_reste"], m["p_deviance"]]   # → [12.1324, 4, 0.0163936]
+dist [m["khi2_pearson"], m["dispersion"]]        # → [11.1553, 2.78883]
+quet large <- regression_poisson({"cas": morts, "exposition": suivi, "facteurs": facteurs}, {"dispersion": "estimee"})
+dist large["intervalles"]["fumeur"]              # → [0.86648, 2.34524]
+```
+
+Ce sont les morts par maladie coronaire des médecins britanniques suivis par
+Doll et Hill, dans l'exemple du manuel de Stata, qui donne les mêmes nombres.
+
+- `p_deviance` et `p_pearson` demandent si les écarts entre `attendus` et
+  cas observés sont de la taille que le hasard donnerait. Ici ils sont plus
+  grands : l'effet du tabac n'est pas le même à tous les âges, ce que ce
+  modèle ne sait pas dire.
+- `dispersion` est le χ² de Pearson divisé par `ddl_reste` : proche de 1 si la
+  loi de Poisson convient. Quand les cas varient davantage (ils arrivent par
+  grappes, ou un facteur manque), les intervalles sont trop étroits ;
+  `{"dispersion": "estimee"}` élargit les erreurs-types par √dispersion.
+
+**Limites.** Chaque cas doit être indépendant des autres. Avec moins de 5 cas
+attendus dans une ligne, `p_deviance` et `p_pearson` sont approximatives : une
+remarque le dit. Une catégorie sans aucun cas donnerait un coefficient
+infini : c'est une erreur. Le modèle décrit des groupes, pas une personne, et
+ne prouve pas une cause.
+
+Sources : Frome et Checkoway, 1985 ; manuel de Stata, [R] poisson (données de
+Doll et Hill, 1966) ; statsmodels.
+
 ## Modèle de Cox
 
 `modele_cox({"temps", "evenements", "facteurs"})` : la même idée pour des
@@ -1324,7 +1428,7 @@ facteur.
 
 **Limites.** Le rapport des risques doit rester le même pendant tout le
 suivi : si deux courbes de `kaplan_meier` se croisent, le modèle ne convient
-pas. Fari ne le vérifie pas. Les facteurs sont ceux du début du suivi. Pour
+pas. [`verifier_cox`](#vérifier-un-modèle-de-cox) le teste. Les facteurs sont ceux du début du suivi. Pour
 le reste, mêmes limites que la régression logistique : assez d'événements
 par facteur (Peduzzi et al., 1995), pas de preuve d'une cause, et une erreur
 claire si un coefficient serait infini. Le modèle ne donne pas la durée de
@@ -1333,6 +1437,136 @@ vie d'une personne.
 Sources : Cox, 1972 ; Efron, 1977 ; Breslow, 1974 ; Peduzzi et al., 1995 ;
 Therneau, « validate » du paquet R survival (exemples calculés à la main) ;
 université de Virginie, *Statistical Modeling Examples in R*.
+
+### Vérifier un modèle de Cox
+
+`verifier_cox({"temps", "evenements", "facteurs"})` : les mêmes données que
+`modele_cox`. L'effet de chaque facteur est-il resté le même pendant tout le
+suivi, comme le modèle le suppose ?
+
+> À chaque événement, on compare les facteurs du sujet touché à la moyenne
+> de ceux encore suivis, pondérée par leur risque : c'est le résidu de
+> Schoenfeld (1982). Si l'effet ne change pas, ces résidus n'ont pas de
+> tendance. Le test (Grambsch et Therneau, 1994) est le test du score pour un
+> effet b + c·g(t), avec c = 0 ; il suit un χ² à un degré de liberté par
+> facteur. Calcul exact, comme `cox.zph` de R depuis la version 3 de survival.
+
+```
+quet temps <- [1, 2, 3, 4, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21, 23, 24, 26, 27]
+quet panne <- [1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1]
+quet usine <- [1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1]
+quet donnees <- {"temps": temps, "evenements": panne, "facteurs": {"usine": usine}}
+dist modele_cox(donnees)["rapports_risques"]     # → {usine: 0.906407}
+quet v <- verifier_cox(donnees)
+dist [v["khi2"]["usine"], v["p_valeurs"]["usine"]]   # → [5.48429, 0.0191881]
+dist [v["effets"]["usine"][1], v["effets"]["usine"][longueur(v["effets"]["usine"])]]   # → [1.87764, -0.0982668]
+dist v["concordance"]                            # → 0.447368
+```
+
+Un seul rapport, 0,91, laisserait croire que l'usine ne change presque rien.
+En fait, son coefficient est de 1,9 au premier événement puis baisse : au
+début, les machines de cette usine tombent en panne plus tôt ; plus tard, non.
+Ces données ont été inventées pour montrer ce cas.
+
+- `p_valeurs` : un test par facteur ; `p_ensemble` : tous à la fois. Une
+  petite valeur p dit que l'effet change avec le temps ; une grande ne
+  prouve pas qu'il est constant, surtout avec peu d'événements.
+- `effets` est le coefficient vu à chaque événement, et `temps` sa date :
+  les tracer (`nuage(v["temps"], v["effets"]["usine"])`) montre **comment**
+  l'effet change, ce qu'aucune valeur p ne dit.
+- `concordance` (Harrell) : parmi les paires de sujets qu'on peut comparer,
+  la part où le plus exposé selon le modèle est touché le premier. 0,5 :
+  comme au hasard ; 1 : toujours.
+
+| Option | Effet |
+|--------|-------|
+| `echelle` | g(t) : `"survie"` (par défaut, 1 − la survie de Kaplan-Meier juste avant), `"rang"` (parmi toutes les durées de suivi), `"temps"` ou `"log"` |
+| `egalites` | comme dans `modele_cox` : `"efron"` (par défaut) ou `"breslow"` |
+
+**Si l'effet change**, un seul rapport de risques résume mal l'étude. On
+peut couper le suivi en périodes et faire un modèle pour chacune, ou décrire
+les courbes. Le test ne voit que les changements qui suivent `echelle` ;
+un effet qui monte puis redescend peut lui échapper.
+
+Sources : Schoenfeld, 1982 ; Grambsch et Therneau, 1994 ; Therneau, vignettes
+et aide du paquet R survival, et ses résultats pour le jeu `ovarian`.
+
+## Risques concurrents
+
+Quand plusieurs choses peuvent arriver et que la première empêche les autres
+(mourir du cœur empêche de mourir d'un cancer), la survie de
+[`kaplan_meier`](#courbe-de-survie) ne convient pas à une seule cause : elle
+traite les autres comme des suivis arrêtés, comme si ces sujets pouvaient
+encore être touchés, et surestime la probabilité (Austin et al., 2016).
+
+### Incidence cumulée
+
+`incidence_cumulee({"temps", "causes"})` : la probabilité, au fil du temps,
+d'avoir été touché par chaque cause. Une cause est un texte ou un entier à
+partir de 1 ; `faux` ou 0 dit que le suivi s'est arrêté avant.
+
+> À chaque date t : F(t) = F(avant) + S(avant)·d/n, où d est le nombre de
+> sujets touchés par la cause, n celui des sujets encore suivis, et S la part
+> de ceux à qui rien n'est arrivé (Aalen, 1978, avec sa variance) ;
+> intervalle : F^exp(± z·s / (F·ln F)), qui reste entre 0 et 1.
+
+```
+quet temps <- [2 a, 3 a, 3 a, 5 a, 6 a, 6 a, 7 a, 8 a, 9 a, 10 a, 12 a, 12 a]
+quet causes <- ["cœur", "autre", "cœur", faux, "cœur", "autre", faux, "cœur", "autre", "cœur", faux, "autre"]
+quet i <- incidence_cumulee({"temps": temps, "causes": causes}, {"aux_temps": [6 a, 10 a]})
+dist i["evenements"]                             # → {cœur: 5, autre: 4}
+dist i["incidences"]["cœur"]                     # → [0.0, 0.0833333, 0.166667, 0.260417, 0.372917, 0.372917, 0.485417, 0.485417]
+dist i["incidences_aux_temps"]                   # → {cœur: [0.260417, 0.485417], autre: [0.177083, 0.289583]}
+dist i["intervalles_aux_temps"]["cœur"][2]       # → [0.142593, 0.764765]
+quet k <- kaplan_meier({"temps": temps, "evenements": [c = "cœur" por cadhuna c in causes]}, {"aux_temps": 10 a})
+dist 1 - k["survie_aux_temps"][1]                # → 0.611111
+```
+
+La dernière ligne traite l'autre cause comme un suivi arrêté : elle donne
+trop.
+
+- À chaque date, les incidences de toutes les causes et `survie` (rien
+  n'est arrivé) font 1.
+- `aux_temps` donne `incidences_aux_temps` et `intervalles_aux_temps`. Après
+  le dernier suivi, on ne sait rien : `nul`, avec la raison.
+- `bornes_basses` et `bornes_hautes` valent `nul` tant qu'une cause n'est pas
+  survenue.
+
+### Test de Gray
+
+`test_gray({"A": données, "B": données, …})` : l'incidence cumulée de chaque
+cause est-elle la même dans tous les groupes ? Un test par cause.
+
+> Comme le [log-rank](#test-du-log-rank), mais un sujet déjà touché par une
+> autre cause compte encore parmi ceux « à risque », pour la part qui serait
+> toujours suivie : le test compare les courbes d'incidence cumulée
+> elles-mêmes (Gray, 1988).
+
+```
+quet ici <- {"temps": [2, 3, 3, 5, 6, 6, 7, 8, 9, 10], "causes": [1, 2, 1, 0, 1, 2, 0, 1, 2, 1]}
+quet la_bas <- {"temps": [1, 4, 4, 5, 7, 8, 8, 10, 11, 12], "causes": [2, 2, 1, 0, 2, 1, 2, 0, 2, 1]}
+quet g <- test_gray({"ici": ici, "là-bas": la_bas})
+dist g["evenements"]                             # → {1: [5, 3], 2: [3, 5]}
+dist [g["khi2"], g["ddl"]]                       # → [{1: 2.43601, 2: 0.157242}, {1: 1, 2: 1}]
+dist g["p_valeurs"]                              # → {1: 0.118577, 2: 0.691708}
+```
+
+**Deux questions différentes.** Le test de Gray compare ce qui **arrive**
+dans chaque groupe, autres causes comprises. Pour savoir si un facteur agit
+sur une cause elle-même, faire un [`modele_cox`](#modèle-de-cox) où les
+autres causes sont des suivis arrêtés (`"evenements": [c = "cœur" por cadhuna
+c in causes]`) : c'est le risque instantané propre à cette cause. Les deux
+réponses peuvent être opposées : un traitement qui évite une cause laisse
+plus de temps aux autres. Regarder toutes les causes, pas une seule.
+
+**Limites.** Un suivi arrêté ne doit avoir aucun lien avec ce qui serait
+arrivé ensuite. Avec peu d'événements, les intervalles sont larges et le test
+de Gray voit mal les écarts. Fari n'a pas la régression de Fine et Gray.
+L'incidence cumulée décrit un groupe suivi, pas une personne.
+
+Sources : Aalen, 1978 ; Gray, 1988 ; Putter et al., 2007 ; Austin
+et al., 2016 ; Coviello et Boggess, 2004 ; paquet R cmprsk (les tests de Fari
+retrouvent ses résultats).
 
 ## Figures
 
@@ -1485,9 +1719,17 @@ très léger garde 3 pixels de côté, pour rester visible.
 | | `effets`, `erreurs_types` | la même sorte partout, ou aucune | erreurs-types positives |
 | | `rapports` | aucune | plus de 0 |
 | | `intervalles` | comme les effets | [basse, haute], l'effet entre les deux |
+| `regression_multiple` | `valeurs` | la même sorte partout, ou aucune | nombres finis ; au moins deux sujets de plus que de facteurs |
+| `regression_poisson` | `cas` | aucune (effectifs entiers) | 0 à 10 milliards, au moins un cas en tout |
+| | `exposition` | une durée, un effectif… : la même sorte partout, ou aucune | plus de 0 ; 1 par ligne si elle manque |
+| | `dispersion` | aucune | `"poisson"` (par défaut) ou `"estimee"` |
 | `regression_logistique` | `issues` | aucune | `vrai` ou 1, `faux` ou 0 ; les deux au moins une fois |
-| `modele_cox` | `temps`, `evenements` | comme `kaplan_meier` | au moins un événement |
-| les deux modèles | `facteurs` | libre ; dans un facteur, la même sorte partout, ou aucune | nombres, ou `vrai` et `faux` ; un par sujet |
+| `modele_cox`, `verifier_cox` | `temps`, `evenements` | comme `kaplan_meier` | au moins un événement |
+| les modèles | `facteurs` | libre ; dans un facteur, la même sorte partout, ou aucune | nombres, ou `vrai` et `faux` ; un par sujet |
+| `verifier_cox` | `echelle`, `egalites` | aucune | voir plus haut |
+| `incidence_cumulee`, `test_gray` | `temps` | comme `kaplan_meier` | nombres finis, 0 ou plus |
+| | `causes` | aucune | un texte ou un entier à partir de 1 ; `faux` ou 0 : suivi arrêté |
+| `incidence_cumulee` | `aux_temps` | comme `temps` | une durée ou une liste |
 | tous les intervalles | `niveau` | aucune, ou `%` ; 95 % sinon | entre 0 et 1, exclus |
 
 Une mesure manquante (`nul`) dans une liste est une erreur, sauf pour
@@ -1509,8 +1751,10 @@ et irrCAC.
 Les tests de Fari recalculent leurs exemples chiffrés. Les tests de
 comparaison de groupes et de corrélation, les tailles d'effet, le nombre de
 sujets et la puissance ont aussi été comparés à SciPy ; la corrélation
-intraclasse et l'alpha de Cronbach, au paquet Python pingouin ; la survie, les modèles et la synthèse d'études, à
-statsmodels, sur des données tirées au hasard.
+intraclasse et l'alpha de Cronbach, au paquet Python pingouin ; la survie, les
+modèles et la synthèse d'études, à statsmodels ; la vérification du modèle de
+Cox et les risques concurrents, aux paquets R survival et cmprsk, sur des
+données tirées au hasard.
 
 Pour les autres articles, seuls la référence et, quand il existe, le résumé
 ont été vérifiés (dans PubMed le plus souvent), pas le texte complet. C'est
@@ -1705,7 +1949,38 @@ sur le nombre de sujets (Casagrande, Fleiss, Schoenfeld, Freedman).
   [doi:10.1016/0895-4356(95)00048-8](https://doi.org/10.1016/0895-4356%2895%2900048-8),
   et 1996, 49:1373-1379,
   [doi:10.1016/S0895-4356(96)00236-3](https://doi.org/10.1016/S0895-4356%2896%2900236-3).
-- T. Therneau, paquet R survival : vignette `validate`, aide de `coxph`.
+- T. Therneau, paquet R survival : vignettes `validate` et `survival`, aides
+  de `coxph` et de `cox.zph` ; jeu `ovarian`, d'après J. H. Edmonson et al.,
+  Cancer Treat Rep, 1979, 63:241-247.
+- J. W. Longley, J Am Stat Assoc, 1967, 62:819-841,
+  [doi:10.1080/01621459.1967.10500896](https://doi.org/10.1080/01621459.1967.10500896)
+  (référence seulement) ; NIST, *Statistical Reference Datasets*, « Longley ».
+- R. D. Cook, Technometrics, 1977, 19:15-18,
+  [doi:10.1080/00401706.1977.10489493](https://doi.org/10.1080/00401706.1977.10489493)
+  (référence seulement).
+- E. L. Frome et H. Checkoway, Am J Epidemiol, 1985, 121:309-323,
+  [doi:10.1093/oxfordjournals.aje.a114001](https://doi.org/10.1093/oxfordjournals.aje.a114001)
+  (référence seulement) ; manuel de Stata, « poisson ».
+- D. Schoenfeld, Biometrika, 1982, 69:239-241,
+  [doi:10.1093/biomet/69.1.239](https://doi.org/10.1093/biomet/69.1.239), et
+  P. M. Grambsch et T. M. Therneau, Biometrika, 1994, 81:515-526,
+  [doi:10.1093/biomet/81.3.515](https://doi.org/10.1093/biomet/81.3.515)
+  (références seulement).
+- F. E. Harrell, K. L. Lee et D. B. Mark, Stat Med, 1996, 15:361-387,
+  [doi:10.1002/(SICI)1097-0258(19960229)15:4<361::AID-SIM168>3.0.CO;2-4](https://doi.org/10.1002/%28SICI%291097-0258%2819960229%2915%3A4%3C361%3A%3AAID-SIM168%3E3.0.CO%3B2-4)
+  (référence seulement).
+- O. Aalen, Ann Stat, 1978, 6:534-545,
+  [doi:10.1214/aos/1176344198](https://doi.org/10.1214/aos/1176344198), et
+  R. J. Gray, Ann Stat, 1988, 16:1141-1154,
+  [doi:10.1214/aos/1176350951](https://doi.org/10.1214/aos/1176350951)
+  (références seulement) ; paquet R cmprsk de R. J. Gray : `cuminc`.
+- P. C. Austin, D. S. Lee et J. P. Fine, Circulation, 2016, 133:601-609,
+  [doi:10.1161/CIRCULATIONAHA.115.017719](https://doi.org/10.1161/CIRCULATIONAHA.115.017719).
+- H. Putter, M. Fiocco et R. B. Geskus, Stat Med, 2007, 26:2389-2430,
+  [doi:10.1002/sim.2712](https://doi.org/10.1002/sim.2712), et V. Coviello et
+  M. Boggess, Stata J, 2004, 4:103-112,
+  [doi:10.1177/1536867X0400400201](https://doi.org/10.1177/1536867X0400400201)
+  (références seulement).
 - University of Virginia Library, *Statistical Modeling Examples in R*,
   « Survival Analysis » : les données de Freireich avec les globules blancs,
   d'après le manuel de Kleinbaum et Klein.

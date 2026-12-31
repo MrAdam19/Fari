@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, physiologie as p, populations as o, rein as r, respiration as a, survie as s, synthese as m};
+use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, physiologie as p, populations as o, regression as v, rein as r, respiration as a, risques as k, survie as s, synthese as m};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -30,6 +30,8 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["kaplan_meier", "courbe_survie"], s::kaplan_meier, Toujours),
     (&["test_logrank", "logrank"], s::test_logrank, Toujours),
     (&["rapport_risques_instantanes", "hazard_ratio"], s::rapport_risques_instantanes, Toujours),
+    (&["incidence_cumulee", "incidence_cumulée"], k::incidence_cumulee, Toujours),
+    (&["test_gray"], k::test_gray, Toujours),
     // Nombre de sujets
     (&["sujets_proportion"], n::sujets_proportion, Toujours),
     (&["sujets_deux_proportions"], n::sujets_deux_proportions, Toujours),
@@ -37,8 +39,11 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["sujets_deux_survies"], n::sujets_deux_survies, Toujours),
     // Synthèse d'études et modèles
     (&["meta_analyse", "méta_analyse"], m::meta_analyse, Toujours),
+    (&["regression_multiple", "régression_multiple"], v::regression_multiple, Toujours),
+    (&["regression_poisson", "régression_poisson"], v::regression_poisson, Toujours),
     (&["regression_logistique", "régression_logistique"], m::regression_logistique, Toujours),
     (&["modele_cox", "modèle_cox"], m::modele_cox, Toujours),
+    (&["verifier_cox", "vérifier_cox"], v::verifier_cox, Toujours),
     // Figures
     (&["tracer_survie"], f::tracer_survie, Toujours),
     (&["tracer_roc"], f::tracer_roc, Toujours),
