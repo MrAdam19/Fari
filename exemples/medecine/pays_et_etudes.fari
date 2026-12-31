@@ -1,0 +1,42 @@
+# Comparer des populations, juger un ensemble d'études.
+# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Lancer : fari exemples/medecine/pays_et_etudes.fari
+
+dire "1. Deux îles, l'une jeune, l'autre âgée"
+quet ages <- [0, 15, 45, 65]
+quet jeune <- {"cas": [4, 30, 80, 90], "personnes_temps": [40000 a, 50000 a, 20000 a, 5000 a]}
+quet vieille <- {"cas": [1, 12, 90, 420], "personnes_temps": [12000 a, 25000 a, 28000 a, 30000 a]}
+por cadhuna nom in ["oms_2026", "europe_2013", "segi"]
+    quet p <- population_type(nom, ages)
+    quet j <- standardisation_directe({"cas": jeune["cas"], "personnes_temps": jeune["personnes_temps"], "population_type": p["poids"]})
+    quet v <- standardisation_directe({"cas": vieille["cas"], "personnes_temps": vieille["personnes_temps"], "population_type": p["poids"]})
+    dire "   {p['nom']} : jeune {j['taux']}, âgée {v['taux']} (bruts : {j['taux_brut']}, {v['taux_brut']})"
+ci fine
+dire "   les taux bruts disent l'inverse : l'île âgée a plus de cas parce qu'elle est âgée"
+
+dire ""
+dire "2. Les années de vie perdues avant 65 ans, et selon la table de l'OMS"
+quet tranches <- [0, 28 j, 1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85]
+quet accidents <- {"ages": tranches, "deces": [0, 1, 2, 2, 3, 9, 12, 11, 9, 8, 7, 7, 6, 5, 5, 4, 5, 6, 7, 9]}
+quet coeur <- {"ages": tranches, "deces": [1, 0, 0, 0, 0, 1, 1, 2, 3, 5, 8, 13, 20, 29, 41, 56, 74, 98, 130, 260]}
+por cadhuna choix in [{"limite": 65}, {"reference": "oms_2026"}]
+    quet a <- annees_vie_perdues(accidents, choix)
+    quet c <- annees_vie_perdues(coeur, choix)
+    dire "   accidents {a['annees'].chiffres(5)} ({a['moyenne']} par décès), cœur {c['annees'].chiffres(5)} ({c['moyenne']} par décès)"
+ci fine
+
+dire ""
+dire "3. Une enquête avec un test imparfait"
+quet p <- prevalence_corrigee(96, 1200, {"vp": 172, "fn": 28, "vn": 485, "fp": 15})
+dire "   positifs {p['apparente']} ; malades, après correction {p['prevalence']}, intervalle {p['intervalle']}"
+
+dire ""
+dire "4. Onze études : en manque-t-il ?"
+quet etudes <- {"effets": [0.21, 0.12, 0.30, 0.15, 0.47, 0.22, 0.61, 0.35, 0.78, 0.52, 1.02], "erreurs_types": [0.05, 0.06, 0.08, 0.11, 0.15, 0.17, 0.21, 0.26, 0.30, 0.38, 0.41]}
+quet b <- biais_publication(etudes)
+dire "   effet moyen {b['effet']:.2f} ; test d'Egger p {b['egger']['p_valeur']}, test de Begg p {b['begg']['p_valeur']}"
+quet c <- b["complement"]
+dire "   il faudrait {c['manquantes']} études de plus à {c['cote']} ; l'effet moyen serait {c['effet']:.2f}"
+dire "   attention : ces études sont imaginaires, et un entonnoir de travers a plusieurs causes possibles"
+
+# La figure : tracer_entonnoir(etudes, {"complement": vrai})

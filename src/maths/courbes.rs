@@ -115,6 +115,8 @@ struct Figure {
     /// Échelles logarithmiques (base 10).
     log_x: bool,
     log_y: bool,
+    /// Les ordonnées sont opposées à ce qu'on lit : 0 en haut.
+    y_oppose: bool,
     /// Noms à gauche, à la place des graduations de y.
     categories: Vec<(f64, String)>,
     /// Textes à droite du cadre.
@@ -127,7 +129,7 @@ impl Default for Figure {
         Figure {
             titre: None, traces: Vec::new(), x: (None, None), y: (None, None),
             taille: Vec2::new(800.0, 560.0), grille: true, axes: true, orthonorme: false, legende: true,
-            etiquette_x: None, etiquette_y: None, graduations_pi: false, series: 0, log_x: false, log_y: false,
+            etiquette_x: None, etiquette_y: None, graduations_pi: false, series: 0, log_x: false, log_y: false, y_oppose: false,
             categories: Vec::new(), notes: Vec::new(), suivis: Vec::new(),
         }
     }
@@ -981,7 +983,7 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
     let mut p: Vec<Prim> = Vec::new();
     p.push(Prim::Rect { r: Rect::from_min_size(Pos2::ZERO, taille), fond: Some(FOND), bord: None });
     let gx = if fig.log_x { graduations_log(vue.x0, vue.x1) } else { graduations(vue.x0, vue.x1, plot.width(), fig.graduations_pi) };
-    let gy = if !fig.categories.is_empty() { Vec::new() } else if fig.log_y { graduations_log(vue.y0, vue.y1) } else { graduations(vue.y0, vue.y1, plot.height(), false) };
+    let gy = if !fig.categories.is_empty() { Vec::new() } else if fig.log_y { graduations_log(vue.y0, vue.y1) } else if fig.y_oppose { graduations(-vue.y1, -vue.y0, plot.height(), false).into_iter().map(|(y, nom)| (-y, nom)).collect() } else { graduations(vue.y0, vue.y1, plot.height(), false) };
     if fig.grille {
         for (x, _) in &gx {
             let a = cadre.px(*x, vue.y0);
@@ -1186,6 +1188,7 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
         // Échelle logarithmique : la vue est en log10.
         let (x, pas) = if fig.log_x { (10f64.powf(x), 10f64.powf(x) * pas * std::f64::consts::LN_10) } else { (x, pas) };
         let (y, pas_y) = if fig.log_y { (10f64.powf(y), 10f64.powf(y) * pas_y * std::f64::consts::LN_10) } else { (y, pas_y) };
+        let y = if fig.y_oppose { -y } else { y };
         let t = format!("x = {}   y = {}", fmt_graduation(x, pas * 10.0), fmt_graduation(y, pas_y * 10.0));
         p.push(Prim::Texte { p: Pos2::new(plot.max.x - 6.0, plot.max.y - 6.0), texte: t, taille: 12.0, couleur: TEXTE_2, ancre: Vec2::new(1.0, 1.0) });
     }
@@ -1428,6 +1431,11 @@ pub(crate) fn ajouter_effet_moyen(y: f64, [bas, effet, haut]: [f64; 3], predicti
 /// Droite grise verticale sur tout le cadre (aucun effet).
 pub(crate) fn ajouter_repere_vertical(x: f64) {
     avec(|fig| fig.traces.push(Trace { forme: Forme::Droite { verticale: true, v: x }, couleur: AXES, epaisseur: 1.3, pointilles: true, nom: None }));
+}
+
+/// Les ordonnées tracées sont l'opposé de ce que l'axe montre : 0 en haut.
+pub(crate) fn opposer_ordonnees() {
+    avec(|fig| fig.y_oppose = true);
 }
 
 /// Noms à gauche du cadre (à la place des graduations) et textes à droite,

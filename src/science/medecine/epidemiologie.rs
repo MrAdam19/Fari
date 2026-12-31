@@ -35,6 +35,92 @@ pub(super) fn prevalence(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> 
     ]))
 }
 
+/// Prévalence d'une maladie d'après un test imparfait.
+pub(super) fn prevalence_corrigee(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
+    let quoi = "prevalence_corrigee";
+    let usage = "prevalence_corrigee(45, 150, {\"sensibilite\": 96 %, \"specificite\": 89 %}), ou l'essai du test : {\"vp\": 90, \"fn\": 10, \"vn\": 170, \"fp\": 30}";
+    au_plus(a, 4, usage)?;
+    let vide = Value::Null;
+    let positifs = effectif(a.first().unwrap_or(&vide), quoi, "positifs")?;
+    let testes = effectif(a.get(1).unwrap_or(&vide), quoi, "testés")?;
+    let noms: Noms = &[&["sensibilite"], &["specificite"], &["vp", "vrais_positifs"], &["fn", "faux_negatifs"], &["vn", "vrais_negatifs"], &["fp", "faux_positifs"]];
+    let c = champs(a.get(2), quoi, usage, noms)?;
+    let niv = niveau(a.get(3), quoi)?;
+    let z = calculs::z(niv);
+    if testes == 0.0 {
+        return Err(err(format!("{quoi} : prévalence indéfinie : personne n'est testé (division par zéro)")));
+    }
+    if positifs > testes {
+        return Err(err(format!("{quoi} : plus de positifs ({}) que de personnes testées ({}) — prevalence_corrigee(positifs, testés, test)", fmt_nombre(positifs), fmt_nombre(testes))));
+    }
+    let requis = |i: usize| match &c[i] {
+        Some(v) if !matches!(v, Value::Null) => Ok(v),
+        _ => Err(err(format!("{quoi} : « {} » manque — {usage}", noms[i][0]))),
+    };
+    let essai = c[2..].iter().any(Option::is_some);
+    if essai && c[..2].iter().any(Option::is_some) {
+        return Err(err(format!("{quoi} : la sensibilité et la spécificité, ou les effectifs de l'essai du test : l'un ou l'autre")));
+    }
+    let (se, sp, effectifs) = if essai {
+        let e = (2..6).map(|i| effectif(requis(i)?, quoi, noms[i][0])).collect::<FariResult<Vec<f64>>>()?;
+        let (vp, malades, vn, sains) = (e[0], e[0] + e[1], e[2], e[2] + e[3]);
+        for (n, nom, qui) in [(malades, "sensibilité", "aucun malade (vp + fn = 0)"), (sains, "spécificité", "aucun non-malade (vn + fp = 0)")] {
+            if n == 0.0 {
+                return Err(err(format!("{quoi} : {nom} indéfinie : {qui}")));
+            }
+        }
+        (vp / malades, vn / sains, Some(((vp, malades), (vn, sains))))
+    } else {
+        let connue = |i: usize| {
+            let g = proportion(requis(i)?, quoi, noms[i][0])?;
+            if g.inc.is_empty() { Ok(g.v) } else { Err(err(format!("{quoi} : « {} » : sans incertitude ; pour en tenir compte, donner les effectifs de l'essai du test (vp, fn, vn, fp)", noms[i][0]))) }
+        };
+        (connue(0)?, connue(1)?, None)
+    };
+    if se + sp <= 1.0 {
+        return Err(err(format!("{quoi} : prévalence indéfinie : sensibilité + spécificité = {}, le test ne fait pas mieux que le hasard", pourcent_de(se + sp)?.to_display())));
+    }
+    let (mut remarques, mut indefinis) = (Vec::new(), Vec::new());
+    let apparente = positifs / testes;
+    let intervalle_apparent = calculs::wilson(positifs, testes, z);
+    let p = taux::rogan_gladen(apparente, se, sp);
+    if !(0.0..=1.0).contains(&p) {
+        let (borne, pourquoi) = if p < 0.0 { ("0", "moins de positifs que de faux positifs attendus") } else { ("100 %", "plus de positifs que la sensibilité n'en permet") };
+        remarques.push(Value::Str(format!("prévalence arrêtée à {borne} : le calcul donne {}, {pourquoi} — le hasard, ou un test moins bon qu'on ne le croit", pourcent_de(p)?.to_display())));
+    }
+    let bornes = match effectifs {
+        None => Some((taux::rogan_gladen(intervalle_apparent.0, se, sp), taux::rogan_gladen(intervalle_apparent.1, se, sp))),
+        Some((malades, sains)) => {
+            if se < 0.5 || sp < 0.5 {
+                remarques.push(Value::Str("sensibilité ou spécificité sous 50 % : l'intervalle de Lang et Reiczigel n'a pas été essayé si bas".into()));
+            }
+            taux::intervalle_corrige((positifs, testes), malades, sains, z)
+        }
+    };
+    let intervalle = match bornes {
+        None => {
+            indefinis.push(Value::Str("intervalle indéfini : avec si peu de personnes dans l'essai, le test ne se distingue pas du hasard".into()));
+            Value::Null
+        }
+        Some((bas, haut)) if haut < 0.0 || bas > 1.0 => {
+            indefinis.push(Value::Str(format!("intervalle indéfini : le calcul le donne tout entier {} ({} à {}) ; les données contredisent cette sensibilité ou cette spécificité", if haut < 0.0 { "sous 0" } else { "au-dessus de 100 %" }, pourcent_de(bas)?.to_display(), pourcent_de(haut)?.to_display())));
+            Value::Null
+        }
+        Some(b) => pourcents(borner(b, (0.0, 1.0), "de la prévalence", &mut remarques))?,
+    };
+    Ok(dict(vec![
+        ("prevalence", pourcent_de(p.clamp(0.0, 1.0))?),
+        ("intervalle", intervalle),
+        ("apparente", pourcent_de(apparente)?),
+        ("intervalle_apparent", pourcents(intervalle_apparent)?),
+        ("sensibilite", pourcent_de(se)?),
+        ("specificite", pourcent_de(sp)?),
+        ("niveau", niveau_v(niv)),
+        ("remarques", liste(remarques)),
+        ("indefinis", liste(indefinis)),
+    ]))
+}
+
 /// Nouveaux cas / personnes-temps, intervalle exact de Garwood.
 pub(super) fn incidence(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let quoi = "incidence";

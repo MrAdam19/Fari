@@ -6,12 +6,14 @@
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
 
-Neuf fonctions : compter les cas, comparer deux groupes, tenir compte de l'âge
-ou d'un autre facteur, calculer une espérance de vie. Les règles communes
-(unités, cases à zéro, intervalles) et les autres pages sont dans
+Douze fonctions : compter les cas, comparer deux groupes, tenir compte de l'âge
+ou d'un autre facteur, calculer une espérance de vie ou des années de vie
+perdues. Les règles communes (unités, cases à zéro, intervalles) et les autres
+pages sont dans
 [`MEDECINE.md`](MEDECINE.md).
 
 - [Prévalence](#prévalence)
+- [Prévalence corrigée](#prévalence-corrigée)
 - [Incidence](#incidence)
 - [Comparer des risques](#comparer-des-risques)
 - [Comparer des taux](#comparer-des-taux)
@@ -19,6 +21,7 @@ ou d'un autre facteur, calculer une espérance de vie. Les règles communes
 - [Taux standardisés](#taux-standardisés)
 - [Mantel et Haenszel](#mantel-et-haenszel)
 - [Table de mortalité](#table-de-mortalité)
+- [Années de vie perdues](#années-de-vie-perdues)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -46,6 +49,46 @@ la population décrite.
 
 Sources : CDC, *Principles of Epidemiology in Public Health Practice*,
 3ᵉ édition, leçon 3 (468 sur 1 150 est son exemple) ; Wilson, 1927.
+
+## Prévalence corrigée
+
+`prevalence_corrigee(positifs, testés, test)` : un test manque des malades et
+désigne des gens qui ne le sont pas. La part de positifs n'est donc pas la
+part de malades ; quand on sait ce que vaut le test, on passe de l'une à
+l'autre. C'est un calcul sur une **population**, pas sur une personne.
+
+> Formule (Rogan et Gladen, 1978) : prévalence = (part de positifs +
+> spécificité − 1) / (sensibilité + spécificité − 1). Intervalle : celui de
+> Wilson pour la part de positifs, transformé de la même façon, si la
+> sensibilité et la spécificité sont connues ; celui de Lang et Reiczigel
+> (2014) si elles sont estimées par un essai.
+
+```
+quet p <- prevalence_corrigee(45, 150, {"sensibilite": 96 %, "specificite": 89 %})
+dist [p["apparente"], p["prevalence"], p["intervalle"]]     # → [30.00 %, 22.35 %, [14.40 %, 31.48 %]]
+quet q <- prevalence_corrigee(259, 509, {"vp": 84, "fn": 43, "vn": 96, "fp": 13})
+dist [q["sensibilite"], q["specificite"]]                   # → [66.14 %, 88.07 %]
+dist [q["prevalence"], q["intervalle"]]                     # → [71.86 %, [58.49 %, 86.65 %]]
+dist prevalence_corrigee(45, 150, {"sensibilite": 50 %, "specificite": 50 %})   # → ✦ pas mieux que le hasard
+```
+
+Le premier exemple est celui du paquet epiR (22 %, de 14 à 32 %), le second
+celui de Lang et Reiczigel (de 0,58 à 0,87). Avec les effectifs de l'essai du
+test (`vp`, `fn`, `vn`, `fp`, comme pour
+[`performance_test`](BIOSTATISTIQUE.md#performance-dun-test)), l'intervalle
+tient compte de ce que ces deux parts sont mal connues : il est plus large, et
+plus honnête.
+
+**Limites.** Le résultat dépend beaucoup de la spécificité quand la maladie
+est rare : si 1 % des gens sains sont positifs par erreur et que 2 % de la
+population est positive, la moitié des positifs sont faux. Un calcul peut
+donner moins de 0 : Fari s'arrête à 0 et dit dans `remarques` ce que valait
+le calcul. Si tout l'intervalle tombe sous 0 ou au-dessus de 100 %, il vaut
+`nul` : les données contredisent ce qu'on croit savoir du test. La sensibilité et la spécificité doivent avoir été mesurées chez
+des gens qui ressemblent à cette population.
+
+Sources : Rogan et Gladen, 1978 ; Lang et Reiczigel, 2014 ; paquets R asht
+(formule et exemples) et epiR.
 
 ## Incidence
 
@@ -264,6 +307,42 @@ comparer des populations entre elles, avec la **même**, pas à dire combien
 de personnes tombent malades. Il peut cacher une différence qui change de
 sens selon l'âge : regarder aussi `taux_tranches`.
 
+### Populations types
+
+`population_type(nom, âges)` : une population type publiée, réunie selon les
+tranches d'âge de l'étude. `âges` est le début de chaque tranche ; la
+dernière est ouverte, sauf avec l'option `{"fin": 75}`. Sans `âges`, toutes
+les tranches publiées.
+
+| Nom | Population | Tranches |
+|-----|------------|----------|
+| `"oms_2026"` | monde, moyenne prévue de 2026 à 2050 : la population type de l'OMS depuis septembre 2026 | 0, 5, 10… 85 ans |
+| `"oms_2001"` | monde, moyenne de 2000 à 2025 : l'ancienne population type de l'OMS | 0, 5, 10… 100 ans |
+| `"europe_2013"` | Europe, Eurostat | 0, 1, 5, 10… 95 ans |
+| `"europe_1976"` | Europe, l'ancienne | 0, 1, 5, 10… 85 ans |
+| `"segi"` | monde, Segi (1960), d'après 46 pays : bien plus jeune que le monde d'aujourd'hui | 0, 5, 10… 85 ans |
+
+```
+quet ages <- [0, 45, 65]
+quet p <- population_type("oms_2026", ages)
+dist p["poids"]                                  # → [62700, 22170, 15150]
+quet s <- standardisation_directe({"cas": [12, 45, 160], "personnes_temps": [50000 an, 20000 an, 8000 an], "population_type": p["poids"]})
+dist (s["taux"] * 100000).chiffres(4)            # → 367.9 a⁻¹
+quet autre <- population_type("segi", ages)["poids"]
+quet s <- standardisation_directe({"cas": [12, 45, 160], "personnes_temps": [50000 an, 20000 an, 8000 an], "population_type": autre})
+dist (s["taux"] * 100000).chiffres(4)            # → 200.5 a⁻¹
+dist population_type("oms_2026", [0, 1, 5])      # → ✦ 1 an n'est pas une limite
+```
+
+Les poids sont pour 100 000 personnes, à l'arrondi de la publication près
+(ceux de l'OMS de 2026 font 100 020). **Deux taux calculés avec deux
+populations types ne se comparent pas** : ici, les mêmes données donnent
+presque le double, parce que la population de 2026 est plus âgée. L'OMS le
+dit de sa nouvelle population : elle remplace celle de 2001 pour tous ses
+calculs, et aucune n'est « la bonne », le choix est une convention.
+
+Sources : OMS, 2026 (tableau 1) ; Ahmad et al., 2001 ; Eurostat, 2013.
+
 ### Standardisation indirecte
 
 `standardisation_indirecte(données)` : combien de cas aurait-on eus avec les
@@ -379,11 +458,82 @@ dans `remarques`.
 Sources : Silcocks et al., 2001 ; Eayres et Williams, 2004 ; paquet R
 PHEindicatormethods (formules et exemple).
 
+## Années de vie perdues
+
+`annees_vie_perdues(données, {"limite": 65})` : un décès à 20 ans et un décès
+à 85 ans comptent pareil dans un taux de mortalité. Ici, chaque décès compte
+pour les années qu'il a fait perdre. C'est une mesure de **population**, pour
+comparer des causes de décès ou des régions.
+
+| Nom | Contenu |
+|-----|---------|
+| `ages` | le début de chaque tranche, en années ; la dernière est ouverte |
+| `deces` | les décès de chaque tranche |
+| `personnes_temps` | facultatif : pour avoir un taux |
+| `population_type` | facultatif : pour avoir un taux standardisé |
+
+Il faut dire jusqu'où compter ; Fari ne choisit pas à votre place :
+
+| Option | Années perdues par un décès |
+|--------|------------------------------|
+| `limite` | de l'âge du décès jusqu'à cette limite (65, 70, 75 ans…) ; rien après |
+| `reference` | `"oms_2026"` : la table de l'OMS, la même partout dans le monde |
+| `esperances` | une durée par tranche : l'espérance de vie qui restait à cet âge |
+
+> Formules : années = Σ décèsᵢ × perteᵢ. Avec `limite`, perte = limite − âge
+> au milieu de la tranche (CDC) ; l'option `fractions` place cet âge
+> ailleurs, comme pour [`table_mortalite`](#table-de-mortalité). Taux =
+> années / personnes-temps des tranches comptées ; taux standardisé :
+> Σ wᵢ·(annéesᵢ/tempsᵢ), wᵢ la part de la tranche dans la population type,
+> jusqu'à la limite.
+
+```
+quet ages <- [0, 5, 15, 25, 35, 45, 55, 65]
+quet temps <- [n * 1000 an por cadhuna n in [19597, 41037, 40590, 39928, 44917, 40084, 26602, 35602]]
+quet leucemie <- {"ages": ages, "deces": [125, 316, 472, 471, 767, 1459, 2611, 15277], "personnes_temps": temps}
+quet vih <- {"ages": ages, "deces": [12, 25, 178, 1839, 5707, 4474, 1347, 509], "personnes_temps": temps}
+quet l <- annees_vie_perdues(leucemie, {"limite": 65})
+quet v <- annees_vie_perdues(vih, {"limite": 65})
+dist [l["annees"], l["deces"], l["moyenne"]]     # → [117032.5 a, 6221, 18.81 a]
+dist [v["annees"], v["deces"], v["moyenne"]]     # → [291020 a, 13582, 21.43 a]
+dist [l["taux"] * 1000, v["taux"] * 1000]        # → [0.463027, 1.15139]
+dist annees_vie_perdues(leucemie, {"limite": 70})   # → ✦ la dernière tranche (65 ans et plus) est ouverte
+```
+
+C'est l'exemple du CDC : aux États-Unis, en 2002, la leucémie a causé plus de
+décès que le VIH (21 498 et 14 095), mais le VIH a fait perdre plus de deux
+fois plus d'années avant 65 ans (0,5 et 1,2 pour 1 000 personnes), parce qu'il
+touchait des gens plus jeunes. `deces` ne compte que ceux d'avant la limite.
+
+```
+quet a <- {"ages": [60, 65, 70, 75, 80, 85], "deces": [10, 20, 30, 40, 50, 60]}
+quet w <- annees_vie_perdues(a, {"reference": "oms_2026"})
+dist [w["annees"], w["annees_par_deces"]]        # → [3260.4 a, [30.92 a, 26.21 a, 21.62 a, 17.19 a, 13.08 a, 7.28 a]]
+```
+
+La table de l'OMS suit la plus longue vie prévue dans un pays en 2050 (92,7
+ans à la naissance). Ses tranches commencent à 0, 28 jours, 1, 5, 10… 85 ans ;
+pour d'autres tranches, écrire `esperances`.
+
+**Limites.** Compter jusqu'à 65 ans, c'est décider que les décès d'après ne
+comptent pas : le résultat dépend de ce choix, et deux totaux avec deux
+limites ne se comparent pas. Le milieu de la tranche est une approximation ;
+elle est mauvaise pour la première année de vie, où les décès arrivent tôt.
+Le total ne dit rien d'une personne : personne n'avait « droit » à cette
+durée. Il n'y a pas d'intervalle.
+
+Sources : CDC, *Principles of Epidemiology*, leçon 3, section 3 (méthode et
+exemple) ; Romeder et McWhinnie, 1977 ; OMS, *WHO methods and data sources for
+global burden of disease estimates 2000-2023*, 2026 (tableau 2.1).
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Bornes acceptées |
 |----------|----------|----------------|------------------|
 | `prevalence` | cas, population | aucune (effectifs entiers) | cas ≤ population |
+| `prevalence_corrigee` | positifs, testés | aucune (effectifs entiers) | positifs ≤ testés |
+| | `sensibilite`, `specificite` | aucune, ou `%` | 0 à 1, plus de 1 à elles deux |
+| | `vp`, `fn`, `vn`, `fp` | aucune (effectifs entiers) | au moins un malade et un non-malade |
 | `incidence` | cas | aucune (effectif entier) | 0 à 10 milliards |
 | | personnes-temps | durée : `an`, `j`… | plus de 0 |
 | `comparer_risques` | les quatre effectifs | aucune (effectifs entiers) | cas ≤ total |
@@ -391,6 +541,7 @@ PHEindicatormethods (formules et exemple).
 | | temps | durée : `an`, `j`… | plus de 0 |
 | `mesures_impact` | les quatre effectifs | aucune (effectifs entiers) | cas ≤ total |
 | | `part_exposee` | aucune, ou `%` | 0 à 1 |
+| `population_type` | âges, `fin` | aucune (années), ou durée | des limites de la population type |
 | `standardisation_directe` | `cas` | aucune (effectifs entiers) | 0 à 10 milliards |
 | | `personnes_temps` | durée : `an`, `j`… | plus de 0 |
 | | `population_type` | aucune (personnes ou poids) | 0 ou plus, pas tous nuls |
@@ -402,6 +553,12 @@ PHEindicatormethods (formules et exemple).
 | | `deces` | aucune (effectifs entiers) | au moins 1 dans la dernière tranche |
 | | `personnes_temps` | durée : `an`, `j`… | plus de 0 |
 | | `fractions` | aucune, ou `%` | 0 à 1 |
+| `annees_vie_perdues` | `ages`, `limite` | aucune (années), ou durée | 0 à 150 ans, croissants |
+| | `deces` | aucune (effectifs entiers) | 0 à 10 milliards |
+| | `personnes_temps` | durée : `an`, `j`… | plus de 0 |
+| | `population_type` | aucune (personnes ou poids) | 0 ou plus, pas tous nuls |
+| | `esperances` | aucune (années), ou durée | 0 à 150 ans |
+| | `fractions` | aucune, ou `%` | 0 à 1 |
 | tous les intervalles | `niveau` | aucune, ou `%` ; 95 % sinon | entre 0 et 1, exclus |
 
 ## Sources
@@ -409,9 +566,10 @@ PHEindicatormethods (formules et exemple).
 Lus pour vérifier les formules : CDC, Bland, Wilson, Garwood, Fagerland et
 al. ; la documentation et le code de R (`poisson.test`, `mantelhaen.test`) et
 de ses paquets epitools, asht, epiR et PHEindicatormethods. Quand ils donnent
-un exemple chiffré, les tests de Fari le recalculent. Les six dernières
-fonctions ont aussi été comparées à SciPy et statsmodels, sur des données
-tirées au hasard.
+un exemple chiffré, les tests de Fari le recalculent. Les six fonctions qui
+vont de `mesures_impact` à `table_mortalite` ont aussi été comparées à SciPy et
+statsmodels, sur des données tirées au hasard. Les populations types et la table
+de l'OMS ont été recopiées des documents de l'OMS et d'Eurostat ci-dessous.
 
 Pour les autres articles, seuls la référence et, quand il existe, le résumé
 ont été vérifiés (dans PubMed le plus souvent), pas le texte complet. C'est
@@ -420,7 +578,10 @@ méthodes ont été vérifiées dans Fagerland et al., qui les décrivent et en
 donnent un exemple. C'est aussi le cas de Fay et Feuer, Ulm, Zou et Donner,
 Miettinen, Levin, Hanley, Altman, Mantel et Haenszel, Robins et al.,
 Greenland et Robins, Breslow et Day, Tarone, Silcocks et al., Eayres et
-Williams : leurs formules ont été vérifiées dans les paquets R ci-dessus. Le
+Williams, Rogan et Gladen, Lang et Reiczigel : leurs formules ont été vérifiées
+dans les paquets R ci-dessus ; celle de Lang et Reiczigel suit la correction
+d'une coquille que signale asht. Pour Romeder et McWhinnie, la méthode a été
+vérifiée dans le cours du CDC. Le
 livre de Jewell et la variance de Sato sont cités d'après epiR.
 
 - E. B. Wilson, J Am Stat Assoc, 1927, 22:209-212,
@@ -439,6 +600,9 @@ livre de Jewell et la variance de Sato sont cités d'après epiR.
   [doi:10.1177/0962280211415469](https://doi.org/10.1177/0962280211415469).
 - CDC, *Principles of Epidemiology in Public Health Practice*, 3ᵉ édition,
   [leçon 3](https://archive.cdc.gov/www_cdc_gov/csels/dsepd/ss1978/lesson3/section2.html).
+- CDC, même cours, leçon 3,
+  [section 3](https://archive.cdc.gov/www_cdc_gov/csels/dsepd/ss1978/lesson3/section3.html),
+  tableaux 3.9 et 3.10.
 - J. M. Bland, [notes de cours](https://www-users.york.ac.uk/~mb55/msc/applbio/week8/relodds_text.pdf),
   université d'York, 2006.
 - C. J. Clopper et E. S. Pearson, Biometrika, 1934, 26:404-413,
@@ -458,6 +622,23 @@ livre de Jewell et la variance de Sato sont cités d'après epiR.
 - M. P. Fay et E. J. Feuer, Stat Med, 1997, 16:791-801 (PubMed 9131766).
 - K. Ulm, Am J Epidemiol, 1990, 131:373-375,
   [doi:10.1093/oxfordjournals.aje.a115507](https://doi.org/10.1093/oxfordjournals.aje.a115507).
+- Organisation mondiale de la santé, *Revised WHO standard population for
+  calculating age-standardized rates*, WHO/HSA/DDA/GHE/2026.4, septembre 2026,
+  [document](https://cdn.who.int/media/docs/default-source/gho-documents/global-health-estimates/ghe2023_who_standard_population.pdf).
+- Organisation mondiale de la santé, *WHO methods and data sources for global
+  burden of disease estimates 2000-2023*, GHE/2026.3, septembre 2026,
+  [document](https://cdn.who.int/media/docs/default-source/gho-documents/global-health-estimates/ghe2023_daly_methods.pdf).
+- O. B. Ahmad et al., *Age standardization of rates: a new WHO standard*, GPE
+  Discussion Paper 31, OMS, 2001,
+  [document](https://cdn.who.int/media/docs/default-source/gho-documents/global-health-estimates/gpe_discussion_paper_series_paper31_2001_age_standardization_rates.pdf).
+- Eurostat, *Revision of the European Standard Population*, 2013,
+  [KS-RA-13-028-EN](https://ec.europa.eu/eurostat/documents/3859598/5926869/KS-RA-13-028-EN.PDF).
+- W. J. Rogan et B. Gladen, Am J Epidemiol, 1978, 107:71-76,
+  [doi:10.1093/oxfordjournals.aje.a112510](https://doi.org/10.1093/oxfordjournals.aje.a112510).
+- Z. Lang et J. Reiczigel, Prev Vet Med, 2014, 113:13-22,
+  [doi:10.1016/j.prevetmed.2013.09.015](https://doi.org/10.1016/j.prevetmed.2013.09.015).
+- J. M. Romeder et J. R. McWhinnie, Int J Epidemiol, 1977, 6:143-151,
+  [doi:10.1093/ije/6.2.143](https://doi.org/10.1093/ije/6.2.143).
 - N. Mantel et W. Haenszel, J Natl Cancer Inst, 1959, 22:719-748 (PubMed
   13655060).
 - J. Robins, N. Breslow et S. Greenland, Biometrics, 1986, 42:311-323
@@ -475,5 +656,6 @@ livre de Jewell et la variance de Sato sont cités d'après epiR.
 - R Core Team, documentation de R 4.7.0 : `poisson.test`, `mantelhaen.test`,
   `UCBAdmissions`.
 - Paquets R [epitools](https://cran.r-project.org/package=epitools),
+  [asht](https://cran.r-project.org/package=asht),
   [epiR](https://cran.r-project.org/package=epiR) et
   [PHEindicatormethods](https://cran.r-project.org/package=PHEindicatormethods).

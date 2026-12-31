@@ -32,18 +32,37 @@ fn exponentielle(x: f64) -> Value {
 // ─── Synthèse d'études ───────────────────────────────────────────────────
 
 const ETUDES: Noms = &[&["effets"], &["rapports"], &["erreurs_types"], &["intervalles"], &["noms"]];
-const USAGE_ETUDES: &str = "{\"effets\": [2.1, 3.4], \"erreurs_types\": [0.8, 1.1]}, {\"rapports\": [0.8, 1.3], \"intervalles\": [[0.6, 1.1], [0.9, 1.9]]} ou {\"Étude A\": [[cas, non-cas], [cas, non-cas]], …}";
+pub(super) const USAGE_ETUDES: &str = "{\"effets\": [2.1, 3.4], \"erreurs_types\": [0.8, 1.1]}, {\"rapports\": [0.8, 1.3], \"intervalles\": [[0.6, 1.1], [0.9, 1.9]]} ou {\"Étude A\": [[cas, non-cas], [cas, non-cas]], …}";
 const MESURES: &[&str] = &["rapport_cotes", "risque_relatif", "difference_risques"];
 
 /// Études lues : effet et erreur-type, sur l'échelle du calcul.
-struct Etudes {
-    noms: Vec<Value>,
-    lues: Vec<(f64, f64)>,
+pub(super) struct Etudes {
+    pub(super) noms: Vec<Value>,
+    pub(super) lues: Vec<(f64, f64)>,
     /// Le calcul se fait sur les logarithmes.
     rapports: bool,
+    /// Rapports de cotes calculés ici, à partir de tableaux.
+    pub(super) cotes: bool,
     unite: Unite,
     /// Unité d'un effet moyen, puis d'un écart entre deux effets.
     unite_ecart: Unite,
+}
+
+impl Etudes {
+    /// Effet, remis en rapport s'il le faut.
+    pub(super) fn effet(&self, x: f64) -> Value {
+        if self.rapports { exponentielle(x) } else { resultat(Grandeur::new(x, self.unite.clone())) }
+    }
+
+    /// Écart ou erreur-type ; ceux des rapports restent des logarithmes.
+    pub(super) fn erreur(&self, x: f64) -> Value {
+        if self.rapports { rapport(x) } else { resultat(Grandeur::new(x, self.unite_ecart.clone())) }
+    }
+
+    /// Effet ± z erreurs-types.
+    pub(super) fn intervalle(&self, (x, erreur): (f64, f64), z: f64) -> Value {
+        liste(vec![self.effet(x - z * erreur), self.effet(x + z * erreur)])
+    }
 }
 
 /// Mesure d'un tableau et son erreur-type ; une case à zéro n'est jamais
@@ -75,7 +94,7 @@ fn etudes_en_tableaux(v: Option<&Value>, mesure: usize, quoi: &str) -> FariResul
         mesurer(strate(x, &ici, USAGE_ETUDES)?, mesure, &ici)
     }).collect::<FariResult<_>>()?;
     let unite = if mesure == 2 { u("%") } else { Unite::default() };
-    Ok(Etudes { noms: bruts.into_iter().map(|b| b.0).collect(), lues, rapports: mesure < 2, unite_ecart: unite.clone(), unite })
+    Ok(Etudes { noms: bruts.into_iter().map(|b| b.0).collect(), lues, rapports: mesure < 2, cotes: mesure == 0, unite_ecart: unite.clone(), unite })
 }
 
 fn etudes_en_listes(v: &Value, niveau_etudes: f64, quoi: &str, remarques: &mut Vec<Value>) -> FariResult<Etudes> {
@@ -138,7 +157,25 @@ fn etudes_en_listes(v: &Value, niveau_etudes: f64, quoi: &str, remarques: &mut V
             n
         }
     };
-    Ok(Etudes { noms, lues: points.into_iter().zip(erreurs).collect(), rapports, unite: modele.unite.clone(), unite_ecart: ecart })
+    Ok(Etudes { noms, lues: points.into_iter().zip(erreurs).collect(), rapports, cotes: false, unite: modele.unite.clone(), unite_ecart: ecart })
+}
+
+/// Études données par des tableaux d'effectifs, ou par leurs effets.
+pub(super) fn etudes_lues(v: Option<&Value>, mesure: &mut Option<Value>, niveau_etudes: Option<&Value>, quoi: &str, remarques: &mut Vec<Value>) -> FariResult<Etudes> {
+    match v {
+        Some(v @ Value::Dict(d)) if d.0.verrou().iter().any(|(k, _)| ETUDES[..4].iter().any(|n| n[0] == normaliser(k))) => {
+            if mesure.is_some() {
+                return Err(err(format!("{quoi} : « mesure » ne sert qu'avec des tableaux d'effectifs ; ici les effets sont déjà calculés")));
+            }
+            etudes_en_listes(v, niveau_lu(niveau_etudes, quoi)?, quoi, remarques)
+        }
+        v => {
+            if niveau_etudes.is_some() {
+                return Err(err(format!("{quoi} : « niveau_etudes » ne sert qu'avec « intervalles »")));
+            }
+            etudes_en_tableaux(v, choix(mesure, "mesure", MESURES, quoi)?, quoi)
+        }
+    }
 }
 
 /// Synthèse d'études, à effet fixe et à effets aléatoires.
@@ -147,30 +184,16 @@ pub(super) fn meta_analyse(_: &mut Interpreter, a: &[Value]) -> FariResult<Value
     au_plus(a, 2, &format!("meta_analyse({USAGE_ETUDES})"))?;
     let mut o = options(a.get(1), quoi, "{\"mesure\": \"risque_relatif\", \"niveau\": 0.95}", &[&["mesure"], &["niveau_etudes"], NIVEAU])?;
     let niv = niveau_lu(o[2].as_ref(), quoi)?;
-    let niveau_etudes = niveau_lu(o[1].as_ref(), quoi)?;
-    let en_listes = matches!(a.first(), Some(Value::Dict(d)) if d.0.verrou().iter().any(|(k, _)| ETUDES[..4].iter().any(|n| n[0] == normaliser(k))));
     let mut remarques = Vec::new();
-    let e = match a.first() {
-        Some(v) if en_listes => {
-            if o[0].is_some() {
-                return Err(err(format!("{quoi} : « mesure » ne sert qu'avec des tableaux d'effectifs ; ici les effets sont déjà calculés")));
-            }
-            etudes_en_listes(v, niveau_etudes, quoi, &mut remarques)?
-        }
-        v => {
-            if o[1].is_some() {
-                return Err(err(format!("{quoi} : « niveau_etudes » ne sert qu'avec « intervalles »")));
-            }
-            etudes_en_tableaux(v, choix(&mut o[0], "mesure", MESURES, quoi)?, quoi)?
-        }
-    };
+    let niveau_etudes = o[1].take();
+    let e = etudes_lues(a.first(), &mut o[0], niveau_etudes.as_ref(), quoi, &mut remarques)?;
     if e.lues.len() < 2 {
         return Err(err(format!("{quoi} : au moins 2 études — {USAGE_ETUDES}")));
     }
     let s = modeles::synthese(&e.lues);
     let z = calculs::z(niv);
-    let effet = |x: f64| if e.rapports { exponentielle(x) } else { resultat(Grandeur::new(x, e.unite.clone())) };
-    let intervalle = |(x, erreur): (f64, f64)| liste(vec![effet(x - z * erreur), effet(x + z * erreur)]);
+    let effet = |x: f64| e.effet(x);
+    let intervalle = |x: (f64, f64)| e.intervalle(x, z);
     let parts = |p: &[f64]| p.iter().map(|p| pourcent_de(*p)).collect::<FariResult<Vec<_>>>().map(liste);
     let ddl = e.lues.len() - 1;
     let mut indefinis = Vec::new();
@@ -204,7 +227,7 @@ pub(super) fn meta_analyse(_: &mut Interpreter, a: &[Value]) -> FariResult<Value
         ("ddl", Value::Int(ddl as i64)),
         ("p_heterogeneite", probabilite(super::strates::p_khi2(s.q, ddl as f64))),
         ("i2", s.i2().map_or(Ok(Value::Null), pourcent_de)?),
-        ("tau", if e.rapports { rapport(tau) } else { resultat(Grandeur::new(tau, e.unite_ecart.clone())) }),
+        ("tau", e.erreur(tau)),
         ("niveau", niveau_v(niv)),
         ("remarques", liste(remarques)),
         ("indefinis", liste(indefinis)),

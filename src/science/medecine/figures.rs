@@ -1,13 +1,14 @@
 //! Médecine : figures toutes faites, à partir des mêmes données que les
 //! fonctions de calcul. Rien n'est calculé ici : chaque trait vient de
-//! `kaplan_meier`, `courbe_roc`, `concordance` ou `meta_analyse`.
+//! `kaplan_meier`, `courbe_roc`, `concordance`, `meta_analyse` ou
+//! `biais_publication`.
 //! Voir `BIOSTATISTIQUE.md`.
 
 use indexmap::IndexMap;
 
 use super::durees::{self, Courbe};
 use super::lecture::*;
-use super::{biostatistique, survie, synthese};
+use super::{biostatistique, calculs, publication, survie, synthese};
 use crate::error::FariResult;
 use crate::interpreter::Interpreter;
 use crate::maths::courbes as c;
@@ -309,6 +310,19 @@ const MODELES: &[&str] = &["aleatoire", "fixe"];
 /// Côté du carré de la plus grande étude, et le plus petit visible (pixels).
 const COTES: (f64, f64) = (18.0, 3.0);
 
+/// Les effets sont-ils des rapports, et leur nom.
+fn nature(donnees: &Value, calcul: &Options) -> (bool, &'static str) {
+    let cle = |nom: &str| matches!(donnees, Value::Dict(d) if d.0.verrou().keys().any(|k| normaliser(k) == nom));
+    let mesure = match calcul.get("mesure") { Some(Value::Str(s)) => normaliser(s), _ => "rapport_cotes".into() };
+    match (cle("effets"), cle("rapports"), mesure.as_str()) {
+        (true, ..) => (false, "effet"),
+        (_, true, _) => (true, "rapport"),
+        (.., "risque_relatif") => (true, "risque relatif"),
+        (.., "difference_risques") => (false, "différence de risques"),
+        _ => (true, "rapport de cotes"),
+    }
+}
+
 /// Graphique en forêt d'une synthèse d'études.
 pub(super) fn tracer_foret(i: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let quoi = "tracer_foret";
@@ -321,15 +335,7 @@ pub(super) fn tracer_foret(i: &mut Interpreter, a: &[Value]) -> FariResult<Value
     }
     let donnees = a.first().cloned().unwrap_or(Value::Null);
     let r = synthese::meta_analyse(i, &[donnees.clone(), o.calcul()])?;
-    let cle = |nom: &str| matches!(&donnees, Value::Dict(d) if d.0.verrou().keys().any(|k| normaliser(k) == nom));
-    let mesure = match o.calcul.get("mesure") { Some(Value::Str(s)) => normaliser(s), _ => "rapport_cotes".into() };
-    let (rapports, nom) = match (cle("effets"), cle("rapports"), mesure.as_str()) {
-        (true, ..) => (false, "effet"),
-        (_, true, _) => (true, "rapport"),
-        (.., "risque_relatif") => (true, "risque relatif"),
-        (.., "difference_risques") => (false, "différence de risques"),
-        _ => (true, "rapport de cotes"),
-    };
+    let (rapports, nom) = nature(&donnees, &o.calcul);
     let (effet, intervalle, poids) = if fixe { ("effet_fixe", "intervalle_fixe", "poids_fixes") } else { ("effet", "intervalle", "poids") };
     let impossible = || err(format!("{quoi} : une borne d'intervalle est trop grande ou trop petite pour être dessinée — les erreurs-types sont immenses"));
     let effets = suite(&champ(&r, "effets"));
@@ -377,5 +383,62 @@ pub(super) fn tracer_foret(i: &mut Interpreter, a: &[Value]) -> FariResult<Value
         notes.push((-1.0, format!("[{}, {}]", trois(b), trois(h))));
     }
     c::ecrire_autour(noms, notes);
+    c::montrer(i, &o.figure)
+}
+
+/// Graphique en entonnoir : l'effet de chaque étude contre son erreur-type,
+/// les plus grandes études en haut.
+pub(super) fn tracer_entonnoir(i: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
+    let quoi = "tracer_entonnoir";
+    au_plus(a, 2, "tracer_entonnoir({\"Étude A\": [[cas, non-cas], [cas, non-cas]], …}) : les mêmes données que biais_publication")?;
+    let mut o = lire_options(a.get(1), quoi, &["mesure", "niveau", "niveau_etudes", "modele", "cote"], &["complement"])?;
+    let complement = o.oui(0, "complement", false, quoi)?;
+    let donnees = a.first().cloned().unwrap_or(Value::Null);
+    let r = publication::biais_publication(i, &[donnees.clone(), o.calcul()])?;
+    let (rapports, nom) = nature(&donnees, &o.calcul);
+    let impossible = || err(format!("{quoi} : un effet est trop grand ou trop petit pour être dessiné"));
+    // Les grandes études en haut : l'erreur-type descend.
+    let points = |d: &Value| suite(&champ(d, "effets")).iter().zip(suite(&champ(d, "erreurs_types"))).map(|(x, s)| Ok((nombre(x).ok_or_else(impossible)?, -nombre(&s).ok_or_else(impossible)?))).collect::<FariResult<Points>>();
+    let etudes = points(&r)?;
+    let ajoutees = if complement { champ(&r, "complement") } else { Value::Null };
+    if complement && matches!(ajoutees, Value::Null) {
+        return Err(err(format!("{quoi} : pas de complément — {}", suite(&champ(&r, "indefinis")).iter().map(Value::to_display).collect::<Vec<_>>().join(" ; "))));
+    }
+    let ajoutees = points(&ajoutees)?;
+    let moyen = nombre(&champ(&r, "effet")).ok_or_else(impossible)?;
+
+    let (effet, erreur) = (suite(&champ(&r, "effets")).first().and_then(en_grandeur), suite(&champ(&r, "erreurs_types")).first().and_then(en_grandeur));
+    if let Some(g) = &effet {
+        o.bornes(["xmin", "xmax"], g, quoi)?;
+    }
+    if let Some(g) = &erreur {
+        o.bornes(["ymin", "ymax"], g, quoi)?;
+    }
+    let plus_petite = etudes.iter().map(|e| -e.1).fold(0.0, f64::max);
+    // « ymin » et « ymax » se lisent sur l'axe, donc dans l'autre sens.
+    let mut borne = |nom: &str, defaut: f64| match o.figure.shift_remove(nom) {
+        None => Ok(-defaut),
+        Some(v) => v.to_number().map(|x| -x).ok_or_else(|| err(format!("{quoi} : « {nom} » : nombre attendu, reçu {}", montrer(&v)))),
+    };
+    let (haut, bas) = (borne("ymin", -0.03 * plus_petite)?, borne("ymax", 1.06 * plus_petite)?);
+    o.defaut("ymin", bas);
+    o.defaut("ymax", haut);
+    if rapports {
+        o.figure.insert("echelle_x".into(), Value::Str("log".into()));
+        o.etiquettes(&format!("{nom} (échelle logarithmique)"), "erreur-type du logarithme");
+    } else {
+        o.etiquettes(&axe(nom, effet.as_ref()), &axe("erreur-type", erreur.as_ref()));
+    }
+    c::nouvelle_figure(&o.figure)?;
+    c::opposer_ordonnees();
+    let niveau = champ(&r, "niveau");
+    let z = calculs::z(nombre(&niveau).map_or(0.95, |n| n / 100.0));
+    let bord = |signe: f64| if rapports { moyen * (signe * z * -bas).exp() } else { moyen + signe * z * -bas };
+    c::ajouter_repere_vertical(moyen);
+    c::ajouter_reference(vec![(bord(-1.0), bas), (moyen, 0.0), (bord(1.0), bas)], Some(&format!("{} des études, sans biais", niveau.to_display())));
+    c::ajouter_points(etudes, Vec::new(), Some("études".into()), &Options::new())?;
+    if !ajoutees.is_empty() {
+        c::ajouter_points(ajoutees, Vec::new(), Some("ajoutées par symétrie".into()), &Options::new())?;
+    }
     c::montrer(i, &o.figure)
 }

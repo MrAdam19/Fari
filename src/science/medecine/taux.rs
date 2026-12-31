@@ -26,6 +26,29 @@ pub fn standardise(tranches: &[Tranche], niveau: f64) -> (f64, (f64, f64)) {
     (taux, (bas, quantile(taux + plus_grand, variance + plus_grand * plus_grand, 1.0 - demi_alpha)))
 }
 
+/// Part de malades dans une population où `apparente` est la part de
+/// positifs d'un test imparfait (Rogan et Gladen, 1978).
+pub fn rogan_gladen(apparente: f64, sensibilite: f64, specificite: f64) -> f64 {
+    (apparente + specificite - 1.0) / (sensibilite + specificite - 1.0)
+}
+
+/// Intervalle de cette part quand la sensibilité (vp sur malades) et la
+/// spécificité (vn sur sains) sont elles-mêmes estimées (Lang et Reiczigel,
+/// 2014). `None` si le test ainsi estimé ne vaut pas mieux que le hasard.
+pub fn intervalle_corrige((positifs, testes): (f64, f64), (vp, malades): (f64, f64), (vn, sains): (f64, f64), z: f64) -> Option<(f64, f64)> {
+    let z2 = z * z;
+    let n = testes + z2;
+    let ap = (positifs + z2 / 2.0) / n;
+    // Un succès et un échec de plus dans chaque essai.
+    let (se, sp) = ((vp + 1.0) / (malades + 2.0), (vn + 1.0) / (sains + 2.0));
+    let (var_se, var_sp) = (se * (1.0 - se) / (malades + 2.0), sp * (1.0 - sp) / (sains + 2.0));
+    let youden = se + sp - 1.0;
+    let p = (ap + sp - 1.0) / youden;
+    let centre = p + 2.0 * z2 * (p * var_se - (1.0 - p) * var_sp);
+    let demi = z * (ap * (1.0 - ap) / n + p * p * var_se + (1.0 - p).powi(2) * var_sp).sqrt() / youden;
+    (youden > 0.0).then_some((centre - demi, centre + demi))
+}
+
 /// Marge des comparaisons de probabilités, comme dans R : deux
 /// probabilités égales ne se distinguent pas à cause des arrondis.
 const EGALES: f64 = 1.0 + 1e-7;

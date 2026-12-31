@@ -29,6 +29,11 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   ajustement, dispersion), `verifier_cox` (l'effet change-t-il avec le temps ?
   concordance), et les risques concurrents : `incidence_cumulee` et
   `test_gray`.
+- **Médecine, épidémiologie, suite** : `population_type` (OMS 2026 et 2001,
+  Europe 2013 et 1976, Segi), `prevalence_corrigee` (d'après un test
+  imparfait), `annees_vie_perdues` (jusqu'à une limite d'âge, ou selon la table
+  de l'OMS), `biais_publication` (Egger, Begg, études ajoutées par symétrie) et
+  `tracer_entonnoir`.
 
 ## 2.33.0 (2026-12-30) — Médecine
 

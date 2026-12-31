@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, physiologie as p, populations as o, regression as v, rein as r, respiration as a, risques as k, survie as s, synthese as m};
+use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, physiologie as p, populations as o, publication as w, regression as v, rein as r, respiration as a, risques as k, survie as s, synthese as m};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -39,6 +39,7 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["sujets_deux_survies"], n::sujets_deux_survies, Toujours),
     // Synthèse d'études et modèles
     (&["meta_analyse", "méta_analyse"], m::meta_analyse, Toujours),
+    (&["biais_publication"], w::biais_publication, Toujours),
     (&["regression_multiple", "régression_multiple"], v::regression_multiple, Toujours),
     (&["regression_poisson", "régression_poisson"], v::regression_poisson, Toujours),
     (&["regression_logistique", "régression_logistique"], m::regression_logistique, Toujours),
@@ -49,16 +50,20 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["tracer_roc"], f::tracer_roc, Toujours),
     (&["tracer_concordance", "tracer_bland_altman"], f::tracer_concordance, Toujours),
     (&["tracer_foret", "tracer_forêt"], f::tracer_foret, Toujours),
+    (&["tracer_entonnoir"], f::tracer_entonnoir, Toujours),
     // Épidémiologie
     (&["prevalence", "prévalence"], e::prevalence, Toujours),
+    (&["prevalence_corrigee", "prévalence_corrigée"], e::prevalence_corrigee, Toujours),
     (&["incidence"], e::incidence, Toujours),
     (&["comparer_risques"], e::comparer_risques, Toujours),
     (&["comparer_taux"], e::comparer_taux, Toujours),
     (&["mesures_impact"], e::mesures_impact, Toujours),
     (&["mantel_haenszel"], e::mantel_haenszel, Toujours),
+    (&["population_type"], o::population_type, Toujours),
     (&["standardisation_directe"], o::standardisation_directe, Toujours),
     (&["standardisation_indirecte"], o::standardisation_indirecte, Toujours),
     (&["table_mortalite", "table_mortalité"], o::table_mortalite, Toujours),
+    (&["annees_vie_perdues", "années_vie_perdues"], o::annees_vie_perdues, Toujours),
     // Physiologie
     (&["pression_moyenne", "pression_arterielle_moyenne", "pression_artérielle_moyenne"], p::pression_moyenne, Toujours),
     (&["debit_cardiaque", "débit_cardiaque"], p::debit_cardiaque, Toujours),

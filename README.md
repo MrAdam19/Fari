@@ -104,13 +104,14 @@ ci fine
   tests de McNemar, Fisher, Mann-Whitney, Wilcoxon, Kruskal-Wallis, analyse
   de variance, comparaisons deux à deux, corrélations, taille d'un effet ;
   survie de Kaplan-Meier, log-rank ; nombre de sujets et
-  puissance ; synthèse d'études ; régressions à plusieurs facteurs (linéaire,
-  logistique, de Poisson), modèle de Cox et sa vérification, risques
-  concurrents ;
-  figures : survie, courbe ROC, Bland et Altman, graphique en forêt),
-  épidémiologie (prévalence, incidence, comparaison de risques
-  et de taux, standardisation sur l'âge, Mantel-Haenszel, mesures d'impact,
-  table de mortalité), physiologie (pression moyenne, débit cardiaque,
+  puissance ; synthèse d'études et biais de publication ; régressions à
+  plusieurs facteurs (linéaire, logistique, de Poisson), modèle de Cox et sa
+  vérification, risques concurrents ;
+  figures : survie, courbe ROC, Bland et Altman, forêt, entonnoir),
+  épidémiologie (prévalence, corrigée ou non, incidence, comparaison de
+  risques et de taux, standardisation sur l'âge avec les populations types de
+  l'OMS et de l'Europe, Mantel-Haenszel, mesures d'impact, table de mortalité,
+  années de vie perdues), physiologie (pression moyenne, débit cardiaque,
   potentiel de membrane, IMC ; air alvéolaire, saturation et contenu du sang
   en oxygène, espace mort, shunt, compliance ; éjection du cœur, débit de
   Fick, résistance vasculaire, tension de paroi ; clairance, filtration,

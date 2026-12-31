@@ -37,6 +37,7 @@ Les règles communes
 - [Rapport des risques instantanés](#rapport-des-risques-instantanés)
 - [Combien de sujets ?](#combien-de-sujets-)
 - [Synthèse d'études](#synthèse-détudes)
+- [Biais de publication](#biais-de-publication)
 - [Régression à plusieurs facteurs](#régression-à-plusieurs-facteurs)
 - [Régression logistique](#régression-logistique)
 - [Régression de Poisson](#régression-de-poisson)
@@ -1224,7 +1225,8 @@ est signalé dans `remarques` : c'est souvent une faute de copie.
 
 **Limites.** Une moyenne ne vaut pas mieux que les études qu'elle réunit, ni
 que la façon de les choisir : les études sans résultat net sont moins
-souvent publiées, et Fari ne peut pas le voir. Avec peu d'études, τ est mal
+souvent publiées ([`biais_publication`](#biais-de-publication) en cherche des
+traces). Avec peu d'études, τ est mal
 connu et l'intervalle est trop étroit. Le test d'hétérogénéité voit mal les
 différences quand les études sont peu nombreuses. I² ne dit pas si les
 effets diffèrent beaucoup : `tau` et `prediction` le disent. Une étude avec
@@ -1234,6 +1236,61 @@ une case à zéro est refusée : Fari n'ajoute pas ½ en silence ;
 Sources : DerSimonian et Laird, 1986 ; DerSimonian et Kacker, 2007 ; Higgins
 et Thompson, 2002 ; Higgins, Thompson et Spiegelhalter, 2009 ;
 documentation du paquet R metafor.
+
+## Biais de publication
+
+`biais_publication(etudes)` : une petite étude sans résultat net reste souvent
+dans un tiroir. Les petites études **publiées** montrent alors de plus grands
+effets que les grandes, et leur moyenne est exagérée. Cette fonction prend les
+mêmes données que [`meta_analyse`](#synthèse-détudes) et cherche ce décalage.
+
+| Résultat | Ce que c'est |
+|----------|--------------|
+| `egger` | l'effet change-t-il avec l'erreur-type ? `biais` vaut 0 si l'entonnoir est symétrique ; `effet_limite` est l'effet qu'aurait une étude immense |
+| `begg` | la même question avec des rangs : tau de Kendall |
+| `complement` | combien d'études il faudrait ajouter pour que l'entonnoir soit symétrique, de quel `cote`, et l'effet moyen avec elles |
+
+> Formules : Egger et al. (1997), droite de yᵢ/sᵢ selon 1/sᵢ, dont l'ordonnée à
+> l'origine est `biais` ; loi de Student à k − 2 degrés de liberté. Begg et
+> Mazumdar (1994) : tau entre (yᵢ − ȳ)/√(sᵢ² − 1/Σwⱼ) et sᵢ². Duval et Tweedie
+> (2000) : estimateur L₀, avec l'effet moyen de `meta_analyse`, recommencé
+> jusqu'à ce que le nombre ne change plus. Les rapports sont pris en
+> logarithmes.
+
+```
+quet tabac <- {"rapports": [1.18, 1.45, 2.02, 1.20, 0.75, 2.07, 2.13, 0.80, 0.79, 2.01, 1.23, 1.20, 1.52, 1.03, 1.55, 1.03, 2.34, 1.65, 1.19, 1.52, 2.16, 1.08, 2.55, 1.62, 1.06, 0.79, 0.74, 2.27, 0.97, 1.60, 1.19, 1.66, 1.26, 1.10, 1.66, 1.16, 1.11], "intervalles": [[0.90, 1.54], [1.02, 2.08], [0.48, 8.56], [0.80, 1.60], [0.43, 1.30], [0.81, 5.25], [1.19, 3.83], [0.34, 1.90], [0.25, 2.45], [1.09, 3.72], [0.81, 1.87], [0.50, 3.30], [0.87, 2.63], [0.41, 2.55], [0.90, 2.67], [0.61, 1.74], [0.81, 6.75], [1.16, 2.35], [0.82, 1.73], [0.39, 5.96], [1.08, 4.29], [0.64, 1.82], [0.74, 8.78], [0.90, 2.91], [0.74, 1.52], [0.62, 1.02], [0.32, 1.69], [0.75, 6.82], [0.78, 1.21], [0.80, 3.00], [0.66, 2.13], [0.73, 3.78], [1.04, 1.54], [0.62, 1.96], [1.12, 2.45], [0.80, 1.69], [0.67, 1.84]]}
+quet b <- biais_publication(tabac)
+dist [b["effet"], b["intervalle"]]                               # → [1.23849, [1.12922, 1.35832]]
+dist [b["egger"]["biais"], b["egger"]["p_valeur"]]               # → [0.901933, 0.0227642]
+dist [b["begg"]["tau"], b["begg"]["p_valeur"]]                   # → [0.144144, 0.215688]
+quet c <- b["complement"]
+dist [c["manquantes"], c["cote"], c["effet"], c["intervalle"]]   # → [7, "gauche", 1.18996, [1.08163, 1.30915]]
+dist biais_publication({"effets": [1, 2], "erreurs_types": [1, 2]})   # → ✦ au moins 3 études
+```
+
+Ce sont les 37 études réunies par Hackshaw (1998) sur le cancer du poumon et
+la fumée des autres. Il en manquerait 7 à gauche, de petites études sans effet
+visible ; avec elles, le rapport passerait de 1,24 à 1,19. Le test d'Egger voit
+un décalage, celui de Begg non : cela arrive souvent, le second est le moins
+sensible.
+
+Options : `mesure`, `niveau`, `niveau_etudes` comme `meta_analyse` ; `modele`
+(`"aleatoire"` ou `"fixe"`), l'effet moyen du complément ; `cote` (`"gauche"` ou
+`"droite"`), où chercher les études absentes — sinon, du côté que la pente
+désigne. Dessiner : [`tracer_entonnoir`](#tracer-un-entonnoir).
+
+**Limites.** Un entonnoir de travers **ne prouve pas** que des études ont été
+cachées. Le manuel Cochrane donne d'autres raisons : des petites études moins
+bien faites, un effet vraiment différent chez les gens qu'elles suivent, un
+effet et une erreur-type liés par le calcul (rapports de cotes), ou le hasard.
+Il demande au moins 10 études, de tailles différentes, et rappelle que ces
+tests voient mal : ne rien trouver ne veut pas dire qu'il ne manque rien. Les
+études ajoutées sont **imaginaires** : `complement` montre à quel point la
+moyenne est fragile, il ne donne pas la vraie valeur.
+
+Sources : Egger et al., 1997 ; Begg et Mazumdar, 1994 ; Duval et Tweedie,
+2000 ; Sterne et al., 2011 ; manuel Cochrane, chapitre 13 ; Hackshaw, 1998
+(données du paquet R metadat) ; paquet R metafor.
 
 ## Régression à plusieurs facteurs
 
@@ -1570,7 +1627,7 @@ retrouvent ses résultats).
 
 ## Figures
 
-Quatre figures toutes faites. Elles prennent **les mêmes données** que la
+Cinq figures toutes faites. Elles prennent **les mêmes données** que la
 fonction de calcul qui porte le même sujet, l'appellent, et dessinent ses
 nombres : la figure et le calcul ne peuvent pas se contredire.
 
@@ -1580,6 +1637,7 @@ nombres : la figure et le calcul ne peuvent pas se contredire.
 | `tracer_roc` | [`courbe_roc`](#courbe-roc) | la courbe, la diagonale du hasard, l'aire |
 | `tracer_concordance` | [`concordance`](#concordance-de-deux-mesures) | les différences contre les moyennes, le biais, les limites |
 | `tracer_foret` | [`meta_analyse`](#synthèse-détudes) | chaque étude avec son poids, et l'effet moyen |
+| `tracer_entonnoir` | [`biais_publication`](#biais-de-publication) | l'effet de chaque étude selon sa précision |
 
 Sans l'option `"fichier"`, la figure s'ouvre dans une fenêtre. Avec
 `"fichier": "nom.png"` ou `"nom.svg"`, elle est écrite, et la fonction rend
@@ -1674,6 +1732,24 @@ d'effet (1 pour un rapport, 0 pour une différence). Les rapports sont sur une
 échelle logarithmique, où 0,5 et 2 sont à la même distance de 1. Un carré
 très léger garde 3 pixels de côté, pour rester visible.
 
+### Tracer un entonnoir
+
+`tracer_entonnoir(études)`. Options de
+[`biais_publication`](#biais-de-publication), et `complement` (`vrai` : les
+études ajoutées, d'une autre couleur).
+
+```
+quet e <- {"effets": [2.1, 2.4, 1.9, 3.5, 2.8, 4.9, 4.1], "erreurs_types": [0.2, 0.3, 0.4, 0.9, 0.8, 1.6, 1.3]}
+dist tracer_entonnoir(e, {"fichier": "entonnoir.svg"})                       # → entonnoir.svg
+dist tracer_entonnoir(e, {"fichier": "entonnoir.svg", "complement": vrai})   # → entonnoir.svg
+```
+
+Chaque point est une étude : son effet en x, son erreur-type en y, avec 0 en
+**haut**. Les grandes études sont donc en haut, et les petites s'écartent vers
+le bas. S'il n'y a ni biais ni vraie différence entre les études, 95 % des
+points tombent dans le triangle. Un coin du bas vide se voit d'un coup d'œil ;
+il a plusieurs causes possibles.
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Valeurs acceptées |
@@ -1719,6 +1795,8 @@ très léger garde 3 pixels de côté, pour rester visible.
 | | `effets`, `erreurs_types` | la même sorte partout, ou aucune | erreurs-types positives |
 | | `rapports` | aucune | plus de 0 |
 | | `intervalles` | comme les effets | [basse, haute], l'effet entre les deux |
+| `biais_publication` | études | comme `meta_analyse` | au moins 3 études |
+| | `modele`, `cote` | aucune | `"aleatoire"` (par défaut) ou `"fixe"` ; `"gauche"` ou `"droite"` |
 | `regression_multiple` | `valeurs` | la même sorte partout, ou aucune | nombres finis ; au moins deux sujets de plus que de facteurs |
 | `regression_poisson` | `cas` | aucune (effectifs entiers) | 0 à 10 milliards, au moins un cas en tout |
 | | `exposition` | une durée, un effectif… : la même sorte partout, ou aucune | plus de 0 ; 1 par ligne si elle manque |
@@ -1753,8 +1831,9 @@ comparaison de groupes et de corrélation, les tailles d'effet, le nombre de
 sujets et la puissance ont aussi été comparés à SciPy ; la corrélation
 intraclasse et l'alpha de Cronbach, au paquet Python pingouin ; la survie, les
 modèles et la synthèse d'études, à statsmodels ; la vérification du modèle de
-Cox et les risques concurrents, aux paquets R survival et cmprsk, sur des
-données tirées au hasard.
+Cox et les risques concurrents, aux paquets R survival et cmprsk ; le biais de
+publication, au paquet R metafor, sur des données tirées au hasard. Le
+chapitre 13 du manuel Cochrane a été lu en ligne.
 
 Pour les autres articles, seuls la référence et, quand il existe, le résumé
 ont été vérifiés (dans PubMed le plus souvent), pas le texte complet. C'est
@@ -1935,6 +2014,19 @@ sur le nombre de sujets (Casagrande, Fleiss, Schoenfeld, Freedman).
 - W. Viechtbauer, J Stat Softw, 2010, 36(3),
   [doi:10.18637/jss.v036.i03](https://doi.org/10.18637/jss.v036.i03), et le
   site du paquet metafor.
+- M. Egger, G. Davey Smith, M. Schneider et C. Minder, BMJ, 1997, 315:629-634,
+  [doi:10.1136/bmj.315.7109.629](https://doi.org/10.1136/bmj.315.7109.629).
+- C. B. Begg et M. Mazumdar, Biometrics, 1994, 50:1088-1101,
+  [doi:10.2307/2533446](https://doi.org/10.2307/2533446).
+- S. Duval et R. Tweedie, Biometrics, 2000, 56:455-463,
+  [doi:10.1111/j.0006-341x.2000.00455.x](https://doi.org/10.1111/j.0006-341x.2000.00455.x).
+- J. A. C. Sterne et al., BMJ, 2011, 343:d4002,
+  [doi:10.1136/bmj.d4002](https://doi.org/10.1136/bmj.d4002).
+- *Cochrane Handbook for Systematic Reviews of Interventions*, version 6.5,
+  2024, [chapitre 13](https://www.cochrane.org/authors/handbooks-and-manuals/handbook/current/chapter-13).
+- A. K. Hackshaw, Stat Methods Med Res, 1998, 7:119-136,
+  [doi:10.1177/096228029800700203](https://doi.org/10.1177/096228029800700203)
+  (données `dat.hackshaw1998` du paquet R metadat).
 - D. R. Cox, J R Stat Soc B, 1958, 20:215-232,
   [doi:10.1111/j.2517-6161.1958.tb00292.x](https://doi.org/10.1111/j.2517-6161.1958.tb00292.x),
   et 1972, 34:187-202,

@@ -194,11 +194,16 @@ pub(super) fn test_correlation(_: &mut Interpreter, a: &[Value]) -> FariResult<V
         ("r", valeur(&|l| rapport(l.r))),
         ("intervalle", intervalle.map_or(Value::Null, |(b, h)| liste(vec![rapport(b), rapport(h)]))),
         ("p_valeur", valeur(&|l| probabilite(l.p))),
-        ("loi", valeur(&|l| phrase(match l.loi { Loi::Exacte => "exacte", Loi::Student => "loi de Student", Loi::Normale => "loi normale" }.into()))),
+        ("loi", valeur(&|l| nom_loi(l.loi))),
         ("niveau", niveau_v(niv)),
         ("indefinis", liste(indefinis)),
         ("remarques", liste(remarques)),
     ]))
+}
+
+/// Loi qui a donné la valeur p.
+pub(super) fn nom_loi(loi: Loi) -> Value {
+    phrase(match loi { Loi::Exacte => "exacte", Loi::Student => "loi de Student", Loi::Normale => "loi normale" }.into())
 }
 
 // ─── Taille d'un effet ───────────────────────────────────────────────────

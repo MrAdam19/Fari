@@ -1,16 +1,16 @@
-//! Médecine, épidémiologie : taux standardisés sur l'âge et table de
-//! mortalité. Voir `EPIDEMIOLOGIE.md`.
+//! Médecine, épidémiologie : populations types, taux standardisés sur l'âge,
+//! table de mortalité, années de vie perdues. Voir `EPIDEMIOLOGIE.md`.
 
 use super::calculs;
 use super::epidemiologie::{par_temps, personnes_temps};
 use super::lecture::*;
-use super::{mortalite, taux};
+use super::{mortalite, standards, taux};
 use crate::error::FariResult;
 use crate::interpreter::Interpreter;
 use crate::musique::api::Noms;
 use crate::musique::valeur::montrer;
-use crate::science::err;
 use crate::science::grandeur::{fmt_nombre, Grandeur};
+use crate::science::{en_grandeur, err, normaliser};
 use crate::value::Value;
 
 /// Personnes-temps de chaque tranche, dans l'unité de la première.
@@ -46,6 +46,101 @@ fn memes_tranches(quoi: &str, listes: &[(&str, usize)]) -> FariResult<()> {
     }
 }
 
+/// Donnée obligatoire parmi celles qu'on a lues.
+fn requis<'a>(lues: &'a [Option<Value>], noms: Noms, i: usize, quoi: &str, usage: &str) -> FariResult<&'a Value> {
+    match &lues[i] {
+        Some(v) if !matches!(v, Value::Null) => Ok(v),
+        _ => Err(err(format!("{quoi} : « {} » manque — {usage}", noms[i][0]))),
+    }
+}
+
+/// Une durée en années : un nombre, ou une grandeur (`28 j`).
+fn annees_lues(v: &Value, quoi: &str, ici: &str) -> FariResult<f64> {
+    let refuse = || err(format!("{quoi} : {ici} : des âges en années (0, 1, 5…) ou des durées attendus, reçu {}", montrer(v)));
+    let g = match v {
+        Value::Int(_) | Value::Float(_) | Value::Fraction(_) | Value::Science(_) => en_grandeur(v),
+        _ => None,
+    }.ok_or_else(refuse)?;
+    let an = u("a");
+    let x = if g.unite.est_vide() { g.v } else if g.dim() == an.dim() && !g.unite.a_des_angles() { arrondi_sig(r(g.convertir(&an))?.v, 12) } else { return Err(refuse()) };
+    if g.inc.is_empty() && (0.0..=150.0).contains(&x) { Ok(x) } else { Err(err(format!("{quoi} : {ici} : de 0 à 150 ans et sans incertitude, reçu {}", montrer(v)))) }
+}
+
+/// Début de chaque tranche d'âge, en années, du plus jeune au plus vieux.
+fn debuts_ages(v: &Value, quoi: &str) -> FariResult<Vec<f64>> {
+    let ages = elements(Some(v), quoi, "« ages »")?.iter().enumerate().map(|(i, x)| annees_lues(x, quoi, &format!("« ages », tranche {}", i + 1))).collect::<FariResult<Vec<f64>>>()?;
+    match (1..ages.len()).find(|i| ages[*i] <= ages[i - 1]) {
+        Some(i) => Err(err(format!("{quoi} : « ages » : début de chaque tranche, du plus jeune au plus vieux ; {} vient après {}", fmt_nombre(ages[i]), fmt_nombre(ages[i - 1])))),
+        None => Ok(ages),
+    }
+}
+
+/// Part de chaque tranche fermée que vivent, en moyenne, ceux qui y meurent.
+fn fractions_lues(v: &Value, tranches: usize, quoi: &str) -> FariResult<Vec<f64>> {
+    let f = elements(Some(v), quoi, "« fractions »")?.iter().map(|x| Ok(proportion(x, quoi, "fractions")?.v)).collect::<FariResult<Vec<f64>>>()?;
+    if f.len() + 1 != tranches {
+        return Err(err(format!("{quoi} : « fractions » : une par tranche fermée, soit {}, reçu {}", tranches - 1, f.len())));
+    }
+    Ok(f)
+}
+
+/// « 1 an », « 65 ans ».
+fn ans(x: f64) -> String {
+    format!("{} an{}", fmt_nombre(x), if x >= 2.0 { "s" } else { "" })
+}
+
+/// Population type : personnes (ou poids) de chaque tranche.
+fn poids_par_tranche(v: &Value, quoi: &str) -> FariResult<Vec<f64>> {
+    if let Value::Str(s) = v {
+        return Err(err(format!("{quoi} : « population_type » : une liste attendue — écrire population_type(\"{s}\", âges)[\"poids\"], avec le début de chaque tranche")));
+    }
+    let poids = elements(Some(v), quoi, "« population_type »")?.iter().enumerate().map(|(i, x)| match x {
+        Value::Int(_) | Value::Float(_) | Value::Fraction(_) => x.to_number().filter(|p| p.is_finite() && *p >= 0.0),
+        _ => None,
+    }.ok_or_else(|| err(format!("{quoi} : « population_type », tranche {} : nombre de personnes (ou poids) positif et sans unité attendu, reçu {}", i + 1, montrer(x))))).collect::<FariResult<Vec<f64>>>()?;
+    if poids.iter().sum::<f64>() == 0.0 {
+        return Err(err(format!("{quoi} : « population_type » : tous les poids sont nuls")));
+    }
+    Ok(poids)
+}
+
+/// Une population type publiée, réunie selon les tranches d'âge voulues.
+pub(super) fn population_type(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
+    let quoi = "population_type";
+    let usage = "population_type(\"oms_2026\", [0, 15, 45, 65])";
+    au_plus(a, 3, usage)?;
+    let connue = match a.first() {
+        Some(Value::Str(s)) => standards::POPULATIONS.iter().find(|p| p.cle == normaliser(s)),
+        _ => None,
+    };
+    let Some(p) = connue else {
+        let cles: Vec<String> = standards::POPULATIONS.iter().map(|p| format!("\"{}\"", p.cle)).collect();
+        return Err(err(format!("{quoi} : population type attendue ({}), reçu {} — {usage}", cles.join(", "), a.first().map_or("rien".into(), montrer))));
+    };
+    let limites = p.ages();
+    let derniere = limites[limites.len() - 1];
+    let limite = |x: f64| if limites.contains(&x) { Ok(x) } else {
+        let premieres: Vec<String> = limites.iter().take(4).map(|x| fmt_nombre(*x)).collect();
+        Err(err(format!("{quoi} : {} n'est pas une limite des tranches d'âge de {} ({}… {})", ans(x), p.nom, premieres.join(", "), fmt_nombre(derniere))))
+    };
+    let fin = match donnee(&mut options(a.get(2), quoi, "{\"fin\": 75}", &[&["fin"]])?[0]) {
+        None => None,
+        Some(v) => Some(limite(annees_lues(&v, quoi, "« fin »")?)?),
+    };
+    let ages = match a.get(1) {
+        None => limites.clone(),
+        Some(v) => debuts_ages(v, quoi)?.into_iter().map(limite).collect::<FariResult<_>>()?,
+    };
+    if let Some(f) = fin.filter(|f| *f <= ages[ages.len() - 1]) {
+        return Err(err(format!("{quoi} : « fin » : après {}, le début de la dernière tranche, reçu {}", ans(ages[ages.len() - 1]), ans(f))));
+    }
+    Ok(dict(vec![
+        ("nom", Value::Str(p.nom.into())),
+        ("ages", liste(ages.iter().map(|x| annees_exactes(*x, &u("a"))).collect())),
+        ("poids", liste(p.regrouper(&ages, fin).into_iter().map(|p| Value::Int(p as i64)).collect())),
+    ]))
+}
+
 /// Taux qu'aurait une population si elle avait les âges de la population type.
 pub(super) fn standardisation_directe(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     let quoi = "standardisation_directe";
@@ -56,14 +151,8 @@ pub(super) fn standardisation_directe(_: &mut Interpreter, a: &[Value]) -> FariR
     let niv = niveau(a.get(1), quoi)?;
     let cas = effectifs(&c[0], quoi, "cas")?;
     let temps = temps_par_tranche(&c[1], quoi, "personnes_temps")?;
-    let poids = elements(Some(&c[2]), quoi, "« population_type »")?.iter().enumerate().map(|(i, x)| match x {
-        Value::Int(_) | Value::Float(_) | Value::Fraction(_) => x.to_number().filter(|p| p.is_finite() && *p >= 0.0),
-        _ => None,
-    }.ok_or_else(|| err(format!("{quoi} : « population_type », tranche {} : nombre de personnes (ou poids) positif et sans unité attendu, reçu {}", i + 1, montrer(x))))).collect::<FariResult<Vec<f64>>>()?;
+    let poids = poids_par_tranche(&c[2], quoi)?;
     memes_tranches(quoi, &[("cas", cas.len()), ("personnes_temps", temps.len()), ("population_type", poids.len())])?;
-    if poids.iter().sum::<f64>() == 0.0 {
-        return Err(err(format!("{quoi} : « population_type » : tous les poids sont nuls")));
-    }
     let tranches: Vec<taux::Tranche> = cas.iter().zip(&temps).zip(&poids).map(|((c, t), p)| (*c, t.v, *p)).collect();
     let (valeur, (bas, haut)) = taux::standardise(&tranches, niv);
     let un = Grandeur::new(1.0, temps[0].unite.clone());
@@ -86,10 +175,7 @@ pub(super) fn standardisation_indirecte(_: &mut Interpreter, a: &[Value]) -> Far
     let noms: Noms = &[&["cas"], &["personnes_temps"], &["cas_reference"], &["temps_reference"], &["taux_reference"]];
     let c = champs(a.first(), quoi, usage, noms)?;
     let niv = niveau(a.get(1), quoi)?;
-    let requis = |i: usize| match &c[i] {
-        Some(v) if !matches!(v, Value::Null) => Ok(v),
-        _ => Err(err(format!("{quoi} : « {} » manque — {usage}", noms[i][0]))),
-    };
+    let requis = |i: usize| requis(&c, noms, i, quoi, usage);
     let temps = temps_par_tranche(requis(1)?, quoi, "personnes_temps")?;
     let observes = match requis(0)? {
         v @ (Value::List(_) | Value::Matrice(_)) => {
@@ -168,15 +254,7 @@ pub(super) fn table_mortalite(_: &mut Interpreter, a: &[Value]) -> FariResult<Va
     let o = options(a.get(1), quoi, "{\"fractions\": [0.1, 0.5, 0.5], \"niveau\": 0.95}", &[NIVEAU, &["fractions"]])?;
     let niv = niveau_lu(o[0].as_ref(), quoi)?;
     let an = u("a");
-    let ages = serie(Some(&c[0]), quoi, "« ages »", None)?.iter().map(|g| {
-        if g.unite.est_vide() {
-            return Ok(g.v);
-        }
-        if g.dim() != an.dim() {
-            return Err(err(format!("{quoi} : « ages » : des âges en années (0, 1, 5…) ou des durées attendus, reçu {}", g.afficher())));
-        }
-        Ok(arrondi_sig(r(g.convertir(&an))?.v, 12))
-    }).collect::<FariResult<Vec<f64>>>()?;
+    let ages = debuts_ages(&c[0], quoi)?;
     let deces = effectifs(&c[1], quoi, "deces")?;
     let temps = temps_par_tranche(&c[2], quoi, "personnes_temps")?.iter().map(|t| Ok(r(t.convertir(&an))?.v)).collect::<FariResult<Vec<f64>>>()?;
     memes_tranches(quoi, &[("ages", ages.len()), ("deces", deces.len()), ("personnes_temps", temps.len())])?;
@@ -184,33 +262,17 @@ pub(super) fn table_mortalite(_: &mut Interpreter, a: &[Value]) -> FariResult<Va
     if k < 2 {
         return Err(err(format!("{quoi} : au moins 2 tranches d'âge — {usage}")));
     }
-    if ages[0] < 0.0 || ages[k - 1] > 150.0 {
-        return Err(err(format!("{quoi} : « ages » : de 0 à 150 ans, reçu {} à {}", fmt_nombre(ages[0]), fmt_nombre(ages[k - 1]))));
-    }
-    if let Some(i) = (1..k).find(|i| ages[*i] <= ages[i - 1]) {
-        return Err(err(format!("{quoi} : « ages » : début de chaque tranche, du plus jeune au plus vieux ; {} vient après {}", fmt_nombre(ages[i]), fmt_nombre(ages[i - 1]))));
-    }
     if deces[k - 1] == 0.0 {
         return Err(err(format!("{quoi} : espérance de vie indéfinie : aucun décès dans la dernière tranche, qui est ouverte (division par zéro) — la réunir à la précédente")));
     }
     let fractions = match &o[1] {
         // La première année, les décès se groupent juste après la naissance.
         None => (0..k).map(|i| if i == 0 && ages[0] == 0.0 && ages[1] == 1.0 { 0.1 } else { 0.5 }).collect(),
-        Some(v) => {
-            let f = elements(Some(v), quoi, "« fractions »")?.iter().map(|x| Ok(proportion(x, quoi, "fractions")?.v)).collect::<FariResult<Vec<f64>>>()?;
-            if f.len() + 1 != k {
-                return Err(err(format!("{quoi} : « fractions » : une par tranche fermée, soit {}, reçu {}", k - 1, f.len())));
-            }
-            f
-        }
+        Some(v) => fractions_lues(v, k, quoi)?,
     };
     let t = mortalite::table(&ages, &deces, &temps, &fractions);
     let z = calculs::z(niv);
-    let annees = |x: f64| {
-        let mut g = Grandeur::new(arrondi_sig(x, 12), an.clone());
-        g.chiffres = Some(4);
-        crate::science::g_toujours(g)
-    };
+    let annees = |x: f64| court(x, &an);
     let mut remarques = Vec::new();
     let total: f64 = temps.iter().sum();
     if total < PERSONNES_ANNEES {
@@ -240,4 +302,98 @@ pub(super) fn table_mortalite(_: &mut Interpreter, a: &[Value]) -> FariResult<Va
 
 fn annees_exactes(x: f64, an: &crate::science::unite::Unite) -> Value {
     resultat(Grandeur::new(x, an.clone()))
+}
+
+/// Années qu'un décès de chaque tranche fait perdre, jusqu'à un âge limite.
+fn jusqu_a(limite: f64, ages: &[f64], fractions: &[f64], quoi: &str) -> FariResult<Vec<f64>> {
+    ages.iter().enumerate().map(|(i, debut)| match ages.get(i + 1) {
+        _ if *debut >= limite => Ok(0.0),
+        Some(fin) if *fin <= limite => Ok(limite - debut - fractions[i] * (fin - debut)),
+        Some(fin) => Err(err(format!("{quoi} : la limite, {}, tombe au milieu de la tranche {} à {} — couper cette tranche en deux, ou changer la limite", ans(limite), fmt_nombre(*debut), ans(*fin)))),
+        None => Err(err(format!("{quoi} : la dernière tranche ({} et plus) est ouverte : elle doit commencer à la limite, {}, ou après", ans(*debut), ans(limite)))),
+    }).collect()
+}
+
+/// Années de vie perdues par des décès, selon leur âge.
+pub(super) fn annees_vie_perdues(_: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
+    let quoi = "annees_vie_perdues";
+    let usage = "annees_vie_perdues({\"ages\": [0, 1, 45, 65], \"deces\": [6, 2, 90, 800]}, {\"limite\": 65})";
+    au_plus(a, 2, usage)?;
+    let noms: Noms = &[&["ages"], &["deces"], &["personnes_temps"], &["population_type"]];
+    let mut c = champs(a.first(), quoi, usage, noms)?;
+    let mut o = options(a.get(1), quoi, "{\"limite\": 65}", &[&["limite"], &["reference"], &["esperances"], &["fractions"]])?;
+    let ages = debuts_ages(requis(&c, noms, 0, quoi, usage)?, quoi)?;
+    let deces = effectifs(requis(&c, noms, 1, quoi, usage)?, quoi, "deces")?;
+    memes_tranches(quoi, &[("ages", ages.len()), ("deces", deces.len())])?;
+    let k = ages.len();
+    let (limite, reference, esperances, fractions) = (donnee(&mut o[0]), donnee(&mut o[1]), donnee(&mut o[2]), donnee(&mut o[3]));
+    if fractions.is_some() && limite.is_none() {
+        return Err(err(format!("{quoi} : « fractions » ne sert qu'avec « limite »")));
+    }
+    let limite = limite.map(|v| annees_lues(&v, quoi, "« limite »")).transpose()?;
+    let perdues = match (limite, reference, esperances) {
+        (Some(l), None, None) => {
+            let f = match fractions {
+                None => vec![0.5; k - 1],
+                Some(v) => fractions_lues(&v, k, quoi)?,
+            };
+            jusqu_a(l, &ages, &f, quoi)?
+        }
+        (None, reference @ Some(_), None) => {
+            choix(&mut { reference }, "reference", &["oms_2026"], quoi)?;
+            (0..k).map(|i| {
+                let fin = ages.get(i + 1).copied();
+                standards::annees_perdues(ages[i], fin).map_err(|(de, a)| {
+                    let tranche = fin.map_or(format!("{} et plus", ans(ages[i])), |f| format!("{} à {}", fmt_nombre(ages[i]), ans(f)));
+                    err(format!("{quoi} : la table de l'OMS n'a pas de tranche {tranche} (elle y va de {de} à {a} années) — ses tranches commencent à 0, 28 jours, 1, 5, 10… 85 ans ; ou écrire « esperances », une durée par tranche"))
+                })
+            }).collect::<FariResult<Vec<f64>>>()?
+        }
+        (None, None, Some(v)) => {
+            let e = elements(Some(&v), quoi, "« esperances »")?.iter().enumerate().map(|(i, x)| annees_lues(x, quoi, &format!("« esperances », tranche {}", i + 1))).collect::<FariResult<Vec<f64>>>()?;
+            memes_tranches(quoi, &[("deces", k), ("esperances", e.len())])?;
+            e
+        }
+        _ => return Err(err(format!("{quoi} : jusqu'où compter ? un seul de ces choix : « limite » (un âge, 65 ou 75), « reference » (\"oms_2026\") ou « esperances » (une durée par tranche)"))),
+    };
+    // Au-delà de la limite, ni les décès ni les personnes ne comptent.
+    let comptees = ages.iter().filter(|x| limite.is_none_or(|l| **x < l)).count();
+    let tranches: Vec<f64> = deces.iter().zip(&perdues).map(|(d, p)| d * p).collect();
+    let total: f64 = tranches.iter().sum();
+    let nombre: f64 = deces[..comptees].iter().sum();
+    let (temps, poids) = (donnee(&mut c[2]), donnee(&mut c[3]));
+    if poids.is_some() && temps.is_none() {
+        return Err(err(format!("{quoi} : « population_type » ne sert qu'avec « personnes_temps »")));
+    }
+    let an = u("a");
+    let (mut taux, mut standardise) = (Value::Null, Value::Null);
+    if let Some(v) = temps {
+        let t = temps_par_tranche(&v, quoi, "personnes_temps")?.iter().map(|t| Ok(r(t.convertir(&an))?.v)).collect::<FariResult<Vec<f64>>>()?;
+        memes_tranches(quoi, &[("deces", k), ("personnes_temps", t.len())])?;
+        if comptees > 0 {
+            taux = reel(total / t[..comptees].iter().sum::<f64>());
+        }
+        if let Some(v) = poids {
+            let w = poids_par_tranche(&v, quoi)?;
+            memes_tranches(quoi, &[("deces", k), ("population_type", w.len())])?;
+            let somme: f64 = w[..comptees].iter().sum();
+            if somme > 0.0 {
+                standardise = reel((0..comptees).map(|i| w[i] / somme * tranches[i] / t[i]).sum());
+            }
+        }
+    }
+    let mut indefinis = Vec::new();
+    if nombre == 0.0 {
+        indefinis.push(Value::Str("moyenne indéfinie : aucun décès compté (division par zéro)".into()));
+    }
+    Ok(dict(vec![
+        ("annees", annees_exactes(total, &an)),
+        ("deces", Value::Int(nombre as i64)),
+        ("moyenne", if nombre > 0.0 { court(total / nombre, &an) } else { Value::Null }),
+        ("annees_par_deces", liste(perdues.iter().map(|x| annees_exactes(*x, &an)).collect())),
+        ("annees_tranches", liste(tranches.iter().map(|x| annees_exactes(*x, &an)).collect())),
+        ("taux", taux),
+        ("taux_standardise", standardise),
+        ("indefinis", liste(indefinis)),
+    ]))
 }

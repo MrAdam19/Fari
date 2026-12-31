@@ -230,3 +230,35 @@ fn figures_refusees() {
     contient(&format!("tracer_foret({{\"rapports\": [1, 2], \"erreurs_types\": [900, 1]}}, {o}}})"), &["trop grande ou trop petite pour être dessinée"]);
     contient("tracer_foret({\"effets\": [1, 2], \"erreurs_types\": [1, 1]}, {\"fichier\": \"f.pdf\"})", &[".png ou .svg"]);
 }
+
+#[test]
+fn entonnoir_dessine() {
+    let f = Image::de(ESSAIS, "tracer_entonnoir(essais", ", \"complement\": vrai");
+    let (x, y) = (f.axe(true, true), f.axe(false, false));
+    let ronds: Vec<(String, f64, f64)> = f.0.iter().filter(|l| l.starts_with("<circle") && l.contains("stroke=")).map(|l| (attribut(l, "fill"), x(attribut(l, "cx").parse().expect("cx")), y(attribut(l, "cy").parse().expect("cy")))).collect();
+    // Rapports de cotes et erreurs-types des six tableaux, puis l'étude
+    // ajoutée par metafor.
+    let mut attendus: Vec<(&str, f64, f64)> = [[5.0f64, 151.0, 8.0, 66.0], [5.0, 298.0, 17.0, 286.0], [12.0, 553.0, 9.0, 468.0], [69.0, 1501.0, 94.0, 1471.0], [9.0, 94.0, 11.0, 94.0], [313.0, 4346.0, 352.0, 4298.0]].into_iter().map(|[a, b, c, d]| (BLEU, a * d / (b * c), (1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d).sqrt())).collect();
+    attendus.push((ORANGE, 2.26342, 0.588875));
+    assert_eq!(ronds.len(), 7, "{ronds:?}");
+    for (r, a) in ronds.iter().zip(&attendus) {
+        assert!(r.0 == a.0 && (r.1 / a.1 - 1.0).abs() < 0.01 && (r.2 - a.2).abs() < 0.002, "{r:?} au lieu de {a:?}");
+    }
+    // La plus grande étude (la sixième) est en haut.
+    let haut = |l: &String| attribut(l, "cy").parse::<f64>().expect("cy");
+    let ys: Vec<f64> = f.0.iter().filter(|l| l.starts_with("<circle") && l.contains("stroke=")).map(haut).collect();
+    assert!(ys.iter().all(|y| *y >= ys[5]), "{ys:?}");
+    // Le triangle : l'effet moyen ± 1.96 erreur-type.
+    let triangle: Vec<(f64, f64)> = f.0.iter().filter(|l| l.starts_with("<polyline") && attribut(l, "stroke") == "#8c8c8c" && l.contains("stroke-dasharray")).map(|l| points(l)).find(|p| p.len() == 3).expect("triangle").into_iter().map(|p| (x(p.0), y(p.1))).collect();
+    assert!((triangle[1].0 / 0.723253 - 1.0).abs() < 0.01 && triangle[1].1.abs() < 0.002, "{triangle:?}");
+    for (coin, signe) in [(triangle[0], -1.0), (triangle[2], 1.0)] {
+        assert!((coin.0 / (0.723253 * (signe * 1.959964 * coin.1).exp()) - 1.0).abs() < 0.01 && coin.1 > 0.58, "{triangle:?}");
+    }
+    f.contient(&["études", "ajoutées par symétrie", "95 % des études, sans biais", "rapport de cotes (échelle logarithmique)", "erreur-type du logarithme"]);
+    // Avec une unité, sans complément, et les bornes de l'axe vertical.
+    let kg = Image::de("", "tracer_entonnoir({\"effets\": [2 kg, 3 kg, 1 kg], \"erreurs_types\": [500 g, 800 g, 1 kg]}", ", \"ymin\": 0, \"ymax\": 2000 g");
+    kg.contient(&["effet (kg)", "erreur-type (kg)", "0", "2.0"]);
+    assert!(!kg.textes().contains(&"ajoutées par symétrie"));
+    let e = erreur("dist tracer_entonnoir({\"effets\": [2, 3, 1], \"erreurs_types\": [1, 1, 1]}, {\"fichier\": \"f.svg\", \"complement\": vrai})");
+    assert!(e.contains("pas de complément") && e.contains("même taille"), "{e}");
+}
