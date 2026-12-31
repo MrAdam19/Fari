@@ -119,8 +119,10 @@ ci fine
   pression osmotique, pH du sang ; influx nerveux, énergie ; force du muscle ;
   œil réduit), physique de l'imagerie (atténuation des rayons X,
   unités de Hounsfield, signal d'IRM, échos et Doppler des ultrasons ; aucune
-  dose). Un outil de calcul et d'apprentissage, **pas un outil de soin** —
-  voir [`MEDECINE.md`](MEDECINE.md)
+  dose), génétique des familles (score LOD, distance génétique, déséquilibre
+  de liaison, héritabilité ; ni risque d'une personne ou d'une famille, ni
+  conseil génétique). Un outil de calcul et d'apprentissage, **pas un outil
+  de soin** — voir [`MEDECINE.md`](MEDECINE.md)
 - **Astronomie** — positions du Soleil, de la Lune, des planètes, des
   comètes et de 2 896 étoiles ; levers et couchers, saisons, phases,
   éclipses, almanach, carte du ciel ; coordonnées ; astrophysique et
@@ -280,11 +282,12 @@ cargo test --release
   ondes, thermique, relativité, matériaux, simulations animées
 - [`BIOLOGIE.md`](BIOLOGIE.md) — biologie : séquences, alignements,
   protéines, génétique, populations, épidémies, enzymes
-- [`MEDECINE.md`](MEDECINE.md) — médecine : règles communes, puis quatre
+- [`MEDECINE.md`](MEDECINE.md) — médecine : règles communes, puis cinq
   pages, [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md),
   [`EPIDEMIOLOGIE.md`](EPIDEMIOLOGIE.md),
-  [`PHYSIOLOGIE.md`](PHYSIOLOGIE.md) et
-  [`IMAGERIE.md`](IMAGERIE.md), avec formules, sources, unités et
+  [`PHYSIOLOGIE.md`](PHYSIOLOGIE.md),
+  [`IMAGERIE.md`](IMAGERIE.md) et
+  [`GENETIQUE.md`](GENETIQUE.md), avec formules, sources, unités et
   limites (calcul et apprentissage, pas de soin)
 - [`ASTRONOMIE.md`](ASTRONOMIE.md) — astronomie : dates, lieux,
   coordonnées, positions, levers et couchers, Lune, éclipses, carte du

@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, irm as i, physiologie as p, populations as o, publication as w, rayons as x, regression as v, rein as r, respiration as a, risques as k, survie as s, synthese as m, ultrasons as u, muscle as t, oeil as y, vaisseaux as d};
+use super::{biostatistique as b, cellule as l, circulation as c, comparer as q, epidemiologie as e, etudes as n, fiabilite as h, figures as f, groupes as g, irm as i, physiologie as p, populations as o, publication as w, rayons as x, regression as v, rein as r, respiration as a, risques as k, survie as s, synthese as m, ultrasons as u, muscle as t, oeil as y, vaisseaux as d, familles as z};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -108,4 +108,10 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["echo_ultrasons", "écho_ultrasons"], u::echo_ultrasons, Toujours),
     (&["reflexion_ultrasons", "réflexion_ultrasons"], u::reflexion_ultrasons, Toujours),
     (&["doppler_sang"], u::doppler_sang, Toujours),
+    // Génétique des familles
+    (&["score_lod"], z::score_lod, Toujours),
+    (&["distance_genetique", "distance_génétique"], z::distance_genetique, Toujours),
+    (&["desequilibre_liaison", "déséquilibre_liaison"], z::desequilibre_liaison, Toujours),
+    (&["heritabilite_jumeaux", "héritabilité_jumeaux"], z::heritabilite_jumeaux, Toujours),
+    (&["heritabilite_parents", "héritabilité_parents"], z::heritabilite_parents, Toujours),
 ];

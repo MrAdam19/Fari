@@ -44,6 +44,13 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
   avec les limites franchies), `onde_pouls`, `force_muscle`,
   `force_vitesse_muscle` (équation de Hill), `tension_sarcomere` et
   `oeil_reduit` (image et flou ; ni verre, ni acuité).
+- **Médecine, génétique des familles**, avec une nouvelle page,
+  [`GENETIQUE.md`](GENETIQUE.md) : `score_lod` (phase connue ou non, plusieurs
+  familles, intervalle), `distance_genetique` (Haldane et Kosambi),
+  `desequilibre_liaison` (D, D′, r², depuis des haplotypes ou des génotypes),
+  `heritabilite_jumeaux` et `heritabilite_parents`. Pour apprendre les lois de
+  l'hérédité : ni risque d'une personne ou d'une famille, ni diagnostic, ni
+  conseil génétique.
 
 ## 2.33.0 (2026-12-30) — Médecine
 

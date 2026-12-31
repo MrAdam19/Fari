@@ -17,6 +17,8 @@ mod figures;
 mod liens;
 #[path = "science/fiabilite.rs"]
 mod fiabilite;
+#[path = "science/genetique.rs"]
+mod genetique;
 #[path = "science/imagerie.rs"]
 mod imagerie;
 #[path = "science/vaisseaux_muscle_oeil.rs"]
@@ -470,7 +472,7 @@ fn biologie_de_bout_en_bout() {
 /// chaque page commence par l'avertissement.
 #[test]
 fn reference_medecine_md() {
-    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 44), ("EPIDEMIOLOGIE.md", 15), ("PHYSIOLOGIE.md", 30), ("IMAGERIE.md", 16)] {
+    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 44), ("EPIDEMIOLOGIE.md", 15), ("PHYSIOLOGIE.md", 30), ("IMAGERIE.md", 16), ("GENETIQUE.md", 11)] {
         verifier_md(page, blocs);
         let doc = std::fs::read_to_string(format!("{}/{page}", env!("CARGO_MANIFEST_DIR"))).expect(page);
         assert!(doc.lines().take(4).any(|l| l == "> **C'est un outil de calcul et d'apprentissage, pas un outil de soin.**"), "{page} : avertissement absent");

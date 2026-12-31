@@ -1,0 +1,45 @@
+# Génétique des familles : situer un gène, mesurer une ressemblance.
+# Pour apprendre les lois de l'hérédité, pas pour étudier une famille réelle :
+# ni risque, ni diagnostic, ni conseil génétique.
+# Toutes les données sont inventées.
+# Lancer : fari exemples/medecine/genetique_familles.fari
+
+dire "1. Trois familles : les LOD s'ajoutent"
+quet familles <- [{"recombinants": 1, "non_recombinants": 9}, {"recombinants": 0, "non_recombinants": 6, "phase": "inconnue"}, {"recombinants": 2, "non_recombinants": 10}]
+quet total <- score_lod(familles)
+por cadhuna i in intervalle(1, 4)
+    quet une <- score_lod(familles[i])
+    dire "   famille {i} : LOD de {une['lod']} pour un taux de {une['taux']}"
+ci fine
+dire "   ensemble : LOD de {total['lod']} pour un taux de {total['taux']}, de {total['intervalle'][1]} à {total['intervalle'][2]}"
+
+dire ""
+dire "2. Les taux ne s'ajoutent pas, les distances oui"
+quet a <- distance_genetique(7 %)
+quet b <- distance_genetique(10 %)
+quet tout <- distance_genetique([7 %, 10 %])
+dire "   morceau 1 : {a['centimorgans']['kosambi']} centimorgans ; morceau 2 : {b['centimorgans']['kosambi']}"
+dire "   les deux : {tout['centimorgans']['kosambi']} centimorgans, mais un taux de {tout['taux']['kosambi']} et non 17 %"
+
+dire ""
+dire "3. Deux allèles souvent ensemble dans une population"
+quet comptes <- {"toujours": [[50, 0], [0, 50]], "souvent": [[40, 10], [10, 40]], "au hasard": [[25, 25], [25, 25]]}
+por cadhuna nom in ["toujours", "souvent", "au hasard"]
+    quet lien <- desequilibre_liaison(comptes[nom])
+    dire "   {nom} : D' = {lien['d_prime']}, r² = {lien['r2']}"
+ci fine
+
+dire ""
+dire "4. Des jumeaux : plus il y a de paires, plus l'intervalle est étroit"
+por cadhuna n in [50, 200, 1000]
+    quet j <- heritabilite_jumeaux({"monozygotes": 0.8, "dizygotes": 0.5, "paires_monozygotes": n, "paires_dizygotes": n})
+    dire "   {n} paires de chaque sorte : {j['heritabilite']}, de {j['intervalle_heritabilite'][1]} à {j['intervalle_heritabilite'][2]}"
+ci fine
+
+dire ""
+dire "5. Parents et enfants : la pente de la ressemblance (tailles en cm)"
+quet pere <- [178, 172, 181, 169, 175, 186, 171, 180, 174, 183]
+quet mere <- [165, 160, 170, 158, 168, 172, 163, 166, 161, 164]
+quet enfant <- [172, 169, 174, 164, 175, 178, 170, 169, 166, 176]
+quet p <- heritabilite_parents({"pere": pere, "mere": mere, "enfant": enfant})
+dire "   pente de {p['pente']}, soit {p['heritabilite']}, de {p['intervalle'][1]} à {p['intervalle'][2]}"

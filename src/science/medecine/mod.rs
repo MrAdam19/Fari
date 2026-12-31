@@ -1,12 +1,12 @@
 //! Médecine : biostatistique, épidémiologie, physiologie, physique de
-//! l'imagerie.
+//! l'imagerie, génétique des familles.
 //!
 //! Outil de calcul et d'apprentissage, pas de soin : les fonctions rendent
 //! des nombres, jamais un avis (ni « normal », ni catégorie, ni conseil).
 //! Une donnée impossible est une erreur ; une mesure qui n'existe pas à
 //! cause d'une case à zéro vaut `nul`, avec la raison ; aucune correction
 //! n'est ajoutée en silence. Formules, sources et limites : `MEDECINE.md`
-//! et ses quatre pages, une par thème.
+//! et ses cinq pages, une par thème.
 
 pub mod api;
 mod biostatistique;
@@ -20,12 +20,14 @@ pub mod durees;
 mod entonnoir;
 mod epidemiologie;
 mod etudes;
+mod familles;
 mod fiabilite;
 mod figures;
 pub(crate) mod groupes;
 mod irm;
 mod juges;
 mod lecture;
+mod liaison;
 mod liens;
 pub mod mesures;
 pub mod mortalite;
