@@ -1,0 +1,24 @@
+# Quatre figures de biostatistique, écrites dans le dossier courant.
+# Outil de calcul et d'apprentissage, pas de soin.
+# Lancer : fari exemples/medecine/figures.fari
+
+# Données publiées : E. J. Freireich et al., Blood, 1963 (semaines de
+# rémission ; 1 : rechute, 0 : toujours en rémission à la dernière visite).
+quet traites <- {"temps": [t * 1 sem por cadhuna t in [6, 6, 6, 6, 7, 9, 10, 10, 11, 13, 16, 17, 19, 20, 22, 23, 25, 32, 32, 34, 35]], "evenements": [1, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0]}
+quet placebo <- {"temps": [t * 1 sem por cadhuna t in [1, 1, 2, 2, 3, 4, 4, 5, 5, 8, 8, 8, 8, 11, 11, 12, 12, 15, 17, 22, 23]], "evenements": [vrai por cadhuna i in intervalle(1, 22)]}
+dire "1. {tracer_survie({'traités': traites, 'placebo': placebo}, {'fichier': 'survie.svg', 'titre': 'Durée de rémission'})}"
+
+# Données inventées : deux mesures du sang, chez malades et non-malades.
+quet mesures <- {"mesure A": {"malades": [7, 9, 4, 6, 8], "non_malades": [2, 5, 3, 6, 1]}, "mesure B": {"malades": [3, 5, 4, 6, 2], "non_malades": [2, 4, 3, 1, 5]}}
+dire "2. {tracer_roc(mesures, {'fichier': 'roc.svg'})}"
+
+# Données publiées : J. M. Bland et D. G. Altman, Lancet, 1986 (débit de
+# pointe de 17 personnes, avec deux appareils).
+quet wright <- [x * 1 L/min por cadhuna x in [494, 395, 516, 434, 476, 557, 413, 442, 650, 433, 417, 656, 267, 478, 178, 423, 427]]
+quet mini <- [x * 1 L/min por cadhuna x in [512, 430, 520, 428, 500, 600, 364, 380, 658, 445, 432, 626, 260, 477, 259, 350, 451]]
+dire "3. {tracer_concordance(wright, mini, {'fichier': 'concordance.svg'})}"
+
+# Données inventées : cinq études, [cas, non-cas] chez les exposés puis les
+# non-exposés.
+quet etudes <- {"Étude 1": [[12, 88], [20, 80]], "Étude 2": [[5, 45], [9, 41]], "Étude 3": [[30, 270], [41, 259]], "Étude 4": [[8, 52], [7, 53]], "Étude 5": [[60, 540], [85, 515]]}
+dire "4. {tracer_foret(etudes, {'fichier': 'foret.svg'})}"

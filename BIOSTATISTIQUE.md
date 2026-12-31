@@ -8,7 +8,7 @@
 
 Ce que vaut un test, un jugement ou une méthode de mesure ; comparer des
 groupes ; durées de survie ; nombre de sujets d'une étude ; synthèse de
-plusieurs études ; modèles de plusieurs facteurs. Les règles communes
+plusieurs études ; modèles de plusieurs facteurs ; figures. Les règles communes
 (unités, cases à zéro, intervalles) et les autres pages sont dans
 [`MEDECINE.md`](MEDECINE.md).
 
@@ -31,6 +31,7 @@ plusieurs études ; modèles de plusieurs facteurs. Les règles communes
 - [Synthèse d'études](#synthèse-détudes)
 - [Régression logistique](#régression-logistique)
 - [Modèle de Cox](#modèle-de-cox)
+- [Figures](#figures)
 - [Unités de chaque argument](#unités-de-chaque-argument)
 - [Sources](#sources)
 
@@ -979,6 +980,112 @@ Sources : Cox, 1972 ; Efron, 1977 ; Breslow, 1974 ; Peduzzi et al., 1995 ;
 Therneau, « validate » du paquet R survival (exemples calculés à la main) ;
 université de Virginie, *Statistical Modeling Examples in R*.
 
+## Figures
+
+Quatre figures toutes faites. Elles prennent **les mêmes données** que la
+fonction de calcul qui porte le même sujet, l'appellent, et dessinent ses
+nombres : la figure et le calcul ne peuvent pas se contredire.
+
+| Figure | Données de | Ce qu'on voit |
+|--------|------------|---------------|
+| `tracer_survie` | [`kaplan_meier`](#courbe-de-survie) | l'escalier de survie, et combien de sujets sont encore suivis |
+| `tracer_roc` | [`courbe_roc`](#courbe-roc) | la courbe, la diagonale du hasard, l'aire |
+| `tracer_concordance` | [`concordance`](#concordance-de-deux-mesures) | les différences contre les moyennes, le biais, les limites |
+| `tracer_foret` | [`meta_analyse`](#synthèse-détudes) | chaque étude avec son poids, et l'effet moyen |
+
+Sans l'option `"fichier"`, la figure s'ouvre dans une fenêtre. Avec
+`"fichier": "nom.png"` ou `"nom.svg"`, elle est écrite, et la fonction rend
+le chemin. Options communes : `titre`, `etiquette_x`, `etiquette_y`,
+`xmin`, `xmax`, `ymin`, `ymax`, `largeur`, `hauteur`, `grille`, `legende`.
+Une option inconnue est une erreur.
+
+**Une figure ne prouve rien.** Deux courbes qui ont l'air éloignées peuvent
+ne l'être que par hasard : les intervalles et les tests sont dans les
+fonctions de calcul.
+
+### Tracer une survie
+
+`tracer_survie(données)` ou `tracer_survie({"A": données, "B": données})`.
+
+La courbe descend d'une marche à chaque événement et reste plate entre
+deux : la survie estimée ne change pas quand rien n'est observé. Un petit
+trait vertical marque un suivi arrêté sans événement. La courbe s'arrête au
+dernier suivi : après, on ne sait rien. Sous l'axe, le nombre de sujets
+encore suivis dit combien compte chaque partie : à droite, il en reste
+souvent très peu, et une marche y paraît énorme pour une seule personne.
+
+```
+quet a <- {"temps": [6 sem, 7 sem, 10 sem, 15 sem, 19 sem, 25 sem], "evenements": [vrai, faux, vrai, vrai, faux, vrai]}
+quet b <- {"temps": [1 sem, 3 sem, 5 sem, 8 sem, 12 sem, 13 sem], "evenements": [vrai, vrai, vrai, faux, vrai, vrai]}
+dist tracer_survie({"A": a, "B": b}, {"fichier": "survie.svg", "titre": "Deux groupes"})   # → survie.svg
+dist tracer_survie(a, {"fichier": "a.png", "cumul": vrai, "niveau": 90 %})                # → a.png
+dist tracer_survie(a, {"fichier": "a.png", "xmax": 30 kg})                                # → ✦ tracer_survie : « xmax »
+```
+
+| Option | Effet |
+|--------|-------|
+| `intervalle` | bornes en tirets ; `vrai` pour une seule courbe, `faux` pour plusieurs (elles se mêlent) |
+| `niveau` | celui de ces bornes (95 % par défaut) |
+| `encore_suivis` | les nombres sous l'axe (`vrai` par défaut) |
+| `cumul` | `vrai` : la part des événements déjà survenus (1 − S), qui monte |
+
+Pocock et al. (2002) recommandent des courbes qui montent (`cumul`), et de
+montrer l'étendue du suivi et l'incertitude.
+
+### Tracer une courbe ROC
+
+`tracer_roc(données)` ou `tracer_roc({"mesure A": données, "mesure B": données})`.
+Options : `sens` et `niveau`, comme `courbe_roc`.
+
+```
+quet d <- {"malades": [7, 9, 4, 6], "non_malades": [2, 5, 3, 6]}
+dist tracer_roc(d, {"fichier": "roc.svg"})       # → roc.svg
+dist courbe_roc(d)["aire"]                       # → 0.84375
+```
+
+La légende donne l'aire et son intervalle. La diagonale est celle d'un test
+qui répond au hasard. Avec deux mesures sur les **mêmes** personnes, comparer
+les intervalles à l'œil ne remplace pas un test.
+
+### Tracer une concordance
+
+`tracer_concordance(a, b)`, aussi appelée `tracer_bland_altman`. Options :
+`niveau`, et `intervalles` (`faux` : sans les bandes).
+
+```
+dist tracer_concordance([5.1, 6.2, 4.8, 7.0], [5.0, 6.5, 4.9, 6.6], {"fichier": "ecarts.svg"})   # → ecarts.svg
+```
+
+Chaque point est un sujet : la moyenne des deux méthodes en x, leur
+différence en y. Trait plein : le biais ; tirets : les limites de concordance ;
+bandes claires : leurs intervalles. Des points qui s'écartent vers la droite
+disent que la différence grandit avec la mesure ; les limites, qui supposent
+le même écart partout, conviennent alors mal.
+
+### Tracer une synthèse d'études
+
+`tracer_foret(études)` : le graphique en forêt. Options de `meta_analyse`
+(`mesure`, `niveau`, `niveau_etudes`), et :
+
+| Option | Effet |
+|--------|-------|
+| `modele` | `"aleatoire"` (par défaut) ou `"fixe"` : l'effet moyen et les poids dessinés |
+| `prediction` | `faux` : sans la ligne « une étude de plus » |
+
+```
+quet essais <- {"Étude 1": [[5, 151], [8, 66]], "Étude 2": [[5, 298], [17, 286]], "Étude 3": [[12, 553], [9, 468]]}
+dist tracer_foret(essais, {"fichier": "foret.svg"})                       # → foret.svg
+dist tracer_foret(essais, {"fichier": "foret.svg", "modele": "fixe", "mesure": "difference_risques"})   # → foret.svg
+```
+
+Une ligne par étude : un carré sur son effet, d'**aire** proportionnelle à
+son poids, et son intervalle. Le losange est l'effet moyen : ses pointes sont
+les bornes de son intervalle. La barre noire est l'intervalle de prédiction :
+où tomberait l'effet d'une étude de plus. La droite en tirets marque l'absence
+d'effet (1 pour un rapport, 0 pour une différence). Les rapports sont sur une
+échelle logarithmique, où 0,5 et 2 sont à la même distance de 1. Un carré
+très léger garde 3 pixels de côté, pour rester visible.
+
 ## Unités de chaque argument
 
 | Fonction | Argument | Unité à écrire | Valeurs acceptées |
@@ -1165,3 +1272,13 @@ sur le nombre de sujets (Casagrande, Fleiss, Schoenfeld, Freedman).
 - University of Virginia Library, *Statistical Modeling Examples in R*,
   « Survival Analysis » : les données de Freireich avec les globules blancs,
   d'après le manuel de Kleinbaum et Klein.
+- S. J. Pocock, T. C. Clayton et D. G. Altman, Lancet, 2002, 359:1686-1689,
+  [doi:10.1016/S0140-6736(02)08594-X](https://doi.org/10.1016/S0140-6736\(02\)08594-X)
+  (résumé).
+- S. Lewis et M. Clarke, BMJ, 2001, 322:1479-1480,
+  [doi:10.1136/bmj.322.7300.1479](https://doi.org/10.1136/bmj.322.7300.1479)
+  (référence seulement).
+- *Cochrane Handbook for Systematic Reviews of Interventions*, chapitre 10,
+  §10.2.1 et §10.3.3 : le graphique en forêt et l'échelle des rapports.
+- Paquet R survival, aide de `plot.survfit` : escalier, marques des suivis
+  arrêtés, intervalles pour une seule courbe.

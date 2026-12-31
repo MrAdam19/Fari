@@ -4,6 +4,15 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## Prochaine version (en préparation)
+
+- **Médecine, figures** : `tracer_survie` (escalier de Kaplan-Meier, suivis
+  arrêtés, sujets encore suivis sous l'axe), `tracer_roc`,
+  `tracer_concordance` (Bland et Altman) et `tracer_foret` (graphique en
+  forêt d'une synthèse d'études). Elles prennent les mêmes données que les
+  fonctions de calcul et dessinent leurs nombres ; dans une fenêtre, ou dans
+  un fichier PNG ou SVG. Voir [`BIOSTATISTIQUE.md`](BIOSTATISTIQUE.md#figures).
+
 ## 2.33.0 (2026-12-30) — Médecine
 
 ### Ce qui peut changer un ancien script

@@ -1,6 +1,6 @@
 //! Noms Fari des fonctions de médecine. Des nombres, jamais un avis.
 
-use super::{biostatistique as b, cellule as l, circulation as c, epidemiologie as e, etudes as n, groupes as g, physiologie as p, populations as o, rein as r, respiration as a, survie as s, synthese as m};
+use super::{biostatistique as b, cellule as l, circulation as c, epidemiologie as e, etudes as n, figures as f, groupes as g, physiologie as p, populations as o, rein as r, respiration as a, survie as s, synthese as m};
 use crate::science::{Api, Quand};
 
 use Quand::Toujours;
@@ -32,6 +32,11 @@ pub(crate) static TABLE: &[(&[&str], Api, Quand)] = &[
     (&["meta_analyse", "méta_analyse"], m::meta_analyse, Toujours),
     (&["regression_logistique", "régression_logistique"], m::regression_logistique, Toujours),
     (&["modele_cox", "modèle_cox"], m::modele_cox, Toujours),
+    // Figures
+    (&["tracer_survie"], f::tracer_survie, Toujours),
+    (&["tracer_roc"], f::tracer_roc, Toujours),
+    (&["tracer_concordance", "tracer_bland_altman"], f::tracer_concordance, Toujours),
+    (&["tracer_foret", "tracer_forêt"], f::tracer_foret, Toujours),
     // Épidémiologie
     (&["prevalence", "prévalence"], e::prevalence, Toujours),
     (&["incidence"], e::incidence, Toujours),

@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 #[path = "science/medecine.rs"]
 mod medecine;
+#[path = "science/figures.rs"]
+mod figures;
 
 static COMPTEUR: AtomicU32 = AtomicU32::new(0);
 
@@ -456,7 +458,7 @@ fn biologie_de_bout_en_bout() {
 /// chaque page commence par l'avertissement.
 #[test]
 fn reference_medecine_md() {
-    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 24), ("EPIDEMIOLOGIE.md", 11), ("PHYSIOLOGIE.md", 24)] {
+    for (page, blocs) in [("MEDECINE.md", 1), ("BIOSTATISTIQUE.md", 28), ("EPIDEMIOLOGIE.md", 11), ("PHYSIOLOGIE.md", 24)] {
         verifier_md(page, blocs);
         let doc = std::fs::read_to_string(format!("{}/{page}", env!("CARGO_MANIFEST_DIR"))).expect(page);
         assert!(doc.lines().take(4).any(|l| l == "> **C'est un outil de calcul et d'apprentissage, pas un outil de soin.**"), "{page} : avertissement absent");

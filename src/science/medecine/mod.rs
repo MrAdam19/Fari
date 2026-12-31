@@ -16,6 +16,7 @@ mod comparaisons;
 pub mod durees;
 mod epidemiologie;
 mod etudes;
+mod figures;
 pub(crate) mod groupes;
 mod lecture;
 pub mod mesures;

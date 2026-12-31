@@ -1450,7 +1450,7 @@ fn tracer_residus(i: &mut Interpreter, a: &[Value]) -> FariResult<Value> {
     }).collect();
     let erreurs: Vec<(f64, f64)> = if normalises || r.dispersion { Vec::new() } else { r.sigmas.iter().map(|s| (0.0, *s)).collect() };
     let (lo, hi) = aj.xs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(*x), b.max(*x)));
-    crate::maths::courbes::ajouter_reference(vec![(lo, 0.0), (hi, 0.0)]);
+    crate::maths::courbes::ajouter_reference(vec![(lo, 0.0), (hi, 0.0)], None);
     crate::maths::courbes::ajouter_points(pts, erreurs, None, &IndexMap::new())?;
     crate::maths::courbes::montrer(i, &o)
 }

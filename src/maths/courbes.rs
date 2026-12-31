@@ -66,6 +66,26 @@ enum Forme {
     Segment { a: (f64, f64), b: (f64, f64) },
     Point { p: (f64, f64), nom: Option<String> },
     Texte { p: (f64, f64), texte: String },
+    /// Petits traits verticaux (suivis arrêtés sur une courbe de survie).
+    Marques { pts: Vec<(f64, f64)> },
+    /// Carré plein, de `cote` pixels (poids d'une étude).
+    Carre { p: (f64, f64), cote: f32 },
+    /// Losange plein : ses deux pointes et son centre (effet moyen).
+    Losange { x: [f64; 3], y: f64, demi: f32 },
+    /// Droite sur toute la largeur (ou la hauteur) du cadre.
+    Droite { verticale: bool, v: f64 },
+    /// Bande claire entre deux ordonnées, sur toute la largeur.
+    Bande { y0: f64, y1: f64 },
+}
+
+/// Durées de suivi d'un groupe : sous l'axe des x, combien de sujets sont
+/// encore suivis à chaque graduation.
+#[derive(Clone)]
+struct Suivi {
+    nom: Option<String>,
+    couleur: Color32,
+    /// En ordre croissant.
+    temps: Vec<f64>,
 }
 
 #[derive(Clone)]
@@ -95,6 +115,11 @@ struct Figure {
     /// Échelles logarithmiques (base 10).
     log_x: bool,
     log_y: bool,
+    /// Noms à gauche, à la place des graduations de y.
+    categories: Vec<(f64, String)>,
+    /// Textes à droite du cadre.
+    notes: Vec<(f64, String)>,
+    suivis: Vec<Suivi>,
 }
 
 impl Default for Figure {
@@ -103,6 +128,7 @@ impl Default for Figure {
             titre: None, traces: Vec::new(), x: (None, None), y: (None, None),
             taille: Vec2::new(800.0, 560.0), grille: true, axes: true, orthonorme: false, legende: true,
             etiquette_x: None, etiquette_y: None, graduations_pi: false, series: 0, log_x: false, log_y: false,
+            categories: Vec::new(), notes: Vec::new(), suivis: Vec::new(),
         }
     }
 }
@@ -481,6 +507,7 @@ enum Prim {
     Ligne { pts: Vec<Pos2>, couleur: Color32, epaisseur: f32, pointilles: bool },
     Rect { r: Rect, fond: Option<Color32>, bord: Option<(f32, Color32)> },
     Disque { c: Pos2, r: f32, fond: Color32, bord: Option<(f32, Color32)> },
+    Polygone { pts: Vec<Pos2>, fond: Color32 },
     Texte { p: Pos2, texte: String, taille: f32, couleur: Color32, ancre: Vec2 },
 }
 
@@ -622,7 +649,12 @@ fn vue_initiale(i: &mut Interpreter, fig: &Figure, taille: Vec2) -> FariResult<V
             Forme::Polyligne { pts } => for p in pts { xs.push(p.0); ys.push(p.1); },
             Forme::Barres { barres } => for b in barres { xs.push(b.0); xs.push(b.1); ys.push(0.0); ys.push(b.2); },
             Forme::Segment { a, b } => { xs.extend([a.0, b.0]); ys.extend([a.1, b.1]); }
-            Forme::Point { p, .. } | Forme::Texte { p, .. } => { xs.push(p.0); ys.push(p.1); }
+            Forme::Point { p, .. } | Forme::Texte { p, .. } | Forme::Carre { p, .. } => { xs.push(p.0); ys.push(p.1); }
+            Forme::Marques { pts } => for p in pts { xs.push(p.0); ys.push(p.1); },
+            Forme::Losange { x, y, .. } => { xs.extend(x); ys.push(*y); }
+            Forme::Droite { verticale: true, v } => xs.push(*v),
+            Forme::Droite { verticale: false, v } => ys.push(*v),
+            Forme::Bande { y0, y1 } => ys.extend([y0, y1]),
             _ => {}
         }
     }
@@ -702,11 +734,33 @@ fn orthonormer(v: Vue, plot: Rect) -> Vue {
     }
 }
 
+/// Largeur approchée d'un texte de 12 pixels.
+fn largeur_texte(t: &str) -> f32 { t.chars().count() as f32 * 7.2 }
+
+/// Texte raccourci pour tenir dans `largeur` pixels.
+fn raccourcir(t: &str, largeur: f32) -> String {
+    let place = (largeur / 7.2).max(2.0) as usize;
+    if t.chars().count() <= place { t.to_string() } else { t.chars().take(place - 1).collect::<String>() + "…" }
+}
+
+/// Largeur prise à gauche par des noms, au plus deux cinquièmes de la figure.
+fn marge_noms<'a>(noms: impl Iterator<Item = &'a str>, taille: Vec2) -> f32 {
+    noms.map(largeur_texte).fold(0.0, f32::max).min(0.4 * taille.x) + 18.0
+}
+
+/// Hauteur des lignes « encore suivis » sous l'axe des x.
+fn hauteur_suivis(fig: &Figure) -> f32 {
+    if fig.suivis.is_empty() { 0.0 } else { 26.0 + 17.0 * fig.suivis.len() as f32 }
+}
+
 fn cadre_plot(fig: &Figure, taille: Vec2) -> Rect {
     let haut = if fig.titre.is_some() { 44.0 } else { 18.0 };
-    let bas = if fig.etiquette_x.is_some() { 56.0 } else { 36.0 };
-    let gauche = if fig.etiquette_y.is_some() { 78.0 } else { 58.0 };
-    Rect::from_min_max(Pos2::new(gauche, haut), Pos2::new((taille.x - 20.0).max(gauche + 10.0), (taille.y - bas).max(haut + 10.0)))
+    let bas = hauteur_suivis(fig) + if fig.etiquette_x.is_some() { 56.0 } else { 36.0 };
+    let gauche: f32 = if fig.etiquette_y.is_some() { 78.0 } else { 58.0 };
+    let noms = fig.categories.iter().map(|c| c.1.as_str()).chain(fig.suivis.iter().filter_map(|s| s.nom.as_deref()));
+    let gauche = if fig.categories.is_empty() && fig.suivis.is_empty() { gauche } else { gauche.max(marge_noms(noms, taille)) };
+    let droite = if fig.notes.is_empty() { 20.0 } else { marge_noms(fig.notes.iter().map(|n| n.1.as_str()), taille) };
+    Rect::from_min_max(Pos2::new(gauche, haut), Pos2::new((taille.x - droite).max(gauche + 10.0), (taille.y - bas).max(haut + 10.0)))
 }
 
 /// Pas de graduation « rond » (1, 2, 5 × 10ᵏ) pour environ `cible` graduations.
@@ -909,6 +963,11 @@ fn journaliser(i: &mut Interpreter, fig: &Figure) -> FariResult<Figure> {
             Forme::Segment { a, b } => Forme::Polyligne { pts: vec![(lx(a.0), ly(a.1)), (lx(b.0), ly(b.1))].into_iter().filter(ok).collect() },
             Forme::Point { p, nom } => Forme::Point { p: (lx(p.0), ly(p.1)), nom: nom.clone() },
             Forme::Texte { p, texte } => Forme::Texte { p: (lx(p.0), ly(p.1)), texte: texte.clone() },
+            Forme::Marques { pts } => Forme::Marques { pts: pts.iter().map(|p| (lx(p.0), ly(p.1))).filter(ok).collect() },
+            Forme::Carre { p, cote } => Forme::Carre { p: (lx(p.0), ly(p.1)), cote: *cote },
+            Forme::Losange { x, y, demi } => Forme::Losange { x: x.map(lx), y: ly(*y), demi: *demi },
+            Forme::Droite { verticale, v } => Forme::Droite { verticale: *verticale, v: if *verticale { lx(*v) } else { ly(*v) } },
+            Forme::Bande { y0, y1 } => Forme::Bande { y0: ly(*y0), y1: ly(*y1) },
             Forme::Implicite { .. } => return Err(err("échelle logarithmique : les courbes implicites n'y sont pas permises.")),
         };
         g.traces.push(Trace { forme, ..t.clone() });
@@ -922,7 +981,7 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
     let mut p: Vec<Prim> = Vec::new();
     p.push(Prim::Rect { r: Rect::from_min_size(Pos2::ZERO, taille), fond: Some(FOND), bord: None });
     let gx = if fig.log_x { graduations_log(vue.x0, vue.x1) } else { graduations(vue.x0, vue.x1, plot.width(), fig.graduations_pi) };
-    let gy = if fig.log_y { graduations_log(vue.y0, vue.y1) } else { graduations(vue.y0, vue.y1, plot.height(), false) };
+    let gy = if !fig.categories.is_empty() { Vec::new() } else if fig.log_y { graduations_log(vue.y0, vue.y1) } else { graduations(vue.y0, vue.y1, plot.height(), false) };
     if fig.grille {
         for (x, _) in &gx {
             let a = cadre.px(*x, vue.y0);
@@ -997,6 +1056,37 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
                 let c = cadre.px(*x, *y);
                 if plot.contains(c) { p.push(Prim::Texte { p: c, texte: texte.clone(), taille: 13.0, couleur: t.couleur, ancre: Vec2::new(0.5, 0.5) }); }
             }
+            Forme::Marques { pts } => {
+                for (x, y) in pts {
+                    let c = cadre.px(*x, *y);
+                    if plot.contains(c) { p.push(Prim::Ligne { pts: vec![c - Vec2::new(0.0, 5.0), c + Vec2::new(0.0, 5.0)], couleur: t.couleur, epaisseur: 1.5, pointilles: false }); }
+                }
+            }
+            Forme::Carre { p: (x, y), cote } => {
+                let c = cadre.px(*x, *y);
+                if plot.contains(c) { p.push(Prim::Rect { r: Rect::from_center_size(c, Vec2::splat(*cote)), fond: Some(t.couleur), bord: None }); }
+            }
+            Forme::Losange { x: [bas, centre, haut], y, demi } => {
+                let c = cadre.px(*centre, *y);
+                if c.y >= plot.min.y && c.y <= plot.max.y {
+                    // Coupé au bord du cadre, comme les intervalles.
+                    let bord = |x: f64| cadre.px(x, *y).x.clamp(plot.min.x, plot.max.x);
+                    let milieu = c.x.clamp(plot.min.x, plot.max.x);
+                    p.push(Prim::Polygone { pts: vec![Pos2::new(bord(*bas), c.y), Pos2::new(milieu, c.y - demi), Pos2::new(bord(*haut), c.y), Pos2::new(milieu, c.y + demi)], fond: t.couleur });
+                }
+            }
+            Forme::Droite { verticale, v } => {
+                let c = cadre.px(if *verticale { *v } else { vue.x0 }, if *verticale { vue.y0 } else { *v });
+                let (a, b) = if *verticale { (Pos2::new(c.x, plot.min.y), Pos2::new(c.x, plot.max.y)) } else { (Pos2::new(plot.min.x, c.y), Pos2::new(plot.max.x, c.y)) };
+                if plot.expand(0.5).contains(a) { p.push(Prim::Ligne { pts: vec![a, b], couleur: t.couleur, epaisseur: t.epaisseur, pointilles: t.pointilles }); }
+            }
+            Forme::Bande { y0, y1 } => {
+                let (haut, bas) = (cadre.px(vue.x0, *y1).y.max(plot.min.y), cadre.px(vue.x0, *y0).y.min(plot.max.y));
+                if bas > haut {
+                    let [r, g, b, _] = t.couleur.to_srgba_unmultiplied();
+                    p.push(Prim::Rect { r: Rect::from_min_max(Pos2::new(plot.min.x, haut), Pos2::new(plot.max.x, bas)), fond: Some(Color32::from_rgba_unmultiplied(r, g, b, 38)), bord: None });
+                }
+            }
         }
     }
     // Marges blanches (les tracés débordants sont recouverts) puis cadre.
@@ -1015,11 +1105,37 @@ fn composer(i: &mut Interpreter, fig: &Figure, vue: Vue, taille: Vec2, curseur: 
         p.push(Prim::Ligne { pts: vec![Pos2::new(plot.min.x - 4.0, a.y), Pos2::new(plot.min.x, a.y)], couleur: AXES, epaisseur: 1.0, pointilles: false });
         p.push(Prim::Texte { p: Pos2::new(plot.min.x - 7.0, a.y), texte: s.clone(), taille: 12.0, couleur: TEXTE_2, ancre: Vec2::new(1.0, 0.5) });
     }
+    let visible = |y: f64| Some(cadre.px(vue.x0, y).y).filter(|y| *y >= plot.min.y && *y <= plot.max.y);
+    for (y, nom) in &fig.categories {
+        let Some(y) = visible(*y) else { continue };
+        p.push(Prim::Texte { p: Pos2::new(plot.min.x - 9.0, y), texte: raccourcir(nom, plot.min.x - 12.0), taille: 12.0, couleur: TEXTE, ancre: Vec2::new(1.0, 0.5) });
+    }
+    for (y, note) in &fig.notes {
+        let Some(y) = visible(*y) else { continue };
+        p.push(Prim::Texte { p: Pos2::new(plot.max.x + 8.0, y), texte: raccourcir(note, taille.x - plot.max.x - 10.0), taille: 12.0, couleur: TEXTE, ancre: Vec2::new(0.0, 0.5) });
+    }
+    if !fig.suivis.is_empty() {
+        let haut = taille.y - hauteur_suivis(fig);
+        p.push(Prim::Texte { p: Pos2::new(10.0, haut + 6.0), texte: "Encore suivis".into(), taille: 12.0, couleur: TEXTE_2, ancre: Vec2::new(0.0, 0.5) });
+        for (k, s) in fig.suivis.iter().enumerate() {
+            let y = haut + 24.0 + 17.0 * k as f32;
+            if let Some(nom) = &s.nom {
+                p.push(Prim::Texte { p: Pos2::new(plot.min.x - 18.0, y), texte: raccourcir(nom, plot.min.x - 20.0), taille: 12.0, couleur: s.couleur, ancre: Vec2::new(1.0, 0.5) });
+            }
+            for (x, _) in gx.iter().filter(|(x, _)| *x >= 0.0) {
+                // Une graduation est un multiple calculé : 0,3 vaut 0,30000000000000004.
+                let n = s.temps.len() - s.temps.partition_point(|t| *t < x - 1e-9 * x.abs());
+                p.push(Prim::Texte { p: Pos2::new(cadre.px(*x, vue.y0).x, y), texte: n.to_string(), taille: 12.0, couleur: TEXTE, ancre: Vec2::new(0.5, 0.5) });
+            }
+        }
+    }
     if let Some(t) = &fig.titre {
-        p.push(Prim::Texte { p: Pos2::new(plot.center().x, 14.0), texte: t.clone(), taille: 17.0, couleur: TEXTE, ancre: Vec2::new(0.5, 0.0) });
+        // Avec de longs noms à gauche, le milieu du cadre est loin du milieu.
+        let milieu = if fig.categories.is_empty() { plot.center().x } else { taille.x / 2.0 };
+        p.push(Prim::Texte { p: Pos2::new(milieu, 14.0), texte: t.clone(), taille: 17.0, couleur: TEXTE, ancre: Vec2::new(0.5, 0.0) });
     }
     if let Some(t) = &fig.etiquette_x {
-        p.push(Prim::Texte { p: Pos2::new(plot.center().x, taille.y - 8.0), texte: t.clone(), taille: 13.0, couleur: TEXTE, ancre: Vec2::new(0.5, 1.0) });
+        p.push(Prim::Texte { p: Pos2::new(plot.center().x, taille.y - 8.0 - hauteur_suivis(fig)), texte: t.clone(), taille: 13.0, couleur: TEXTE, ancre: Vec2::new(0.5, 1.0) });
     }
     if let Some(t) = &fig.etiquette_y {
         p.push(Prim::Texte { p: Pos2::new(10.0, plot.min.y - 4.0), texte: t.clone(), taille: 13.0, couleur: TEXTE, ancre: Vec2::new(0.0, 1.0) });
@@ -1123,6 +1239,7 @@ fn vers_cmds(prims: &[Prim]) -> Vec<Cmd> {
             }
             Prim::Rect { r, fond, bord } => cmds.push(Cmd::Rect { rect: *r, arrondi: 0.0, angle: 0.0, style: Style { rempli: *fond, contour: *bord } }),
             Prim::Disque { c, r, fond, bord } => cmds.push(Cmd::Cercle { centre: *c, rayon: *r, style: Style { rempli: Some(*fond), contour: *bord } }),
+            Prim::Polygone { pts, fond } => cmds.push(Cmd::Poly { points: pts.clone(), ferme: true, style: Style::plein(*fond) }),
             Prim::Texte { p, texte, taille, couleur, ancre } => cmds.push(Cmd::Texte {
                 pos: *p, texte: texte.clone(), taille: *taille, couleur: *couleur, angle: 0.0, ancre: *ancre, police: None, largeur_max: None,
             }),
@@ -1159,6 +1276,10 @@ fn vers_svg(prims: &[Prim], taille: Vec2) -> String {
             Prim::Disque { c, r, fond, bord } => {
                 let b = bord.map_or(String::new(), |(e, c)| format!(r#" stroke="{}" stroke-width="{e}""#, hex(c)));
                 let _ = writeln!(s, r#"<circle cx="{:.2}" cy="{:.2}" r="{r}" fill="{}"{b}/>"#, c.x, c.y, hex(*fond));
+            }
+            Prim::Polygone { pts, fond } => {
+                let d: Vec<String> = pts.iter().map(|q| format!("{:.2},{:.2}", q.x, q.y)).collect();
+                let _ = writeln!(s, r#"<polygon points="{}" fill="{}"/>"#, d.join(" "), hex(*fond));
             }
             Prim::Texte { p, texte, taille, couleur, ancre } => {
                 let ta = if ancre.x < 0.25 { "start" } else if ancre.x > 0.75 { "end" } else { "middle" };
@@ -1239,9 +1360,9 @@ pub(crate) fn ajouter_bande(bas: Vec<(f64, f64)>, haut: Vec<(f64, f64)>) {
     });
 }
 
-/// Ligne de référence grise en tirets (zéro des résidus).
-pub(crate) fn ajouter_reference(pts: Vec<(f64, f64)>) {
-    avec(|fig| fig.traces.push(Trace { forme: Forme::Polyligne { pts }, couleur: AXES, epaisseur: 1.2, pointilles: true, nom: None }));
+/// Ligne de référence grise en tirets (zéro des résidus, tirage au hasard).
+pub(crate) fn ajouter_reference(pts: Vec<(f64, f64)>, nom: Option<&str>) {
+    avec(|fig| fig.traces.push(Trace { forme: Forme::Polyligne { pts }, couleur: AXES, epaisseur: 1.2, pointilles: true, nom: nom.map(str::to_string) }));
 }
 
 /// Ajoute des points reliés par une ligne (même couleur).
@@ -1251,6 +1372,71 @@ pub(crate) fn ajouter_points_relies(pts: Vec<(f64, f64)>, nom: Option<String>, o
         fig.traces.push(t);
         Ok(())
     })
+}
+
+/// Ajoute une forme de la couleur du dernier tracé, sans nom.
+fn ajouter_suite(forme: Forme) {
+    avec(|fig| {
+        let couleur = fig.traces.last().map_or(PALETTE[0], |t| t.couleur);
+        fig.traces.push(Trace { forme, couleur, epaisseur: 1.5, pointilles: false, nom: None });
+    });
+}
+
+/// Petits traits verticaux, de la couleur du dernier tracé.
+pub(crate) fn ajouter_marques(pts: Vec<(f64, f64)>) { ajouter_suite(Forme::Marques { pts }); }
+
+/// Bande claire entre deux ordonnées, de la couleur n° `serie` de la palette.
+pub(crate) fn ajouter_bande_y(y0: f64, y1: f64, serie: usize) {
+    avec(|fig| fig.traces.push(Trace { forme: Forme::Bande { y0, y1 }, couleur: PALETTE[serie % PALETTE.len()], epaisseur: 1.0, pointilles: false, nom: None }));
+}
+
+/// Droite horizontale sur tout le cadre, de la couleur n° `serie`.
+pub(crate) fn ajouter_niveau(y: f64, serie: usize, pointilles: bool) {
+    avec(|fig| fig.traces.push(Trace { forme: Forme::Droite { verticale: false, v: y }, couleur: PALETTE[serie % PALETTE.len()], epaisseur: 1.8, pointilles, nom: None }));
+}
+
+/// Durées de suivi du dernier tracé : leur nombre s'écrit sous l'axe des x.
+pub(crate) fn ajouter_suivis(nom: Option<String>, mut temps: Vec<f64>) {
+    temps.sort_by(f64::total_cmp);
+    avec(|fig| {
+        let couleur = fig.traces.last().map_or(PALETTE[0], |t| t.couleur);
+        fig.suivis.push(Suivi { nom, couleur, temps });
+    });
+}
+
+/// Une étude d'un graphique en forêt : son intervalle, et un carré de
+/// `cote` pixels sur son effet.
+pub(crate) fn ajouter_etude(y: f64, effet: f64, intervalle: (f64, f64), cote: f32) {
+    avec(|fig| {
+        let mut poser = |forme, epaisseur| fig.traces.push(Trace { forme, couleur: PALETTE[0], epaisseur, pointilles: false, nom: None });
+        poser(Forme::Segment { a: (intervalle.0, y), b: (intervalle.1, y) }, 1.5);
+        poser(Forme::Carre { p: (effet, y), cote }, 1.0);
+    });
+}
+
+/// L'effet moyen d'un graphique en forêt, et où tomberait une étude de plus.
+pub(crate) fn ajouter_effet_moyen(y: f64, [bas, effet, haut]: [f64; 3], prediction: Option<(f64, f64, f64)>) {
+    avec(|fig| {
+        let mut poser = |forme, epaisseur| fig.traces.push(Trace { forme, couleur: TEXTE, epaisseur, pointilles: false, nom: None });
+        poser(Forme::Losange { x: [bas, effet, haut], y, demi: 8.0 }, 1.0);
+        if let Some((y, bas, haut)) = prediction {
+            poser(Forme::Segment { a: (bas, y), b: (haut, y) }, 3.0);
+        }
+    });
+}
+
+/// Droite grise verticale sur tout le cadre (aucun effet).
+pub(crate) fn ajouter_repere_vertical(x: f64) {
+    avec(|fig| fig.traces.push(Trace { forme: Forme::Droite { verticale: true, v: x }, couleur: AXES, epaisseur: 1.3, pointilles: true, nom: None }));
+}
+
+/// Noms à gauche du cadre (à la place des graduations) et textes à droite,
+/// chacun à son ordonnée.
+pub(crate) fn ecrire_autour(gauche: Vec<(f64, String)>, droite: Vec<(f64, String)>) {
+    avec(|fig| {
+        fig.categories = gauche;
+        fig.notes = droite;
+    });
 }
 
 /// Écrit la figure en cours (PNG ou SVG).
