@@ -7,7 +7,7 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 ## ⚠ Sécurité — `chiffrer_aes` ne protège pas vos données
 
 **Toutes les versions publiées sont concernées, de la 2.24.0 à la 2.34.0.**
-Aucune ne corrige encore ce problème.
+Aucune ne corrige encore ce problème ; les sources, si (section suivante).
 
 - **`chiffrer_aes` et `dechiffrer_aes` n'utilisent pas AES.** Elles font un
   simple « ou exclusif » (XOR) avec la clef, comme `chiffrer_xor` : la clef
@@ -22,6 +22,50 @@ Aucune ne corrige encore ce problème.
 
 Comment relire d'anciennes données, et lesquelles sont perdues :
 [`Fari.md`, « Chiffrement et mots de passe »](Fari.md#chiffrement-et-mots-de-passe).
+
+## Non publié — Un vrai chiffrement AES
+
+`chiffrer_aes` et `dechiffrer_aes` chiffrent maintenant vraiment, avec
+AES-256-GCM. Référence : [`CHIFFREMENT.md`](CHIFFREMENT.md).
+
+```
+quet clef <- generer_clef_aes()
+quet secret <- chiffrer_aes("été à Noël ☀", clef)
+dist dechiffrer_aes(secret, clef)
+```
+
+- **Aller-retour exact** : un texte redevient un texte, des octets redeviennent
+  des octets.
+- **Une mauvaise clef, ou un seul bit modifié, donnent une erreur.**
+- **Une clef ou un mot de passe** : une clef de `generer_clef_aes` (ou 32
+  octets) sert telle quelle ; tout autre texte est un mot de passe, renforcé par
+  Argon2id avec un sel au hasard.
+- **`dechiffrer_aes_ancien(donnees, clef)`** relit les données de la 2.34.0 ou
+  d'avant. `dechiffrer_aes` les refuse et indique cette fonction.
+- **`base64_vers_octets(texte)`**, nouvelle : les octets exacts d'un base64,
+  pour garder des données chiffrées dans du JSON ou un texte.
+- **Octets** : `base64_encoder`, `chiffrer_xor` et `dechiffrer_xor` travaillent
+  sur les octets qu'on leur donne. Avant, ils travaillaient sur le mot
+  « Octets(7) », et `dechiffrer_xor` ne défaisait pas `chiffrer_xor`.
+
+**Ce qui change un ancien programme** :
+
+- les données chiffrées par une version publiée se relisent avec
+  `dechiffrer_aes_ancien`, et non plus avec `dechiffrer_aes` ;
+- `dechiffrer_aes` veut les octets de `chiffrer_aes` : enlevez
+  `octets_vers_texte` autour des données, et autour du résultat quand c'est un
+  texte ;
+- `chiffrer_aes` appelé une deuxième fois ne déchiffre plus : il chiffre deux
+  fois ;
+- le résultat est différent à chaque fois, et plus long de 35 octets (51 avec un
+  mot de passe) : ne comparez pas deux résultats, et vérifiez la taille d'une
+  colonne ;
+- un mot de passe demande 19 Mio de mémoire et un peu de temps à chaque appel
+  (0,06 s sur un Chromebook). Pour beaucoup de petites données, prenez une clef de
+  `generer_clef_aes` ;
+- une clef vide, `nul`, décimale, ou une liste, est refusée ; des octets
+  doivent être 32 ;
+- la 2.34.0 ne lit pas les nouvelles données.
 
 ## Non publié — « clef » dans les noms
 

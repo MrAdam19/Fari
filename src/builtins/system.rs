@@ -39,8 +39,20 @@ pub fn hmac_signer(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn base64_encode(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use base64::Engine;
-    let s = str_arg(&args, 0, "base64_encoder", line)?;
-    Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(s.as_bytes())))
+    let v = args.first().ok_or_else(|| FariError::at("base64_encoder(): argument requis.", line))?;
+    Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(octets_de(v))))
+}
+
+/// `base64_vers_octets(texte)` : les octets exacts, là où `base64_decoder` rend
+/// un texte. Les espaces et retours à la ligne sont ignorés.
+pub fn base64_vers_octets(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    use base64::Engine;
+    let [Value::Str(s)] = args.as_slice() else {
+        return Err(FariError::at("base64_vers_octets(texte) : un texte est attendu.", line));
+    };
+    let s: String = s.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    base64::engine::general_purpose::STANDARD.decode(s).map(Value::Bytes)
+        .map_err(|_| FariError::at("base64_vers_octets() : ce texte n'est pas du base64.", line))
 }
 
 pub fn base64_decode(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -100,13 +112,24 @@ pub fn verifier_mdp(args: Vec<Value>, line: usize) -> FariResult<Value> {
     Ok(Value::Bool(format!("{:x}", h.finalize()) == hash))
 }
 
+/// Les octets eux-mêmes, ou ceux du texte que `dist` affiche.
+fn octets_de(v: &Value) -> std::borrow::Cow<'_, [u8]> {
+    match v {
+        Value::Bytes(b) => b.as_slice().into(),
+        Value::Str(s) => s.as_bytes().into(),
+        v => v.to_display().into_bytes().into(),
+    }
+}
+
+/// `chiffrer_xor(donnees, clef)` → octets : un « ou exclusif », pour apprendre.
+/// Ne protège rien (voir `chiffrement`).
 pub fn chiffrer_xor(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let data = str_arg(&args, 0, "chiffrer_xor", line)?;
-    let key = str_arg(&args, 1, "chiffrer_xor", line)?;
-    let key_bytes: Vec<u8> = key.bytes().collect();
-    if key_bytes.is_empty() { return Err(FariError::at("chiffrer_xor(): clé vide.", line)); }
-    let result: Vec<u8> = data.bytes().enumerate().map(|(i, b)| b ^ key_bytes[i % key_bytes.len()]).collect();
-    Ok(Value::Bytes(result))
+    let [donnees, clef, ..] = args.as_slice() else {
+        return Err(FariError::at("chiffrer_xor(): argument requis.", line));
+    };
+    let clef = octets_de(clef);
+    if clef.is_empty() { return Err(FariError::at("chiffrer_xor(): clé vide.", line)); }
+    Ok(Value::Bytes(super::chiffrement::ou_exclusif(&octets_de(donnees), &clef)))
 }
 
 pub fn dechiffrer_xor(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -118,14 +141,6 @@ pub fn generer_clef_aes(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let key: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
     use base64::Engine;
     Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(&key)))
-}
-
-pub fn chiffrer_aes(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    // Simple XOR-based "AES-like" for compatibility (real AES requires additional crates)
-    chiffrer_xor(args, line)
-}
-pub fn dechiffrer_aes(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    chiffrer_xor(args, line)
 }
 
 // ─── Dates ────────────────────────────────────────────────────────────────────
