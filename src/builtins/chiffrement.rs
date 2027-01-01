@@ -257,7 +257,7 @@ pub fn dechiffrer_aes_ancien(args: Vec<Value>, line: usize) -> FariResult<Value>
 }
 
 /// « Octets(12) », ce que `dist` affiche pour des octets.
-fn est_un_affichage(s: &str) -> bool {
+pub(super) fn est_un_affichage(s: &str) -> bool {
     s.strip_prefix("Octets(").and_then(|s| s.strip_suffix(')'))
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }

@@ -196,8 +196,7 @@ régression pour chaque fonctionnalité/correction (dans
 >
 > **`hacher_mdp` et `verifier_mdp` ont le même défaut avec un mot de passe en
 > octets : n'importe quel mot de passe de même longueur est accepté.** Donnez
-> toujours le mot de passe en texte. Dans les sources, ce défaut reste quand on
-> choisit le sel.
+> toujours le mot de passe en texte.
 
 **Dans les sources** (pas encore publié) :
 
@@ -207,7 +206,8 @@ régression pour chaque fonctionnalité/correction (dans
 - `hacher_mdp(mdp)`, **sans sel**, donne une empreinte Argon2id, avec un sel au
   hasard rangé dedans ; `verifier_mdp(mdp, empreinte)` lit les nouvelles et les
   anciennes ;
-- `sha256`, `md5` et `hmac_signer` calculent sur le contenu des octets.
+- `sha256`, `md5`, `hmac_signer`, `hacher_mdp` et `verifier_mdp` calculent sur
+  le contenu des octets.
 
 Tout est dans [`CHIFFREMENT.md`](CHIFFREMENT.md).
 
@@ -252,7 +252,9 @@ dist executer_commande("sha256sum photo.jpg")["sortie"]
 ```
 
 Si des mots de passe ont été donnés en octets à `hacher_mdp`, remplacez ces
-empreintes : demandez à chaque personne un nouveau mot de passe.
+empreintes : demandez à chaque personne un nouveau mot de passe. Pour les
+reconnaître :
+[`CHIFFREMENT.md`](CHIFFREMENT.md#empreintes-faites-doctets).
 
 ### Syntaxe (résumé)
 - Déclaration : `quet x <- 42` (aussi `que` / `soit`) ; augmentée :

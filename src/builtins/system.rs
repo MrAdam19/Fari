@@ -88,32 +88,41 @@ pub fn generer_token(args: Vec<Value>, _line: usize) -> FariResult<Value> {
 /// `hacher_mdp(mdp)` : empreinte Argon2id, sel au hasard.
 /// `hacher_mdp(mdp, sel)` : `sel$SHA-256(sel + mdp)`, comme dans toutes les
 /// versions publiées jusqu'à la 2.34.0. Trop rapide pour garder des mots de
-/// passe ; conservé parce que des programmes recalculent cette empreinte.
+/// passe ; conservé parce que des programmes recalculent cette empreinte. Un
+/// mot de passe en octets y entre tel quel (la 2.34.0 prenait « Octets(8) »).
 pub fn hacher_mdp(args: Vec<Value>, line: usize) -> FariResult<Value> {
     match args.as_slice() {
         [] => Err(FariError::at("hacher_mdp(): argument requis.", line)),
         [mdp] => super::chiffrement::empreinte_argon2(&octets_de(mdp), line).map(Value::Str),
+        // Le sel s'écrit dans le résultat, qui est un texte.
+        [_, Value::Bytes(_), ..] => Err(FariError::at(
+            "hacher_mdp() : le sel doit être un texte, pas des octets. \
+             Le plus sûr est de ne pas le choisir : hacher_mdp(mdp) en tire un au hasard.", line)),
         [mdp, sel, ..] => {
-            let (mdp, sel) = (mdp.to_display(), sel.to_display());
-            Ok(Value::Str(format!("{sel}${}", sha256_sale(&sel, &mdp))))
+            let sel = sel.to_display();
+            Ok(Value::Str(format!("{sel}${}", sha256_sale(&sel, &octets_de(mdp)))))
         }
     }
 }
 
 /// `verifier_mdp(mdp, empreinte)` : une empreinte Argon2 (celles de
 /// `hacher_mdp(mdp)` ou d'un autre programme) ou `sel$SHA-256`. Une empreinte
-/// illisible répond `faux`.
+/// illisible répond `faux`. Le texte « Octets(8) » aussi : il ouvrirait toutes
+/// les empreintes que la 2.34.0 a faites de huit octets.
 pub fn verifier_mdp(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let pwd = str_arg(&args, 0, "verifier_mdp", line)?;
+    let mdp = octets_arg(&args, 0, "verifier_mdp", line)?;
     let hashed = str_arg(&args, 1, "verifier_mdp", line)?;
     if hashed.starts_with("$argon2") {
-        return super::chiffrement::verifier_argon2(&octets_de(&args[0]), &hashed, line).map(Value::Bool);
+        return super::chiffrement::verifier_argon2(&mdp, &hashed, line).map(Value::Bool);
+    }
+    if std::str::from_utf8(&mdp).is_ok_and(super::chiffrement::est_un_affichage) {
+        return Ok(Value::Bool(false));
     }
     // Le dernier « $ » : un sel choisi peut en contenir.
-    Ok(Value::Bool(hashed.rsplit_once('$').is_some_and(|(sel, hash)| sha256_sale(sel, &pwd) == hash)))
+    Ok(Value::Bool(hashed.rsplit_once('$').is_some_and(|(sel, hash)| sha256_sale(sel, &mdp) == hash)))
 }
 
-fn sha256_sale(sel: &str, mdp: &str) -> String {
+fn sha256_sale(sel: &str, mdp: &[u8]) -> String {
     use sha2::{Sha256, Digest};
     format!("{:x}", Sha256::new().chain_update(sel).chain_update(mdp).finalize())
 }

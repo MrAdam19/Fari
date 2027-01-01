@@ -27,8 +27,7 @@ sauf ce qui est signalé ci-dessous.
   sont justes.
 - **`hacher_mdp` et `verifier_mdp` ont le même défaut avec un mot de passe en
   octets** : n'importe quel mot de passe de même longueur est accepté. Donnez
-  toujours le mot de passe en texte. Dans les sources, ce défaut reste quand on
-  choisit le sel.
+  toujours le mot de passe en texte.
 - **Si vous vous en êtes servi** : gardez vos originaux, considérez ces données
   comme non protégées, changez les mots de passe concernés et refaites les
   empreintes de fichiers avec la commande `sha256sum`.
@@ -104,8 +103,9 @@ dist verifier_mdp("girafe-cactus-lanterne-9", empreinte)
   la mémoire multipliée par les passes.
 - **Corrigé** : `verifier_mdp` répondait toujours `faux` quand le sel choisi
   contenait un « $ ».
-- **Corrigé** : un mot de passe donné en octets à `hacher_mdp(mdp)` était pris
-  pour le mot « Octets(8) ».
+- **Corrigé** : un mot de passe donné en octets à `hacher_mdp` et à
+  `verifier_mdp`, avec ou sans sel choisi, était pris pour le mot
+  « Octets(8) » : n'importe quel autre de même longueur était accepté.
 
 **Ce qui change un ancien programme** :
 
@@ -113,6 +113,12 @@ dist verifier_mdp("girafe-cactus-lanterne-9", empreinte)
   101) ; un programme qui la découpe au premier « $ » est à revoir ;
 - `hacher_mdp(mdp)`, et `verifier_mdp` avec une empreinte Argon2id, demandent
   19 Mio de mémoire et un peu de temps (0,06 s sur un Chromebook) ;
+- **une empreinte que la 2.34.0 ou une version d'avant a faite d'octets
+  n'accepte plus rien**, même le bon mot de passe : elle n'en contient que la
+  longueur. Il faut un nouveau mot de passe ; la page montre comment reconnaître
+  ces empreintes. Celles faites d'un texte ne sont pas touchées ;
+- un sel donné en octets est refusé : il devenait « Octets(16) », le même pour
+  tous. Donnez un texte, ou pas de sel ;
 - la 2.34.0 répond `faux` aux nouvelles empreintes : mettez à jour tous les
   ordinateurs qui partagent les mêmes comptes.
 

@@ -12,9 +12,12 @@ bibliothèques connues. Référence générale du langage : [`Fari.md`](Fari.md)
 > [« Données de la 2.34.0 ou d'avant »](#données-de-la-2340-ou-davant).
 >
 > **⚠ `hacher_mdp(mdp, sel)`, avec un sel choisi, ne convient pas pour garder
-> des mots de passe**, dans aucune version : elle fait un seul SHA-256. De plus,
-> si le mot de passe est donné en octets, n'importe quel autre de même longueur
-> est accepté. Employez `hacher_mdp(mdp)`.
+> des mots de passe**, dans aucune version : elle fait un seul SHA-256. Employez
+> `hacher_mdp(mdp)`.
+>
+> **⚠ Jusqu'à la 2.34.0 comprise, un mot de passe donné en octets** à
+> `hacher_mdp`, avec ou sans sel, laissait entrer n'importe quel autre de même
+> longueur. Ces empreintes sont [à remplacer](#empreintes-faites-doctets).
 
 Aucun spécialiste de la sécurité n'a relu ce module de Fari. Pour des données
 dont la fuite mettrait quelqu'un en danger, prenez un outil spécialisé.
@@ -159,7 +162,10 @@ dist verifier_mdp("girafe", empreinte)
 - **Avec un sel choisi, `hacher_mdp` garde l'ancien SHA-256**, pour que les
   programmes qui recalculent une empreinte retrouvent la même. Ce calcul est
   trop rapide : qui vole ces empreintes peut essayer un très grand nombre de mots
-  de passe. Ne l'employez pas dans un nouveau programme.
+  de passe. Ne l'employez pas dans un nouveau programme. Ce sel est un texte ;
+  des octets sont refusés.
+- Un mot de passe peut être un texte ou des octets : `"été"` et `octets("été")`
+  sont le même.
 - L'empreinte suit le format habituel d'Argon2
   (`$argon2id$v=19$m=19456,t=2,p=1$sel$empreinte`, 97 caractères) : d'autres
   programmes la lisent, et `verifier_mdp` lit les leurs.
@@ -190,6 +196,31 @@ dist empreinte.commence_par("$argon2id$")
 ```
 
 La 2.34.0 répond `faux` aux nouvelles empreintes.
+
+### Empreintes faites d'octets
+
+Jusqu'à la 2.34.0 comprise, `hacher_mdp(octets("…"))` calculait sur le mot
+« Octets(8) », avec ou sans sel choisi. Ces empreintes ne contiennent que la
+longueur du mot de passe : on ne peut pas les réparer. `verifier_mdp` leur
+répond maintenant toujours `faux`, même avec le bon mot de passe ; demandez à
+chaque personne d'en choisir un nouveau. Les empreintes faites d'un texte ne
+sont pas touchées.
+
+Ce programme les reconnaît, avec la 2.34.0 aussi :
+
+```
+savir faite_d_octets(empreinte):
+    quet sel <- empreinte[1..-66]
+    de n <- 0 jusques a 200:
+        si hacher_mdp("Octets({n})", sel) = empreinte:
+            rendre vrai
+        ci fine
+    ci fine
+    rendre faux
+ci fine
+
+dist faite_d_octets("sel$44eb6328125271b2e266716e413fa588e1f7e3dbae44f8edd18e9c220b32788a")
+```
 
 ## Empreintes et signatures
 

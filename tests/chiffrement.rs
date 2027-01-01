@@ -575,6 +575,48 @@ fn un_mot_de_passe_en_octets() {
         "vrai vrai faux\n");
 }
 
+/// Avec un sel choisi aussi : un mauvais mot de passe de même longueur est
+/// refusé. Empreintes calculées à part (Python, `hashlib`).
+#[test]
+fn un_mot_de_passe_en_octets_avec_un_sel_choisi() {
+    for nom in ["hacher_mdp", "clef_depuis_mdp", "cle_depuis_mdp"] {
+        assert_eq!(sortie(&format!(
+            "quet e <- {nom}(octets(\"12345678\"), \"sel\")\n\
+             dist e\n\
+             dist(verifier_mdp(octets(\"12345678\"), e), verifier_mdp(\"12345678\", e))\n\
+             dist(verifier_mdp(octets(\"abcdefgh\"), e), verifier_mdp(octets(\"12345679\"), e), verifier_mdp(\"abcdefgh\", e))\n\
+             dist {nom}(lire_octets(\"@1\"), \"sel\")\n\
+             dist {nom}(\"12345678\", \"sel\") = e\n"), &["00ff800a"]),
+            "sel$39145aa16e384a0b3c07399dc5e5cbfb842ef8e78e450d765a66a3ad89bc741a\n\
+             vrai vrai\nfaux faux faux\n\
+             sel$c1435cb9182b267a0494efcd5c3b94d3bf020b8aa87323ae35694f897e61306e\nvrai\n");
+    }
+}
+
+/// Une empreinte que la 2.34.0 a faite d'un mot de passe en octets ne contient
+/// que sa longueur : elle n'accepte plus rien, pas même « Octets(8) » écrit en
+/// toutes lettres, qui donnerait la même empreinte.
+#[test]
+fn une_empreinte_de_la_2_34_0_faite_sur_des_octets_n_accepte_rien() {
+    let e = "sel$44eb6328125271b2e266716e413fa588e1f7e3dbae44f8edd18e9c220b32788a";
+    assert_eq!(sortie(&format!(
+        "dist(verifier_mdp(octets(\"12345678\"), \"{e}\"), verifier_mdp(octets(\"abcdefgh\"), \"{e}\"), verifier_mdp(\"12345678\", \"{e}\"))\n\
+         dist(verifier_mdp(\"Octets(8)\", \"{e}\"), verifier_mdp(octets(\"Octets(8)\"), \"{e}\"))\n"), &[]),
+        "faux faux faux\nfaux faux\n");
+}
+
+/// Un sel en octets devenait « Octets(4) », le même pour tous les sels de
+/// quatre octets.
+#[test]
+fn un_sel_en_octets_est_refuse() {
+    assert_eq!(message("dist hacher_mdp(\"12345678\", octets(\"sel1\"))\n", &[]),
+        "Ligne 1 — hacher_mdp() : le sel doit être un texte, pas des octets. \
+         Le plus sûr est de ne pas le choisir : hacher_mdp(mdp) en tire un au hasard.");
+    // Un nombre : comme avant.
+    assert_eq!(sortie("dist hacher_mdp(12345678, 42)\n", &[]),
+        "42$aa0d7215881f14f900610708ba86466d00d3059577753edc974507b9c3e2ecae\n");
+}
+
 // ─── Documentation ────────────────────────────────────────────────────────────
 
 /// Chaque programme de CHIFFREMENT.md marche tel quel, seul, dans un dossier
@@ -600,6 +642,7 @@ fn les_programmes_de_la_documentation_marchent() {
         "été à Noël ☀\nvrai\n",
         "vrai\nfaux\n",
         "bienvenue\nvrai\n",
+        "vrai\n",
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n",
     ]);
 }
