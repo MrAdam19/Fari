@@ -1,5 +1,5 @@
 # Peut-on se fier à une mesure ? Trois juges, un appareil, un questionnaire.
-# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; données inventées.
 # Lancer : fari exemples/medecine/fiabilite.fari
 
 dire "1. Trois élèves classent dix photos de cellules : normale, étirée ou ronde"

@@ -288,7 +288,8 @@ cargo test --release
   [`PHYSIOLOGIE.md`](PHYSIOLOGIE.md),
   [`IMAGERIE.md`](IMAGERIE.md) et
   [`GENETIQUE.md`](GENETIQUE.md), avec formules, sources, unités et
-  limites (calcul et apprentissage, pas de soin)
+  limites (calcul et apprentissage, pas de soin ; relu par aucun
+  spécialiste)
 - [`ASTRONOMIE.md`](ASTRONOMIE.md) — astronomie : dates, lieux,
   coordonnées, positions, levers et couchers, Lune, éclipses, carte du
   ciel, astrophysique

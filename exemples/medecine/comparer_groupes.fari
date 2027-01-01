@@ -1,5 +1,5 @@
 # Trois écoles, trois durées de sommeil : les groupes diffèrent-ils ?
-# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; données inventées.
 # Lancer : fari exemples/medecine/comparer_groupes.fari
 
 quet ecoles <- {"nord": [7.1 h, 6.4 h, 8.0 h, 7.5 h, 6.9 h, 7.8 h], "centre": [6.2 h, 6.8 h, 5.9 h, 7.0 h, 6.5 h, 6.1 h], "sud": [7.4 h, 8.2 h, 7.9 h, 6.6 h, 8.4 h, 7.7 h]}

@@ -1,5 +1,5 @@
 # Respiration : de l'air des alvéoles à l'oxygène du sang.
-# Outil de calcul et d'apprentissage, pas de soin ; valeurs inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; valeurs inventées.
 # Lancer : fari exemples/medecine/respiration.fari
 
 dire "Monter en altitude : l'air garde 21 % d'oxygène, mais la pression baisse"

@@ -1,5 +1,5 @@
 # Rein et liquides : ce qui est filtré, ce qui revient, et le pH du sang.
-# Outil de calcul et d'apprentissage, pas de soin ; valeurs inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; valeurs inventées.
 # Lancer : fari exemples/medecine/rein.fari
 
 quet urine <- 1.5 mL/min

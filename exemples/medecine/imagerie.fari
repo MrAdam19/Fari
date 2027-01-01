@@ -1,5 +1,5 @@
 # Physique de l'imagerie : pourquoi une image montre ce qu'elle montre.
-# Outil de calcul et d'apprentissage, pas de soin ; T1 et T2 : AIEA, à 1.5 T.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; T1 et T2 : AIEA, à 1.5 T.
 # Lancer : fari exemples/medecine/imagerie.fari
 
 dire "1. Rayons X : l'os se voit mieux à basse énergie"

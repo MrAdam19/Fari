@@ -1132,6 +1132,33 @@ fn ancre(titre: &str) -> String {
     titre.to_lowercase().chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).map(|c| if c == ' ' { '-' } else { c }).collect()
 }
 
+/// Partout où la médecine est présentée, hors de ses pages : elle sert à
+/// apprendre, et aucun spécialiste ne l'a relue.
+#[test]
+fn relu_par_aucun_specialiste() {
+    let racine = env!("CARGO_MANIFEST_DIR");
+    let lire = |f: &str| std::fs::read_to_string(format!("{racine}/{f}")).unwrap_or_else(|_| panic!("{f} introuvable"));
+    let mots = |t: &str| t.split_whitespace().filter(|m| *m != "#").collect::<Vec<_>>().join(" ");
+    for (page, debut) in [("README.md", "- [`MEDECINE.md`](MEDECINE.md)"), ("SCIENCE.md", "la médecine (biostatistique")] {
+        let texte = lire(page);
+        let suite = texte.split_once(debut).unwrap_or_else(|| panic!("{page} : « {debut} » introuvable")).1;
+        let passage = mots(&suite.lines().take(9).collect::<Vec<_>>().join("\n"));
+        assert!(passage.contains("calcul et apprentissage, pas de soin ; relu par aucun spécialiste)"), "{page} : {passage}");
+    }
+    let mut exemples = 0;
+    for e in std::fs::read_dir(format!("{racine}/exemples/medecine")).unwrap() {
+        let chemin = e.unwrap().path();
+        if chemin.extension().is_none_or(|x| x != "fari") {
+            continue;
+        }
+        let texte = std::fs::read_to_string(&chemin).unwrap();
+        let entete = mots(&texte.lines().take_while(|l| l.starts_with('#')).collect::<Vec<_>>().join("\n")).to_lowercase();
+        assert!(entete.contains("relu par aucun spécialiste"), "{} : {entete}", chemin.display());
+        exemples += 1;
+    }
+    assert!(exemples >= 21, "{exemples} exemples");
+}
+
 /// Chaque page commence par son titre, chaque lien interne mène à un titre,
 /// et l'accueil présente chaque fonction.
 #[test]

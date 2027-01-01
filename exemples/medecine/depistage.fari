@@ -1,6 +1,6 @@
 # Un test de dépistage : sensibilité, spécificité, et ce que veut dire un
 # résultat positif selon la fréquence de la maladie.
-# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; données inventées.
 # Lancer : fari exemples/medecine/depistage.fari
 
 # Essai du test sur 1000 personnes dont l'état est déjà connu.

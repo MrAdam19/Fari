@@ -1,6 +1,6 @@
 # Quatre salles de classe, le bruit et la mémoire : quels groupes diffèrent,
 # de combien, et deux mesures varient-elles ensemble ?
-# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; données inventées.
 # Lancer : fari exemples/medecine/comparaisons_et_liens.fari
 
 quet mots <- {"silence": [14, 12, 15, 13, 16, 12, 14], "musique douce": [13, 11, 14, 12, 15, 11, 13], "conversation": [10, 9, 12, 11, 8, 10, 11], "travaux": [8, 9, 7, 10, 6, 9, 8]}

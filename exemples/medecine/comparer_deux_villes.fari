@@ -1,5 +1,5 @@
 # Comparer deux villes dont les habitants n'ont pas le même âge.
-# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; données inventées.
 # Lancer : fari exemples/medecine/comparer_deux_villes.fari
 
 # Décès d'une année, à 0, 20, 40, 60 et 80 ans et plus.

@@ -1,5 +1,5 @@
 # Circulation : débit, résistance et tension de paroi.
-# Outil de calcul et d'apprentissage, pas de soin ; valeurs inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; valeurs inventées.
 # Lancer : fari exemples/medecine/circulation.fari
 
 dire "Le même débit, mesuré de deux façons"

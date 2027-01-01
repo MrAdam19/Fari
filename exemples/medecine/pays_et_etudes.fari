@@ -1,5 +1,5 @@
 # Comparer des populations, juger un ensemble d'études.
-# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; données inventées.
 # Lancer : fari exemples/medecine/pays_et_etudes.fari
 
 dire "1. Deux îles, l'une jeune, l'autre âgée"

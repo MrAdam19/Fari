@@ -1,5 +1,5 @@
 # Préparer une étude : combien de sujets, et avec quelle puissance ?
-# Outil de calcul et d'apprentissage, pas de soin ; études inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; études inventées.
 # Lancer : fari exemples/medecine/preparer_une_etude.fari
 
 dire "1. Quelle part des élèves dort moins de 8 heures ? (on s'attend à 30 %)"

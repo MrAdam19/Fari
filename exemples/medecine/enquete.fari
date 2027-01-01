@@ -1,6 +1,6 @@
 # Une enquête d'épidémiologie : prévalence, incidence, comparaison des
 # risques de deux groupes, et ce qui arrive avec une case à zéro.
-# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; données inventées.
 # Lancer : fari exemples/medecine/enquete.fari
 
 quet p <- prevalence(84, 1200)

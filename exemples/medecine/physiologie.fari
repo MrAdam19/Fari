@@ -1,6 +1,6 @@
 # Physiologie : pression moyenne, débit cardiaque, masse corporelle,
 # potentiel de membrane.
-# Outil de calcul et d'apprentissage, pas de soin ; valeurs inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; valeurs inventées.
 # Lancer : fari exemples/medecine/physiologie.fari
 
 dire "Pression artérielle moyenne (approximation au repos)"

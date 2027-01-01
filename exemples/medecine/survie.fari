@@ -1,5 +1,5 @@
 # Combien de temps avant la rechute ? Courbes de survie et log-rank.
-# Outil de calcul et d'apprentissage, pas de soin. Données publiées :
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste. Données publiées :
 # E. J. Freireich et al., Blood, 1963 (21 enfants par groupe ; semaines de
 # rémission ; faux : toujours en rémission à la dernière visite).
 # Lancer : fari exemples/medecine/survie.fari

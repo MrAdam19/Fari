@@ -1,5 +1,5 @@
 # Trois machines du corps : un vaisseau, un muscle, un œil.
-# Outil de calcul et d'apprentissage, pas de soin ; données inventées.
+# Outil de calcul et d'apprentissage, pas de soin, relu par aucun spécialiste ; données inventées.
 # Lancer : fari exemples/medecine/vaisseaux_muscle_oeil.fari
 
 dire "1. Rétrécir un vaisseau : 300 mL/min sur 10 cm"
