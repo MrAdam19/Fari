@@ -722,12 +722,17 @@ pub fn builtin_config_sauvegarder(args: Vec<Value>, line: usize) -> FariResult<V
     std::fs::write(&path, s).map_err(|e| FariError::at(e.to_string(), line))?;
     Ok(Value::Null)
 }
+/// La clef d'un réglage, comme celle d'un dictionnaire (voir [`Value::clef`]).
+fn clef_arg(args: &[Value], nom: &str, line: usize) -> FariResult<String> {
+    args.get(1).map(Value::clef).ok_or_else(|| FariError::at(format!("{nom}(): argument texte requis."), line))
+}
+
 pub fn builtin_config_definir(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let d = match args.first() {
         Some(Value::Dict(d)) => d.clone(),
         _ => return Err(FariError::at("config_definir(): config (dict) requise.", line)),
     };
-    let key = str_arg(&args, 1, "config_definir", line)?;
+    let key = clef_arg(&args, "config_definir", line)?;
     let val = args.into_iter().nth(2).unwrap_or(Value::Null);
     d.poser("config_definir", key, val).map_err(|e| e.with_line(line))?;
     Ok(Value::Null)
@@ -737,7 +742,7 @@ pub fn builtin_config_obtenir(args: Vec<Value>, line: usize) -> FariResult<Value
         Some(Value::Dict(d)) => d.clone(),
         _ => return Err(FariError::at("config_obtenir(): config (dict) requise.", line)),
     };
-    let key = str_arg(&args, 1, "config_obtenir", line)?;
+    let key = clef_arg(&args, "config_obtenir", line)?;
     let default = args.into_iter().nth(2).unwrap_or(Value::Null);
     let found = d.0.verrou().get(&key).cloned();
     Ok(found.unwrap_or(default))

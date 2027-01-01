@@ -140,6 +140,25 @@ de la RFC 4231 (HMAC-SHA-256). Pour un texte ou un nombre, rien ne change.
 enregistrée avec une version publiée ne correspond plus. Recalculez-la à partir
 du fichier d'origine.
 
+## Non publié — Octets dans les ensembles et les dictionnaires
+
+**Corrigé** : des octets différents mais de même taille étaient confondus dans un
+ensemble, dans `unique` (`dedoublonner`) et comme clefs d'un dictionnaire : la
+deuxième valeur remplaçait la première, ou disparaissait. Ils comptent
+maintenant pour leur contenu, à l'intérieur d'une liste aussi. Cela vaut pour
+`in` et `non in` sur un ensemble ou un dictionnaire, `frequences`,
+`grouper_par`, `zip_dict`, `pivoter_dict`, `config_definir`, `config_obtenir` et
+les nœuds des graphes.
+
+```
+dist longueur(ensemble([octets("chat"), octets("lion")]))     # 2, et non plus 1
+```
+
+**Ce qui change un ancien programme** : la clef d'octets dans un dictionnaire
+s'écrit « Octets(4, 63686174) », avec tous les octets en hexadécimal, et non plus
+« Octets(4) ». `dist` affiche toujours des octets « Octets(4) ». Les clefs faites
+d'autres valeurs sont les mêmes.
+
 ## Non publié — « clef » dans les noms
 
 Fari écrit maintenant « clef » dans ses noms. **Les anciens noms en « cle »

@@ -577,6 +577,17 @@ dist [x por cadhuna x in o[1..2]]    # → [195, 169]
 dist octets_vers_texte(o[3..])       # → €
 ```
 
+Dans un ensemble, dans `unique` et comme clef d'un dictionnaire, des octets
+comptent pour leur contenu. Les clefs d'un dictionnaire sont du texte : celle
+d'octets les écrit tous, en hexadécimal.
+
+```
+quet d <- {octets("é"): 1, octets("è"): 2}
+dist d[octets("è")]                  # → 2
+dist d.clefs()                       # → ["Octets(2, c3a9)", "Octets(2, c3a8)"]
+dist longueur(unique([octets("é"), octets("è"), octets("é")]))    # → 2
+```
+
 `lire` refuse un fichier qui n'est pas dans l'encodage annoncé (rien
 n'est remplacé en silence) et propose les autres encodages ;
 `octets_vers_texte` remplace au contraire chaque octet incompréhensible

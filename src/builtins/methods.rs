@@ -166,15 +166,15 @@ pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 Ok(Value::List(FariList::nouvelle(pairs)))
             }
             "contient" | "contains" | "a_clef" | "a_cle" => {
-                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
+                let k = args.first().map(Value::clef).unwrap_or_default();
                 Ok(Value::Bool(d.0.verrou().contains_key(&k)))
             }
             "retirer" | "supprimer" => {
-                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
+                let k = args.first().map(Value::clef).unwrap_or_default();
                 Ok(d.retirer(&k).unwrap_or(Value::Null))
             }
             "obtenir" | "get" => {
-                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
+                let k = args.first().map(Value::clef).unwrap_or_default();
                 let default = args.into_iter().nth(1).unwrap_or(Value::Null);
                 Ok(d.0.verrou().get(&k).cloned().unwrap_or(default))
             }
@@ -250,16 +250,16 @@ pub fn set_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Valu
         match method {
             "ajouter" | "add" => {
                 let v = args.into_iter().next().unwrap_or(Value::Null);
-                s.0.verrou().insert(v.to_display(), v);
+                s.0.verrou().insert(v.clef(), v);
                 Ok(Value::Null)
             }
             "retirer" | "remove" | "supprimer" => {
-                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
+                let k = args.first().map(Value::clef).unwrap_or_default();
                 s.0.verrou().shift_remove(&k);
                 Ok(Value::Null)
             }
             "contient" | "contains" => {
-                let k = args.first().map(|v| v.to_display()).unwrap_or_default();
+                let k = args.first().map(Value::clef).unwrap_or_default();
                 Ok(Value::Bool(s.0.verrou().contains_key(&k)))
             }
             "longueur" | "len" => Ok(Value::Int(s.0.verrou().len() as i64)),
