@@ -13,12 +13,15 @@ name: Programmes des releases
 on:
   release:
     types: [published]
-  # Pour compléter une release à la main : Actions → ce workflow → Run.
+  # À la main (Actions → ce workflow → Run) : avec une étiquette, complète
+  # cette release ; sans étiquette, essai à blanc des programmes Mac de la
+  # branche choisie : construits, essayés, gardés 7 jours dans la page de
+  # l'essai (« Artifacts »), joints à aucune release.
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release à compléter (par exemple v2.31.0)"
-        required: true
+        description: "Release à compléter (par exemple v2.31.0) ; vide : essai à blanc, Mac seulement"
+        required: false
 
 permissions:
   contents: write
@@ -29,6 +32,7 @@ env:
 
 jobs:
   linux:
+    if: github.event_name == 'release' || inputs.tag != ''
     strategy:
       fail-fast: false
       matrix:
@@ -117,8 +121,9 @@ jobs:
           fi
 
   # Fari lui-même pour Mac, puce Apple et Intel. Signé « ad hoc » seulement
-  # (sans elle, une puce Apple refuse tout programme) : pas notarié par
+  # (sans signature, une puce Apple refuse tout programme) : pas notarié par
   # Apple, donc bloqué par Gatekeeper s'il est téléchargé avec un navigateur.
+  # Rien n'est joint ici : la tâche suivante essaie d'abord les archives.
   macos:
     strategy:
       fail-fast: false
@@ -131,6 +136,7 @@ jobs:
       # Le plus ancien macOS des puces Apple ; le même pour Intel.
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
+      # Sans étiquette : la branche choisie pour l'essai.
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
@@ -139,10 +145,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.arch }}-apple-darwin
-
-      - name: Rosetta (pour lancer le programme Intel)
-        if: matrix.arch == 'x86_64'
-        run: sudo softwareupdate --install-rosetta --agree-to-license
 
       - name: Compiler (optimisé)
         run: cargo build --release --locked --target "$CIBLE"
@@ -153,38 +155,116 @@ jobs:
           strip "target/$CIBLE/release/fari"
           codesign --force --sign - "target/$CIBLE/release/fari"
 
-      - name: Vérifier le programme
+      - name: Vérifier le programme sans le lancer
         run: |
           FARI="target/$CIBLE/release/fari"
           codesign --verify --strict --verbose=2 "$FARI"
           file "$FARI"
-          test "$("$FARI" --version)" = "fari ${TAG#v}"
-          echo 'dist "bonjour"' > "$RUNNER_TEMP/essai.fari"
-          test "$("$FARI" "$RUNNER_TEMP/essai.fari")" = "bonjour"
           # Seulement des bibliothèques de macOS : rien à installer à côté.
           otool -L "$FARI"
           if otool -L "$FARI" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
             echo "bibliothèque étrangère à macOS"; exit 1
           fi
 
+      # COPYFILE_DISABLE : sans lui, le tar d'Apple peut ajouter un « ._fari ».
       - name: Empaqueter
         run: |
           NOM=fari-macos-${{ matrix.arch }}.tar.gz
-          tar -C "target/$CIBLE/release" -czf "$NOM" fari
+          COPYFILE_DISABLE=1 tar -C "target/$CIBLE/release" -czf "$NOM" fari
+          test "$(tar -tzf "$NOM")" = fari
           shasum -a 256 "$NOM" > "$NOM.sha256"
           ls -l "$NOM"
           cat "$NOM.sha256"
 
+      - name: Garder l'archive pour l'essai
+        uses: actions/upload-artifact@v4
+        with:
+          name: fari-macos-${{ matrix.arch }}
+          path: fari-macos-${{ matrix.arch }}.tar.gz*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Les archives elles-mêmes, sur un autre Mac que celui qui les a
+  # construites, du même processeur qu'elles (Intel : un vrai, sans Rosetta).
+  # Une archive n'est jointe à la release que si tout passe.
+  essai-macos:
+    needs: macos
+    # Une archive manquante n'empêche pas d'essayer et de joindre l'autre.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            runner: macos-26
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      NOM: fari-macos-${{ matrix.arch }}.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Récupérer l'archive
+        uses: actions/download-artifact@v4
+        with:
+          name: fari-macos-${{ matrix.arch }}
+          path: archive
+
+      - name: Empreinte, signature, version
+        run: |
+          (cd archive && shasum -a 256 -c "$NOM.sha256")
+          mkdir -p essai/bin
+          tar -C essai/bin -xzf "archive/$NOM"
+          codesign --verify --strict essai/bin/fari
+          VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          sw_vers; uname -m
+          test "$(essai/bin/fari --version)" = "fari ${VERSION}"
+          test -z "$TAG" || test "v$VERSION" = "$TAG"
+
+      - name: Suite de tests écrite en Fari
+        run: |
+          essai/bin/fari tests/fari/regression.fari | tee essai/suite.txt | tail -20
+          grep -q "TOUS LES TESTS PASSENT" essai/suite.txt
+
+      - name: Programme empaqueté (fari --empaqueter)
+        run: |
+          echo 'dist "bonjour"' > essai/bonjour.fari
+          essai/bin/fari --empaqueter essai/bonjour.fari -o essai/bonjour
+          test "$(essai/bonjour)" = "bonjour"
+
+      # La vraie archive, servie en local comme le ferait GitHub à un Fari
+      # plus ancien : téléchargée, vérifiée, essayée, installée.
+      - name: Mise à jour avec cette archive (fari --mettre-a-jour)
+        run: |
+          ADRESSE=http://127.0.0.1:8123
+          printf '{"tag_name": "v%s", "assets": [{"name": "%s", "size": %s, "browser_download_url": "%s"}, {"name": "%s", "size": 99, "browser_download_url": "%s"}]}' \
+            "$VERSION" "$NOM" "$(wc -c < "archive/$NOM" | tr -d ' ')" "$ADRESSE/$NOM" "$NOM.sha256" "$ADRESSE/$NOM.sha256" > archive/derniere.json
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory archive > essai/serveur.txt 2>&1 &
+          SERVEUR=$!
+          trap 'kill $SERVEUR' EXIT
+          for _ in $(seq 1 50); do curl -sf "$ADRESSE/derniere.json" > /dev/null && break; sleep 0.2; done
+          AVANT=$(ls -i essai/bin/fari)
+          FARI_MISE_A_JOUR_SOURCE="$ADRESSE/derniere.json" FARI_MISE_A_JOUR_VERSION=0.0.1 essai/bin/fari --mettre-a-jour
+          # Un autre fichier à la même place, qui se lance, et rien à côté.
+          test "$(ls -i essai/bin/fari)" != "$AVANT"
+          test "$(essai/bin/fari --version)" = "fari ${VERSION}"
+          test "$(ls -A essai/bin)" = fari
+
       - name: Joindre à la release
+        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          NOM=fari-macos-${{ matrix.arch }}.tar.gz
-          gh release upload "$TAG" "$NOM" "$NOM.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" "archive/$NOM" "archive/$NOM.sha256" --clobber --repo "$GITHUB_REPOSITORY"
 
   # Socles de `fari compiler --cible macos-<arch>` : construits sur un Mac
   # (il faut le SDK d'Apple), liés à la seule bibliothèque du système.
   socles-macos:
+    if: github.event_name == 'release' || inputs.tag != ''
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

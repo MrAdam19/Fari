@@ -26,6 +26,8 @@ effectuées) est dans [`CHANGELOG.md`](CHANGELOG.md).
   (x86_64, aarch64, sur Ubuntu 22.04) et macOS (x86_64, aarch64), et joint
   `fari-linux-<arch>.tar.gz`, `fari-macos-<arch>.tar.gz` et leurs `.sha256`
   à chaque release publiée
+  (les archives Mac sont essayées sur un autre Mac avant d'être jointes.
+  Lancé à la main sans étiquette : essai à blanc, rien n'est joint)
 - Suite Fari : `./target/release/fari tests/fari/regression.fari`
   → doit afficher « ✓ TOUS LES TESTS PASSENT »
 - Fuzzing (parser) : `fuzz/` (`cargo-fuzz`, cible `parser`, nécessite la
