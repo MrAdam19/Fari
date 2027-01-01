@@ -1264,8 +1264,17 @@ mod tests {
 
     // ── bornes ──
 
+    /// La pile que prend l'analyse dépend du processeur et du mode de
+    /// compilation : sans optimisation, ces cas prennent 1,9 Mio sur x86-64,
+    /// et plus que les 2 Mio d'un fil de test sur ARM64 (Linux et Mac). Ils ont
+    /// donc leur propre fil, avec la moitié de la pile d'un programme (8 Mio).
+    /// Compilé pour de bon, `fari` se contente de moins de 0,5 Mio.
     #[test]
     fn entrees_enormes_sans_debordement() {
+        std::thread::Builder::new().stack_size(4 << 20).spawn(entrees_enormes).unwrap().join().unwrap();
+    }
+
+    fn entrees_enormes() {
         for (unit, tail) in [
             ("(", ""), ("[", ""), ("{", ""), ("-", "5"), ("non ", "x"), ("2 ** ", "2"), ("a.", "b"),
             ("a + ", "a"), ("a - ", "a"), ("a * ", "a"), ("a ou ", "a"), ("a et ", "a"), ("f(", ""),
