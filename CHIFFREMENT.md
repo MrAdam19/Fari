@@ -186,6 +186,27 @@ dist empreinte.commence_par("$argon2id$")
 
 La 2.34.0 répond `faux` aux nouvelles empreintes.
 
+## Empreintes et signatures
+
+```
+ecrire_octets("note.bin", octets("abc"))
+dist sha256(lire_octets("note.bin"))
+```
+
+| Fonction | Rend, en hexadécimal |
+|---|---|
+| `sha256(donnees)` | l'empreinte SHA-256, celle de la commande `sha256sum` |
+| `md5(donnees)` | l'empreinte MD5, seulement pour comparer avec un ancien fichier : deux fichiers différents peuvent être fabriqués pour avoir la même |
+| `hmac_signer(clef, message)` | la signature HMAC-SHA-256 |
+
+- Des octets comptent pour leur contenu, un texte pour ses octets en UTF-8, une
+  autre valeur pour le texte que `dist` affiche.
+- **⚠ Jusqu'à la 2.34.0 comprise, des octets comptaient pour le mot
+  « Octets(3) »** : deux fichiers différents de même taille avaient la même
+  empreinte et la même signature. Recalculez les empreintes de fichiers
+  enregistrées avec ces versions.
+- Une empreinte ne protège pas un mot de passe : employez `hacher_mdp(mdp)`.
+
 ## Ce que le chiffrement ne fait pas
 
 - Il ne cache ni la longueur des données, ni le fait qu'elles viennent de Fari.

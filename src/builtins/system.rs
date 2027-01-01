@@ -13,34 +13,29 @@ fn str_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<Str
 
 pub fn sha256(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use sha2::{Sha256, Digest};
-    let s = str_arg(&args, 0, "sha256", line)?;
-    let mut h = Sha256::new(); h.update(s.as_bytes());
-    Ok(Value::Str(format!("{:x}", h.finalize())))
+    Ok(Value::Str(format!("{:x}", Sha256::digest(octets_arg(&args, 0, "sha256", line)?))))
 }
 
 pub fn md5(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use md5::{Md5, Digest};
-    let s = str_arg(&args, 0, "md5", line)?;
-    let mut h = Md5::new(); h.update(s.as_bytes());
-    Ok(Value::Str(format!("{:x}", h.finalize())))
+    Ok(Value::Str(format!("{:x}", Md5::digest(octets_arg(&args, 0, "md5", line)?))))
 }
 
+/// `hmac_signer(clef, message)` : HMAC-SHA-256, en hexadécimal.
 pub fn hmac_signer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use hmac::{Hmac, Mac};
     use sha2::Sha256;
-    let key = str_arg(&args, 0, "hmac_signer", line)?;
-    let msg = str_arg(&args, 1, "hmac_signer", line)?;
-    type HmacSha256 = Hmac<Sha256>;
-    let mut mac = HmacSha256::new_from_slice(key.as_bytes())
+    let clef = octets_arg(&args, 0, "hmac_signer", line)?;
+    let message = octets_arg(&args, 1, "hmac_signer", line)?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(&clef)
         .map_err(|e| FariError::at(e.to_string(), line))?;
-    mac.update(msg.as_bytes());
+    mac.update(&message);
     Ok(Value::Str(format!("{:x}", mac.finalize().into_bytes())))
 }
 
 pub fn base64_encode(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use base64::Engine;
-    let v = args.first().ok_or_else(|| FariError::at("base64_encoder(): argument requis.", line))?;
-    Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(octets_de(v))))
+    Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(octets_arg(&args, 0, "base64_encoder", line)?)))
 }
 
 /// `base64_vers_octets(texte)` : les octets exacts, là où `base64_decoder` rend
@@ -121,6 +116,11 @@ pub fn verifier_mdp(args: Vec<Value>, line: usize) -> FariResult<Value> {
 fn sha256_sale(sel: &str, mdp: &str) -> String {
     use sha2::{Sha256, Digest};
     format!("{:x}", Sha256::new().chain_update(sel).chain_update(mdp).finalize())
+}
+
+/// [`octets_de`] l'argument `i`, qui est obligatoire.
+fn octets_arg<'a>(args: &'a [Value], i: usize, nom: &str, line: usize) -> FariResult<std::borrow::Cow<'a, [u8]>> {
+    args.get(i).map(octets_de).ok_or_else(|| FariError::at(format!("{nom}(): argument requis."), line))
 }
 
 /// Les octets eux-mêmes, ou ceux du texte que `dist` affiche.

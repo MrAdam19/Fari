@@ -1,6 +1,6 @@
 //! Chiffrement : AES-256-GCM, relecture des données de Fari 2.34.0 et plus
-//! ancien (qui étaient un simple XOR), octets et base64, empreintes de mots de
-//! passe.
+//! ancien (qui étaient un simple XOR), octets et base64, empreintes et
+//! signatures, empreintes de mots de passe.
 //!
 //! Les données « d'avant » ont été écrites par le programme publié 2.34.0 ;
 //! celles du format actuel, par OpenSSL (Argon2id) et Node (AES-256-GCM), sans
@@ -102,6 +102,7 @@ fn chaque_chiffrement_est_different() {
          dist(a = chiffrer_xor(\"bonjour le monde\", \"@clef\"))\n", &[]),
         "faux vrai 35\nfaux\n");
 }
+
 
 /// La clef lue dans un fichier, avec son retour à la ligne, et la même clef en
 /// octets sont la même clef.
@@ -315,6 +316,124 @@ fn base64_travaille_sur_les_vrais_octets() {
     assert_eq!(message("base64_vers_octets(octets(\"AAAA\"))\n", &[]), "Ligne 1 — base64_vers_octets(texte) : un texte est attendu.");
 }
 
+// ─── Empreintes et signatures ─────────────────────────────────────────────────
+
+/// Des octets donnent l'empreinte de leur contenu. Valeurs officielles du NIST
+/// (CAVP, SHA256ShortMsg.rsp et SHA256LongMsg.rsp).
+#[test]
+fn sha256_des_vrais_octets_comme_le_nist() {
+    for (octets, attendu) in [
+        ("",
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+        ("d3",
+            "28969cdfa74a12c82f3bad960b0b000aca2ac329deea5c2328ebc6f2ba9802c1"),
+        ("11af",
+            "5ca7133fa735326081558ac312c620eeca9970d1e70a4b95533d956f072d1f98"),
+        ("74ba2521",
+            "b16aa56be3880d18cd41e68384cf1ec8c17680c45a02b1575dc1518923ae8b0e"),
+        ("5738c929c4f4ccb6",
+            "963bb88f27f512777aab6c8b1a02c70ec0ad651d428f870036e1917120fb48bf"),
+        ("3ebfb06db8c38d5ba037f1363e118550aad94606e26835a01af05078533cc25f2f39573c04b632f62f68c294ab31f2a3e2a1a0d8c2be51",
+            "6595a2ef537a69ba8583dfbf7f5bec0ab1f93ce4c8ee1916eff44a93af5749c4"),
+        ("2d52447d1244d2ebc28650e7b05654bad35b3a68eedc7f8515306b496d75f3e73385dd1b002625024b81a02f2fd6dffb6e6d561cb7d0bd7a",
+            "cfb88d6faf2de3a69d36195acec2e255e2af2b7d933997f348e09f6ce5758360"),
+        ("5a86b737eaea8ee976a0a24da63e7ed7eefad18a101c1211e2b3650c5187c2a8a650547208251f6d4237e661c7bf4c77f335390394c37fa1a9f9be836ac28509",
+            "42e61e174fbb3897d6dd6cef3dd2802fe67b331953b06114a65c772859dfc1aa"),
+        ("451101250ec6f26652249d59dc974b7361d571a8101cdfd36aba3b5854d3ae086b5fdd4597721b66e3c0dc5d8c606d9657d0e323283a5217d1f53f2f284f57b85c8a61ac8924711f895c5ed90ef17745ed2d728abd22a5f7a13479a462d71b56c19a74a40b655c58edfe0a188ad2cf46cbf30524f65d423c837dd1ff2bf462ac4198007345bb44dbb7b1c861298cdf61982a833afc728fae1eda2f87aa2c9480858bec",
+            "3c593aa539fdcdae516cdf2f15000f6634185c88f505b39775fb9ab137a10aa2"),
+    ] {
+        assert_eq!(sortie("dist(sha256(lire_octets(\"@1\")))\n", &[octets]), format!("{attendu}\n"), "{octets}");
+    }
+}
+
+/// Les sept valeurs de la RFC 1321 (annexe A.5), en texte et en octets, puis
+/// des octets qui ne sont pas un texte (calculé par OpenSSL et md5sum).
+#[test]
+fn md5_des_vrais_octets_comme_la_rfc_1321() {
+    for (texte, attendu) in [
+        ("", "d41d8cd98f00b204e9800998ecf8427e"),
+        ("a", "0cc175b9c0f1b6a831c399e269772661"),
+        ("abc", "900150983cd24fb0d6963f7d28e17f72"),
+        ("message digest", "f96b697d7cb7938d525a2f31aaf161d0"),
+        ("abcdefghijklmnopqrstuvwxyz", "c3fcd3d76192e4007dfb496cca67e13b"),
+        ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "d174ab98d277d9f5a5611c2c9f419d9f"),
+        (&"1234567890".repeat(8), "57edf4a22be3c955ac49da2e2107b67a"),
+    ] {
+        assert_eq!(sortie(&format!("dist(md5(\"{texte}\"), md5(octets(\"{texte}\")))\n"), &[]), format!("{attendu} {attendu}\n"), "{texte}");
+    }
+    assert_eq!(sortie("dist(md5(lire_octets(\"@1\")))\n", &["0001fe80ff"]), "a38384d642f99a6b730294605f42e709\n");
+}
+
+/// Clef et message en octets : les sept cas de la RFC 4231. (Le cinquième ne
+/// donne que les 16 premiers octets du résultat.)
+#[test]
+fn hmac_signer_des_vrais_octets_comme_la_rfc_4231() {
+    for (clef, message, attendu) in [
+        (&*"0b".repeat(20),
+            "4869205468657265",
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"),
+        ("4a656665",
+            "7768617420646f2079612077616e7420666f72206e6f7468696e673f",
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"),
+        (&*"aa".repeat(20),
+            &*"dd".repeat(50),
+            "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"),
+        ("0102030405060708090a0b0c0d0e0f10111213141516171819",
+            &*"cd".repeat(50),
+            "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b"),
+        (&*"0c".repeat(20),
+            "546573742057697468205472756e636174696f6e",
+            "a3b6167473100ee06e0c796c2955552b"),
+        (&*"aa".repeat(131),
+            "54657374205573696e67204c6172676572205468616e20426c6f636b2d53697a65204b6579202d2048617368204b6579204669727374",
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"),
+        (&*"aa".repeat(131),
+            "5468697320697320612074657374207573696e672061206c6172676572207468616e20626c6f636b2d73697a65206b657920616e642061206c6172676572207468616e20626c6f636b2d73697a6520646174612e20546865206b6579206e6565647320746f20626520686173686564206265666f7265206265696e6720757365642062792074686520484d414320616c676f726974686d2e",
+            "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2"),
+    ] {
+        let s = sortie("dist(hmac_signer(lire_octets(\"@1\"), lire_octets(\"@2\")))\n", &[clef, message]);
+        assert!(s.len() == 65 && s.starts_with(attendu), "{message}\n{s}");
+    }
+    // Cas 2, qui est du texte : chaque argument en texte ou en octets.
+    for (clef, message) in [("\"Jefe\"", "octets(\"what do ya want for nothing?\")"), ("octets(\"Jefe\")", "\"what do ya want for nothing?\"")] {
+        assert_eq!(sortie(&format!("dist(hmac_signer({clef}, {message}))\n"), &[]),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\n");
+    }
+}
+
+/// Le défaut des versions publiées : deux fichiers de même taille avaient la
+/// même empreinte, celle du mot « Octets(4) ».
+#[test]
+fn deux_fichiers_de_meme_taille_ont_des_empreintes_differentes() {
+    assert_eq!(sortie(
+        "quet a <- lire_octets(\"@1\")\n\
+         quet b <- lire_octets(\"@2\")\n\
+         dist(sha256(a) = sha256(b), md5(a) = md5(b), hmac_signer(\"k\", a) = hmac_signer(\"k\", b), hmac_signer(a, \"m\") = hmac_signer(b, \"m\"))\n\
+         dist(sha256(a) = sha256(\"Octets(4)\"), md5(a) = md5(\"Octets(4)\"))\n\
+         dist(hacher_sha256(a) = sha256(a), hacher_md5(a) = md5(a))\n", &["00010203", "fffefdfc"]),
+        "faux faux faux faux\nfaux faux\nvrai vrai\n");
+}
+
+/// Rien ne change pour le reste : valeurs écrites par la 2.34.0 publiée.
+#[test]
+fn les_empreintes_des_textes_et_des_nombres_ne_changent_pas() {
+    assert_eq!(sortie(
+        "dist(sha256(\"été\"))\ndist(sha256(12))\ndist(sha256([1, 2]))\ndist(sha256(nul))\ndist(md5(\"été\"))\ndist(md5(1.5))\n\
+         dist(hmac_signer(\"clef\", \"été\"))\ndist(hmac_signer(12, 34))\n", &[]), "\
+bd010c64132bf5cae8aea89f6762515727dcf68a5dd1de813c87f50a16c4513c
+6b51d431df5d7f141cbececcf79edf3dd861c3b4069f0b11661a3eefacbba918
+3a316d6d3226f84c1e46e4447fa8d5fd800bff4a1bc6498152523cd4a602b69b
+99e6242759016035192f8efe5f53878a355026b61b0da04e0b56942148936eb2
+deaf6a1e9612a4d8c221e68ee23d58d2
+6008647277c4454cecd97d33c069f0ca
+489778883d82da066e1ffa6ddc9f893458f7e5ae7a16535e90f99c6e707eead7
+05063b666014df7341be1fa79ac2164ed360a7eec62be6b917045fed44df1f16
+");
+    for f in ["sha256", "md5", "hmac_signer"] {
+        assert_eq!(message(&format!("{f}()\n"), &[]), format!("Ligne 1 — {f}(): argument requis."));
+    }
+}
+
 // ─── Mots de passe ────────────────────────────────────────────────────────────
 
 /// Empreintes calculées par OpenSSL pour « motdepasse » et le sel a0a1…af.
@@ -428,6 +547,7 @@ fn les_programmes_de_la_documentation_marchent() {
         "été à Noël ☀\nvrai\n",
         "vrai\nfaux\n",
         "bienvenue\nvrai\n",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n",
     ]);
 }
 

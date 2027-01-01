@@ -102,6 +102,24 @@ dist verifier_mdp("girafe-cactus-lanterne-9", empreinte)
 - la 2.34.0 répond `faux` aux nouvelles empreintes : mettez à jour tous les
   ordinateurs qui partagent les mêmes comptes.
 
+## Non publié — Empreintes et signatures des octets
+
+**Corrigé** : `sha256`, `md5` et `hmac_signer` calculent maintenant sur les
+octets qu'on leur donne, ceux de `lire_octets` par exemple. Avant, elles
+calculaient sur le mot « Octets(4) » : deux fichiers différents de même taille
+avaient la même empreinte et la même signature.
+
+```
+dist sha256(lire_octets("photo.jpg"))      # comme sha256sum photo.jpg
+```
+
+Vérifié avec les valeurs officielles du NIST (SHA-256), de la RFC 1321 (MD5) et
+de la RFC 4231 (HMAC-SHA-256). Pour un texte ou un nombre, rien ne change.
+
+**Ce qui change un ancien programme** : une empreinte ou une signature d'octets
+enregistrée avec une version publiée ne correspond plus. Recalculez-la à partir
+du fichier d'origine.
+
 ## Non publié — « clef » dans les noms
 
 Fari écrit maintenant « clef » dans ses noms. **Les anciens noms en « cle »
