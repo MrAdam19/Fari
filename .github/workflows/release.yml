@@ -1,11 +1,12 @@
 name: Programmes des releases
 
-# À chaque release publiée, GitHub compile Fari pour Linux (x86_64 et
-# aarch64) et joint à la release `fari-linux-<arch>.tar.gz` et son empreinte
-# SHA-256. On peut alors installer Fari sans Rust, et `fari --mettre-a-jour`
-# s'en sert.
+# À chaque release publiée, GitHub compile Fari pour Linux et macOS (x86_64
+# et aarch64) et joint à la release `fari-linux-<arch>.tar.gz`,
+# `fari-macos-<arch>.tar.gz` et leurs empreintes SHA-256. On peut alors
+# installer Fari sans Rust ; `fari --mettre-a-jour` et
+# `fari --empaqueter --cible` s'en servent (noms : src/mise_a_jour.rs).
 #
-# Compilé sur Ubuntu 22.04 : le programme demande une glibc 2.35 au plus, il
+# Linux : compilé sur Ubuntu 22.04 : le programme demande une glibc 2.35 au plus, il
 # tourne donc aussi sur des Linux plus anciens que le runner le plus récent
 # (Debian 12, Ubuntu 22.04 et suivants).
 
@@ -114,6 +115,72 @@ jobs:
           if [ -f fari-socle-windows-x86_64 ]; then
             gh release upload "$TAG" fari-socle-windows-x86_64 fari-socle-windows-x86_64.sha256 --clobber --repo "$GITHUB_REPOSITORY"
           fi
+
+  # Fari lui-même pour Mac, puce Apple et Intel. Signé « ad hoc » seulement
+  # (sans elle, une puce Apple refuse tout programme) : pas notarié par
+  # Apple, donc bloqué par Gatekeeper s'il est téléchargé avec un navigateur.
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      CIBLE: ${{ matrix.arch }}-apple-darwin
+      # Le plus ancien macOS des puces Apple ; le même pour Intel.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Installer Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-apple-darwin
+
+      - name: Rosetta (pour lancer le programme Intel)
+        if: matrix.arch == 'x86_64'
+        run: sudo softwareupdate --install-rosetta --agree-to-license
+
+      - name: Compiler (optimisé)
+        run: cargo build --release --locked --target "$CIBLE"
+
+      # `strip` abîme la signature posée par l'éditeur de liens : la refaire.
+      - name: Alléger et signer (ad hoc)
+        run: |
+          strip "target/$CIBLE/release/fari"
+          codesign --force --sign - "target/$CIBLE/release/fari"
+
+      - name: Vérifier le programme
+        run: |
+          FARI="target/$CIBLE/release/fari"
+          codesign --verify --strict --verbose=2 "$FARI"
+          file "$FARI"
+          test "$("$FARI" --version)" = "fari ${TAG#v}"
+          echo 'dist "bonjour"' > "$RUNNER_TEMP/essai.fari"
+          test "$("$FARI" "$RUNNER_TEMP/essai.fari")" = "bonjour"
+          # Seulement des bibliothèques de macOS : rien à installer à côté.
+          otool -L "$FARI"
+          if otool -L "$FARI" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
+            echo "bibliothèque étrangère à macOS"; exit 1
+          fi
+
+      - name: Empaqueter
+        run: |
+          NOM=fari-macos-${{ matrix.arch }}.tar.gz
+          tar -C "target/$CIBLE/release" -czf "$NOM" fari
+          shasum -a 256 "$NOM" > "$NOM.sha256"
+          ls -l "$NOM"
+          cat "$NOM.sha256"
+
+      - name: Joindre à la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOM=fari-macos-${{ matrix.arch }}.tar.gz
+          gh release upload "$TAG" "$NOM" "$NOM.sha256" --clobber --repo "$GITHUB_REPOSITORY"
 
   # Socles de `fari compiler --cible macos-<arch>` : construits sur un Mac
   # (il faut le SDK d'Apple), liés à la seule bibliothèque du système.

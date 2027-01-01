@@ -8,7 +8,7 @@ use std::process::Command;
 use sha2::{Digest, Sha256};
 
 fn nom_archive() -> String {
-    format!("fari-linux-{}.tar.gz", std::env::consts::ARCH)
+    format!("fari-{}-{}.tar.gz", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 /// Archive comme celles des releases : un « programme » qui donne `version`.
@@ -58,8 +58,8 @@ fn version(fari: &Path) -> String {
 
 #[test]
 #[cfg_attr(
-    not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))),
-    ignore = "les programmes des releases sont pour Linux x86-64 et ARM64"
+    not(all(any(target_os = "linux", target_os = "macos"), any(target_arch = "x86_64", target_arch = "aarch64"))),
+    ignore = "les programmes des releases sont pour Linux et macOS, x86-64 et ARM64"
 )]
 fn mise_a_jour_de_bout_en_bout() {
     let d = std::env::temp_dir().join(format!("fari_mise_a_jour_{}", std::process::id()));

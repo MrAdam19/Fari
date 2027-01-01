@@ -2,8 +2,8 @@
 //! publiée sur GitHub.
 //!
 //! À chaque release, `.github/workflows/release.yml` compile Fari pour Linux
-//! et joint à la release `fari-linux-<arch>.tar.gz` et son empreinte
-//! `fari-linux-<arch>.tar.gz.sha256`. La mise à jour lit la dernière release,
+//! et macOS et joint à la release `fari-<système>-<arch>.tar.gz` et son
+//! empreinte (`.sha256`). La mise à jour lit la dernière release,
 //! télécharge l'archive de cette machine, vérifie l'empreinte, s'assure que
 //! le nouveau programme se lance et donne la bonne version, puis prend la
 //! place de l'ancien d'un seul coup (renommage) : jamais de programme à

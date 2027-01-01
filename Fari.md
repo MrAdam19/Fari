@@ -23,8 +23,9 @@ effectuées) est dans [`CHANGELOG.md`](CHANGELOG.md).
 - Programme autonome : `fari --empaqueter script.fari -o programme [--avec dossier]`
 - Tests : `cargo test --release`
 - Releases : `.github/workflows/release.yml` compile Fari pour Linux
-  (x86_64, aarch64, sur Ubuntu 22.04) et joint
-  `fari-linux-<arch>.tar.gz` + `.sha256` à chaque release publiée
+  (x86_64, aarch64, sur Ubuntu 22.04) et macOS (x86_64, aarch64), et joint
+  `fari-linux-<arch>.tar.gz`, `fari-macos-<arch>.tar.gz` et leurs `.sha256`
+  à chaque release publiée
 - Suite Fari : `./target/release/fari tests/fari/regression.fari`
   → doit afficher « ✓ TOUS LES TESTS PASSENT »
 - Fuzzing (parser) : `fuzz/` (`cargo-fuzz`, cible `parser`, nécessite la

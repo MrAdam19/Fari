@@ -34,6 +34,15 @@ est en préparation, pas encore intégrée
 Comment relire d'anciennes données, et lesquelles sont perdues :
 [`Fari.md`, « Chiffrement et mots de passe »](Fari.md#chiffrement-et-mots-de-passe).
 
+## Non publié — Fari prêt à l'emploi pour Mac
+
+- À partir de la prochaine version, chaque release joint aussi Fari complet
+  pour macOS, puce Apple et Intel : `fari-macos-aarch64.tar.gz`
+  et `fari-macos-x86_64.tar.gz`, chacun avec son `.sha256`.
+  `fari --mettre-a-jour` et `fari --empaqueter --cible macos-…` s'en servent.
+- Ces programmes ne sont pas notariés par Apple : téléchargés avec un
+  navigateur, ils sont bloqués par Gatekeeper.
+
 ## Non publié — « clef » dans les noms
 
 Fari écrit maintenant « clef » dans ses noms. **Les anciens noms en « cle »

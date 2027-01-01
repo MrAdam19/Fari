@@ -496,9 +496,9 @@ jobs:
 
   # Fari lui-même sur un Mac à puce Apple : le compiler, puis lancer ses
   # tests, sans fenêtre, ni son, ni micro, ni manette. N'y sont pas : les
-  # parties propres à Linux (manettes, ALSA, ports série, choix de X11), la
-  # mise à jour (pas de programme publié pour Mac) et tests/compilation.rs,
-  # qui suppose Linux (les programmes compilés pour Mac ont leurs tâches).
+  # parties propres à Linux (manettes, ALSA, ports série, choix de X11) et
+  # tests/compilation.rs, qui suppose Linux (les programmes compilés pour Mac
+  # ont leurs tâches).
   fari-macos:
     runs-on: macos-15
     timeout-minutes: 45
