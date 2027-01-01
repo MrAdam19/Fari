@@ -540,6 +540,29 @@ sous-ensemble typé (`quet x: entier`, `rend entier`, entiers typés
 64 bits) commun aux deux modes.
 Historique complet et daté : [`CHANGELOG.md`](CHANGELOG.md).
 
+### Défauts connus, pas encore corrigés
+Vérifiés sur la 2.34.0 ; les sources les ont aussi.
+
+- **Octets donnés à une fonction de texte** : elle travaille sur le mot
+  « Octets(4) » et non sur le contenu. Cela vaut pour `majuscules`,
+  `contient`, `remplacer`, les regex, `joindre`, `encoder_url`,
+  `xml_vers_chaine`…, pour `"a" + o` et pour `"{o}"`. Convertissez d'abord :
+  `octets_vers_texte(o)`.
+- **`octets(o)`, avec des octets ou une liste** : rend les octets du texte
+  affiché (« Octets(4) », « [1, 2] »).
+- **`determinant` et `inverse_matrice`** : une liste simple (`[1, 2, 3]`) ou des
+  lignes de longueurs différentes arrêtent Fari brutalement, sans erreur que
+  `assaier` puisse attraper. `determinant("abcd")` et `determinant(5)`
+  répondent `1.0`.
+- **`fibonacci_matriciel(n)` et `fibonacci_liste(n)`** : faux au-delà du nombre
+  `fibonacci(92)`. `fibonacci(n)` est juste.
+- **`mersenne_premiers(n)`** : ne finit pas si `n` est négatif ; donne un `7` en
+  trop à partir de `n = 67`.
+- **`json_texte` et les autres fonctions JSON** : ne finissent pas avec une liste
+  ou un dictionnaire qui se contient.
+- **Ensembles, `unique` et clefs d'un dictionnaire** : deux fonctions différentes
+  y sont confondues.
+
 ### Reste à faire (idées, ordre libre)
 - Bugs de design mineurs à préciser au fil de l'eau
 - Perf : bytecode (VM) si on veut aller plus loin que le gain d'interprète
