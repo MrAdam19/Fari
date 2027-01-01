@@ -1,5 +1,7 @@
 //! Chiffrement authentifié : `chiffrer_aes`, `dechiffrer_aes`, et la relecture
 //! des données de Fari 2.34.0 et plus ancien (`dechiffrer_aes_ancien`).
+//! Empreintes Argon2 des mots de passe (`hacher_mdp` et `verifier_mdp`, dans
+//! `system`).
 //!
 //! AES-256-GCM (bibliothèque `aes-gcm` de RustCrypto, déjà employée pour
 //! HTTPS) ; un mot de passe devient une clef par Argon2id (`argon2`, de
@@ -25,6 +27,8 @@
 
 use aes_gcm::aead::{AeadInOut, KeyInit, Nonce, Tag};
 use aes_gcm::Aes256Gcm;
+use argon2::password_hash::{self, phc::PasswordHash, PasswordHasher, PasswordVerifier};
+use argon2::{Algorithm, Argon2, Params, Version};
 
 use crate::error::{FariError, FariResult};
 use crate::value::Value;
@@ -41,9 +45,9 @@ const SCEAU: usize = 16;
 
 /// Réglages d'Argon2id : mémoire en Kio, passes, fils. Le minimum conseillé
 /// par l'OWASP (19 Mio, 2, 1), à ne pas changer sans un nouveau numéro de clef.
-pub(super) const ARGON2_MEMOIRE: u32 = 19 * 1024;
-pub(super) const ARGON2_PASSES: u32 = 2;
-pub(super) const ARGON2_FILS: u32 = 1;
+const ARGON2_MEMOIRE: u32 = 19 * 1024;
+const ARGON2_PASSES: u32 = 2;
+const ARGON2_FILS: u32 = 1;
 
 // ─── Clefs ────────────────────────────────────────────────────────────────────
 
@@ -74,16 +78,19 @@ fn lire_clef(v: &Value, nom: &str, line: usize) -> FariResult<Clef> {
 }
 
 /// Argon2id v1.3 avec les réglages du format 1.
+fn argon2id() -> Result<Argon2<'static>, argon2::Error> {
+    let reglages = Params::new(ARGON2_MEMOIRE, ARGON2_PASSES, ARGON2_FILS, Some(32))?;
+    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, reglages))
+}
+
 fn deriver(mdp: &[u8], sel: &[u8]) -> Result<[u8; 32], argon2::Error> {
-    let reglages = argon2::Params::new(ARGON2_MEMOIRE, ARGON2_PASSES, ARGON2_FILS, Some(32))?;
     let mut clef = [0; 32];
-    argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, reglages)
-        .hash_password_into(mdp, sel, &mut clef)?;
+    argon2id()?.hash_password_into(mdp, sel, &mut clef)?;
     Ok(clef)
 }
 
 /// Hasard du système d'exploitation, sans passer par `aleatoire_graine`.
-pub(super) fn hasard<const N: usize>(nom: &str, line: usize) -> FariResult<[u8; N]> {
+fn hasard<const N: usize>(nom: &str, line: usize) -> FariResult<[u8; N]> {
     use rand::RngCore;
     let mut octets = [0; N];
     rand::rngs::OsRng.try_fill_bytes(&mut octets)
@@ -259,6 +266,38 @@ fn est_un_affichage(s: &str) -> bool {
 /// début quand elle est finie. N'est pas une protection.
 pub(super) fn ou_exclusif(d: &[u8], clef: &[u8]) -> Vec<u8> {
     d.iter().zip(clef.iter().cycle()).map(|(a, b)| a ^ b).collect()
+}
+
+// ─── Empreintes de mots de passe ──────────────────────────────────────────────
+
+/// `$argon2id$v=19$m=19456,t=2,p=1$sel$empreinte`, le format habituel (« PHC »),
+/// avec un sel neuf.
+pub(super) fn empreinte_argon2(mdp: &[u8], line: usize) -> FariResult<String> {
+    let sel: [u8; SEL] = hasard("hacher_mdp", line)?;
+    let erreur = |e: &dyn std::fmt::Display| FariError::at(format!("hacher_mdp() : Argon2id impossible ({e})."), line);
+    argon2id().map_err(|e| erreur(&e))?.hash_password_with_salt(mdp, &sel)
+        .map(|e| e.to_string()).map_err(|e| erreur(&e))
+}
+
+/// Mémoire acceptée pour vérifier une empreinte venue d'ailleurs, et travail
+/// total (mémoire × passes), en Kio. 2 Gio est le plus grand réglage conseillé
+/// par la RFC 9106.
+const MEMOIRE_MAX: u32 = 2 * 1024 * 1024;
+const TRAVAIL_MAX: u64 = 16 * 1024 * 1024;
+
+/// Vérifie une empreinte `$argon2…` avec ses propres réglages. Illisible : faux.
+pub(super) fn verifier_argon2(mdp: &[u8], empreinte: &str, line: usize) -> FariResult<bool> {
+    let Ok(empreinte) = PasswordHash::new(empreinte) else { return Ok(false) };
+    let Ok(reglages) = Params::try_from(&empreinte) else { return Ok(false) };
+    if reglages.m_cost() > MEMOIRE_MAX || u64::from(reglages.m_cost()) * u64::from(reglages.t_cost()) > TRAVAIL_MAX {
+        return Err(FariError::at("verifier_mdp() : cette empreinte Argon2 demande trop de mémoire ou de calcul.", line));
+    }
+    match Argon2::default().verify_password(mdp, &empreinte) {
+        Ok(()) => Ok(true),
+        Err(password_hash::Error::OutOfMemory) =>
+            Err(FariError::at("verifier_mdp() : pas assez de mémoire pour vérifier cette empreinte Argon2.", line)),
+        Err(_) => Ok(false),
+    }
 }
 
 #[cfg(test)]

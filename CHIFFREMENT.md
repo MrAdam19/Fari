@@ -1,8 +1,8 @@
 # Chiffrement
 
-Protéger un texte ou un fichier par une clef ou un mot de passe, avec une
-méthode connue (AES-256-GCM) et des bibliothèques connues. Référence générale
-du langage : [`Fari.md`](Fari.md).
+Protéger un texte ou un fichier par une clef ou un mot de passe (AES-256-GCM),
+et garder les mots de passe d'un programme (Argon2id), avec des méthodes et des
+bibliothèques connues. Référence générale du langage : [`Fari.md`](Fari.md).
 
 > **⚠ Jusqu'à la version 2.34.0 comprise, `chiffrer_aes` n'était pas du
 > chiffrement** : un simple « ou exclusif » (XOR) avec la clef. Cette page
@@ -10,6 +10,10 @@ du langage : [`Fari.md`](Fari.md).
 > `chiffrer_aes` avec une version publiée, considérez ces données comme non
 > protégées et lisez
 > [« Données de la 2.34.0 ou d'avant »](#données-de-la-2340-ou-davant).
+>
+> **⚠ `hacher_mdp(mdp, sel)`, avec un sel choisi, ne convient pas pour garder
+> des mots de passe**, dans aucune version : elle fait un seul SHA-256. Employez
+> `hacher_mdp(mdp)`.
 
 Aucun spécialiste de la sécurité n'a relu ce module de Fari. Pour des données
 dont la fuite mettrait quelqu'un en danger, prenez un outil spécialisé.
@@ -128,6 +132,59 @@ Dans les cas perdus, `dechiffrer_aes_ancien` le dit au lieu de rendre un faux
 résultat. Donnez-lui la clef exactement comme dans l'ancien programme.
 
 La 2.34.0 ne peut pas lire les nouvelles données.
+
+## Mots de passe d'un programme
+
+Pour reconnaître quelqu'un, on ne garde jamais son mot de passe, seulement une
+**empreinte**, qui permet de le vérifier mais pas de le retrouver.
+
+```
+quet empreinte <- hacher_mdp("girafe-cactus-lanterne-9")    # à garder
+dist verifier_mdp("girafe-cactus-lanterne-9", empreinte)
+dist verifier_mdp("girafe", empreinte)
+```
+
+| Appel | Méthode | Pour garder des mots de passe ? |
+|---|---|---|
+| `hacher_mdp(mdp)` | Argon2id (19 Mio, 2 passes), sel au hasard | **oui** |
+| `hacher_mdp(mdp, sel)`, **avec un sel choisi** | l'ancienne : un seul SHA-256 | **non** |
+| `verifier_mdp(mdp, empreinte)` | celle de l'empreinte, ancienne ou nouvelle | |
+
+`clef_depuis_mdp` et `cle_depuis_mdp` sont d'autres noms de `hacher_mdp`.
+
+- **Ne choisissez pas le sel.** `hacher_mdp(mdp)` en tire un neuf et le range
+  dans l'empreinte : il n'y a rien d'autre à garder, et deux personnes qui ont
+  le même mot de passe ont des empreintes différentes.
+- **Avec un sel choisi, `hacher_mdp` garde l'ancien SHA-256**, pour que les
+  programmes qui recalculent une empreinte retrouvent la même. Ce calcul est
+  trop rapide : qui vole ces empreintes peut essayer un très grand nombre de mots
+  de passe. Ne l'employez pas dans un nouveau programme.
+- L'empreinte suit le format habituel d'Argon2
+  (`$argon2id$v=19$m=19456,t=2,p=1$sel$empreinte`, 97 caractères) : d'autres
+  programmes la lisent, et `verifier_mdp` lit les leurs.
+- Une empreinte illisible répond `faux`. Une empreinte Argon2 qui demande plus
+  de 2 Gio de mémoire, ou un calcul démesuré, est une erreur.
+
+### Remplacer les empreintes de la 2.34.0 ou d'avant
+
+Elles étaient toutes en SHA-256, avec ou sans sel choisi. `verifier_mdp` les
+lit toujours. On ne peut pas les convertir sans le mot de passe ; on les
+remplace donc quand la personne se connecte :
+
+```
+quet empreinte <- hacher_mdp("motdepasse", "sel")       # une ancienne
+quet saisi <- "motdepasse"
+
+si verifier_mdp(saisi, empreinte):
+    si non empreinte.commence_par("$argon2id$"):
+        empreinte <- hacher_mdp(saisi)                  # à enregistrer
+    ci fine
+    dist "bienvenue"
+ci fine
+dist empreinte.commence_par("$argon2id$")
+```
+
+La 2.34.0 répond `faux` aux nouvelles empreintes.
 
 ## Ce que le chiffrement ne fait pas
 

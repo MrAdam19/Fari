@@ -90,26 +90,37 @@ pub fn generer_token(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     Ok(Value::Str(hash[..len.min(hash.len())].to_string()))
 }
 
+/// `hacher_mdp(mdp)` : empreinte Argon2id, sel au hasard.
+/// `hacher_mdp(mdp, sel)` : `sel$SHA-256(sel + mdp)`, comme dans toutes les
+/// versions publiées jusqu'à la 2.34.0. Trop rapide pour garder des mots de
+/// passe ; conservé parce que des programmes recalculent cette empreinte.
 pub fn hacher_mdp(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    use sha2::{Sha256, Digest};
-    let pwd = str_arg(&args, 0, "hacher_mdp", line)?;
-    let salt = args.get(1).map(|v| v.to_display())
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let mut h = Sha256::new();
-    h.update(format!("{}{}", salt, pwd).as_bytes());
-    Ok(Value::Str(format!("{}${:x}", salt, h.finalize())))
+    match args.as_slice() {
+        [] => Err(FariError::at("hacher_mdp(): argument requis.", line)),
+        [mdp] => super::chiffrement::empreinte_argon2(&octets_de(mdp), line).map(Value::Str),
+        [mdp, sel, ..] => {
+            let (mdp, sel) = (mdp.to_display(), sel.to_display());
+            Ok(Value::Str(format!("{sel}${}", sha256_sale(&sel, &mdp))))
+        }
+    }
 }
 
+/// `verifier_mdp(mdp, empreinte)` : une empreinte Argon2 (celles de
+/// `hacher_mdp(mdp)` ou d'un autre programme) ou `sel$SHA-256`. Une empreinte
+/// illisible répond `faux`.
 pub fn verifier_mdp(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    use sha2::{Sha256, Digest};
     let pwd = str_arg(&args, 0, "verifier_mdp", line)?;
     let hashed = str_arg(&args, 1, "verifier_mdp", line)?;
-    let parts: Vec<&str> = hashed.splitn(2, '$').collect();
-    if parts.len() != 2 { return Ok(Value::Bool(false)); }
-    let (salt, hash) = (parts[0], parts[1]);
-    let mut h = Sha256::new();
-    h.update(format!("{}{}", salt, pwd).as_bytes());
-    Ok(Value::Bool(format!("{:x}", h.finalize()) == hash))
+    if hashed.starts_with("$argon2") {
+        return super::chiffrement::verifier_argon2(&octets_de(&args[0]), &hashed, line).map(Value::Bool);
+    }
+    // Le dernier « $ » : un sel choisi peut en contenir.
+    Ok(Value::Bool(hashed.rsplit_once('$').is_some_and(|(sel, hash)| sha256_sale(sel, &pwd) == hash)))
+}
+
+fn sha256_sale(sel: &str, mdp: &str) -> String {
+    use sha2::{Sha256, Digest};
+    format!("{:x}", Sha256::new().chain_update(sel).chain_update(mdp).finalize())
 }
 
 /// Les octets eux-mêmes, ou ceux du texte que `dist` affiche.

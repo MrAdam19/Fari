@@ -52,7 +52,7 @@ hmac       = "0.12"
 # Chiffrement (src/builtins/chiffrement.rs) : bibliothèques de RustCrypto ;
 # aes-gcm est déjà là pour HTTPS, à la même version.
 aes-gcm    = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
-argon2     = { version = "0.6", default-features = false, features = ["alloc"] }
+argon2     = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
 indexmap   = "2"
 # SQL compatible SQLite (mêmes fichiers .db) en Rust : Turso, sans SQLite en C
 # (voir src/bd.rs). Version figée : préversion.

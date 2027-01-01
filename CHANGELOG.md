@@ -7,7 +7,8 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 ## ⚠ Sécurité — `chiffrer_aes` ne protège pas vos données
 
 **Toutes les versions publiées sont concernées, de la 2.24.0 à la 2.34.0.**
-Aucune ne corrige encore ce problème ; les sources, si (section suivante).
+Aucune ne corrige encore ce problème ; les sources, si (deux sections
+suivantes).
 
 - **`chiffrer_aes` et `dechiffrer_aes` n'utilisent pas AES.** Elles font un
   simple « ou exclusif » (XOR) avec la clef, comme `chiffrer_xor` : la clef
@@ -17,6 +18,8 @@ Aucune ne corrige encore ce problème ; les sources, si (section suivante).
 - **`hacher_mdp` et `cle_depuis_mdp` ne conviennent pas pour enregistrer des
   mots de passe**, avec ou sans sel choisi : elles font un seul calcul
   SHA-256, beaucoup trop rapide.
+  **Avec un sel choisi, `hacher_mdp(mdp, sel)` garde ce SHA-256 dans les
+  sources aussi**, pour ne rien casser : sans sel, elle emploie Argon2id.
 - **Si vous vous en êtes servi** : gardez vos originaux, considérez ces données
   comme non protégées et changez les mots de passe concernés.
 
@@ -66,6 +69,38 @@ dist dechiffrer_aes(secret, clef)
 - une clef vide, `nul`, décimale, ou une liste, est refusée ; des octets
   doivent être 32 ;
 - la 2.34.0 ne lit pas les nouvelles données.
+
+## Non publié — Mots de passe : Argon2id
+
+`hacher_mdp(mdp)` donne maintenant une empreinte Argon2id (19 Mio, 2 passes, le
+minimum conseillé par l'OWASP), avec un sel au hasard rangé dedans. Référence :
+[`CHIFFREMENT.md`](CHIFFREMENT.md#mots-de-passe-dun-programme).
+
+```
+quet empreinte <- hacher_mdp("girafe-cactus-lanterne-9")
+dist verifier_mdp("girafe-cactus-lanterne-9", empreinte)
+```
+
+- **⚠ Avec un sel choisi, rien ne change** : `hacher_mdp(mdp, sel)` et
+  `clef_depuis_mdp(mdp, sel)` gardent l'ancien SHA-256, pour que les programmes
+  qui recalculent une empreinte retrouvent la même. **Elles ne conviennent pas
+  pour garder des mots de passe.** Ne choisissez pas le sel.
+- **`verifier_mdp`** lit les deux sortes d'empreintes, et celles qu'un autre
+  programme a faites avec Argon2. Les anciennes se remplacent quand la personne
+  se connecte ; la page montre comment.
+- **Corrigé** : `verifier_mdp` répondait toujours `faux` quand le sel choisi
+  contenait un « $ ».
+- **Corrigé** : un mot de passe donné en octets à `hacher_mdp(mdp)` était pris
+  pour le mot « Octets(8) ».
+
+**Ce qui change un ancien programme** :
+
+- l'empreinte de `hacher_mdp(mdp)` s'écrit autrement (97 caractères au lieu de
+  101) ; un programme qui la découpe au premier « $ » est à revoir ;
+- `hacher_mdp(mdp)`, et `verifier_mdp` avec une empreinte Argon2id, demandent
+  19 Mio de mémoire et un peu de temps (0,06 s sur un Chromebook) ;
+- la 2.34.0 répond `faux` aux nouvelles empreintes : mettez à jour tous les
+  ordinateurs qui partagent les mêmes comptes.
 
 ## Non publié — « clef » dans les noms
 

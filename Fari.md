@@ -178,15 +178,25 @@ régression pour chaque fonctionnalité/correction (dans
 > donnée personnelle.** Aucune version publiée ne corrige encore ce problème ;
 > les sources, si.
 >
-> **`hacher_mdp` et `cle_depuis_mdp` (`clef_depuis_mdp`) ne conviennent pas
-> non plus pour enregistrer des mots de passe**, avec ou sans sel choisi :
+> **`hacher_mdp` et `cle_depuis_mdp` ne conviennent pas non plus pour
+> enregistrer des mots de passe** avec ces versions, avec ou sans sel choisi :
 > elles font un seul calcul SHA-256, si rapide qu'une personne qui vole les
 > empreintes peut essayer un très grand nombre de mots de passe.
+> **Avec un sel choisi, `hacher_mdp(mdp, sel)` garde ce SHA-256 dans les
+> sources aussi**, pour ne pas casser les programmes qui recalculent une
+> empreinte : ne l'employez pas pour des mots de passe, même après une mise à
+> jour.
 
-**Dans les sources** (pas encore publié), `chiffrer_aes(donnees, clef)` est un
-vrai AES-256-GCM, qui refuse une mauvaise clef et des données modifiées ;
-`dechiffrer_aes_ancien(donnees, clef)` relit ce que la 2.34.0 ou une version
-d'avant a chiffré. Tout est dans [`CHIFFREMENT.md`](CHIFFREMENT.md).
+**Dans les sources** (pas encore publié) :
+
+- `chiffrer_aes(donnees, clef)` est un vrai AES-256-GCM, qui refuse une
+  mauvaise clef et des données modifiées ; `dechiffrer_aes_ancien(donnees,
+  clef)` relit ce que la 2.34.0 ou une version d'avant a chiffré ;
+- `hacher_mdp(mdp)`, **sans sel**, donne une empreinte Argon2id, avec un sel au
+  hasard rangé dedans ; `verifier_mdp(mdp, empreinte)` lit les nouvelles et les
+  anciennes.
+
+Tout est dans [`CHIFFREMENT.md`](CHIFFREMENT.md).
 
 **Si vous vous êtes servi de `chiffrer_aes` avec une version publiée** :
 

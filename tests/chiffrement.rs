@@ -1,5 +1,6 @@
 //! Chiffrement : AES-256-GCM, relecture des données de Fari 2.34.0 et plus
-//! ancien (qui étaient un simple XOR), octets et base64.
+//! ancien (qui étaient un simple XOR), octets et base64, empreintes de mots de
+//! passe.
 //!
 //! Les données « d'avant » ont été écrites par le programme publié 2.34.0 ;
 //! celles du format actuel, par OpenSSL (Argon2id) et Node (AES-256-GCM), sans
@@ -314,6 +315,94 @@ fn base64_travaille_sur_les_vrais_octets() {
     assert_eq!(message("base64_vers_octets(octets(\"AAAA\"))\n", &[]), "Ligne 1 — base64_vers_octets(texte) : un texte est attendu.");
 }
 
+// ─── Mots de passe ────────────────────────────────────────────────────────────
+
+/// Empreintes calculées par OpenSSL pour « motdepasse » et le sel a0a1…af.
+const PAR_OPENSSL: [&str; 3] = [
+    "$argon2id$v=19$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$Uy5fADtzPIxVD4fyVaFiDhfAlypfrd6mY1ZkWJQf5Fc",
+    "$argon2id$v=19$m=8192,t=1,p=1$oKGio6SlpqeoqaqrrK2urw$0DipTtTxcPLC5PAsUuQWl0r+9dtPMpm4SInEOdszMBA",
+    "$argon2id$v=19$m=65536,t=3,p=4$oKGio6SlpqeoqaqrrK2urw$kPwsXOZg5UWiNx4DUK1qLK1qaMGL23NmaSG72ZcAd5Q",
+];
+
+#[test]
+fn une_empreinte_sans_sel_choisi_est_argon2id() {
+    for nom in ["hacher_mdp", "clef_depuis_mdp", "cle_depuis_mdp"] {
+        let s = sortie(&format!(
+            "quet e <- {nom}(\"mot de passe ☀\")\n\
+             dist e\n\
+             dist(verifier_mdp(\"mot de passe ☀\", e), verifier_mdp(\"mot de passe\", e), e = {nom}(\"mot de passe ☀\"))\n"), &[]);
+        let (e, reste) = s.split_once('\n').unwrap();
+        assert!(e.starts_with("$argon2id$v=19$m=19456,t=2,p=1$") && e.len() == 97, "{e}");
+        assert_eq!(reste, "vrai faux faux\n");
+    }
+}
+
+#[test]
+fn verifie_les_empreintes_d_un_autre_programme() {
+    for e in PAR_OPENSSL {
+        assert_eq!(sortie(&format!("dist(verifier_mdp(\"motdepasse\", \"{e}\"), verifier_mdp(\"motdepassf\", \"{e}\"))\n"), &[]),
+            "vrai faux\n", "{e}");
+    }
+}
+
+/// Avec un sel choisi, le résultat est celui des versions publiées (écrit ici
+/// par la 2.34.0), et les empreintes d'avant se vérifient toujours.
+#[test]
+fn les_anciennes_empreintes_marchent_toujours() {
+    let choisi = "sel$8112412953782d561563f0b65375a9ca9f848a76c6351f384e7a728c2eeee4f3";
+    let hasard = "39dbebec-acf7-499c-8bb2-960e3ff52b74$3b567fda7d8d1ee414ea057476482c33a81f536082bded54877fb67b64bb244d";
+    assert_eq!(sortie(&format!(
+        "dist(hacher_mdp(\"motdepasse\", \"sel\") = \"{choisi}\", clef_depuis_mdp(\"motdepasse\", \"sel\") = \"{choisi}\")\n\
+         dist(verifier_mdp(\"motdepasse\", \"{choisi}\"), verifier_mdp(\"autre\", \"{choisi}\"))\n\
+         dist(verifier_mdp(\"motdepasse\", \"{hasard}\"), verifier_mdp(\"autre\", \"{hasard}\"))\n"), &[]),
+        "vrai vrai\nvrai faux\nvrai faux\n");
+    // Un sel choisi qui contient « $ » : la 2.34.0 répondait toujours faux.
+    assert_eq!(sortie("quet e <- hacher_mdp(\"motdepasse\", \"a$b\")\n\
+        dist(e = \"a$b$6d02b53ded470852f37b87dae22480cdbaa1cbff3690cb6e0880f4fb5acd6701\", verifier_mdp(\"motdepasse\", e), verifier_mdp(\"non\", e))\n", &[]),
+        "vrai vrai faux\n");
+}
+
+/// Ce que conseille la documentation : à la connexion, remplacer l'ancienne.
+#[test]
+fn passer_une_ancienne_empreinte_a_argon2id() {
+    assert_eq!(sortie(
+        "quet e <- hacher_mdp(\"motdepasse\", \"sel\")\n\
+         si verifier_mdp(\"motdepasse\", e) et non e.commence_par(\"$argon2id$\"):\n\
+         \x20   e <- hacher_mdp(\"motdepasse\")\n\
+         ci fine\n\
+         dist(e.commence_par(\"$argon2id$\"), verifier_mdp(\"motdepasse\", e))\n", &[]),
+        "vrai vrai\n");
+}
+
+/// Une empreinte abîmée ou inconnue ne correspond à aucun mot de passe.
+#[test]
+fn une_empreinte_illisible_repond_faux() {
+    for e in ["", "abc", "$", "$argon2id$", "$argon2id$v=19$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw", "$argon2id$v=19$m=1,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$Uy5fADtzPIxVD4fyVaFiDhfAlypfrd6mY1ZkWJQf5Fc",
+              "$argon2x$v=19$m=19456,t=2,p=1$oKGio6SlpqeoqaqrrK2urw$Uy5fADtzPIxVD4fyVaFiDhfAlypfrd6mY1ZkWJQf5Fc", "$2b$12$abcdefghijklmnopqrstuv"] {
+        assert_eq!(sortie(&format!("dist verifier_mdp(\"motdepasse\", \"{e}\")\n"), &[]), "faux\n", "{e}");
+    }
+}
+
+/// Une empreinte fabriquée ne peut pas réclamer toute la mémoire ou des
+/// heures de calcul.
+#[test]
+fn des_reglages_demesures_sont_refuses() {
+    for r in ["m=4194304,t=2,p=1", "m=19456,t=4000000000,p=1", "m=1048576,t=64,p=1"] {
+        assert_eq!(message(&format!(
+            "verifier_mdp(\"a\", \"$argon2id$v=19${r}$oKGio6SlpqeoqaqrrK2urw$Uy5fADtzPIxVD4fyVaFiDhfAlypfrd6mY1ZkWJQf5Fc\")\n"), &[]),
+            "Ligne 1 — verifier_mdp() : cette empreinte Argon2 demande trop de mémoire ou de calcul.", "{r}");
+    }
+}
+
+/// Un mot de passe en octets est pris pour ses octets, pas pour « Octets(8) ».
+#[test]
+fn un_mot_de_passe_en_octets() {
+    assert_eq!(sortie(
+        "quet e <- hacher_mdp(octets(\"12345678\"))\n\
+         dist(verifier_mdp(octets(\"12345678\"), e), verifier_mdp(\"12345678\", e), verifier_mdp(octets(\"abcdefgh\"), e))\n", &[]),
+        "vrai vrai faux\n");
+}
+
 // ─── Documentation ────────────────────────────────────────────────────────────
 
 /// Chaque programme de CHIFFREMENT.md marche tel quel, seul, dans un dossier
@@ -337,6 +426,8 @@ fn les_programmes_de_la_documentation_marchent() {
         "rendez-vous à midi\n",
         "été\nété\n",
         "été à Noël ☀\nvrai\n",
+        "vrai\nfaux\n",
+        "bienvenue\nvrai\n",
     ]);
 }
 
