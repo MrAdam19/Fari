@@ -347,9 +347,9 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
     pub(super) fn methode_dict(&mut self, o: Val, methode: &str, args: &'p [Expr], utilise: bool) -> Result<Val, Erreur> {
         let e = self.valeur_du_dict(o.local);
         let (nom, permis): (&str, &[usize]) = match methode {
-            "cles" | "keys" => ("cles", &[0]),
+            "clefs" | "cles" | "keys" => ("clefs", &[0]),
             "valeurs" | "values" => ("valeurs", &[0]),
-            "contient" | "contains" | "a_cle" => ("contient", &[1]),
+            "contient" | "contains" | "a_clef" | "a_cle" => ("contient", &[1]),
             "obtenir" | "get" => ("obtenir", &[1, 2]),
             "retirer" | "supprimer" => ("retirer", &[1]),
             "definir" | "set" => ("definir", &[2]),
@@ -390,7 +390,7 @@ impl<'s, 'a, 'p> Corps<'s, 'a, 'p> {
         }
         let lieu = Lieu::Variable { nom: self.texte(methode) };
         match (nom, args) {
-            ("cles", []) => {
+            ("clefs", []) => {
                 let dst = self.f.local(Type::Liste(fir::Element::Texte));
                 self.emettre(Instr::ClesDict { dst, dict: o.local });
                 self.sans_type.insert(dst, SansType::Homogene);

@@ -1216,9 +1216,9 @@ pub fn cookie_mettre(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 // ─── localStorage ───────────────────────────────────────────────────────────
 
-/// `stockage(cle)` — lit `localStorage[cle]` (ou `nul`).
+/// `stockage(clef)` — lit `localStorage[clef]` (ou `nul`).
 pub fn stockage(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let cle = arg_str(&args, 0, "stockage(cle)", line)?;
+    let cle = arg_str(&args, 0, "stockage(clef)", line)?;
     with_tab(line, |tab| {
         let r = tab.evaluate(&format!("localStorage.getItem({})", js_str(&cle)), false)
             .map_err(|e| FariError::at(format!("Navigateur : lecture localStorage échouée : {e}"), line))?;
@@ -1229,10 +1229,10 @@ pub fn stockage(args: Vec<Value>, line: usize) -> FariResult<Value> {
     })
 }
 
-/// `stockage_mettre(cle, valor)` — écrit `localStorage[cle] = valor`.
+/// `stockage_mettre(clef, valor)` — écrit `localStorage[clef] = valor`.
 pub fn stockage_mettre(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let cle = arg_str(&args, 0, "stockage_mettre(cle, valor)", line)?;
-    let valor = arg_str(&args, 1, "stockage_mettre(cle, valor)", line)?;
+    let cle = arg_str(&args, 0, "stockage_mettre(clef, valor)", line)?;
+    let valor = arg_str(&args, 1, "stockage_mettre(clef, valor)", line)?;
     with_tab(line, |tab| {
         tab.evaluate(&format!("localStorage.setItem({}, {})", js_str(&cle), js_str(&valor)), false)
             .map_err(|e| FariError::at(format!("Navigateur : écriture localStorage échouée : {e}"), line))?;

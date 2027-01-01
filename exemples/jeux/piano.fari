@@ -83,7 +83,7 @@ in quant jeu_image():
         quet n <- note_sous_souris()
         si n != nul: jouer(n)
     ci fine
-    por cadhuna k in etat["lumiere"].cles():
+    por cadhuna k in etat["lumiere"].clefs():
         etat["lumiere"][k] <- etat["lumiere"][k] - dt
     ci fine
     # Lecture de l'enregistrement en cours.

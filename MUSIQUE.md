@@ -274,9 +274,10 @@ dist morceau("p do3:1 ré cresc mi fa | f sol:2^ sol:1! sol@ |").notation  # →
 ### Réglages
 
 Au début (ou en cours de route) : `tempo:120` (ou `♩=120`), `mesure:6/8`
-(ou simplement `6/8`), `tonalite:ré_mineur`, `octave:4` (octave de la
-première note écrite sans octave), `instrument:violon`, `titre:Mon_air`
-(`_` pour les espaces). Un `%` commence un commentaire.
+(ou simplement `6/8`), `tonalite:ré_mineur` (ou `clef_de:ré_mineur`),
+`octave:4` (octave de la première note écrite sans octave),
+`instrument:violon`, `titre:Mon_air` (`_` pour les espaces). Un `%` commence
+un commentaire.
 
 ### Plusieurs voix
 
@@ -326,7 +327,10 @@ dist m.instruments                    # → [instrument « violon », instrument
 ```
 
 Options de piste : `instrument`, `volume` (0 à 4), `pan` (−1 gauche à 1
-droite), `muette`, `effets`, `octave`, `mesure`, `force` ou `nuance`.
+droite), `muette`, `effets`, `octave`, `mesure`, `force` ou `nuance`, et
+`clef`, celle de la partition : `"sol"`, `"sol8"`, `"fa"`, `"fa8"`,
+`"ut3"`, `"ut4"` ou `"percussion"` (sans elle, Fari choisit d'après les
+notes et l'instrument ; `cle`, l'ancien nom, reste accepté).
 Options de morceau : `tempo`, `mesure`, `tonalite`, `titre`,
 `compositeur`.
 

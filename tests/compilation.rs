@@ -1962,6 +1962,32 @@ fn dictionnaires_methodes() {
         "[\"a\", \"b\", \"c\"] [\"a\", \"b\", \"c\"] [1, 2, 3] [1, 2, 3] [[\"a\", 1], [\"b\", 2], [\"c\", 3]] [[\"a\", 1], [\"b\", 2], [\"c\", 3]]\nvrai faux vrai 3 3\n1 nul 0 2\n2 nul {a: 1, c: 3}\n{a: 10, c: 3, b: 20, vide: nul}\n{a: 10, c: 30, b: 20, vide: nul, d: 4, e: 5}\n10 copie vrai\n{l: [1, 2]}\n{} 0\nfaux\nvrai 5 5 {}\n");
 }
 
+/// `clefs` et `a_clef`, noms principaux, et leurs anciens noms `cles` et
+/// `a_cle` : les mêmes méthodes, avec la runtime.
+#[test]
+fn dictionnaires_clefs_et_cles() {
+    identique("dict_clefs",
+        "quet d <- {\"b\": 2, \"a\": 1, 3: nul}\ndist(d.clefs(), d.cles(), d.keys(), d.clefs() = d.cles())\n\
+         dist(d.a_clef(\"a\"), d.a_cle(\"a\"), d.a_clef(3), d.a_cle(\"z\"), d.a_clef(\"z\"))\n\
+         quet l: liste[texte] <- d.clefs()\nl.ajouter(\"c\")\nquet m: liste[texte] <- d.cles()\nm.ajouter(\"c\")\n\
+         dist(l = m, l, d)\npor cadhuna k in d.clefs():\n    d.retirer(k)\nci fine\ndist(d, d.clefs())\n",
+        "[\"b\", \"a\", \"3\"] [\"b\", \"a\", \"3\"] [\"b\", \"a\", \"3\"] vrai\nvrai vrai vrai faux faux\n\
+         vrai [\"b\", \"a\", \"3\", \"c\"] {b: 2, a: 1, 3: nul}\n{} []\n");
+}
+
+/// Les fonctions en « clef » ont les mêmes limites que leurs anciens noms :
+/// refusées avec le nom écrit, et une fonction du programme passe avant.
+#[test]
+fn fonctions_clef_a_la_compilation() {
+    for nom in ["config_clefs", "config_cles", "generer_clef_aes", "generer_cle_aes", "clef_depuis_mdp", "cle_depuis_mdp",
+                "rsa_generer_clefs", "rsa_generer_cles"] {
+        refuse(&format!("predefinie_{nom}"), &format!("dist {nom}(\"a\")\n"), &format!("la fonction prédéfinie « {nom} »"));
+    }
+    identique("fonction_clef_du_programme",
+        "savir config_clefs(x):\n    rendre x + 1\nci fine\nquet clefs <- [1]\nquet clef <- 2\ndist(config_clefs(1), clefs, clef)\n",
+        "2 [1] 2\n");
+}
+
 #[test]
 fn dictionnaires_parcours() {
     // Parcours (clés ; paires avec deux variables), compréhensions de dictionnaire.

@@ -66,12 +66,12 @@ pub fn fonction_creatrice(nom: &str) -> bool {
 }
 
 /// Méthodes qui rendent toujours une liste neuve (`l.copier()`,
-/// `l.sous_liste(a, b)`, `t.diviser(" ")`, `d.cles()`…).
+/// `l.sous_liste(a, b)`, `t.diviser(" ")`, `d.clefs()`…).
 pub fn methode_creatrice(nom: &str) -> bool {
     matches!(
         nom,
-        "copier" | "copy" | "sous_liste" | "slice" | "diviser" | "split" | "lignes" | "mots" | "cles" | "keys"
-            | "valeurs" | "values"
+        "copier" | "copy" | "sous_liste" | "slice" | "diviser" | "split" | "lignes" | "mots" | "clefs" | "cles"
+            | "keys" | "valeurs" | "values"
     )
 }
 

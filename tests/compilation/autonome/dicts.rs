@@ -27,6 +27,29 @@ fn dicts_verifies(nom: &str, source: &str) -> Execution {
     r
 }
 
+/// `clefs` et `a_clef`, noms principaux, et leurs anciens noms `cles` et
+/// `a_cle`, sans runtime.
+#[test]
+#[cfg_attr(fari_test_macos, ignore = "niveau 4 : pas encore pour macOS")]
+fn clefs_et_cles_sans_runtime() {
+    let r = dicts_verifies("clefs", r#"quet d: dict[texte, entier] <- {"b": 2, "a": 1}
+dist(d.clefs(), d.cles(), d.keys(), d.clefs() = d.cles())
+dist(d.a_clef("a"), d.a_cle("a"), d.a_clef("z"), d.a_cle("z"), d.contient("a"))
+quet l: liste[texte] <- d.clefs()
+l.ajouter("c")
+quet m: liste[texte] <- d.cles()
+m.ajouter("c")
+dist(l = m, l, d)
+por cadhuna k in d.clefs():
+    si d.a_clef(k): d.retirer(k)
+ci fine
+dist(d, longueur(d.clefs()))
+"#);
+    assert_eq!(r.sortie, "[\"b\", \"a\"] [\"b\", \"a\"] [\"b\", \"a\"] vrai\nvrai vrai faux faux vrai\n\
+                          vrai [\"b\", \"a\", \"c\"] {b: 2, a: 1}\n{} 0\n");
+    assert_eq!(r.code, Some(0), "{}", r.erreurs);
+}
+
 /// Chaque opération, avec chaque type de valeurs simples.
 const DICTS: &str = r#"quet e: dict[texte, entier] <- {"b": 2, "a": 1, "été ☀": 3}
 quet r: dict[texte, reel] <- {"x": 1.5, "nul": -0.0, "g": 1e20}
@@ -691,6 +714,8 @@ fn autonome_dicts_refus() {
         ("arite", format!("{d}d.retirer()\n"), "Ligne 2 — « retirer » avec 0 argument : sans runtime, il en faut un seul (la clé)."),
         ("arite_definir", format!("{d}d.definir(\"a\")\n"), "Ligne 2 — « definir » avec 1 argument : sans runtime, il en faut deux (la clé, puis la valeur)."),
         ("arite_cles", format!("{d}dist(d.cles(1))\n"), "Ligne 2 — « cles » avec 1 argument : sans runtime, il n'en faut aucun."),
+        ("arite_clefs", format!("{d}dist(d.clefs(1))\n"), "Ligne 2 — « clefs » avec 1 argument : sans runtime, il n'en faut aucun."),
+        ("arite_a_clef", format!("{d}dist(d.a_clef())\n"), "Ligne 2 — « a_clef » avec 0 argument : sans runtime, il en faut un seul (la clé)."),
         ("vider_sans_type", "{\"a\": 1}.vider()\n".into(), "Ligne 1 — « vider » d'un dictionnaire sans type"),
         ("plus", format!("{d}dist(d + d)\n"), "Ligne 2 — ce calcul avec un dictionnaire et une valeur « dict[texte, entier] » : pas encore pris en charge sans runtime (niveau 4). Écrivez « a.mettre_a_jour(b) »."),
         ("plus_liste", format!("{d}dist([1] + d)\n"), "Ligne 2 — ce calcul avec un dictionnaire et une valeur « liste[entier] »"),

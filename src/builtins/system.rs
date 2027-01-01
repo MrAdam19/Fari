@@ -114,7 +114,7 @@ pub fn dechiffrer_xor(args: Vec<Value>, line: usize) -> FariResult<Value> {
 }
 
 /// Hasard du système (voir `generer_mdp`).
-pub fn generer_cle_aes(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
+pub fn generer_clef_aes(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let key: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
     use base64::Engine;
     Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(&key)))

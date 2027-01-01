@@ -151,7 +151,7 @@ pub fn trier_valeurs(v: Vec<Value>) -> FariResult<Vec<Value>> {
 pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Value> {
     if let Value::Dict(d) = obj {
         match method {
-            "cles" | "keys" => {
+            "clefs" | "cles" | "keys" => {
                 let keys: Vec<Value> = d.0.verrou().keys().cloned().map(Value::Str).collect();
                 Ok(Value::List(FariList::nouvelle(keys)))
             }
@@ -165,7 +165,7 @@ pub fn dict_method(obj: Value, method: &str, args: Vec<Value>) -> FariResult<Val
                 }).collect();
                 Ok(Value::List(FariList::nouvelle(pairs)))
             }
-            "contient" | "contains" | "a_cle" => {
+            "contient" | "contains" | "a_clef" | "a_cle" => {
                 let k = args.first().map(|v| v.to_display()).unwrap_or_default();
                 Ok(Value::Bool(d.0.verrou().contains_key(&k)))
             }

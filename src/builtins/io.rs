@@ -742,9 +742,10 @@ pub fn builtin_config_obtenir(args: Vec<Value>, line: usize) -> FariResult<Value
     let found = d.0.verrou().get(&key).cloned();
     Ok(found.unwrap_or(default))
 }
-pub fn builtin_config_cles(args: Vec<Value>, line: usize) -> FariResult<Value> {
+/// `nom` : `config_clefs`, ou `config_cles`, son ancien nom.
+pub fn builtin_config_clefs(nom: &str, args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Dict(d)) = args.first() {
         let keys: Vec<Value> = d.0.verrou().keys().cloned().map(Value::Str).collect();
         Ok(Value::List(FariList::nouvelle(keys)))
-    } else { Err(FariError::at("config_cles(): config (dict) requise.", line)) }
+    } else { Err(FariError::at(format!("{nom}(): config (dict) requise."), line)) }
 }

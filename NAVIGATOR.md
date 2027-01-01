@@ -88,8 +88,8 @@ Réseau, cookies, stockage, défilement (forme fonction) :
 | `cookies()`                    | Liste des cookies (`{nom, valor, domeni}`)                    | liste            |
 | `cookie(nom)`                  | Valeur d'un cookie                                            | texte (ou `nul`) |
 | `cookie_mettre(nom, valor)`    | Définit un cookie sur l'URL courante                          | `vrai`           |
-| `stockage(cle)`                | Lit `localStorage[cle]`                                       | texte (ou `nul`) |
-| `stockage_mettre(cle, valor)`  | Écrit `localStorage[cle]`                                     | `vrai`           |
+| `stockage(clef)`               | Lit `localStorage[clef]`                                      | texte (ou `nul`) |
+| `stockage_mettre(clef, valor)` | Écrit `localStorage[clef]`                                    | `vrai`           |
 | `desfila(x, y)`                | Fait défiler la fenêtre jusqu'à (x, y)                        | `vrai`           |
 | `desfila_vers(selecteur)`      | Fait défiler jusqu'à l'élément (`scrollIntoView`)            | `vrai`           |
 

@@ -175,7 +175,7 @@ régression pour chaque fonctionnalité/correction (dans
   inline : `si cond: body`
 - Boucles : `in quant cond: …` / `de i <- 1 jusques a 10: …` /
   `por cadhuna v in liste: …` (+ destructuration :
-  `por cadhuna cle, val in dict:`) — fin par `ci fine`. `de i: entier <- 1
+  `por cadhuna clef, val in dict:`) — fin par `ci fine`. `de i: entier <- 1
   jusques a 10:` fait de `i` un entier typé (voir plus bas)
 - Fonction : `savir nom(a, b=defaut): … ci fine` ; lambda :
   `savir(x): expr`. Une fonction garde une copie des variables telles
@@ -247,7 +247,7 @@ régression pour chaque fonctionnalité/correction (dans
   type.** À un endroit annoté, ce qui crée une liste la crée typée :
   littéral, `[]`, compréhension, `+`, `*`, tranche, `copier()`,
   `sous_liste()`, et les prédéfinies qui rendent une liste neuve
-  (`intervalle`, `trier`, `mots`, `diviser`, `cles()`…) ; chaque élément est
+  (`intervalle`, `trier`, `mots`, `diviser`, `clefs()`…) ; chaque élément est
   vérifié, sans conversion (`2` n'entre pas dans une `liste[reel]`, un
   entier au-delà de 64 bits pas dans une `liste[entier]`) : « Variable 'm' :
   élément 2 — type 'entier' attendu, reçu 'texte' (valeur : a). ». Une liste
@@ -396,6 +396,17 @@ régression pour chaque fonctionnalité/correction (dans
   `(?=…)`) ; `trier_alphabetique` pour l'ordre du dictionnaire ;
   encodages UTF-8, latin-1, Windows-1252, UTF-16. Référence :
   [`TEXTE.md`](TEXTE.md)
+- « clef » dans les noms : `d.clefs()`, `d.a_clef(k)`,
+  `config_clefs(config)`, `clef_depuis_mdp(mdp, sel)`,
+  `generer_clef_aes()`, `rsa_generer_clefs()` (réservé : erreur qui renvoie
+  à `hmac_signer`), le réglage `clef_de:` d'un texte musical, l'option
+  `clef` d'une piste et le champ `clef` d'un widget de `gui_fenetre`. Les
+  anciens noms en « cle » (`cles`, `a_cle`, `config_cles`…) restent acceptés
+  partout et font la même chose. Gardent leur nom, parce que des programmes,
+  des fichiers ou des bases les contiennent : le champ `cle` de
+  `dom_instantane`, le champ `cle_publique_pem` de `ap_acteur_creer` et
+  `ap_acteur_info`, et les colonnes `cle_publique_pem` et `cle_privee_pem`
+  des bases ActivityPub
 
 ### Tout en Rust
 Hors système (libc, X11/Wayland, pilotes graphiques), Fari ne compile
@@ -514,7 +525,7 @@ ISO-BMFF/MJPEG) ; `anime(sortie, duree_ms[, max_largeur[, ips]])` (APNG animé p
 `rapport(sortie, avant, apres[, options])` (HTML autonome images+diff+DOM). Empreintes
 et scénarios de curseur passent par `ecrire_json`/`lire_json`.
 Cookies : `cookies()`/`cookie(nom)`/`cookie_mettre(nom, val)`. localStorage :
-`stockage(cle)`/`stockage_mettre(cle, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
+`stockage(clef)`/`stockage_mettre(clef, val)`. Défilement : `desfila(x, y)`/`desfila_vers(sel)`.
 PDF : `pdf(chemin[, options])` — `options` = `vrai` (paysage) ou dict
 `{paysage, format, marge…, echelle, arriere_plan, entete, pied}` (headless requis).
 Émulation : `emuler(appareil)` (presets : iPhone 15/SE/Pro Max, iPad/Pro/Mini, Pixel,

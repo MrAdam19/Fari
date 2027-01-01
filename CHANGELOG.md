@@ -4,6 +4,38 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## Non publié — « clef » dans les noms
+
+Fari écrit maintenant « clef » dans ses noms. **Les anciens noms en « cle »
+restent acceptés partout et font la même chose** : aucun programme n'est à
+changer.
+
+| Nom principal | Ancien nom, toujours accepté |
+|---|---|
+| `d.clefs()` | `d.cles()` (et `d.keys()`) |
+| `d.a_clef(k)` | `d.a_cle(k)` (et `contient`, `contains`) |
+| `config_clefs(config)` | `config_cles(config)` |
+| `clef_depuis_mdp(mdp, sel)` | `cle_depuis_mdp(mdp, sel)` (et `hacher_mdp`) |
+| `generer_clef_aes()` | `generer_cle_aes()` |
+| `rsa_generer_clefs()` | `rsa_generer_cles()` (les deux renvoient à `hmac_signer`) |
+| `clef_de:` dans un texte musical | `cle_de:` (et `tonalite:`) |
+| option `clef` d'une piste de musique | option `cle` ou `clé` |
+| champ `clef` d'un widget de `gui_fenetre` | champ `cle` |
+
+- **Compilation** : `clefs` et `a_clef` se compilent comme `cles` et `a_cle`,
+  avec et sans runtime. Les fonctions de configuration et de chiffrement ne se
+  compilent pas, sous aucun de leurs noms, comme avant.
+- **Une fonction ou une classe à vous** qui utilise déjà un de ces nouveaux
+  noms garde son sens.
+- **Inchangés** : le champ `cle` de `dom_instantane`, le champ
+  `cle_publique_pem` de `ap_acteur_creer` et `ap_acteur_info`, et les colonnes
+  des bases ActivityPub. Des programmes, des fichiers et des bases existants
+  les contiennent.
+- **Messages** : `gui_fenetre` demande maintenant le champ 'clef', et la liste
+  des options d'une piste donne `clef`.
+- Un programme qui emploie les nouveaux noms ne marche pas avec Fari 2.34.0 ou
+  plus ancien.
+
 ## 2.34.0 (2026-12-31) — Médecine, suite
 
 Trente-neuf fonctions de plus, et deux nouvelles pages. **C'est un outil de

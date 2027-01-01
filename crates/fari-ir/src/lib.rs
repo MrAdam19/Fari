@@ -733,7 +733,7 @@ pub enum Instr {
     /// Le dictionnaire écrit comme `dist` l'écrit (`dst` : `Texte`) :
     /// `{a: 1, b: 2}`, les valeurs comme dans une liste (niveau 4).
     DictEnTexte { dst: Local, dict: Local },
-    /// `dict.cles()` (`dst` : une liste de textes neuve), dans l'ordre
+    /// `dict.clefs()` (`dst` : une liste de textes neuve), dans l'ordre
     /// (niveau 4).
     ClesDict { dst: Local, dict: Local },
     /// `dict.valeurs()` (`dst` : une liste neuve du type des valeurs), dans

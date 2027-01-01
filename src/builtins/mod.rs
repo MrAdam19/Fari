@@ -97,7 +97,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "config_sauvegarder" | "ecrire_config" => io::builtin_config_sauvegarder(args, line),
         "config_definir" => io::builtin_config_definir(args, line),
         "config_obtenir" => io::builtin_config_obtenir(args, line),
-        "config_cles" => io::builtin_config_cles(args, line),
+        "config_clefs" | "config_cles" => io::builtin_config_clefs(name, args, line),
 
         // ── RÉSEAU (sockets bruts, au-delà du client HTTP) ──────────────────
         "connecter_tcp" => net::connecter_tcp(interp, args, line),
@@ -477,14 +477,14 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "base64_decoder" | "decoder_base64" => system::base64_decode(args, line),
         "generer_mot_de_passe" => system::generer_mdp(args, line),
         "generer_token" => system::generer_token(args, line),
-        "hacher_mdp" | "cle_depuis_mdp" => system::hacher_mdp(args, line),
+        "hacher_mdp" | "clef_depuis_mdp" | "cle_depuis_mdp" => system::hacher_mdp(args, line),
         "verifier_mdp" => system::verifier_mdp(args, line),
         "chiffrer_xor" => system::chiffrer_xor(args, line),
         "dechiffrer_xor" => system::dechiffrer_xor(args, line),
-        "generer_cle_aes" => system::generer_cle_aes(args, line),
+        "generer_clef_aes" | "generer_cle_aes" => system::generer_clef_aes(args, line),
         "chiffrer_aes" => system::chiffrer_aes(args, line),
         "dechiffrer_aes" => system::dechiffrer_aes(args, line),
-        "rsa_generer_cles" | "rsa_chiffrer" | "rsa_dechiffrer" | "rsa_signer" =>
+        "rsa_generer_clefs" | "rsa_generer_cles" | "rsa_chiffrer" | "rsa_dechiffrer" | "rsa_signer" =>
             Err(FariError::at("RSA: utilisez 'hmac_signer' ou 'sha256' en Rust.", line)),
 
         // ── UUID ──────────────────────────────────────────────────────

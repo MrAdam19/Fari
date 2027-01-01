@@ -127,8 +127,8 @@ fari compiler : mode socle (runtime incluse) — sans runtime impossible : [prog
   un texte.
 - **Dictionnaires** : `{"a": 1, 2: "b"}` (la clé est le texte affiché de la
   valeur donnée, comme dans l'interpréteur : `d[1]` et `d["1"]` sont la
-  même entrée), lecture `d[cle]`, affectation `d[cle] <- v`, toutes les
-  méthodes (`.cles()`, `.valeurs()`, `.paires()`, `.obtenir()`,
+  même entrée), lecture `d[clef]`, affectation `d[clef] <- v`, toutes les
+  méthodes (`.clefs()`, `.valeurs()`, `.paires()`, `.obtenir()`,
   `.retirer()`, `.mettre_a_jour()`…), égalité (dans n'importe quel ordre),
   parcours des clés (`por cadhuna k in d`) ou des paires
   (`por cadhuna k, v in d`), compréhensions `{k: v por cadhuna …}`,
@@ -516,7 +516,7 @@ Ce que ce mode accepte aujourd'hui :
 - les dictionnaires typés `dict[texte, V]` (V : `entier`, `reel`, `bool`,
   `texte` ou une liste typée) : `d[k]`, `d[k] <- v`, `in`, `=`,
   `por cadhuna`, `obtenir` avec un défaut, `retirer`, `definir`,
-  `mettre_a_jour`, `cles`, `valeurs`, `copier`, `vider` ; voir
+  `mettre_a_jour`, `clefs`, `valeurs`, `copier`, `vider` ; voir
   [Dictionnaires sans runtime](#dictionnaires-sans-runtime) ;
 - `lever "texte"`, et une fonction typée qui finit sans rendre ;
 - plusieurs fichiers (`querre`), le rapport d'erreur nommant le bon.
@@ -952,9 +952,9 @@ annoté, se compile ainsi et donne la même sortie que l'interpréteur.
   mis en texte comme l'écrit l'interpréteur, `copie_profonde`,
   `por cadhuna k in d`, `por cadhuna k, v in d` (ou `in d.items()`), et les
   méthodes `obtenir(k, défaut)`, `definir`, `retirer`, `mettre_a_jour`,
-  `contient`, `cles`, `valeurs`, `longueur`, `copier`, `vider` (et leurs
-  autres noms `get`, `set`, `supprimer`, `update`, `a_cle`, `contains`,
-  `keys`, `values`, `len`…).
+  `contient`, `clefs`, `valeurs`, `longueur`, `copier`, `vider` (et leurs
+  autres noms `get`, `set`, `supprimer`, `update`, `a_clef`, `a_cle`,
+  `contains`, `cles`, `keys`, `values`, `len`…).
 - Ordre des clés, comme l'interpréteur : celui des ajouts. Une clé remise
   garde sa place ; retirée puis remise, elle va à la fin. `por cadhuna`
   suit les clés et les valeurs du départ, même si le corps en ajoute, en

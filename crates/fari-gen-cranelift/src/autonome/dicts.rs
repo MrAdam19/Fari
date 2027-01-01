@@ -165,7 +165,7 @@ pub(super) struct Besoins {
     egaux: BTreeSet<Comparaison>,
     /// Codes des types des valeurs (voir [`code`]).
     en_texte: BTreeSet<u16>,
-    /// `cles()` ou `valeurs()`.
+    /// `clefs()` ou `valeurs()`.
     colonne: bool,
 }
 

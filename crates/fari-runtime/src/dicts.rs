@@ -164,10 +164,10 @@ pub unsafe fn methode(d: &ObjDict, nom: &str, args: &[Valeur]) -> Resultat {
     // Clé du premier argument ; sans argument : le texte vide.
     let cle0 = || args.first().map(|v| cle(*v)).unwrap_or_default();
     match nom {
-        "cles" | "keys" => Ok(objets::liste(cles(d))),
+        "clefs" | "cles" | "keys" => Ok(objets::liste(cles(d))),
         "valeurs" | "values" => Ok(objets::liste(objets::copies(&d.entrees().values().copied().collect::<Vec<_>>()))),
         "items" | "paires" => Ok(objets::liste(paires(d))),
-        "contient" | "contains" | "a_cle" => Ok(valeur::booleen(d.entrees().contains_key(&cle0()))),
+        "contient" | "contains" | "a_clef" | "a_cle" => Ok(valeur::booleen(d.entrees().contains_key(&cle0()))),
         // Le retrait garde l'ordre des autres clés ; la référence de la
         // valeur passe à l'appelant.
         "retirer" | "supprimer" => Ok(d.entrees_mut().shift_remove(&cle0()).unwrap_or(NUL)),

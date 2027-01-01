@@ -639,7 +639,7 @@ impl<'a> Lecteur<'a> {
                 let m = lire_mesure(val).ok_or_else(|| self.erreur(mot, "mesure illisible (ex. mesure:3/4)"))?;
                 self.changer_mesure(m);
             }
-            "tonalite" | "ton" | "k" | "cle_de" | "gamme" => {
+            "tonalite" | "ton" | "k" | "clef_de" | "cle_de" | "gamme" => {
                 let g = gamme::lire(&val.replace('_', " ")).ok_or_else(|| self.erreur(mot, "tonalité illisible (ex. tonalite:ré_mineur, tonalite:Sol)"))?;
                 self.p.tonalite = Some(g);
             }

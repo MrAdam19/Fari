@@ -349,7 +349,9 @@ fn parse_widget_specs(widgets: &Value, line: usize) -> FariResult<Vec<WidgetKind
         };
         let d = d.0.verrou();
         let type_str = d.get("type").map(|v| v.to_display()).unwrap_or_default();
-        let cle = d.get("cle").map(|v| v.to_display());
+        // « clef », ou « cle », son ancien nom (qui l'emporte si un programme
+        // d'avant donne aussi un champ « clef », ignoré jusque-là).
+        let cle = d.get("cle").or_else(|| d.get("clef")).map(|v| v.to_display());
         let label = d.get("label").map(|v| v.to_display()).unwrap_or_else(|| cle.clone().unwrap_or_default());
         let texte = d.get("texte").map(|v| v.to_display());
         let on_clic = opt_func(&d, "on_clic");
@@ -363,15 +365,15 @@ fn parse_widget_specs(widgets: &Value, line: usize) -> FariResult<Vec<WidgetKind
                 on_clic, ferme,
             }),
             "case" => Ok(WidgetKind::Case {
-                cle: cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'case' requiert 'cle'.", line))?,
+                cle: cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'case' requiert 'clef'.", line))?,
                 label, on_change,
             }),
             "champ_texte" => Ok(WidgetKind::ChampTexte {
-                cle: cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'champ_texte' requiert 'cle'.", line))?,
+                cle: cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'champ_texte' requiert 'clef'.", line))?,
                 label, on_change,
             }),
             "curseur" => {
-                let cle = cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'curseur' requiert 'cle'.", line))?;
+                let cle = cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'curseur' requiert 'clef'.", line))?;
                 let min = opt_f64(&d, "min")
                     .ok_or_else(|| FariError::at("gui_fenetre(): widget 'curseur' requiert 'min'.", line))?;
                 let max = opt_f64(&d, "max")
@@ -379,7 +381,7 @@ fn parse_widget_specs(widgets: &Value, line: usize) -> FariResult<Vec<WidgetKind
                 Ok(WidgetKind::Curseur { cle, label, min, max, entier: opt_bool(&d, "entier"), on_change })
             }
             "liste" => {
-                let cle = cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'liste' requiert 'cle'.", line))?;
+                let cle = cle.ok_or_else(|| FariError::at("gui_fenetre(): widget 'liste' requiert 'clef'.", line))?;
                 let options: Vec<String> = match d.get("options") {
                     Some(Value::List(l)) => l.elements().iter().map(|v| v.to_display()).collect(),
                     _ => return Err(FariError::at("gui_fenetre(): widget 'liste' requiert 'options'.", line)),
@@ -842,6 +844,38 @@ mod tests {
         assert!(matches!(&specs[4], WidgetKind::Curseur { min, max, .. } if *min == 0.0 && *max == 100.0));
         assert!(matches!(&specs[5], WidgetKind::Liste { options, .. } if options.len() == 2));
         assert!(matches!(&specs[6], WidgetKind::Separateur));
+    }
+
+    /// « clef » est le nom principal du champ, « cle » reste accepté : chaque
+    /// widget qui le prend se lit pareil avec l'un ou l'autre.
+    #[test]
+    fn parse_widget_specs_clef_et_cle() {
+        let lire = |nom: &str| {
+            let champ = (nom, Value::Str("x".into()));
+            let widgets = widgets_list(vec![
+                dict_field(&[("type", Value::Str("etiquette".into())), champ.clone()]),
+                dict_field(&[("type", Value::Str("case".into())), champ.clone()]),
+                dict_field(&[("type", Value::Str("champ_texte".into())), champ.clone()]),
+                dict_field(&[("type", Value::Str("curseur".into())), champ.clone(), ("min", Value::Int(0)), ("max", Value::Int(9))]),
+                dict_field(&[("type", Value::Str("liste".into())), champ,
+                    ("options", Value::List(FariList::nouvelle(vec![Value::Str("a".into())])))]),
+            ]);
+            parse_widget_specs(&widgets, 0).map_err(|e| e.message)
+        };
+        for nom in ["clef", "cle"] {
+            let specs = lire(nom).unwrap_or_else(|e| panic!("« {nom} » refusé : {e}"));
+            assert!(matches!(&specs[0], WidgetKind::Etiquette { cle: Some(c), .. } if c == "x"), "{nom}");
+            assert!(matches!(&specs[1], WidgetKind::Case { cle, label, .. } if cle == "x" && label == "x"), "{nom}");
+            assert!(matches!(&specs[2], WidgetKind::ChampTexte { cle, .. } if cle == "x"), "{nom}");
+            assert!(matches!(&specs[3], WidgetKind::Curseur { cle, .. } if cle == "x"), "{nom}");
+            assert!(matches!(&specs[4], WidgetKind::Liste { cle, .. } if cle == "x"), "{nom}");
+        }
+        // Le champ manquant est demandé par son nom principal.
+        let sans = parse_widget_specs(&widgets_list(vec![dict_field(&[("type", Value::Str("case".into()))])]), 0);
+        assert_eq!(sans.err().map(|e| e.message), Some("gui_fenetre(): widget 'case' requiert 'clef'.".to_string()));
+        // Les deux à la fois : « cle », comme avant que « clef » existe.
+        let deux = widgets_list(vec![dict_field(&[("type", Value::Str("case".into())), ("clef", Value::Str("n".into())), ("cle", Value::Str("a".into()))])]);
+        assert!(matches!(&parse_widget_specs(&deux, 0).unwrap()[0], WidgetKind::Case { cle, .. } if cle == "a"));
     }
 
     #[test]

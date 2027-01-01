@@ -71,7 +71,7 @@ pub(crate) const TABLE: &[(&[&str], Api, Quand)] = &[
 /// Options d'un texte en notation, lues par `lire_texte`.
 pub(crate) const TEXTE: Noms = &[&["instrument", "son"], &["octave"], &["mesure"], &["force", "nuance"]];
 /// Options d'une piste, lues par `regler_pistes`.
-const PISTE: Noms = &[&["volume"], &["pan", "panoramique"], &["muette", "muet"], &["cle"], &["effets", "effet"]];
+const PISTE: Noms = &[&["volume"], &["pan", "panoramique"], &["muette", "muet"], &["clef", "cle"], &["effets", "effet"]];
 /// Options du morceau entier, lues par `regler_morceau`.
 const MORCEAU: Noms = &[&["tempo", "bpm"], &["mesure"], &["tonalite", "ton"], &["titre"], &["compositeur", "auteur"], &["effets_general", "effets_maitre", "master"]];
 /// Le texte d'une piste décrite par un dict.
@@ -169,7 +169,7 @@ fn regler_pistes(m: &mut Morceau, o: &IndexMap<String, Value>) -> FariResult<()>
         if let Some(v) = opt(o, &["muette", "muet"]) {
             p.muette = v.is_truthy();
         }
-        if let Some(v) = opt(o, &["cle"]) {
+        if let Some(v) = opt(o, &["clef", "cle"]) {
             p.cle = Some(v.to_display());
         }
         if let Some(v) = opt(o, &["effets", "effet"]) {
