@@ -7,7 +7,9 @@ ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 ## ⚠ Sécurité — `chiffrer_aes` ne protège pas vos données
 
 **Toutes les versions publiées sont concernées, de la 2.24.0 à la 2.34.0.**
-Aucune ne corrige encore ce problème.
+Aucune ne corrige encore ces problèmes, et les sources non plus : la correction
+est en préparation, pas encore intégrée
+([pull request 13](https://github.com/MrAdam19/Fari/pull/13)).
 
 - **`chiffrer_aes` et `dechiffrer_aes` n'utilisent pas AES.** Elles font un
   simple « ou exclusif » (XOR) avec la clef, comme `chiffrer_xor` : la clef
@@ -17,8 +19,17 @@ Aucune ne corrige encore ce problème.
 - **`hacher_mdp` et `cle_depuis_mdp` ne conviennent pas pour enregistrer des
   mots de passe**, avec ou sans sel choisi : elles font un seul calcul
   SHA-256, beaucoup trop rapide.
+- **`sha256`, `md5` et `hmac_signer` se trompent sur des octets**, ceux de
+  `lire_octets` par exemple : elles calculent sur le mot « Octets(12) ». Deux
+  fichiers différents de même taille ont la même empreinte et la même
+  signature, et un fichier modifié peut passer pour intact. Avec un texte, elles
+  sont justes.
+- **`hacher_mdp` et `verifier_mdp` ont le même défaut avec un mot de passe en
+  octets** : n'importe quel mot de passe de même longueur est accepté. Donnez
+  toujours le mot de passe en texte.
 - **Si vous vous en êtes servi** : gardez vos originaux, considérez ces données
-  comme non protégées et changez les mots de passe concernés.
+  comme non protégées, changez les mots de passe concernés et refaites les
+  empreintes de fichiers avec la commande `sha256sum`.
 
 Comment relire d'anciennes données, et lesquelles sont perdues :
 [`Fari.md`, « Chiffrement et mots de passe »](Fari.md#chiffrement-et-mots-de-passe).

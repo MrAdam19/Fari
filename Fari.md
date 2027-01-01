@@ -182,6 +182,21 @@ régression pour chaque fonctionnalité/correction (dans
 > non plus pour enregistrer des mots de passe**, avec ou sans sel choisi :
 > elles font un seul calcul SHA-256, si rapide qu'une personne qui vole les
 > empreintes peut essayer un très grand nombre de mots de passe.
+>
+> **`sha256`, `md5` et `hmac_signer` se trompent sur des octets** avec ces
+> versions. Avec ce que rendent `lire_octets`, `octets` ou
+> `telecharger_octets`, elles calculent sur le mot « Octets(12) » et non sur le
+> contenu : **deux fichiers différents de même taille ont la même empreinte et
+> la même signature**, et un fichier modifié peut passer pour intact. Avec un
+> texte, elles sont justes.
+>
+> **`hacher_mdp` et `verifier_mdp` ont le même défaut avec un mot de passe en
+> octets : n'importe quel mot de passe de même longueur est accepté.** Donnez
+> toujours le mot de passe en texte.
+>
+> **Les sources ont encore tous ces défauts.** La correction est en
+> préparation, pas encore intégrée :
+> [pull request 13](https://github.com/MrAdam19/Fari/pull/13).
 
 **Si vous vous êtes servi de `chiffrer_aes`** :
 
@@ -214,6 +229,17 @@ dist relire_ancien(lire_octets("secret.bin"), "ma clef")
 ```
 
 Une mauvaise clef ne donne pas d'erreur, seulement un texte illisible.
+
+**Si vous avez calculé des empreintes ou des signatures d'octets** : elles ne
+prouvent rien. Refaites-les à partir des fichiers d'origine, avec la commande
+`sha256sum` du système, qui s'appelle aussi depuis Fari :
+
+```
+dist executer_commande("sha256sum photo.jpg")["sortie"]
+```
+
+Si des mots de passe ont été donnés en octets à `hacher_mdp`, remplacez ces
+empreintes : demandez à chaque personne un nouveau mot de passe.
 
 ### Syntaxe (résumé)
 - Déclaration : `quet x <- 42` (aussi `que` / `soit`) ; augmentée :
