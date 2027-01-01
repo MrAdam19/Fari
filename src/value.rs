@@ -775,6 +775,48 @@ impl Value {
         }
     }
 
+    /// Les premiers octets que la valeur contient : combien il y en a, et leur
+    /// place, écrite comme en Fari (`["photos"][2]`, vide pour la valeur
+    /// elle-même).
+    pub fn octets_contenus(&self) -> Option<(usize, String)> {
+        fn chercher(v: &Value, ancetres: &mut Vec<usize>) -> Option<(usize, String)> {
+            let id = match v {
+                Value::Bytes(b) => return Some((b.len(), String::new())),
+                Value::List(l) => adresse(&l.0),
+                Value::Dict(d) => adresse(&d.0),
+                Value::Set(s) => adresse(&s.0),
+                Value::Queue(q) => adresse(&q.0),
+                Value::Stack(s) => adresse(&s.0),
+                Value::Instance(i) => adresse(&i.attrs),
+                Value::Cellule(c) => adresse(c),
+                _ => return None,
+            };
+            // Un conteneur qui se contient est déjà en cours de lecture.
+            if ancetres.contains(&id) { return None; }
+            ancetres.push(id);
+            // Les éléments sont copiés : la recherche ne tient aucun verrou.
+            let parmi = |valeurs: Vec<Value>, a: &mut Vec<usize>| valeurs.iter().find_map(|v| chercher(v, a));
+            let trouve = match v {
+                Value::List(l) => l.elements().iter().enumerate()
+                    .find_map(|(i, v)| chercher(v, ancetres).map(|(n, suite)| (n, format!("[{}]{suite}", i + 1)))),
+                Value::Dict(d) => d.paires().iter()
+                    .find_map(|(k, v)| chercher(v, ancetres).map(|(n, suite)| (n, format!("[{}]{suite}", Value::Str(k.clone()).to_repr())))),
+                Value::Set(s) => parmi(s.0.verrou().values().cloned().collect(), ancetres),
+                Value::Queue(q) => parmi(q.0.verrou().iter().cloned().collect(), ancetres),
+                Value::Stack(s) => parmi(s.0.verrou().clone(), ancetres),
+                Value::Instance(i) => parmi(i.attrs.verrou().values().cloned().collect(), ancetres),
+                Value::Cellule(c) if !en_modification(c) => {
+                    let contenu = crate::attente::verrouiller_cellule_pour_afficher(c).map(|v| v.clone());
+                    parmi(contenu.into_iter().collect(), ancetres)
+                }
+                _ => None,
+            };
+            ancetres.pop();
+            trouve
+        }
+        chercher(self, &mut Vec::new())
+    }
+
     pub fn to_number(&self) -> Option<f64> {
         match self {
             Value::Int(n) => Some(*n as f64),

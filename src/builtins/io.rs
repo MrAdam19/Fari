@@ -204,6 +204,16 @@ pub fn builtin_ecrire_octets(args: Vec<Value>, line: usize) -> FariResult<Value>
     Ok(Value::Null)
 }
 
+/// Refuse une valeur qui est ou contient des octets, pour `nom` qui l'écrit
+/// dans un texte : il y aurait « Octets(4) » à la place du contenu.
+pub(super) fn refuser_octets(v: &Value, nom: &str, line: usize) -> FariResult<()> {
+    let Some((n, place)) = v.octets_contenus() else { return Ok(()) };
+    let place = if place.is_empty() { place } else { format!(", à {place}") };
+    Err(FariError::at(format!(
+        "{nom}() : des octets ne s'écrivent pas dans un texte (Octets({n}){place}). Convertissez-les d'abord : \
+         base64_encoder(o) garde leur contenu exact ; octets_vers_texte(o) convient si c'est du texte."), line))
+}
+
 // ─── CSV ──────────────────────────────────────────────────────────────────────
 
 pub fn builtin_lire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -247,6 +257,8 @@ pub fn builtin_ecrire_csv(args: Vec<Value>, line: usize) -> FariResult<Value> {
         Some(Value::List(l)) => l.0.verrou().clone(),
         _ => return Err(FariError::at("ecrire_csv(): liste requise.", line)),
     };
+    // Avant d'ouvrir le fichier, ce qui le vide.
+    refuser_octets(&args[1], "ecrire_csv", line)?;
     let sep = args.get(2).map(|v| v.to_display()).unwrap_or_else(|| ",".to_string());
     let sep_char = sep.chars().next().unwrap_or(',');
     let mut wtr = csv::WriterBuilder::new().delimiter(sep_char as u8).from_path(&path)
@@ -285,7 +297,7 @@ pub fn builtin_json_analyser(args: Vec<Value>, line: usize) -> FariResult<Value>
 pub fn builtin_json_texte(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let pretty = args.get(1).map(|v| v.is_truthy()).unwrap_or(true);
     let v = args.into_iter().next().ok_or_else(|| FariError::at("json_texte(): argument requis.", line))?;
-    let jv = value_to_json(v);
+    let jv = value_to_json(v, "json_texte", line)?;
     let s = if pretty { serde_json::to_string_pretty(&jv) } else { serde_json::to_string(&jv) }
         .map_err(|e| FariError::at(e.to_string(), line))?;
     Ok(Value::Str(s))
@@ -298,7 +310,7 @@ pub fn builtin_lire_json(args: Vec<Value>, line: usize) -> FariResult<Value> {
 pub fn builtin_ecrire_json(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "ecrire_json", line)?;
     let v = args.into_iter().nth(1).unwrap_or(Value::Null);
-    let jv = value_to_json(v);
+    let jv = value_to_json(v, "ecrire_json", line)?;
     let s = serde_json::to_string_pretty(&jv).map_err(|e| FariError::at(e.to_string(), line))?;
     std::fs::write(&path, s).map_err(|e| FariError::at(e.to_string(), line))?;
     Ok(Value::Null)
@@ -328,22 +340,29 @@ pub fn json_to_value(jv: serde_json::Value) -> Value {
     }
 }
 
-pub fn value_to_json(v: Value) -> serde_json::Value {
+/// La valeur en JSON, pour la fonction `nom`. Des octets sont refusés (voir
+/// [`refuser_octets`]).
+pub fn value_to_json(v: Value, nom: &str, line: usize) -> FariResult<serde_json::Value> {
+    refuser_octets(&v, nom, line)?;
+    Ok(vers_json(v))
+}
+
+fn vers_json(v: Value) -> serde_json::Value {
     match v {
         Value::Null => serde_json::Value::Null,
         Value::Bool(b) => serde_json::Value::Bool(b),
         Value::Int(n) => serde_json::json!(n),
         Value::Float(f) => serde_json::json!(f),
         Value::Str(s) => serde_json::Value::String(s),
-        Value::List(l) => serde_json::Value::Array(l.0.verrou().iter().cloned().map(value_to_json).collect()),
+        Value::List(l) => serde_json::Value::Array(l.0.verrou().iter().cloned().map(vers_json).collect()),
         Value::Dict(d) => {
             let mut obj = serde_json::Map::new();
-            for (k, v) in d.0.verrou().iter() { obj.insert(k.clone(), value_to_json(v.clone())); }
+            for (k, v) in d.0.verrou().iter() { obj.insert(k.clone(), vers_json(v.clone())); }
             serde_json::Value::Object(obj)
         }
         Value::Matrice(m) => {
             let m = m.0.verrou().clone();
-            value_to_json(crate::maths::matrice::vers_liste(&m))
+            vers_json(crate::maths::matrice::vers_liste(&m))
         }
         Value::Grand(n) => serde_json::from_str(&n.to_string()).unwrap_or_else(|_| serde_json::Value::String(n.to_string())),
         other => serde_json::Value::String(other.to_display()),
@@ -366,7 +385,7 @@ pub fn builtin_lire_yaml(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn builtin_ecrire_yaml(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let v = args.into_iter().next().ok_or_else(|| FariError::at("ecrire_yaml(): argument requis.", line))?;
-    let jv = value_to_json(v);
+    let jv = value_to_json(v, "ecrire_yaml", line)?;
     let s = serde_yaml::to_string(&jv).map_err(|e| FariError::at(e.to_string(), line))?;
     Ok(Value::Str(s))
 }
@@ -607,12 +626,20 @@ pub fn builtin_telecharger_octets(args: Vec<Value>, line: usize) -> FariResult<V
 
 pub fn builtin_http_post(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let url = str_arg(&args, 0, "http_post", line)?;
-    let data = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+    // Des octets partent tels quels, toute autre valeur comme son affichage.
+    let data = match args.get(1) {
+        Some(Value::Bytes(b)) => b.clone(),
+        Some(v) => {
+            refuser_octets(v, "http_post", line)?;
+            v.to_display().into_bytes()
+        }
+        None => Vec::new(),
+    };
     let content_type = args.get(2).map(|v| v.to_display())
         .unwrap_or_else(|| "application/json".to_string());
     let response = crate::web::post(&url)
         .header("Content-Type", &content_type)
-        .send(&data)
+        .send(data.as_slice())
         .map_err(|e| erreur_http("http_post", &url, e, line))?;
     let body = crate::web::texte(response).map_err(|e| erreur_http("http_post", &url, e, line))?;
     Ok(Value::Str(body))
@@ -717,7 +744,7 @@ pub fn builtin_config_charger(args: Vec<Value>, line: usize) -> FariResult<Value
 pub fn builtin_config_sauvegarder(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let path = str_arg(&args, 0, "config_sauvegarder", line)?;
     let v = args.into_iter().nth(1).unwrap_or(Value::Null);
-    let jv = value_to_json(v);
+    let jv = value_to_json(v, "config_sauvegarder", line)?;
     let s = serde_json::to_string_pretty(&jv).map_err(|e| FariError::at(e.to_string(), line))?;
     std::fs::write(&path, s).map_err(|e| FariError::at(e.to_string(), line))?;
     Ok(Value::Null)

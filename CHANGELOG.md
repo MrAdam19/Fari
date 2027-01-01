@@ -159,6 +159,30 @@ s'écrit « Octets(4, 63686174) », avec tous les octets en hexadécimal, et non
 « Octets(4) ». `dist` affiche toujours des octets « Octets(4) ». Les clefs faites
 d'autres valeurs sont les mêmes.
 
+## Non publié — Octets écrits dans un texte : une erreur claire
+
+**Corrigé** : `json_texte`, `ecrire_json`, `ecrire_csv`, `ecrire_yaml`,
+`config_sauvegarder` et `env_definir` écrivaient « Octets(4) » à la place du
+contenu, qui était perdu sans rien dire. Elles s'arrêtent maintenant avec une
+erreur, qui dit où sont les octets et comment les convertir. Le fichier qui
+existait déjà reste intact.
+
+```
+json_texte({"nom": "Léa", "photo": lire_octets("lea.jpg")})
+# ✦ json_texte() : des octets ne s'écrivent pas dans un texte (Octets(48213), à ["photo"]).
+#   Convertissez-les d'abord : base64_encoder(o) garde leur contenu exact ;
+#   octets_vers_texte(o) convient si c'est du texte.
+```
+
+- **`http_post`** envoie des octets tels quels, avec le type donné en troisième
+  argument (`http_post(url, lire_octets("lea.jpg"), "image/jpeg")`). Elle refuse
+  une liste ou un dictionnaire qui en contient.
+- **Un outil d'`ia_agent` ou d'`ia_envoyer`** qui rend des octets donne la même
+  erreur.
+
+**Ce qui change un ancien programme** : un programme qui écrivait « Octets(4) »
+s'arrête avec cette erreur. Le contenu n'était déjà plus dans ce qu'il écrivait.
+
 ## Non publié — « clef » dans les noms
 
 Fari écrit maintenant « clef » dans ses noms. **Les anciens noms en « cle »
