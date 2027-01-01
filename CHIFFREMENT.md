@@ -12,8 +12,9 @@ bibliothèques connues. Référence générale du langage : [`Fari.md`](Fari.md)
 > [« Données de la 2.34.0 ou d'avant »](#données-de-la-2340-ou-davant).
 >
 > **⚠ `hacher_mdp(mdp, sel)`, avec un sel choisi, ne convient pas pour garder
-> des mots de passe**, dans aucune version : elle fait un seul SHA-256. Employez
-> `hacher_mdp(mdp)`.
+> des mots de passe**, dans aucune version : elle fait un seul SHA-256. De plus,
+> si le mot de passe est donné en octets, n'importe quel autre de même longueur
+> est accepté. Employez `hacher_mdp(mdp)`.
 
 Aucun spécialiste de la sécurité n'a relu ce module de Fari. Pour des données
 dont la fuite mettrait quelqu'un en danger, prenez un outil spécialisé.

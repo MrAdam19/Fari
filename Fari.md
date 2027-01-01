@@ -186,6 +186,18 @@ régression pour chaque fonctionnalité/correction (dans
 > sources aussi**, pour ne pas casser les programmes qui recalculent une
 > empreinte : ne l'employez pas pour des mots de passe, même après une mise à
 > jour.
+>
+> **`sha256`, `md5` et `hmac_signer` se trompent sur des octets** avec ces
+> versions. Avec ce que rendent `lire_octets`, `octets` ou
+> `telecharger_octets`, elles calculent sur le mot « Octets(12) » et non sur le
+> contenu : **deux fichiers différents de même taille ont la même empreinte et
+> la même signature**, et un fichier modifié peut passer pour intact. Avec un
+> texte, elles sont justes.
+>
+> **`hacher_mdp` et `verifier_mdp` ont le même défaut avec un mot de passe en
+> octets : n'importe quel mot de passe de même longueur est accepté.** Donnez
+> toujours le mot de passe en texte. Dans les sources, ce défaut reste quand on
+> choisit le sel.
 
 **Dans les sources** (pas encore publié) :
 
@@ -194,7 +206,8 @@ régression pour chaque fonctionnalité/correction (dans
   clef)` relit ce que la 2.34.0 ou une version d'avant a chiffré ;
 - `hacher_mdp(mdp)`, **sans sel**, donne une empreinte Argon2id, avec un sel au
   hasard rangé dedans ; `verifier_mdp(mdp, empreinte)` lit les nouvelles et les
-  anciennes.
+  anciennes ;
+- `sha256`, `md5` et `hmac_signer` calculent sur le contenu des octets.
 
 Tout est dans [`CHIFFREMENT.md`](CHIFFREMENT.md).
 
@@ -228,6 +241,18 @@ dist relire_ancien(lire_octets("secret.bin"), "ma clef")
 ```
 
 Une mauvaise clef ne donne pas d'erreur, seulement un texte illisible.
+
+**Si vous avez calculé des empreintes ou des signatures d'octets avec une
+version publiée** : elles ne prouvent rien. Refaites-les à partir des fichiers
+d'origine, avec la commande `sha256sum` du système, qui s'appelle aussi depuis
+Fari :
+
+```
+dist executer_commande("sha256sum photo.jpg")["sortie"]
+```
+
+Si des mots de passe ont été donnés en octets à `hacher_mdp`, remplacez ces
+empreintes : demandez à chaque personne un nouveau mot de passe.
 
 ### Syntaxe (résumé)
 - Déclaration : `quet x <- 42` (aussi `que` / `soit`) ; augmentée :
