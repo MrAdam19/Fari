@@ -162,8 +162,12 @@ dist verifier_mdp("girafe", empreinte)
 - L'empreinte suit le format habituel d'Argon2
   (`$argon2id$v=19$m=19456,t=2,p=1$sel$empreinte`, 97 caractères) : d'autres
   programmes la lisent, et `verifier_mdp` lit les leurs.
-- Une empreinte illisible répond `faux`. Une empreinte Argon2 qui demande plus
-  de 2 Gio de mémoire, ou un calcul démesuré, est une erreur.
+- Une empreinte illisible répond `faux`.
+- Une empreinte Argon2 dit elle-même combien de mémoire et de passes il faut
+  pour la vérifier. Pour qu'une empreinte fabriquée ne bloque pas la machine,
+  `verifier_mdp` refuse, par une erreur, plus de 256 Mio, ou plus de 1 Gio pour
+  la mémoire multipliée par les passes. Celles de `hacher_mdp` demandent
+  19 Mio et 2 passes.
 
 ### Remplacer les empreintes de la 2.34.0 ou d'avant
 

@@ -88,6 +88,10 @@ dist verifier_mdp("girafe-cactus-lanterne-9", empreinte)
 - **`verifier_mdp`** lit les deux sortes d'empreintes, et celles qu'un autre
   programme a faites avec Argon2. Les anciennes se remplacent quand la personne
   se connecte ; la page montre comment.
+- **Une empreinte fabriquée ne bloque pas la machine** : une empreinte Argon2
+  dit elle-même combien de mémoire et de passes il faut pour la vérifier.
+  `verifier_mdp` refuse, par une erreur, plus de 256 Mio, ou plus de 1 Gio pour
+  la mémoire multipliée par les passes.
 - **Corrigé** : `verifier_mdp` répondait toujours `faux` quand le sel choisi
   contenait un « $ ».
 - **Corrigé** : un mot de passe donné en octets à `hacher_mdp(mdp)` était pris

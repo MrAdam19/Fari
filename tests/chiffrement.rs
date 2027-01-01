@@ -103,6 +103,38 @@ fn chaque_chiffrement_est_different() {
         "faux vrai 35\nfaux\n");
 }
 
+/// Le nonce et le sel viennent du système, pas du hasard que
+/// `aleatoire_graine` rend prévisible : neufs à chaque appel et à chaque
+/// lancement.
+#[test]
+fn le_nonce_et_le_sel_ne_suivent_pas_aleatoire_graine() {
+    let source = "aleatoire_graine(7)\n\
+        por cadhuna i in intervalle(3):\n\
+        \x20   dist(base64_encoder(chiffrer_aes(\"a\", \"@clef\")), base64_encoder(chiffrer_aes(\"a\", \"mot de passe\")), hacher_mdp(\"a\"), aleatoire_entier(1, 1000000000))\n\
+        ci fine\n\
+        aleatoire_graine(7)\n\
+        dist aleatoire_entier(1, 1000000000)\n";
+    let (mut nonces, mut sels, mut tirages) = (vec![], vec![], vec![]);
+    for _ in 0..2 {
+        use base64::Engine;
+        let s = sortie(source, &[]);
+        let lignes: Vec<Vec<&str>> = s.lines().map(|l| l.split(' ').collect()).collect();
+        tirages.push(lignes.iter().map(|l| l.last().unwrap().to_string()).collect::<Vec<_>>());
+        for l in lignes.iter().filter(|l| l.len() == 4) {
+            let d = |i: usize| base64::engine::general_purpose::STANDARD.decode(l[i]).unwrap();
+            nonces.extend([d(0)[7..19].to_vec(), d(1)[23..35].to_vec()]);
+            sels.extend([d(1)[7..23].to_vec(), l[2].split('$').nth(4).unwrap().as_bytes().to_vec()]);
+        }
+    }
+    // La graine marche bien : les deux lancements tirent les mêmes nombres.
+    assert_eq!(tirages[0], tirages[1]);
+    for v in [&mut nonces, &mut sels] {
+        let n = v.len();
+        v.sort();
+        v.dedup();
+        assert!(n >= 8 && v.len() == n, "{n}");
+    }
+}
 
 /// La clef lue dans un fichier, avec son retour à la ligne, et la même clef en
 /// octets sont la même clef.
@@ -502,15 +534,36 @@ fn une_empreinte_illisible_repond_faux() {
     }
 }
 
-/// Une empreinte fabriquée ne peut pas réclamer toute la mémoire ou des
-/// heures de calcul.
+/// Une empreinte fabriquée ne peut pas bloquer la machine : au plus 256 Mio de
+/// mémoire, et mémoire × passes au plus 1 Gio. Refusée avant tout calcul, même
+/// juste au-dessus de la limite ou avec d'autres variantes d'Argon2.
 #[test]
 fn des_reglages_demesures_sont_refuses() {
-    for r in ["m=4194304,t=2,p=1", "m=19456,t=4000000000,p=1", "m=1048576,t=64,p=1"] {
-        assert_eq!(message(&format!(
-            "verifier_mdp(\"a\", \"$argon2id$v=19${r}$oKGio6SlpqeoqaqrrK2urw$Uy5fADtzPIxVD4fyVaFiDhfAlypfrd6mY1ZkWJQf5Fc\")\n"), &[]),
-            "Ligne 1 — verifier_mdp() : cette empreinte Argon2 demande trop de mémoire ou de calcul.", "{r}");
+    for (r, (mio, passes)) in [
+        ("m=4294967295,t=4294967295,p=16777215", (4194304, 4294967295u32)),
+        ("m=2097152,t=1,p=1", (2048, 1)),
+        ("m=262145,t=1,p=1", (257, 1)),
+        ("m=262144,t=5,p=1", (256, 5)),
+        ("m=19456,t=4000000000,p=1", (19, 4000000000)),
+        ("m=8,t=131073,p=1", (1, 131073)),
+    ] {
+        for sorte in ["argon2id", "argon2i", "argon2d"] {
+            let debut = std::time::Instant::now();
+            assert_eq!(message(&format!(
+                "verifier_mdp(\"a\", \"${sorte}$v=19${r}$oKGio6SlpqeoqaqrrK2urw$Uy5fADtzPIxVD4fyVaFiDhfAlypfrd6mY1ZkWJQf5Fc\")\n"), &[]),
+                format!("Ligne 1 — verifier_mdp() : cette empreinte Argon2 demande trop de calcul (mémoire : {mio} Mio, passes : {passes}). \
+                    Limites : 256 Mio, et 1024 Mio pour la mémoire multipliée par les passes."), "{sorte} {r}");
+            assert!(debut.elapsed().as_secs() < 20, "{sorte} {r}");
+        }
     }
+}
+
+/// Le plus grand réglage « modéré » de libsodium (256 Mio, 3 passes) reste
+/// accepté. Empreinte calculée par OpenSSL.
+#[test]
+fn un_grand_reglage_courant_est_accepte() {
+    let e = "$argon2id$v=19$m=262144,t=3,p=1$oKGio6SlpqeoqaqrrK2urw$VbxIlsIgKyPeqoNfdhR37sfSWUIdz9QqXFarr7y5dfM";
+    assert_eq!(sortie(&format!("dist verifier_mdp(\"motdepasse\", \"{e}\")\n"), &[]), "vrai\n");
 }
 
 /// Un mot de passe en octets est pris pour ses octets, pas pour « Octets(8) ».

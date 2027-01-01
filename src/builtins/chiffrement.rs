@@ -280,17 +280,21 @@ pub(super) fn empreinte_argon2(mdp: &[u8], line: usize) -> FariResult<String> {
 }
 
 /// Mémoire acceptée pour vérifier une empreinte venue d'ailleurs, et travail
-/// total (mémoire × passes), en Kio. 2 Gio est le plus grand réglage conseillé
-/// par la RFC 9106.
-const MEMOIRE_MAX: u32 = 2 * 1024 * 1024;
-const TRAVAIL_MAX: u64 = 16 * 1024 * 1024;
+/// total (mémoire × passes), en Kio. Assez pour les réglages courants (64 Mio
+/// et 3 passes de la RFC 9106, 256 Mio et 3 passes de libsodium) ; une empreinte
+/// fabriquée coûte au plus quelques secondes et 256 Mio.
+const MEMOIRE_MAX: u32 = 256 * 1024;
+const TRAVAIL_MAX: u64 = 1024 * 1024;
 
 /// Vérifie une empreinte `$argon2…` avec ses propres réglages. Illisible : faux.
 pub(super) fn verifier_argon2(mdp: &[u8], empreinte: &str, line: usize) -> FariResult<bool> {
     let Ok(empreinte) = PasswordHash::new(empreinte) else { return Ok(false) };
     let Ok(reglages) = Params::try_from(&empreinte) else { return Ok(false) };
     if reglages.m_cost() > MEMOIRE_MAX || u64::from(reglages.m_cost()) * u64::from(reglages.t_cost()) > TRAVAIL_MAX {
-        return Err(FariError::at("verifier_mdp() : cette empreinte Argon2 demande trop de mémoire ou de calcul.", line));
+        return Err(FariError::at(format!(
+            "verifier_mdp() : cette empreinte Argon2 demande trop de calcul (mémoire : {} Mio, passes : {}). \
+             Limites : {} Mio, et {} Mio pour la mémoire multipliée par les passes.",
+            reglages.m_cost().div_ceil(1024), reglages.t_cost(), MEMOIRE_MAX / 1024, TRAVAIL_MAX / 1024), line));
     }
     match Argon2::default().verify_password(mdp, &empreinte) {
         Ok(()) => Ok(true),
