@@ -5,6 +5,9 @@
 > Elles ne posent pas de diagnostic, ne calculent aucune dose, ne donnent
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
+>
+> **Aucun spécialiste n'a relu cette page ni ses fonctions** : ni médecin, ni
+> généticien, ni physicien, ni statisticien. Elles servent à apprendre.
 
 Sept fonctions pour comprendre comment se forme une image : les rayons X, le
 scanner, l'IRM, les ultrasons. **Rien ici ne parle de dose de rayonnement ni
@@ -367,6 +370,10 @@ section 17.7 (649 Hz).
 convient donc aussi. `60` sans rien est refusé.
 
 ## Sources
+
+Lus pour vérifier les formules et les valeurs : les tableaux du NIST, les
+chapitres de l'AIEA, Harris et al., Barral et al. et OpenStax. Pour Hounsfield,
+seuls la référence et le résumé ont été vérifiés, pas le texte complet.
 
 - J. H. Hubbell et S. M. Seltzer, *Tables of X-Ray Mass Attenuation
   Coefficients and Mass Energy-Absorption Coefficients*, NISTIR 5632, NIST,

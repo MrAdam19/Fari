@@ -122,7 +122,7 @@ ci fine
   dose), génétique des familles (score LOD, distance génétique, déséquilibre
   de liaison, héritabilité ; ni risque d'une personne ou d'une famille, ni
   conseil génétique). Un outil de calcul et d'apprentissage, **pas un outil
-  de soin** — voir [`MEDECINE.md`](MEDECINE.md)
+  de soin**, qu'aucun spécialiste n'a relu — voir [`MEDECINE.md`](MEDECINE.md)
 - **Astronomie** — positions du Soleil, de la Lune, des planètes, des
   comètes et de 2 896 étoiles ; levers et couchers, saisons, phases,
   éclipses, almanach, carte du ciel ; coordonnées ; astrophysique et

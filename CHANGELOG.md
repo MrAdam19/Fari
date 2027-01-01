@@ -4,7 +4,57 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
-## Prochaine version (en préparation)
+## 2.34.0 (2026-12-31) — Médecine, suite
+
+Trente-neuf fonctions de plus, et deux nouvelles pages. **C'est un outil de
+calcul et d'apprentissage, pas un outil de soin, et aucun spécialiste ne l'a
+relu.** L'accueil est [`MEDECINE.md`](MEDECINE.md).
+
+### Ce qui peut changer un ancien script
+
+Essayé avec la 2.33.0 publiée et avec cette version : 75 des 76 exemples de la
+2.33.0, lancés sans écran ni son, donnent les mêmes résultats avec les deux, au
+hasard et aux mesures de temps près. Le dernier attend un micro.
+
+- **`anova`** rend une clé de plus, `omega2`. Quand F n'existe pas, la raison
+  écrite dans `indefinis` commence par « F et omega2 indéfinis », et non plus
+  par « F indéfini ».
+- Une fonction ou une variable à vous qui porte le nom d'une nouvelle fonction
+  (`corriger_p`, `taille_effet`…) garde son sens.
+
+### Limites actuelles
+
+- **Médecine** : des nombres pour apprendre. Ni diagnostic, ni dose (y compris
+  de rayonnement), ni conseil de traitement, ni risque d'une personne. Chaque
+  fonction donne ses limites dans sa page.
+- **Génétique des familles** : ni risque d'une personne, d'un enfant à naître ou
+  d'une famille réelle, ni conseil génétique. `score_lod` dit seulement si deux
+  gènes semblent voisins ; la page demande de ne pas étudier sa propre famille.
+- **Héritabilité** : avec 20 paires de jumeaux de chaque sorte, l'intervalle à
+  95 % contient la vraie valeur 92 à 93 fois sur 100 seulement.
+- Les fonctions de médecine, comme tout le module science, ne se compilent
+  pas avec `fari compiler`, qui les refuse : utiliser l'interpréteur ou
+  `fari --empaqueter`.
+- **Mac** : le programme `fari` n'est toujours pas publié pour macOS ; on sait
+  seulement que son code s'y compile. Fari n'est publié que pour Linux, x86-64
+  et ARM64.
+
+### Ce qui n'a pas été vérifié
+
+- **Aucun médecin, généticien, physicien ou statisticien n'a relu ces
+  fonctions ni leurs pages.**
+- Pour la plupart des articles, seuls la référence et le résumé ont été lus. La
+  fin de chaque page dit ce qui l'a été en entier. Quelques articles anciens,
+  comme celui de Kosambi (1943), sont repris à travers des cours.
+- Trois nombres de cours ne sont pas ceux de Fari : une borne du cours de
+  l'université du Wisconsin (0,37, Fari trouve 0,38 ; voir `GENETIQUE.md`), un
+  LOD du cours du MIT (0,36, Fari trouve 0,378) et un exemple du cours de
+  Carnegie Mellon, sans doute faux. Les pages ne reprennent pas les deux derniers.
+- Les tests de médecine tournent sur Linux x86-64. Sur ARM64, Windows et Mac,
+  la CI vérifie surtout la compilation native.
+- Les figures ont été regardées dans des fichiers PNG, pas dans une fenêtre.
+
+### Médecine
 
 - **Médecine, figures** : `tracer_survie` (escalier de Kaplan-Meier, suivis
   arrêtés, sujets encore suivis sous l'axe), `tracer_roc`,

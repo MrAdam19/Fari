@@ -1143,6 +1143,9 @@ fn pages_completes() {
         let texte = lire(page);
         assert!(texte.starts_with("# Médecine en Fari"), "{page} commence par « {} »", texte.lines().next().unwrap_or_default());
         assert!(texte.contains("pas un outil de soin"), "{page} : avertissement absent");
+        // L'encadré du début, sans ses « > » ni ses retours à la ligne.
+        let encadre = texte.lines().skip(2).map_while(|l| l.strip_prefix('>')).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ");
+        assert!(encadre.contains("Aucun spécialiste n'a relu"), "{page} : l'encadré ne dit pas qu'aucun spécialiste n'a relu");
         for lien in texte.split("](").skip(1).filter_map(|r| r.split(')').next()) {
             let Some((cible, but)) = lien.split_once('#').filter(|_| !lien.starts_with("http")) else { continue };
             let cible = if cible.is_empty() { page } else { cible };

@@ -5,6 +5,9 @@
 > Elles ne posent pas de diagnostic, ne calculent aucune dose, ne donnent
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
+>
+> **Aucun spécialiste n'a relu cette page ni ses fonctions** : ni médecin, ni
+> généticien, ni physicien, ni statisticien. Elles servent à apprendre.
 
 Ce que vaut un test, un jugement ou une méthode de mesure ; comparer des
 groupes ; lien entre deux mesures ; durées de survie ; nombre de sujets d'une

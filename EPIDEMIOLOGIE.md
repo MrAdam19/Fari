@@ -5,6 +5,9 @@
 > Elles ne posent pas de diagnostic, ne calculent aucune dose, ne donnent
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
+>
+> **Aucun spécialiste n'a relu cette page ni ses fonctions** : ni médecin, ni
+> généticien, ni physicien, ni statisticien. Elles servent à apprendre.
 
 Douze fonctions : compter les cas, comparer deux groupes, tenir compte de l'âge
 ou d'un autre facteur, calculer une espérance de vie ou des années de vie

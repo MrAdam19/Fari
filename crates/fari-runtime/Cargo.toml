@@ -1,6 +1,6 @@
 [package]
 name = "fari-runtime"
-version = "2.33.0"
+version = "2.34.0"
 edition = "2021"
 description = "Fari — runtime liée aux programmes compilés (valeurs dynamiques, affichage, erreurs)"
 license = "GPL-3.0-or-later"

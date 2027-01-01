@@ -5,6 +5,9 @@
 > Elles ne posent pas de diagnostic, ne calculent aucune dose, ne donnent
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
+>
+> **Aucun spécialiste n'a relu ces pages ni leurs fonctions** : ni médecin, ni
+> généticien, ni physicien, ni statisticien. Elles servent à apprendre.
 
 Quatre-vingt-quatorze fonctions, en cinq pages. Chacune donne la formule, un
 exemple, les limites et la source.

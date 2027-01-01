@@ -5,6 +5,9 @@
 > Elles ne posent pas de diagnostic, ne calculent aucune dose, ne donnent
 > aucun conseil de traitement et ne disent jamais si un résultat est
 > « normal ». Une question de santé se pose à un professionnel de santé.
+>
+> **Aucun spécialiste n'a relu cette page ni ses fonctions** : ni médecin, ni
+> généticien, ni physicien, ni statisticien. Elles servent à apprendre.
 
 Cinq fonctions pour apprendre comment on situe un gène, et comment on mesure
 la ressemblance dans les familles. À lire d'abord :
@@ -310,6 +313,18 @@ Colombie-Britannique ; Visscher et al., 2008.
 | les deux héritabilités | `niveau` | 95 % sinon |
 
 ## Sources
+
+Lus pour vérifier les formules : les cours en ligne et Arbet et al. Les tests
+de Fari recalculent leurs exemples chiffrés. Les cinq fonctions ont aussi été
+comparées à un calcul indépendant, sur des données tirées au hasard. Pour les
+autres articles (Morton, Kosambi, Lewontin, Hill, Excoffier et Slatkin, Slatkin
+et Excoffier, Slatkin, Visscher et al.), seuls la référence et, quand il
+existe, le résumé ont été vérifiés, pas le texte complet : leurs formules
+viennent des cours.
+
+**Un écart avec un cours** : pour 6 recombinants sur 30, le cours de
+l'université du Wisconsin fait finir l'intervalle à 0,37 ; Fari trouve 0,38, car
+le LOD n'y est qu'à 0,984 du sommet.
 
 - N. E. Morton, *Sequential tests for the detection of linkage*, Am J Hum
   Genet, 1955, 7:277-318.
