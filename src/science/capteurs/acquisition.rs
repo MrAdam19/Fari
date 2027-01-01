@@ -818,7 +818,8 @@ fn csv_champ(s: &str) -> String {
     }
 }
 
-#[cfg(test)]
+// Par un pseudo-terminal : les ports série de Fari sont propres à Linux.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::science::capteurs::{firmata, serie};

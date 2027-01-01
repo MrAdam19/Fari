@@ -57,12 +57,20 @@ jobs:
         if: always()
         run: df -h /
 
-  # Programmes compilés pour ARM64 (aarch64), lancés sur un vrai processeur
-  # ARM : éditeur de liens, socle et tests différentiels de `fari compiler`.
+  # Les mêmes tests sur un vrai processeur ARM64 (aarch64) : Fari lui-même, et
+  # les programmes de `fari compiler` (éditeur de liens, socle, tests
+  # différentiels). `--no-fail-fast` : un seul passage montre tous les échecs.
   compilation-arm64:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - name: Libérer de l'espace disque (outils préinstallés inutiles ici)
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
 
       - name: Installer les dépendances système (eframe/egui, X11)
         run: |
@@ -84,13 +92,12 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Runtime, IR, générateur de code et éditeur de liens
-        run: |
-          cargo test --verbose -p fari-abi -p fari-ir -p fari-runtime -p fari-gen-cranelift
-          cargo test --verbose --lib compilateur
+      - name: Tests (Fari, sa runtime, son IR et son générateur de code)
+        run: cargo test --workspace --verbose --no-fail-fast
 
-      - name: Tests différentiels de la compilation native (ARM64)
-        run: cargo test --verbose --test compilation
+      - name: Espace disque restant
+        if: always()
+        run: df -h /
 
   # Programmes compilés pour Windows depuis Linux (socle construit avec
   # MinGW), exportés avec ce que l'interpréteur produit ; la tâche suivante
@@ -487,11 +494,14 @@ jobs:
           Write-Host "$nom : 200 lancements, tous code $code_attendu avec la sortie et les erreurs attendues ($duree s)"
           exit 0
 
-  # Fari lui-même (l'interpréteur, le compilateur, les fenêtres…) passe la
-  # vérification du compilateur sur un Mac. Pas encore de tests : ils supposent
-  # Linux par endroits.
+  # Fari lui-même sur un Mac à puce Apple : le compiler, puis lancer ses
+  # tests, sans fenêtre, ni son, ni micro, ni manette. N'y sont pas : les
+  # parties propres à Linux (manettes, ALSA, ports série, choix de X11), la
+  # mise à jour (pas de programme publié pour Mac) et tests/compilation.rs,
+  # qui suppose Linux (les programmes compilés pour Mac ont leurs tâches).
   fari-macos:
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -501,8 +511,15 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Vérifier que Fari se compile (sans lancer de tests)
+      - name: Vérifier que Fari se compile
         run: cargo check --locked
+
+      - name: Tests (Fari, sa runtime, son IR et son générateur de code)
+        run: cargo test --workspace --locked --verbose --no-fail-fast
+
+      - name: Espace disque restant
+        if: always()
+        run: df -h /
 
   # macOS : les socles (ARM64 et x86-64) se construisent sur un Mac ; les
   # programmes sont compilés sous Linux avec eux, puis lancés sur un Mac.

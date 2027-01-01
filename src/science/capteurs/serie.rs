@@ -309,8 +309,8 @@ pub fn ports() -> Vec<InfoPort> {
 // ─── Pseudo-terminaux (essais) ───────────────────────────────────────────
 
 /// Paire maître / esclave : le maître joue l'appareil, l'esclave s'ouvre
-/// comme un port série.
-#[cfg(test)]
+/// comme un port série. Sous Linux seulement, comme les ports série de Fari.
+#[cfg(all(test, target_os = "linux"))]
 pub fn pseudo_terminal() -> (std::fs::File, String) {
     // SAFETY : appels POSIX standard ; le descripteur maître est possédé par le File.
     unsafe {
@@ -330,7 +330,7 @@ pub fn pseudo_terminal() -> (std::fs::File, String) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::io::{Read, Write};

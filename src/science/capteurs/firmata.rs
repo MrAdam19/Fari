@@ -659,6 +659,7 @@ pub fn reponses_uno() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
     use std::io::{Read, Write};
 
     #[test]
@@ -691,6 +692,7 @@ mod tests {
     }
 
     /// Une fausse carte Firmata au bout d'un pseudo-terminal.
+    #[cfg(target_os = "linux")]
     #[test]
     fn carte_par_un_pseudo_terminal() {
         let (mut maitre, chemin) = super::super::serie::pseudo_terminal();

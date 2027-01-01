@@ -936,7 +936,8 @@ fn capteurs_de_bout_en_bout() {
     assert!(erreur("dist servo(carte_simulee(), 9, 200)").contains("entre 0 et 180"));
     assert!(erreur("dist ecrire_pwm(carte_simulee(), 9, 1.5)").contains("entre 0 et 1"));
     assert!(erreur("dist ecrire_pwm(carte_simulee(), 4, 0.5)").contains("ecrire_pwm : la broche 4 n'a pas de PWM"));
-    assert!(erreur("dist port_serie(\"/dev/ttyINEXISTANT\")").contains("n'existe pas"));
+    let refus = if cfg!(target_os = "linux") { "n'existe pas" } else { "seulement sous Linux" };
+    assert!(erreur("dist port_serie(\"/dev/ttyINEXISTANT\")").contains(refus));
     assert!(erreur("dist mode_broche(carte_simulee(), 3, \"pwn\")").contains("inconnu"));
     assert!(erreur("dist acquerir(savir(t): t, {\"duree\": 1 s, \"temp\": \"simule\"})").contains("« temp » n'existe pas"));
     assert!(erreur("dist acquerir(savir(t): t, {\"periode\": 1 s})").contains("ne finirait pas"));

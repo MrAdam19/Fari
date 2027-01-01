@@ -234,9 +234,13 @@ mod tests {
         assert!(analyser(&a(&["--bidule"])).unwrap_err().contains("option inconnue"));
         assert!(analyser(&a(&["-e", "programme_qui_n_existe_pas_xyz"])).unwrap_err().contains("introuvable"));
         assert!(analyser(&a(&["-e"])).is_err());
-        let o = analyser(&a(&["--wayland"])).unwrap().unwrap();
-        assert!(o.wayland);
-        assert_eq!(o.arguments_fenetre, a(&["--wayland"]));
+        if cfg!(target_os = "linux") {
+            let o = analyser(&a(&["--wayland"])).unwrap().unwrap();
+            assert!(o.wayland);
+            assert_eq!(o.arguments_fenetre, a(&["--wayland"]));
+        } else {
+            assert!(analyser(&a(&["--wayland"])).unwrap_err().contains("seulement sous Linux"));
+        }
     }
 
     #[cfg(target_os = "linux")]

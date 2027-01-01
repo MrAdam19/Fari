@@ -87,7 +87,8 @@ fn tuyaux_redirections_et_chaines() {
     let (out, err, _) = shell_dans(&d, "echo un > f && echo deux >> f; cat < f | tr a-z A-Z | sort -r\nfalse || echo ou\ntrue && echo et\n! true; echo $?");
     assert_eq!(out, "UN\nDEUX\nou\net\n1\n", "{err}");
     let (out, _, _) = shell_dans(&d, "ls nexiste_pas 2>&1 | wc -l | tr -d ' '\nls nexiste_pas 2>/dev/null; echo $?");
-    assert_eq!(out, "1\n2\n");
+    // Fichier absent : le `ls` de GNU rend 2, celui de macOS 1.
+    assert_eq!(out, if cfg!(target_os = "macos") { "1\n1\n" } else { "1\n2\n" });
 }
 
 #[test]
