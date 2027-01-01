@@ -167,6 +167,54 @@ régression pour chaque fonctionnalité/correction (dans
 - `builtins/` — ~400 fonctions natives (algo, io, math, methods, net,
   system, text, navigator, mod)
 
+### Chiffrement et mots de passe
+
+> **⚠ Sécurité : `chiffrer_aes` ne protège pas vos données.** Dans toutes les
+> versions publiées, jusqu'à la 2.34.0 comprise, `chiffrer_aes` et
+> `dechiffrer_aes` n'utilisent pas AES. Elles font un simple « ou exclusif »
+> (XOR) avec la clef, exactement comme `chiffrer_xor` : quelqu'un qui connaît
+> une partie du texte peut retrouver la clef, et une modification des données
+> passe inaperçue. **Ne vous en servez pas pour un secret, un mot de passe ou
+> une donnée personnelle.** Aucune version publiée ne corrige encore ce
+> problème.
+>
+> **`hacher_mdp` et `cle_depuis_mdp` (`clef_depuis_mdp`) ne conviennent pas
+> non plus pour enregistrer des mots de passe**, avec ou sans sel choisi :
+> elles font un seul calcul SHA-256, si rapide qu'une personne qui vole les
+> empreintes peut essayer un très grand nombre de mots de passe.
+
+**Si vous vous êtes servi de `chiffrer_aes`** :
+
+- gardez vos originaux, vos fichiers chiffrés et la clef ;
+- considérez ces données comme non protégées, et changez les mots de passe
+  qu'elles contenaient. Les chiffrer autrement ne protège pas les copies déjà
+  faites ;
+- ne vous fiez pas à `dechiffrer_aes` pour les relire :
+  `dechiffrer_aes(chiffrer_aes(texte, clef), clef)` ne rend pas le texte, mais
+  le mot « Octets(n) » brouillé par la clef. La fonction ci-dessous relit un
+  texte chiffré, accents compris ;
+- des octets donnés à `chiffrer_aes` (une image, par exemple) sont perdus :
+  seul le mot « Octets(n) » a été chiffré. Un résultat enregistré en JSON, en
+  base64 ou dans un texte est perdu aussi, pour la même raison. Ceux écrits
+  avec `ecrire`, `ecrire_octets` ou dans une base se relisent.
+
+```
+savir relire_ancien(donnees, clef):
+    quet k <- [o por cadhuna o in octets(clef)]
+    quet r <- ""
+    quet i <- 0
+    por cadhuna o in donnees:
+        r <- r + chr(bit_xor(o, k[i % longueur(k) + 1]))
+        i <- i + 1
+    ci fine
+    rendre octets_vers_texte(octets(r, "latin-1"))
+ci fine
+
+dist relire_ancien(lire_octets("secret.bin"), "ma clef")
+```
+
+Une mauvaise clef ne donne pas d'erreur, seulement un texte illisible.
+
 ### Syntaxe (résumé)
 - Déclaration : `quet x <- 42` (aussi `que` / `soit`) ; augmentée :
   `x +<- 1`, `lst[i] *<- 2`

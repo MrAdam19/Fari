@@ -4,6 +4,25 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
+## ⚠ Sécurité — `chiffrer_aes` ne protège pas vos données
+
+**Toutes les versions publiées sont concernées, de la 2.24.0 à la 2.34.0.**
+Aucune ne corrige encore ce problème.
+
+- **`chiffrer_aes` et `dechiffrer_aes` n'utilisent pas AES.** Elles font un
+  simple « ou exclusif » (XOR) avec la clef, comme `chiffrer_xor` : la clef
+  peut être retrouvée avec une partie du texte, et une modification des
+  données passe inaperçue. Ne vous en servez pas pour un secret, un mot de
+  passe ou une donnée personnelle.
+- **`hacher_mdp` et `cle_depuis_mdp` ne conviennent pas pour enregistrer des
+  mots de passe**, avec ou sans sel choisi : elles font un seul calcul
+  SHA-256, beaucoup trop rapide.
+- **Si vous vous en êtes servi** : gardez vos originaux, considérez ces données
+  comme non protégées et changez les mots de passe concernés.
+
+Comment relire d'anciennes données, et lesquelles sont perdues :
+[`Fari.md`, « Chiffrement et mots de passe »](Fari.md#chiffrement-et-mots-de-passe).
+
 ## Non publié — « clef » dans les noms
 
 Fari écrit maintenant « clef » dans ses noms. **Les anciens noms en « cle »
