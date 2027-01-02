@@ -124,7 +124,8 @@ function os(o){tous('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==o);tou
 tous('[data-os]').forEach(b=>b.addEventListener('click',()=>os(b.dataset.os)));
 const ua=navigator.userAgent;os(/Windows/.test(ua)?'win':/Macintosh/.test(ua)?'mac':'linux');
 tous('.copier').forEach(b=>b.addEventListener('click',()=>{const e=document.getElementById(b.dataset.de),d=lang==='fr'?FR:T[lang];
- navigator.clipboard.writeText(e.textContent).then(()=>b.textContent=d.copied).catch(()=>{getSelection().selectAllChildren(e);b.textContent=d.selected})}));
+ const fin=()=>{clearTimeout(b.retour);b.retour=setTimeout(()=>b.textContent=(lang==='fr'?FR:T[lang]).copy,2000)};
+ navigator.clipboard.writeText(e.textContent).then(()=>{b.textContent=d.copied;fin()}).catch(()=>{getSelection().selectAllChildren(e);b.textContent=d.selected;fin()})}));
 // Hors de Claude (GitHub Pages, par exemple), la page lit la dernière release ; ici, l'appel est bloqué et VERSION sert.
 fetch('https://api.github.com/repos/MrAdam19/Fari/releases/latest').then(r=>r.ok?r.json():Promise.reject()).then(r=>{
  version=r.tag_name.replace(/^v/,'');versions();
