@@ -207,7 +207,7 @@ versions.
 2. **Données chiffrées** : gardez les originaux et l'ancienne clef, relisez-les
    avec `dechiffrer_aes_ancien`, puis chiffrez-les de nouveau avec une clef
    neuve. Changez les mots de passe qu'elles contenaient : les copies déjà faites
-   restent mal protégées. Certaines sont perdues :
+   restent mal protégées. Certaines sont perdues, et une erreur le dit :
    [lesquelles, et comment faire](CHIFFREMENT.md#données-de-la-2340-ou-davant).
 3. **Mots de passe** : employez `hacher_mdp(mdp)`, sans sel, et
    [remplacez chaque ancienne empreinte](CHIFFREMENT.md#remplacer-les-empreintes-de-la-2340-ou-davant)

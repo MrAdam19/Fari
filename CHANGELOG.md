@@ -125,7 +125,9 @@ dist dechiffrer_aes(secret, clef)
   octets) sert telle quelle ; tout autre texte est un mot de passe, renforcé par
   Argon2id avec un sel au hasard.
 - **`dechiffrer_aes_ancien(donnees, clef)`** relit les données de la 2.34.0 ou
-  d'avant. `dechiffrer_aes` les refuse et indique cette fonction.
+  d'avant. `dechiffrer_aes` les refuse et indique cette fonction. Quand il ne
+  reste que le mot « Octets(18) », en texte ou en octets, une erreur dit que les
+  données sont perdues.
 - **`base64_vers_octets(texte)`**, nouvelle : les octets exacts d'un base64,
   pour garder des données chiffrées dans du JSON ou un texte.
 - **Octets** : `base64_encoder`, `chiffrer_xor` et `dechiffrer_xor` travaillent

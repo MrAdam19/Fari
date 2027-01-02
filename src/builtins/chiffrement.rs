@@ -231,14 +231,22 @@ pub fn dechiffrer_aes_ancien(args: Vec<Value>, line: usize) -> FariResult<Value>
     let erreur = |m: &str| Err(FariError::at(format!("{NOM}() : {m}"), line));
     let d = match donnees {
         Value::Bytes(b) => b.as_slice(),
-        Value::Str(s) if est_un_affichage(s) => return erreur(&format!(
-            "ce texte est seulement l'affichage « {s} » ; les données chiffrées n'ont pas été enregistrées, elles sont perdues.")),
-        Value::Str(s) if s.contains('\u{FFFD}') => return erreur(
-            "ce texte est abîmé : octets_vers_texte y a remplacé des octets par « � ». \
-             Cherchez les données d'origine, dans un fichier écrit avec ecrire_octets ou dans une base."),
         Value::Str(s) => s.as_bytes(),
         _ => return erreur("des octets sont attendus (ou le texte qui en a été fait)."),
     };
+    // Gardé en JSON, en base64, dans un texte, ou par `ecrire` avant la 2.31.1, un
+    // résultat est devenu ce mot. Le déchiffrer rendrait un texte illisible, sans
+    // erreur. De vraies données ne font ces neuf caractères au moins que par un
+    // hasard négligeable ; les plus courtes ne sont pas concernées.
+    if let Some(mot) = std::str::from_utf8(d).ok().map(str::trim).filter(|m| est_un_affichage(m)) {
+        return erreur(&format!(
+            "il n'y a ici que le mot « {mot} » : les données chiffrées n'ont pas été enregistrées, elles sont perdues."));
+    }
+    if matches!(donnees, Value::Str(s) if s.contains('\u{FFFD}')) {
+        return erreur(
+            "ce texte est abîmé : octets_vers_texte y a remplacé des octets par « � ». \
+             Cherchez les données d'origine, dans un fichier écrit avec ecrire_octets ou dans une base.");
+    }
     if entete_du_format_1(d).is_some() {
         return erreur("ces données viennent du chiffrer_aes actuel ; relisez-les avec dechiffrer_aes(donnees, clef).");
     }

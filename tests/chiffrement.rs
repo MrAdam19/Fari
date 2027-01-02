@@ -296,13 +296,58 @@ fn ce_qui_est_perdu_est_dit() {
     assert_eq!(message("dechiffrer_aes_ancien(lire_octets(\"@1\"), \"abc\")\n", &["2e011704161049505148"]),
         "Ligne 1 — dechiffrer_aes_ancien() : la clef est bonne, mais ces données contiennent seulement « Octets(22) ». \
          Fari 2.34.0 et plus ancien chiffrait l'affichage des octets, pas leur contenu, qui n'est donc pas ici.");
-    // Un résultat gardé en JSON, en base64 ou dans un texte.
-    assert_eq!(message("dechiffrer_aes_ancien(\"Octets(16)\", \"abc\")\n", &[]),
-        "Ligne 1 — dechiffrer_aes_ancien() : ce texte est seulement l'affichage « Octets(16) » ; \
-         les données chiffrées n'ont pas été enregistrées, elles sont perdues.");
     assert_eq!(message("dechiffrer_aes_ancien(lire_fichier(\"@1\"), \"abc\")\n", &["efbfbdefbfbd17efbfbdefbfbd"]),
         "Ligne 1 — dechiffrer_aes_ancien() : ce texte est abîmé : octets_vers_texte y a remplacé des octets par « � ». \
          Cherchez les données d'origine, dans un fichier écrit avec ecrire_octets ou dans une base.");
+}
+
+/// Un résultat gardé en JSON, en base64, dans un texte, ou par `ecrire` avant la
+/// 2.31.1 : seul le mot « Octets(18) » a été écrit. Donné en octets, il rendait
+/// un texte illisible, sans erreur.
+#[test]
+fn le_mot_octets_seul_est_une_erreur() {
+    let mot = "4f6374657473283138290a";
+    for donnees in [
+        "\"Octets(18)\"",
+        "octets(\"Octets(18)\")",
+        "lire_octets(\"@1\")",
+        "lire_fichier(\"@1\")",
+        "lire_octets(\"@2\")",
+        "lire_fichier(\"@2\")",
+        "base64_vers_octets(\"T2N0ZXRzKDE4KQ==\")",
+        "base64_decoder(\"T2N0ZXRzKDE4KQ==\")",
+        "lire_json(\"@3\")[\"note\"]",
+    ] {
+        for clef in ["\"abc\"", "\"@clef\"", "7"] {
+            assert_eq!(message(&format!("dist(dechiffrer_aes_ancien({donnees}, {clef}))\n"),
+                &[&mot[..20], mot, "7b226e6f7465223a20224f637465747328313829227d"]),
+                "Ligne 1 — dechiffrer_aes_ancien() : il n'y a ici que le mot « Octets(18) » : \
+                 les données chiffrées n'ont pas été enregistrées, elles sont perdues.", "{donnees}");
+        }
+    }
+}
+
+/// Des textes très courts, chiffrés par les programmes 2.24.0, 2.30.2, 2.31.1 et
+/// 2.34.0 (qui écrivent tous la même chose), avec la clef « abc ».
+#[test]
+fn les_anciennes_donnees_tres_courtes_se_relisent() {
+    for (texte, donnees) in [
+        ("", ""), ("a", "00"), ("é", "a2cb"), ("☀", "83fae3"), ("O", "2e"), ("ok", "0e09"), ("non", "0f0d0d"),
+        ("Oct", "2e0117"), ("Octets", "2e0117041610"), ("Octets(", "2e011704161049"),
+        ("Octets(1", "2e01170416104953"), ("Octets()", "2e0117041610494b"), ("Octets(x)", "2e0117041610491a4a"),
+        ("12345678", "505050555755565a"), ("123456789", "505050555755565a5a"), ("1234567890", "505050555755565a5a51"),
+    ] {
+        assert_eq!(sortie("quet t <- dechiffrer_aes_ancien(lire_octets(\"@1\"), \"abc\")\ndist(\"[\" + t + \"]\")\n", &[donnees]),
+            format!("[{texte}]\n"));
+    }
+    // Des données chiffrées qui ressemblent au mot sans l'être se déchiffrent :
+    // « Octets », « Octets( », « Octets(1 », « Octets() », « Octets(x) », « octets(1) », « Octets(1) ! ».
+    for donnees in ["4f6374657473", "4f637465747328", "4f63746574732831", "4f63746574732829", "4f6374657473287829",
+        "6f6374657473283129", "4f637465747328312921"] {
+        assert_eq!(sortie("quet o <- lire_octets(\"@1\")\n\
+             quet t <- dechiffrer_aes_ancien(o, \"abc\")\n\
+             dist(type(t), chiffrer_xor(t, \"abc\") = o)\n", &[donnees]), "texte vrai\n", "{donnees}");
+    }
 }
 
 #[test]

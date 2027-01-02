@@ -110,14 +110,11 @@ tout seul : elles n'ont pas de sceau, et accepter les deux formats permettrait
 de faire passer des données fabriquées pour de vraies données.
 
 1. Gardez une copie des anciens fichiers et la clef d'alors.
-2. Ouvrez l'ancien fichier dans un éditeur de texte. S'il contient seulement un
-   mot comme « Octets(18) », les données sont perdues : elles n'ont jamais été
-   enregistrées.
-3. Relisez avec `dechiffrer_aes_ancien` et **regardez le résultat** : ces
-   données n'ont aucun contrôle, et une mauvaise clef ou des données perdues
-   peuvent donner un texte illisible sans erreur.
-4. Chiffrez de nouveau dans un **autre** fichier, avec une clef neuve.
-5. Changez les mots de passe que ces données contenaient : les copies déjà
+2. Relisez avec `dechiffrer_aes_ancien` et **regardez le résultat** : ces
+   données n'ont aucun contrôle, et une mauvaise clef peut donner un texte
+   illisible sans erreur.
+3. Chiffrez de nouveau dans un **autre** fichier, avec une clef neuve.
+4. Changez les mots de passe que ces données contenaient : les copies déjà
    faites restent mal protégées.
 
 ```
@@ -142,9 +139,10 @@ dist dechiffrer_aes(lire_octets("nouveau.bin"), lire_fichier("clef.txt")) = clai
 | Un résultat gardé en JSON, en base64 ou dans un texte | non : seul « Octets(18) » a été écrit |
 | Des octets chiffrés (une image, un fichier) | non : seul « Octets(300) » a été chiffré |
 
-Pour un ancien base64, `base64_decoder(texte)` montre ce mot. Pour des octets
-chiffrés, `dechiffrer_aes_ancien` le dit, avec la bonne clef. Donnez-lui la clef
-exactement comme dans l'ancien programme.
+Quand il ne reste que ce mot, `dechiffrer_aes_ancien` le dit par une erreur, au
+lieu de rendre un faux résultat. Pour un ancien base64, donnez-lui
+`base64_vers_octets(texte)`. Pour des octets chiffrés, elle ne le voit qu'avec la
+bonne clef. Donnez-lui la clef exactement comme dans l'ancien programme.
 
 La 2.34.0 ne peut pas lire les nouvelles données.
 
