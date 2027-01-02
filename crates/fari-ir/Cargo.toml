@@ -1,6 +1,6 @@
 [package]
 name = "fari-ir"
-version = "2.34.0"
+version = "2.35.0"
 edition = "2021"
 description = "Fari — représentation intermédiaire du compilateur, indépendante du générateur de code"
 license = "GPL-3.0-or-later"

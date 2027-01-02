@@ -2224,7 +2224,7 @@ checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
 
 [[package]]
 name = "fari"
-version = "2.34.0"
+version = "2.35.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "alacritty_terminal",
@@ -2290,11 +2290,11 @@ dependencies = [
 
 [[package]]
 name = "fari-abi"
-version = "2.34.0"
+version = "2.35.0"
 
 [[package]]
 name = "fari-commun"
-version = "2.34.0"
+version = "2.35.0"
 dependencies = [
  "libm",
  "num-bigint",
@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "fari-gen-cranelift"
-version = "2.34.0"
+version = "2.35.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -2317,11 +2317,11 @@ dependencies = [
 
 [[package]]
 name = "fari-ir"
-version = "2.34.0"
+version = "2.35.0"
 
 [[package]]
 name = "fari-runtime"
-version = "2.34.0"
+version = "2.35.0"
 dependencies = [
  "fari-abi",
  "fari-commun",

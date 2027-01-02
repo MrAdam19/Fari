@@ -4,20 +4,25 @@ Protéger un texte ou un fichier par une clef ou un mot de passe (AES-256-GCM),
 et garder les mots de passe d'un programme (Argon2id), avec des méthodes et des
 bibliothèques connues. Référence générale du langage : [`Fari.md`](Fari.md).
 
-> **⚠ Jusqu'à la version 2.34.0 comprise, `chiffrer_aes` n'était pas du
-> chiffrement** : un simple « ou exclusif » (XOR) avec la clef. Cette page
-> décrit la version suivante, **pas encore publiée**. Si vous vous êtes servi de
-> `chiffrer_aes` avec une version publiée, considérez ces données comme non
-> protégées et lisez
+> **⚠ Cette page décrit la 2.35.0. De la 2.24.0 à la 2.34.0, `chiffrer_aes`
+> n'était pas du chiffrement**, mais un simple « ou exclusif » (XOR) avec la
+> clef. Ce que ces versions ont chiffré n'est pas protégé, même après la mise à
+> jour : lisez
 > [« Données de la 2.34.0 ou d'avant »](#données-de-la-2340-ou-davant).
 >
-> **⚠ `hacher_mdp(mdp, sel)`, avec un sel choisi, ne convient pas pour garder
-> des mots de passe**, dans aucune version : elle fait un seul SHA-256. Employez
-> `hacher_mdp(mdp)`.
+> **⚠ Ces versions se trompaient aussi sur les octets** : un mot de passe en
+> octets laissait entrer n'importe quel autre de même longueur, et deux fichiers
+> différents de même taille avaient la même empreinte `sha256` ou `md5` et la
+> même signature `hmac_signer`. Ces empreintes et ces signatures sont à refaire :
+> [mots de passe](#empreintes-faites-doctets),
+> [fichiers](#empreintes-et-signatures).
 >
-> **⚠ Jusqu'à la 2.34.0 comprise, un mot de passe donné en octets** à
-> `hacher_mdp`, avec ou sans sel, laissait entrer n'importe quel autre de même
-> longueur. Ces empreintes sont [à remplacer](#empreintes-faites-doctets).
+> **⚠ `hacher_mdp(mdp, sel)`, avec un sel choisi, ne convient pas pour garder
+> des mots de passe**, dans aucune version, 2.35.0 comprise : elle fait un seul
+> SHA-256. Employez `hacher_mdp(mdp)`.
+>
+> Chaque défaut, avec les versions touchées :
+> [`Fari.md`](Fari.md#chiffrement-et-mots-de-passe).
 
 Aucun spécialiste de la sécurité n'a relu ce module de Fari. Pour des données
 dont la fuite mettrait quelqu'un en danger, prenez un outil spécialisé.
@@ -80,8 +85,8 @@ jamais dans un programme que vous partagez.
 
 Dans un fichier, avec `ecrire_octets` et `lire_octets` ; dans une base, tel
 quel, dans une colonne `BLOB`. Dans un texte ou du JSON, passez par le base64 :
-écrits directement, des octets y deviennent le mot « Octets(54) » et leur
-contenu est perdu.
+`json_texte` et `ecrire_json` refusent des octets, par une erreur, et
+`"{secret}"` n'écrit que le mot « Octets(40) », sans le contenu.
 
 ```
 quet clef <- generer_clef_aes()
@@ -105,11 +110,14 @@ tout seul : elles n'ont pas de sceau, et accepter les deux formats permettrait
 de faire passer des données fabriquées pour de vraies données.
 
 1. Gardez une copie des anciens fichiers et la clef d'alors.
-2. Relisez avec `dechiffrer_aes_ancien` et **regardez le résultat** : ces
-   données n'ont aucun contrôle, et une mauvaise clef peut donner un texte
-   illisible sans erreur.
-3. Chiffrez de nouveau dans un **autre** fichier, avec une clef neuve.
-4. Changez les mots de passe que ces données contenaient : les copies déjà
+2. Ouvrez l'ancien fichier dans un éditeur de texte. S'il contient seulement un
+   mot comme « Octets(18) », les données sont perdues : elles n'ont jamais été
+   enregistrées.
+3. Relisez avec `dechiffrer_aes_ancien` et **regardez le résultat** : ces
+   données n'ont aucun contrôle, et une mauvaise clef ou des données perdues
+   peuvent donner un texte illisible sans erreur.
+4. Chiffrez de nouveau dans un **autre** fichier, avec une clef neuve.
+5. Changez les mots de passe que ces données contenaient : les copies déjà
    faites restent mal protégées.
 
 ```
@@ -127,13 +135,16 @@ dist dechiffrer_aes(lire_octets("nouveau.bin"), lire_fichier("clef.txt")) = clai
 
 | Ce que vous avez | Peut-on le relire ? |
 |---|---|
-| Un texte chiffré, gardé avec `ecrire`, `ecrire_octets` ou dans une base | oui |
+| Un texte chiffré, gardé avec `ecrire_octets` | oui |
+| Un texte chiffré, gardé avec `ecrire` | oui depuis la 2.31.1 ; non avant |
+| Un texte chiffré, gardé dans une base SQL | oui depuis la 2.27.2 ; non avant |
 | Un texte chiffré passé par `octets_vers_texte` | oui s'il n'a pas de « � » |
-| Un résultat gardé en JSON, en base64 ou dans un texte | non : seul « Octets(16) » a été écrit |
-| Des octets chiffrés (une image, un fichier) | non : seul « Octets(22) » a été chiffré |
+| Un résultat gardé en JSON, en base64 ou dans un texte | non : seul « Octets(18) » a été écrit |
+| Des octets chiffrés (une image, un fichier) | non : seul « Octets(300) » a été chiffré |
 
-Dans les cas perdus, `dechiffrer_aes_ancien` le dit au lieu de rendre un faux
-résultat. Donnez-lui la clef exactement comme dans l'ancien programme.
+Pour un ancien base64, `base64_decoder(texte)` montre ce mot. Pour des octets
+chiffrés, `dechiffrer_aes_ancien` le dit, avec la bonne clef. Donnez-lui la clef
+exactement comme dans l'ancien programme.
 
 La 2.34.0 ne peut pas lire les nouvelles données.
 
