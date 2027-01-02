@@ -1,0 +1,49 @@
+# ════════════════════════════════════════════════════════════════════════
+#  Un petit coffre : des notes chiffrées par un mot de passe
+#  ----------------------------------------------------------------------
+#  Démontre : chiffrer_aes / dechiffrer_aes, des octets dans du JSON avec
+#  base64, le refus d'un mauvais mot de passe et de données modifiées, et la
+#  relecture de données de Fari 2.34.0 ou plus ancien.
+#
+#  Lancer :  fari exemples/chiffrement.fari
+#  Référence : CHIFFREMENT.md
+# ════════════════════════════════════════════════════════════════════════
+
+# ─── Le coffre : un texte JSON, où chaque note est chiffrée ─────────────
+savir ranger(coffre, titre, note, mdp):
+    coffre[titre] <- base64_encoder(chiffrer_aes(note, mdp))
+ci fine
+
+savir lire(coffre, titre, mdp):
+    assaier:
+        rendre dechiffrer_aes(base64_vers_octets(coffre[titre]), mdp)
+    si damno e:
+        rendre "(refusé)"
+    ci fine
+ci fine
+
+quet mdp <- "girafe-cactus-lanterne-9"
+quet coffre <- {}
+ranger(coffre, "cadeau", "Un télescope pour Léa ☀", mdp)
+ranger(coffre, "recette", "Trois œufs, et du cidre à la place du lait", mdp)
+
+# Ce qui serait écrit dans un fichier ne montre rien des notes.
+quet fichier <- json_texte(coffre)
+dist("« télescope » visible dans le fichier :", fichier.contient("télescope"))
+
+quet relu <- json_analyser(fichier)
+dist("bon mot de passe     :", lire(relu, "cadeau", mdp))
+dist("mauvais mot de passe :", lire(relu, "cadeau", "girafe"))
+
+# ─── Une seule lettre changée dans le fichier se voit ───────────────────
+quet b <- relu["recette"]
+quet autre <- "B" si b[60] = "A" autrement "A"
+relu["recette"] <- b[1..59] + autre + b[61..longueur(b)]
+dist("note modifiée        :", lire(relu, "recette", mdp))
+
+# ─── Des données de Fari 2.34.0 ou plus ancien ──────────────────────────
+# Leur « chiffrer_aes » était un simple XOR, que chiffrer_xor refait ici.
+quet ancien <- chiffrer_xor("note d'hier : été à Noël", mdp)
+quet clair <- dechiffrer_aes_ancien(ancien, mdp)
+ranger(coffre, "hier", clair, mdp)
+dist("ancienne note        :", lire(coffre, "hier", mdp))

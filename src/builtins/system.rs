@@ -13,34 +13,41 @@ fn str_arg(args: &[Value], i: usize, fname: &str, line: usize) -> FariResult<Str
 
 pub fn sha256(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use sha2::{Sha256, Digest};
-    let s = str_arg(&args, 0, "sha256", line)?;
-    let mut h = Sha256::new(); h.update(s.as_bytes());
-    Ok(Value::Str(format!("{:x}", h.finalize())))
+    Ok(Value::Str(format!("{:x}", Sha256::digest(octets_arg(&args, 0, "sha256", line)?))))
 }
 
 pub fn md5(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use md5::{Md5, Digest};
-    let s = str_arg(&args, 0, "md5", line)?;
-    let mut h = Md5::new(); h.update(s.as_bytes());
-    Ok(Value::Str(format!("{:x}", h.finalize())))
+    Ok(Value::Str(format!("{:x}", Md5::digest(octets_arg(&args, 0, "md5", line)?))))
 }
 
+/// `hmac_signer(clef, message)` : HMAC-SHA-256, en hexadécimal.
 pub fn hmac_signer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use hmac::{Hmac, Mac};
     use sha2::Sha256;
-    let key = str_arg(&args, 0, "hmac_signer", line)?;
-    let msg = str_arg(&args, 1, "hmac_signer", line)?;
-    type HmacSha256 = Hmac<Sha256>;
-    let mut mac = HmacSha256::new_from_slice(key.as_bytes())
+    let clef = octets_arg(&args, 0, "hmac_signer", line)?;
+    let message = octets_arg(&args, 1, "hmac_signer", line)?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(&clef)
         .map_err(|e| FariError::at(e.to_string(), line))?;
-    mac.update(msg.as_bytes());
+    mac.update(&message);
     Ok(Value::Str(format!("{:x}", mac.finalize().into_bytes())))
 }
 
 pub fn base64_encode(args: Vec<Value>, line: usize) -> FariResult<Value> {
     use base64::Engine;
-    let s = str_arg(&args, 0, "base64_encoder", line)?;
-    Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(s.as_bytes())))
+    Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(octets_arg(&args, 0, "base64_encoder", line)?)))
+}
+
+/// `base64_vers_octets(texte)` : les octets exacts, là où `base64_decoder` rend
+/// un texte. Les espaces et retours à la ligne sont ignorés.
+pub fn base64_vers_octets(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    use base64::Engine;
+    let [Value::Str(s)] = args.as_slice() else {
+        return Err(FariError::at("base64_vers_octets(texte) : un texte est attendu.", line));
+    };
+    let s: String = s.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    base64::engine::general_purpose::STANDARD.decode(s).map(Value::Bytes)
+        .map_err(|_| FariError::at("base64_vers_octets() : ce texte n'est pas du base64.", line))
 }
 
 pub fn base64_decode(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -78,35 +85,71 @@ pub fn generer_token(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     Ok(Value::Str(hash[..len.min(hash.len())].to_string()))
 }
 
+/// `hacher_mdp(mdp)` : empreinte Argon2id, sel au hasard.
+/// `hacher_mdp(mdp, sel)` : `sel$SHA-256(sel + mdp)`, comme dans toutes les
+/// versions publiées jusqu'à la 2.34.0. Trop rapide pour garder des mots de
+/// passe ; conservé parce que des programmes recalculent cette empreinte. Un
+/// mot de passe en octets y entre tel quel (la 2.34.0 prenait « Octets(8) »).
 pub fn hacher_mdp(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    use sha2::{Sha256, Digest};
-    let pwd = str_arg(&args, 0, "hacher_mdp", line)?;
-    let salt = args.get(1).map(|v| v.to_display())
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let mut h = Sha256::new();
-    h.update(format!("{}{}", salt, pwd).as_bytes());
-    Ok(Value::Str(format!("{}${:x}", salt, h.finalize())))
+    match args.as_slice() {
+        [] => Err(FariError::at("hacher_mdp(): argument requis.", line)),
+        [mdp] => super::chiffrement::empreinte_argon2(&octets_de(mdp), line).map(Value::Str),
+        // Le sel s'écrit dans le résultat, qui est un texte.
+        [_, Value::Bytes(_), ..] => Err(FariError::at(
+            "hacher_mdp() : le sel doit être un texte, pas des octets. \
+             Le plus sûr est de ne pas le choisir : hacher_mdp(mdp) en tire un au hasard.", line)),
+        [mdp, sel, ..] => {
+            let sel = sel.to_display();
+            Ok(Value::Str(format!("{sel}${}", sha256_sale(&sel, &octets_de(mdp)))))
+        }
+    }
 }
 
+/// `verifier_mdp(mdp, empreinte)` : une empreinte Argon2 (celles de
+/// `hacher_mdp(mdp)` ou d'un autre programme) ou `sel$SHA-256`. Une empreinte
+/// illisible répond `faux`. Le texte « Octets(8) » aussi : il ouvrirait toutes
+/// les empreintes que la 2.34.0 a faites de huit octets.
 pub fn verifier_mdp(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    use sha2::{Sha256, Digest};
-    let pwd = str_arg(&args, 0, "verifier_mdp", line)?;
+    let mdp = octets_arg(&args, 0, "verifier_mdp", line)?;
     let hashed = str_arg(&args, 1, "verifier_mdp", line)?;
-    let parts: Vec<&str> = hashed.splitn(2, '$').collect();
-    if parts.len() != 2 { return Ok(Value::Bool(false)); }
-    let (salt, hash) = (parts[0], parts[1]);
-    let mut h = Sha256::new();
-    h.update(format!("{}{}", salt, pwd).as_bytes());
-    Ok(Value::Bool(format!("{:x}", h.finalize()) == hash))
+    if hashed.starts_with("$argon2") {
+        return super::chiffrement::verifier_argon2(&mdp, &hashed, line).map(Value::Bool);
+    }
+    if std::str::from_utf8(&mdp).is_ok_and(super::chiffrement::est_un_affichage) {
+        return Ok(Value::Bool(false));
+    }
+    // Le dernier « $ » : un sel choisi peut en contenir.
+    Ok(Value::Bool(hashed.rsplit_once('$').is_some_and(|(sel, hash)| sha256_sale(sel, &mdp) == hash)))
 }
 
+fn sha256_sale(sel: &str, mdp: &[u8]) -> String {
+    use sha2::{Sha256, Digest};
+    format!("{:x}", Sha256::new().chain_update(sel).chain_update(mdp).finalize())
+}
+
+/// [`octets_de`] l'argument `i`, qui est obligatoire.
+fn octets_arg<'a>(args: &'a [Value], i: usize, nom: &str, line: usize) -> FariResult<std::borrow::Cow<'a, [u8]>> {
+    args.get(i).map(octets_de).ok_or_else(|| FariError::at(format!("{nom}(): argument requis."), line))
+}
+
+/// Les octets eux-mêmes, ou ceux du texte que `dist` affiche.
+fn octets_de(v: &Value) -> std::borrow::Cow<'_, [u8]> {
+    match v {
+        Value::Bytes(b) => b.as_slice().into(),
+        Value::Str(s) => s.as_bytes().into(),
+        v => v.to_display().into_bytes().into(),
+    }
+}
+
+/// `chiffrer_xor(donnees, clef)` → octets : un « ou exclusif », pour apprendre.
+/// Ne protège rien (voir `chiffrement`).
 pub fn chiffrer_xor(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    let data = str_arg(&args, 0, "chiffrer_xor", line)?;
-    let key = str_arg(&args, 1, "chiffrer_xor", line)?;
-    let key_bytes: Vec<u8> = key.bytes().collect();
-    if key_bytes.is_empty() { return Err(FariError::at("chiffrer_xor(): clé vide.", line)); }
-    let result: Vec<u8> = data.bytes().enumerate().map(|(i, b)| b ^ key_bytes[i % key_bytes.len()]).collect();
-    Ok(Value::Bytes(result))
+    let [donnees, clef, ..] = args.as_slice() else {
+        return Err(FariError::at("chiffrer_xor(): argument requis.", line));
+    };
+    let clef = octets_de(clef);
+    if clef.is_empty() { return Err(FariError::at("chiffrer_xor(): clé vide.", line)); }
+    Ok(Value::Bytes(super::chiffrement::ou_exclusif(&octets_de(donnees), &clef)))
 }
 
 pub fn dechiffrer_xor(args: Vec<Value>, line: usize) -> FariResult<Value> {
@@ -118,14 +161,6 @@ pub fn generer_clef_aes(_args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let key: Vec<u8> = (0..32).map(|_| rand::random::<u8>()).collect();
     use base64::Engine;
     Ok(Value::Str(base64::engine::general_purpose::STANDARD.encode(&key)))
-}
-
-pub fn chiffrer_aes(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    // Simple XOR-based "AES-like" for compatibility (real AES requires additional crates)
-    chiffrer_xor(args, line)
-}
-pub fn dechiffrer_aes(args: Vec<Value>, line: usize) -> FariResult<Value> {
-    chiffrer_xor(args, line)
 }
 
 // ─── Dates ────────────────────────────────────────────────────────────────────
@@ -303,6 +338,7 @@ pub fn env_tout(_line: usize) -> FariResult<Value> {
 }
 
 pub fn env_definir(args: Vec<Value>, line: usize) -> FariResult<Value> {
+    for v in args.iter().take(2) { super::io::refuser_octets(v, "env_definir", line)?; }
     let key = args.first().map(|v| v.to_display()).ok_or_else(|| FariError::at("env_definir(): clé requise.", line))?;
     let val = args.get(1).map(|v| v.to_display()).unwrap_or_default();
     fari_commun::environnement::verifier("env_definir", &key, Some(&val)).map_err(|m| FariError::at(m, line))?;

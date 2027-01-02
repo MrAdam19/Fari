@@ -1980,7 +1980,8 @@ fn dictionnaires_clefs_et_cles() {
 #[test]
 fn fonctions_clef_a_la_compilation() {
     for nom in ["config_clefs", "config_cles", "generer_clef_aes", "generer_cle_aes", "clef_depuis_mdp", "cle_depuis_mdp",
-                "rsa_generer_clefs", "rsa_generer_cles"] {
+                "rsa_generer_clefs", "rsa_generer_cles", "chiffrer_aes", "dechiffrer_aes", "dechiffrer_aes_ancien",
+                "base64_vers_octets"] {
         refuse(&format!("predefinie_{nom}"), &format!("dist {nom}(\"a\")\n"), &format!("la fonction prédéfinie « {nom} »"));
     }
     identique("fonction_clef_du_programme",

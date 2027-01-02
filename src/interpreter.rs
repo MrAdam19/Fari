@@ -1078,7 +1078,7 @@ impl Interpreter {
             Expr::Dict(pairs) => {
                 let mut map = IndexMap::new();
                 for (k, v) in pairs {
-                    let key = self.eval_expr(k)?.to_display();
+                    let key = self.eval_expr(k)?.clef();
                     let val = self.eval_expr(v)?;
                     map.insert(key, val);
                 }
@@ -1295,7 +1295,7 @@ impl Interpreter {
             };
             let r = match keep {
                 Ok(true) if marquer => self.paire_marquee(key, val, &mut refusee).map(Some),
-                Ok(true) => match self.eval_expr(key).map(|v| v.to_display()) {
+                Ok(true) => match self.eval_expr(key).map(|v| v.clef()) {
                     Ok(k) => self.eval_expr(val).map(|v| Some((k, v))),
                     Err(e) => Err(e),
                 },
@@ -1388,9 +1388,9 @@ impl Interpreter {
             BinOp::In => {
                 match &r {
                     Value::List(lst) => Ok(Value::Bool(contient(&lst.elements(), &l)?)),
-                    Value::Dict(d)   => Ok(Value::Bool(d.0.verrou().contains_key(&l.to_display()))),
+                    Value::Dict(d)   => Ok(Value::Bool(d.0.verrou().contains_key(&l.clef()))),
                     Value::Str(s)    => Ok(Value::Bool(s.contains(l.to_display().as_str()))),
-                    Value::Set(set)  => Ok(Value::Bool(set.0.verrou().contains_key(&l.to_display()))),
+                    Value::Set(set)  => Ok(Value::Bool(set.0.verrou().contains_key(&l.clef()))),
                     Value::Intervalle(e) => Ok(Value::Bool(e.contient(&l)?)),
                     Value::Musique(m) => Ok(Value::Bool(crate::musique::valeur::contient(m, &l)?)),
                     _ => Err(FariError::new(format!("'in': '{}' n'est pas une collection.", r.type_name()))),
@@ -1399,9 +1399,9 @@ impl Interpreter {
             BinOp::NotIn => {
                 match &r {
                     Value::List(lst) => Ok(Value::Bool(!contient(&lst.elements(), &l)?)),
-                    Value::Dict(d)   => Ok(Value::Bool(!d.0.verrou().contains_key(&l.to_display()))),
+                    Value::Dict(d)   => Ok(Value::Bool(!d.0.verrou().contains_key(&l.clef()))),
                     Value::Str(s)    => Ok(Value::Bool(!s.contains(l.to_display().as_str()))),
-                    Value::Set(set)  => Ok(Value::Bool(!set.0.verrou().contains_key(&l.to_display()))),
+                    Value::Set(set)  => Ok(Value::Bool(!set.0.verrou().contains_key(&l.clef()))),
                     Value::Intervalle(e) => Ok(Value::Bool(!e.contient(&l)?)),
                     Value::Musique(m) => Ok(Value::Bool(!crate::musique::valeur::contient(m, &l)?)),
                     _ => Err(FariError::new(format!("'non in': '{}' n'est pas une collection.", r.type_name()))),
@@ -1581,11 +1581,10 @@ impl Interpreter {
     /// Une paire de [`Interpreter::paires_marquees`].
     fn paire_marquee(&mut self, cle: &Expr, val: &Expr, refusee: &mut CleRefusee) -> FariResult<(String, Value)> {
         let k = self.eval_expr(cle)?;
-        let texte = k.to_display();
         if refusee.is_none() && !matches!(k, Value::Str(_)) {
-            *refusee = Some((k.annotation(), texte.clone()));
+            *refusee = Some((k.annotation(), k.to_display()));
         }
-        Ok((texte, self.eval_marque(val)?))
+        Ok((k.clef(), self.eval_marque(val)?))
     }
 
     /// Évalue l'argument d'une méthode qui entre dans un conteneur typé

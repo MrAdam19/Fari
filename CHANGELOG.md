@@ -4,37 +4,218 @@ Historique détaillé du développement de Fari, du plus récent au plus
 ancien. Pour la référence du langage (syntaxe, architecture, build), voir
 [`Fari.md`](Fari.md). Pour Fari-Navigator, voir [`NAVIGATOR.md`](NAVIGATOR.md).
 
-## ⚠ Sécurité — `chiffrer_aes` ne protège pas vos données
+## ⚠ Sécurité — versions 2.24.0 à 2.34.0
 
-**Toutes les versions publiées sont concernées, de la 2.24.0 à la 2.34.0.**
-Aucune ne corrige encore ces problèmes, et les sources non plus : la correction
-est en préparation, pas encore intégrée
-([pull request 13](https://github.com/MrAdam19/Fari/pull/13)).
+**Toutes les versions publiées avant la 2.35.0 sont touchées : mettez à jour.**
+La mise à jour ne répare pas ce qui a déjà été chiffré ou enregistré.
 
-- **`chiffrer_aes` et `dechiffrer_aes` n'utilisent pas AES.** Elles font un
-  simple « ou exclusif » (XOR) avec la clef, comme `chiffrer_xor` : la clef
-  peut être retrouvée avec une partie du texte, et une modification des
-  données passe inaperçue. Ne vous en servez pas pour un secret, un mot de
-  passe ou une donnée personnelle.
-- **`hacher_mdp` et `cle_depuis_mdp` ne conviennent pas pour enregistrer des
-  mots de passe**, avec ou sans sel choisi : elles font un seul calcul
-  SHA-256, beaucoup trop rapide.
-- **`sha256`, `md5` et `hmac_signer` se trompent sur des octets**, ceux de
-  `lire_octets` par exemple : elles calculent sur le mot « Octets(12) ». Deux
-  fichiers différents de même taille ont la même empreinte et la même
-  signature, et un fichier modifié peut passer pour intact. Avec un texte, elles
-  sont justes.
-- **`hacher_mdp` et `verifier_mdp` ont le même défaut avec un mot de passe en
-  octets** : n'importe quel mot de passe de même longueur est accepté. Donnez
-  toujours le mot de passe en texte.
-- **Si vous vous en êtes servi** : gardez vos originaux, considérez ces données
-  comme non protégées, changez les mots de passe concernés et refaites les
-  empreintes de fichiers avec la commande `sha256sum`.
+- **`chiffrer_aes` et `dechiffrer_aes`, de la 2.24.0 à la 2.34.0**, n'utilisent
+  pas AES, mais un simple « ou exclusif » (XOR) : la clef se retrouve avec une
+  partie du texte, et une modification passe inaperçue.
+- **`hacher_mdp(mdp)` et `cle_depuis_mdp(mdp)`, de la 2.24.0 à la 2.34.0**, font
+  un seul SHA-256, trop rapide pour garder des mots de passe. **Avec un sel choisi,
+  `hacher_mdp(mdp, sel)` a ce défaut dans toutes les versions, 2.35.0
+  comprise** : il est gardé pour ne pas casser d'anciens programmes.
+- **Mots de passe en octets, de la 2.24.0 à la 2.34.0** : `verifier_mdp` accepte
+  n'importe quel autre de même longueur.
+- **Empreintes et signatures d'octets, de la 2.24.0 à la 2.34.0** : `sha256`,
+  `md5` et `hmac_signer` donnent le même résultat pour deux fichiers différents
+  de même taille. Avec un texte, elles sont justes.
+- **Contenu des octets perdu** : chiffrés, en base64, en JSON, en CSV, en YAML ou
+  envoyés par `http_post` (de la 2.24.0 à la 2.34.0), écrits avec `ecrire`
+  (jusqu'à la 2.31.0), enregistrés dans une base SQL (jusqu'à la 2.27.0).
 
-Comment relire d'anciennes données, et lesquelles sont perdues :
+Le tableau complet et ce qu'il faut faire :
 [`Fari.md`, « Chiffrement et mots de passe »](Fari.md#chiffrement-et-mots-de-passe).
 
-## Non publié — « clef » dans les noms
+## 2.35.0 (2027-01-01) — Sécurité
+
+Un vrai chiffrement, de vraies empreintes de mots de passe, et des octets qui
+comptent partout pour leur contenu. Référence :
+[`CHIFFREMENT.md`](CHIFFREMENT.md).
+
+### Ce qui change un ancien programme
+
+Essayé avec la 2.34.0 publiée et avec cette version : 80 des 84 exemples de la
+2.34.0, lancés sans écran ni son, donnent les mêmes résultats, et 3 autres ne
+diffèrent que par le hasard ou les mesures de temps. Le dernier attend un micro.
+
+**Chiffrement**
+
+- Les données chiffrées par une version d'avant se relisent avec
+  `dechiffrer_aes_ancien`, et non plus avec `dechiffrer_aes`.
+- `dechiffrer_aes` veut les octets de `chiffrer_aes` : enlevez
+  `octets_vers_texte` autour des données, et autour du résultat quand c'est un
+  texte.
+- `chiffrer_aes` appelé une deuxième fois ne déchiffre plus : il chiffre deux
+  fois.
+- Le résultat est différent à chaque fois, et plus long de 35 octets (51 avec un
+  mot de passe) : ne comparez pas deux résultats, et vérifiez la taille d'une
+  colonne.
+- Un mot de passe demande 19 Mio de mémoire et un peu de temps à chaque appel
+  (0,06 s sur un Chromebook). Pour beaucoup de petites données, prenez une clef
+  de `generer_clef_aes`.
+- Une clef vide, `nul`, décimale, ou une liste, est refusée ; des octets doivent
+  être 32.
+
+**Mots de passe**
+
+- L'empreinte de `hacher_mdp(mdp)` s'écrit autrement (97 caractères au lieu de
+  101) ; un programme qui la découpe au premier « $ » est à revoir. Elle demande
+  19 Mio et un peu de temps, comme `verifier_mdp`.
+- **Une empreinte faite d'octets par une version d'avant n'accepte plus rien**,
+  même le bon mot de passe : elle n'en contient que la longueur. Il faut un
+  nouveau mot de passe ;
+  [la page montre comment reconnaître ces empreintes](CHIFFREMENT.md#empreintes-faites-doctets).
+  Celles faites d'un texte ne sont pas touchées.
+- Un sel donné en octets est refusé : il devenait « Octets(16) », le même pour
+  tous. Donnez un texte, ou pas de sel.
+
+**Octets**
+
+- Une empreinte ou une signature d'octets (`sha256`, `md5`, `hmac_signer`)
+  enregistrée avec une version d'avant ne correspond plus. Refaites-la à partir
+  du fichier d'origine.
+- `base64_encoder`, `chiffrer_xor` et `dechiffrer_xor` donnent un autre résultat
+  avec des octets : le vrai.
+- `json_texte`, `ecrire_json`, `ecrire_csv`, `ecrire_yaml`, `config_sauvegarder`
+  et `env_definir` s'arrêtent avec une erreur au lieu d'écrire « Octets(4) ».
+  Passez par `base64_encoder`. Un outil d'`ia_agent` ou d'`ia_envoyer` qui rend
+  des octets donne la même erreur.
+- Une clef de dictionnaire faite d'octets s'écrit « Octets(2, 6162) » et non plus
+  « Octets(2) » : retrouvez-la avec les octets, pas avec ce mot.
+
+**Plusieurs ordinateurs** : mettez-les à jour ensemble. Les versions d'avant ne
+lisent ni les nouvelles données chiffrées, ni les nouvelles empreintes de mots de
+passe (`verifier_mdp` répond `faux`), et ne connaissent pas les nouveaux noms en
+« clef ».
+
+### Limites actuelles
+
+- `hacher_mdp(mdp, sel)`, avec un sel choisi, reste un seul SHA-256.
+- Octets donnés aux fonctions de texte, et six autres défauts trouvés pendant ce
+  travail : [`Fari.md`](Fari.md#défauts-connus-pas-encore-corrigés).
+- Les fonctions de chiffrement ne se compilent pas avec `fari compiler`.
+- Fari n'est publié que pour Linux, x86-64 et ARM64.
+
+### Ce qui n'a pas été vérifié
+
+- **Aucun spécialiste de la sécurité n'a relu ce code.**
+- Le chiffrement est essayé sur Linux (x86-64 et ARM64) et sur un Mac, pas sous
+  Windows, où Fari lui-même ne se compile pas.
+- Les versions 2.24.4 à 2.30.1 n'ont pas de programme publié : leurs défauts ont
+  été vérifiés en lisant leur code. La 2.24.0, compilée pour l'occasion, et les
+  six versions de la 2.30.2 à la 2.34.0 ont été essayées.
+
+### Un vrai chiffrement AES
+
+`chiffrer_aes` et `dechiffrer_aes` chiffrent maintenant vraiment, avec
+AES-256-GCM. Référence : [`CHIFFREMENT.md`](CHIFFREMENT.md).
+
+```
+quet clef <- generer_clef_aes()
+quet secret <- chiffrer_aes("été à Noël ☀", clef)
+dist dechiffrer_aes(secret, clef)
+```
+
+- **Aller-retour exact** : un texte redevient un texte, des octets redeviennent
+  des octets.
+- **Une mauvaise clef, ou un seul bit modifié, donnent une erreur.**
+- **Une clef ou un mot de passe** : une clef de `generer_clef_aes` (ou 32
+  octets) sert telle quelle ; tout autre texte est un mot de passe, renforcé par
+  Argon2id avec un sel au hasard.
+- **`dechiffrer_aes_ancien(donnees, clef)`** relit les données de la 2.34.0 ou
+  d'avant. `dechiffrer_aes` les refuse et indique cette fonction. Quand il ne
+  reste que le mot « Octets(18) », en texte ou en octets, une erreur dit que les
+  données sont perdues.
+- **`base64_vers_octets(texte)`**, nouvelle : les octets exacts d'un base64,
+  pour garder des données chiffrées dans du JSON ou un texte.
+- **Octets** : `base64_encoder`, `chiffrer_xor` et `dechiffrer_xor` travaillent
+  sur les octets qu'on leur donne. Avant, ils travaillaient sur le mot
+  « Octets(7) », et `dechiffrer_xor` ne défaisait pas `chiffrer_xor`.
+
+### Mots de passe : Argon2id
+
+`hacher_mdp(mdp)` donne maintenant une empreinte Argon2id (19 Mio, 2 passes, le
+minimum conseillé par l'OWASP), avec un sel au hasard rangé dedans. Référence :
+[`CHIFFREMENT.md`](CHIFFREMENT.md#mots-de-passe-dun-programme).
+
+```
+quet empreinte <- hacher_mdp("girafe-cactus-lanterne-9")
+dist verifier_mdp("girafe-cactus-lanterne-9", empreinte)
+```
+
+- **⚠ Avec un sel choisi et des textes, rien ne change** : `hacher_mdp(mdp, sel)` et
+  `clef_depuis_mdp(mdp, sel)` gardent l'ancien SHA-256, pour que les programmes
+  qui recalculent une empreinte retrouvent la même. **Elles ne conviennent pas
+  pour garder des mots de passe.** Ne choisissez pas le sel.
+- **`verifier_mdp`** lit les deux sortes d'empreintes, et celles qu'un autre
+  programme a faites avec Argon2. Les anciennes se remplacent quand la personne
+  se connecte ; la page montre comment.
+- **Une empreinte fabriquée ne bloque pas la machine** : une empreinte Argon2
+  dit elle-même combien de mémoire et de passes il faut pour la vérifier.
+  `verifier_mdp` refuse, par une erreur, plus de 256 Mio, ou plus de 1 Gio pour
+  la mémoire multipliée par les passes.
+- **Corrigé** : `verifier_mdp` répondait toujours `faux` quand le sel choisi
+  contenait un « $ ».
+- **Corrigé** : un mot de passe donné en octets à `hacher_mdp` et à
+  `verifier_mdp`, avec ou sans sel choisi, était pris pour le mot
+  « Octets(8) » : n'importe quel autre de même longueur était accepté.
+
+### Empreintes et signatures des octets
+
+**Corrigé** : `sha256`, `md5` et `hmac_signer` calculent maintenant sur les
+octets qu'on leur donne, ceux de `lire_octets` par exemple. Avant, elles
+calculaient sur le mot « Octets(4) » : deux fichiers différents de même taille
+avaient la même empreinte et la même signature.
+
+```
+dist sha256(lire_octets("photo.jpg"))      # comme sha256sum photo.jpg
+```
+
+Vérifié avec les valeurs officielles du NIST (SHA-256), de la RFC 1321 (MD5) et
+de la RFC 4231 (HMAC-SHA-256). Pour un texte ou un nombre, rien ne change.
+
+### Octets dans les ensembles et les dictionnaires
+
+**Corrigé** : des octets différents mais de même taille étaient confondus dans un
+ensemble, dans `unique` (`dedoublonner`) et comme clefs d'un dictionnaire : la
+deuxième valeur remplaçait la première, ou disparaissait. Ils comptent
+maintenant pour leur contenu, à l'intérieur d'une liste aussi. Cela vaut pour
+`in` et `non in` sur un ensemble ou un dictionnaire, `frequences`,
+`grouper_par`, `zip_dict`, `pivoter_dict`, `config_definir`, `config_obtenir` et
+les nœuds des graphes.
+
+```
+dist longueur(ensemble([octets("chat"), octets("lion")]))     # 2, et non plus 1
+```
+
+Une telle clef s'écrit « Octets(4, 63686174) », avec tous les octets en
+hexadécimal. `dist` affiche toujours des octets « Octets(4) », et les clefs
+faites d'autres valeurs sont les mêmes.
+
+### Octets écrits dans un texte : une erreur claire
+
+**Corrigé** : `json_texte`, `ecrire_json`, `ecrire_csv`, `ecrire_yaml`,
+`config_sauvegarder` et `env_definir` écrivaient « Octets(4) » à la place du
+contenu, qui était perdu sans rien dire. Elles s'arrêtent maintenant avec une
+erreur, qui dit où sont les octets et comment les convertir. Le fichier qui
+existait déjà reste intact.
+
+```
+json_texte({"nom": "Léa", "photo": lire_octets("lea.jpg")})
+# ✦ json_texte() : des octets ne s'écrivent pas dans un texte (Octets(48213), à ["photo"]).
+#   Convertissez-les d'abord : base64_encoder(o) garde leur contenu exact ;
+#   octets_vers_texte(o) convient si c'est du texte.
+```
+
+- **`http_post`** envoie des octets tels quels, avec le type donné en troisième
+  argument (`http_post(url, lire_octets("lea.jpg"), "image/jpeg")`). Elle refuse
+  une liste ou un dictionnaire qui en contient.
+- **Un outil d'`ia_agent` ou d'`ia_envoyer`** qui rend des octets donne la même
+  erreur.
+
+### « clef » dans les noms
 
 Fari écrit maintenant « clef » dans ses noms. **Les anciens noms en « cle »
 restent acceptés partout et font la même chose** : aucun programme n'est à

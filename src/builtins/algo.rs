@@ -97,7 +97,7 @@ pub fn unique(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let v = args.into_iter().next().ok_or_else(|| FariError::at("unique(): argument requis.", line))?;
     if let Value::List(l) = v {
         let mut seen = IndexMap::new();
-        for item in l.elements().iter() { seen.entry(item.to_display()).or_insert_with(|| item.clone()); }
+        for item in l.elements().iter() { seen.entry(item.clef()).or_insert_with(|| item.clone()); }
         Ok(Value::List(FariList::nouvelle(seen.into_values().collect())))
     } else { Err(FariError::at("unique(): liste requise.", line)) }
 }
@@ -167,27 +167,27 @@ pub fn partition(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> Far
 pub fn ensemble(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let mut map = IndexMap::new();
     if let Some(Value::List(l)) = args.first() {
-        for item in l.elements().iter() { map.insert(item.to_display(), item.clone()); }
+        for item in l.elements().iter() { map.insert(item.clef(), item.clone()); }
     }
     Ok(Value::Set(FariSet(Arc::new(Mutex::new(map)))))
 }
 pub fn ensemble_ajouter(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Set(s)) = args.first() {
         let v = args.get(1).cloned().unwrap_or(Value::Null);
-        s.0.verrou().insert(v.to_display(), v);
+        s.0.verrou().insert(v.clef(), v);
         Ok(Value::Null)
     } else { Err(FariError::at("ensemble_ajouter(): ensemble requis.", line)) }
 }
 pub fn ensemble_retirer(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Set(s)) = args.first() {
-        let k = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+        let k = args.get(1).map(Value::clef).unwrap_or_default();
         s.0.verrou().shift_remove(&k);
         Ok(Value::Null)
     } else { Err(FariError::at("ensemble_retirer(): ensemble requis.", line)) }
 }
 pub fn ensemble_contient(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Set(s)) = args.first() {
-        let k = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+        let k = args.get(1).map(Value::clef).unwrap_or_default();
         Ok(Value::Bool(s.0.verrou().contains_key(&k)))
     } else { Err(FariError::at("ensemble_contient(): ensemble requis.", line)) }
 }
@@ -510,7 +510,7 @@ pub fn graphe_ajouter_noeud(args: Vec<Value>, line: usize) -> FariResult<Value> 
         // Un dictionnaire d'arêtes typé mis là par le programme garde son
         // type : s'il refuse, le graphe reste intact.
         if let Some(Value::Dict(aretes)) = champ("aretes") {
-            aretes.poser_si_absente(NOM, &node.to_display(), Value::List(FariList::nouvelle(vec![]))).map_err(|e| e.with_line(line))?;
+            aretes.poser_si_absente(NOM, &node.clef(), Value::List(FariList::nouvelle(vec![]))).map_err(|e| e.with_line(line))?;
         }
         if let Some(Value::List(noeuds)) = noeuds {
             noeuds.0.verrou().push(node);
@@ -521,8 +521,8 @@ pub fn graphe_ajouter_noeud(args: Vec<Value>, line: usize) -> FariResult<Value> 
 
 pub fn graphe_ajouter_arete(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Dict(g)) = args.first() {
-        let u = args.get(1).map(|v| v.to_display()).ok_or_else(|| FariError::at("graphe_ajouter_arete(): nœuds requis.", line))?;
-        let v = args.get(2).map(|v| v.to_display()).ok_or_else(|| FariError::at("graphe_ajouter_arete(): nœuds requis.", line))?;
+        let u = args.get(1).map(Value::clef).ok_or_else(|| FariError::at("graphe_ajouter_arete(): nœuds requis.", line))?;
+        let v = args.get(2).map(Value::clef).ok_or_else(|| FariError::at("graphe_ajouter_arete(): nœuds requis.", line))?;
         let poids = args.get(3).cloned().unwrap_or(Value::Int(1));
         const NOM: &str = "graphe_ajouter_arete";
         // Verrou relâché : un message affiche la valeur refusée.
@@ -573,7 +573,7 @@ pub fn graphe_noeuds(args: Vec<Value>, line: usize) -> FariResult<Value> {
 
 pub fn graphe_voisins(args: Vec<Value>, line: usize) -> FariResult<Value> {
     if let Some(Value::Dict(g)) = args.first() {
-        let node = args.get(1).map(|v| v.to_display()).ok_or_else(|| FariError::at("graphe_voisins(): nœud requis.", line))?;
+        let node = args.get(1).map(Value::clef).ok_or_else(|| FariError::at("graphe_voisins(): nœud requis.", line))?;
         let gd = g.0.verrou();
         if let Some(Value::Dict(aretes)) = gd.get("aretes") {
             return Ok(aretes.0.verrou().get(&node).cloned().unwrap_or(Value::List(FariList::nouvelle(vec![]))));
@@ -596,7 +596,7 @@ fn get_adjacency(g: &Value) -> IndexMap<String, Vec<(String, f64)>> {
                     for n in l.0.verrou().iter() {
                         if let Value::Dict(nd) = n {
                             let nb = nd.0.verrou();
-                            let to = nb.get("a").map(|v| v.to_display()).unwrap_or_default();
+                            let to = nb.get("a").map(Value::clef).unwrap_or_default();
                             let w = nb.get("poids").and_then(|v| v.to_number()).unwrap_or(1.0);
                             adj.entry(node.clone()).or_default().push((to, w));
                         }
@@ -610,7 +610,7 @@ fn get_adjacency(g: &Value) -> IndexMap<String, Vec<(String, f64)>> {
 
 pub fn graphe_bfs(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let adj = get_adjacency(args.first().unwrap_or(&Value::Null));
-    let start = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+    let start = args.get(1).map(Value::clef).unwrap_or_default();
     let mut visited = Vec::new();
     let mut queue = VecDeque::new();
     let mut seen = std::collections::HashSet::new();
@@ -626,7 +626,7 @@ pub fn graphe_bfs(args: Vec<Value>, _line: usize) -> FariResult<Value> {
 
 pub fn graphe_dfs(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let adj = get_adjacency(args.first().unwrap_or(&Value::Null));
-    let start = args.get(1).map(|v| v.to_display()).unwrap_or_default();
+    let start = args.get(1).map(Value::clef).unwrap_or_default();
     let mut visited = Vec::new();
     let mut seen = std::collections::HashSet::new();
     fn dfs(node: &str, adj: &IndexMap<String, Vec<(String, f64)>>, seen: &mut std::collections::HashSet<String>, visited: &mut Vec<Value>) {
@@ -641,8 +641,8 @@ pub fn graphe_dfs(args: Vec<Value>, _line: usize) -> FariResult<Value> {
 
 pub fn graphe_dijkstra(args: Vec<Value>, _line: usize) -> FariResult<Value> {
     let adj = get_adjacency(args.first().unwrap_or(&Value::Null));
-    let start = args.get(1).map(|v| v.to_display()).unwrap_or_default();
-    let end_opt = args.get(2).map(|v| v.to_display());
+    let start = args.get(1).map(Value::clef).unwrap_or_default();
+    let end_opt = args.get(2).map(Value::clef);
     let mut dist: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
     let mut prev: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut heap: BinaryHeap<(Reverse<i64>, String)> = BinaryHeap::new();
@@ -925,7 +925,7 @@ pub fn grouper_par(interp: &mut Interpreter, args: Vec<Value>, line: usize) -> F
     let items = lst.0.verrou().clone();
     let mut groups: IndexMap<String, Vec<Value>> = IndexMap::new();
     for item in &items {
-        let key = interp.call_user_func(&func, vec![item.clone()], line)?.to_display();
+        let key = interp.call_user_func(&func, vec![item.clone()], line)?.clef();
         groups.entry(key).or_default().push(item.clone());
     }
     let result: IndexMap<String, Value> = groups.into_iter()
@@ -941,7 +941,7 @@ pub fn frequences(args: Vec<Value>, line: usize) -> FariResult<Value> {
     };
     let mut counts: IndexMap<String, Value> = IndexMap::new();
     for item in lst.0.verrou().iter() {
-        let key = item.to_display();
+        let key = item.clef();
         let entry = counts.entry(key).or_insert(Value::Int(0));
         if let Value::Int(n) = entry { *n += 1; }
     }
@@ -960,7 +960,7 @@ pub fn zip_dict(args: Vec<Value>, line: usize) -> FariResult<Value> {
     let kb = keys.0.verrou();
     let vb = vals.0.verrou();
     let map: IndexMap<String, Value> = kb.iter().zip(vb.iter())
-        .map(|(k, v)| (k.to_display(), v.clone()))
+        .map(|(k, v)| (k.clef(), v.clone()))
         .collect();
     Ok(Value::Dict(FariDict::nouveau(map)))
 }
@@ -983,7 +983,7 @@ pub fn pivoter_dict(args: Vec<Value>, line: usize) -> FariResult<Value> {
         _ => return Err(FariError::at("pivoter_dict(): dict requis.", line)),
     };
     let result: IndexMap<String, Value> = d.0.verrou().iter()
-        .map(|(k, v)| (v.to_display(), Value::Str(k.clone())))
+        .map(|(k, v)| (v.clef(), Value::Str(k.clone())))
         .collect();
     Ok(Value::Dict(FariDict::nouveau(result)))
 }

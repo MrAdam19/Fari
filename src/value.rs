@@ -404,10 +404,10 @@ impl FariDict {
     }
 
     fn poser_verifie(&self, idx: &Value, v: Value, methode: Option<&str>) -> Result<(), FariError> {
-        let cle = idx.to_display();
+        let cle = idx.clef();
         if let Some(t) = self.type_dict() {
             if !matches!(idx, Value::Str(_)) {
-                return Err(FariError::new(msg::cle_pas_texte(&t.annotation(), &idx.annotation(), &cle)));
+                return Err(FariError::new(msg::cle_pas_texte(&t.annotation(), &idx.annotation(), &idx.to_display())));
             }
             let (ou, chemin) = match methode {
                 Some(m) => (OuElement::Methode(m), Chemin::Cle(&Chemin::Racine, &cle)),
@@ -518,7 +518,7 @@ pub fn marquer_copie_dict(copie: &FariDict) {
 }
 
 #[derive(Clone, Debug)]
-pub struct FariSet(pub Arc<Mutex<IndexMap<String, Value>>>); // key=str(val), val=original
+pub struct FariSet(pub Arc<Mutex<IndexMap<String, Value>>>); // clef : `Value::clef`, valeur : l'originale
 
 #[derive(Clone, Debug)]
 pub struct FariQueue(pub Arc<Mutex<VecDeque<Value>>>);
@@ -671,7 +671,19 @@ impl Value {
         }
     }
 
+    /// Ce que `dist` affiche.
     pub fn to_display(&self) -> String {
+        self.afficher(false)
+    }
+
+    /// La clef de la valeur dans un dictionnaire, un ensemble ou `unique` : son
+    /// affichage, mais avec tous les octets en hexadécimal, à l'intérieur d'une
+    /// liste aussi. « Octets(4) » serait la même pour tous ceux de même taille.
+    pub fn clef(&self) -> String {
+        self.afficher(true)
+    }
+
+    fn afficher(&self, octets_entiers: bool) -> String {
         match self {
             Value::Null => "nul".to_string(),
             Value::Bool(true) => "vrai".to_string(),
@@ -684,45 +696,52 @@ impl Value {
             // tenir le verrou ; un conteneur qui se contient s'affiche
             // « [...] » à l'intérieur de lui-même.
             Value::List(l) => afficher_conteneur(adresse(&l.0), "[...]", || {
-                let items: Vec<String> = l.elements().iter().map(|v| v.to_repr()).collect();
+                let items: Vec<String> = l.elements().iter().map(|v| v.representer(octets_entiers)).collect();
                 format!("[{}]", items.join(", "))
             }),
             Value::Dict(d) => afficher_conteneur(adresse(&d.0), "{...}", || {
                 let items: Vec<String> = d.paires().iter()
-                    .map(|(k, v)| format!("{}: {}", k, v.to_repr()))
+                    .map(|(k, v)| format!("{}: {}", k, v.representer(octets_entiers)))
                     .collect();
                 format!("{{{}}}", items.join(", "))
             }),
             Value::Set(s) => afficher_conteneur(adresse(&s.0), "Ensemble([...])", || {
                 let valeurs: Vec<Value> = s.0.verrou().values().cloned().collect();
-                let items: Vec<String> = valeurs.iter().map(|v| v.to_repr()).collect();
+                let items: Vec<String> = valeurs.iter().map(|v| v.representer(octets_entiers)).collect();
                 format!("Ensemble([{}])", items.join(", "))
             }),
             Value::Queue(q) => afficher_conteneur(adresse(&q.0), "File([...])", || {
                 let valeurs: Vec<Value> = q.0.verrou().iter().cloned().collect();
-                let items: Vec<String> = valeurs.iter().map(|v| v.to_repr()).collect();
+                let items: Vec<String> = valeurs.iter().map(|v| v.representer(octets_entiers)).collect();
                 format!("File([{}])", items.join(", "))
             }),
             Value::Stack(s) => afficher_conteneur(adresse(&s.0), "Pile([...])", || {
                 let valeurs: Vec<Value> = s.0.verrou().clone();
-                let items: Vec<String> = valeurs.iter().map(|v| v.to_repr()).collect();
+                let items: Vec<String> = valeurs.iter().map(|v| v.representer(octets_entiers)).collect();
                 format!("Pile([{}])", items.join(", "))
             }),
             Value::Instance(inst) => afficher_conteneur(adresse(&inst.attrs), &format!("<{} ...>", inst.class_name), || {
                 let attributs = inst.attrs.verrou().clone();
                 let attrs: Vec<String> = attributs.iter()
                     .filter(|(k, _)| !matches!(k.as_str(), "creer" | "soi"))
-                    .map(|(k, v)| format!("{}={}", k, v.to_repr()))
+                    .map(|(k, v)| format!("{}={}", k, v.representer(octets_entiers)))
                     .collect();
                 format!("<{} {}>", inst.class_name, attrs.join(", "))
             }),
             Value::Func(_) => "<savir>".to_string(),
+            Value::Bytes(b) if octets_entiers => {
+                use fmt::Write as _;
+                let mut t = String::with_capacity(2 * b.len() + 16);
+                let _ = write!(t, "Octets({}, ", b.len());
+                for o in b { let _ = write!(t, "{o:02x}"); }
+                t + ")"
+            }
             Value::Bytes(b) => format!("Octets({})", b.len()),
             // Dans sa propre `modifier`, la cellule est verrouillée par ce thread.
             Value::Cellule(c) if en_modification(c) => "Cellule(<en modification>)".to_string(),
             // Tenue par un fil qui attend celui-ci : même affichage.
             Value::Cellule(c) => match crate::attente::verrouiller_cellule_pour_afficher(c) {
-                Some(v) => format!("Cellule({})", v.to_repr()),
+                Some(v) => format!("Cellule({})", v.representer(octets_entiers)),
                 None => "Cellule(<en modification>)".to_string(),
             },
             Value::Fil(_) => "<fil>".to_string(),
@@ -741,6 +760,10 @@ impl Value {
     }
 
     pub fn to_repr(&self) -> String {
+        self.representer(false)
+    }
+
+    fn representer(&self, octets_entiers: bool) -> String {
         match self {
             Value::Str(s) => format!("\"{}\"", s.replace('"', "\\\"")),
             // Dans une liste : sur une ligne.
@@ -748,8 +771,50 @@ impl Value {
                 let m = m.0.verrou().clone();
                 crate::maths::matrice::repr(&m)
             }
-            _ => self.to_display(),
+            _ => self.afficher(octets_entiers),
         }
+    }
+
+    /// Les premiers octets que la valeur contient : combien il y en a, et leur
+    /// place, écrite comme en Fari (`["photos"][2]`, vide pour la valeur
+    /// elle-même).
+    pub fn octets_contenus(&self) -> Option<(usize, String)> {
+        fn chercher(v: &Value, ancetres: &mut Vec<usize>) -> Option<(usize, String)> {
+            let id = match v {
+                Value::Bytes(b) => return Some((b.len(), String::new())),
+                Value::List(l) => adresse(&l.0),
+                Value::Dict(d) => adresse(&d.0),
+                Value::Set(s) => adresse(&s.0),
+                Value::Queue(q) => adresse(&q.0),
+                Value::Stack(s) => adresse(&s.0),
+                Value::Instance(i) => adresse(&i.attrs),
+                Value::Cellule(c) => adresse(c),
+                _ => return None,
+            };
+            // Un conteneur qui se contient est déjà en cours de lecture.
+            if ancetres.contains(&id) { return None; }
+            ancetres.push(id);
+            // Les éléments sont copiés : la recherche ne tient aucun verrou.
+            let parmi = |valeurs: Vec<Value>, a: &mut Vec<usize>| valeurs.iter().find_map(|v| chercher(v, a));
+            let trouve = match v {
+                Value::List(l) => l.elements().iter().enumerate()
+                    .find_map(|(i, v)| chercher(v, ancetres).map(|(n, suite)| (n, format!("[{}]{suite}", i + 1)))),
+                Value::Dict(d) => d.paires().iter()
+                    .find_map(|(k, v)| chercher(v, ancetres).map(|(n, suite)| (n, format!("[{}]{suite}", Value::Str(k.clone()).to_repr())))),
+                Value::Set(s) => parmi(s.0.verrou().values().cloned().collect(), ancetres),
+                Value::Queue(q) => parmi(q.0.verrou().iter().cloned().collect(), ancetres),
+                Value::Stack(s) => parmi(s.0.verrou().clone(), ancetres),
+                Value::Instance(i) => parmi(i.attrs.verrou().values().cloned().collect(), ancetres),
+                Value::Cellule(c) if !en_modification(c) => {
+                    let contenu = crate::attente::verrouiller_cellule_pour_afficher(c).map(|v| v.clone());
+                    parmi(contenu.into_iter().collect(), ancetres)
+                }
+                _ => None,
+            };
+            ancetres.pop();
+            trouve
+        }
+        chercher(self, &mut Vec::new())
     }
 
     pub fn to_number(&self) -> Option<f64> {
@@ -1084,9 +1149,8 @@ impl Value {
                     .ok_or_else(|| FariError::new(format!("Index {} hors bornes ({} octets).", idx.to_display(), b.len())))
             }
             Value::Dict(d) => {
-                let key = idx.to_display();
-                d.0.verrou().get(&key).cloned()
-                    .ok_or_else(|| FariError::new(format!("Clé '{}' introuvable.", key)))
+                d.0.verrou().get(&idx.clef()).cloned()
+                    .ok_or_else(|| FariError::new(format!("Clé '{}' introuvable.", idx.to_display())))
             }
             Value::Matrice(m) => crate::maths::matrice::index_get(m, idx),
             // Comme l'ancien dict `fraction()` : f["num"], f["den"].

@@ -269,6 +269,8 @@ cargo test --release
   développement
 - [`TEXTE.md`](TEXTE.md) — texte : écriture, méthodes, formats, expressions
   régulières, Unicode, ordre alphabétique, encodages, HTML et URL
+- [`CHIFFREMENT.md`](CHIFFREMENT.md) — chiffrement : clefs, mots de passe
+  et leurs empreintes, relire les données de la 2.34.0 ou d'avant
 - [`JEUX.md`](JEUX.md) — jeux vidéo : dessin, son, entrées, 3D, styles
 - [`MATHS.md`](MATHS.md) — mathématiques : nombres exacts, notation, calcul
   formel, équations, matrices, probabilités, courbes

@@ -8,6 +8,7 @@ mod entites_html;
 pub mod io;
 pub mod algo;
 pub mod system;
+pub mod chiffrement;
 pub mod methods;
 pub mod navigator;
 pub mod net;
@@ -475,6 +476,7 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "hmac_signer" => system::hmac_signer(args, line),
         "base64_encoder" | "encoder_base64" => system::base64_encode(args, line),
         "base64_decoder" | "decoder_base64" => system::base64_decode(args, line),
+        "base64_vers_octets" => system::base64_vers_octets(args, line),
         "generer_mot_de_passe" => system::generer_mdp(args, line),
         "generer_token" => system::generer_token(args, line),
         "hacher_mdp" | "clef_depuis_mdp" | "cle_depuis_mdp" => system::hacher_mdp(args, line),
@@ -482,8 +484,9 @@ pub fn call(interp: &mut Interpreter, name: &str, args: Vec<Value>, line: usize)
         "chiffrer_xor" => system::chiffrer_xor(args, line),
         "dechiffrer_xor" => system::dechiffrer_xor(args, line),
         "generer_clef_aes" | "generer_cle_aes" => system::generer_clef_aes(args, line),
-        "chiffrer_aes" => system::chiffrer_aes(args, line),
-        "dechiffrer_aes" => system::dechiffrer_aes(args, line),
+        "chiffrer_aes" => chiffrement::chiffrer_aes(args, line),
+        "dechiffrer_aes" => chiffrement::dechiffrer_aes(args, line),
+        "dechiffrer_aes_ancien" => chiffrement::dechiffrer_aes_ancien(args, line),
         "rsa_generer_clefs" | "rsa_generer_cles" | "rsa_chiffrer" | "rsa_dechiffrer" | "rsa_signer" =>
             Err(FariError::at("RSA: utilisez 'hmac_signer' ou 'sha256' en Rust.", line)),
 

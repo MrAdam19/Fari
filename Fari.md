@@ -165,81 +165,65 @@ régression pour chaque fonctionnalité/correction (dans
   moteur Turso, compatible SQLite (mêmes fichiers `.db`), une seule base
   partagée par fichier dans le processus
 - `builtins/` — ~400 fonctions natives (algo, io, math, methods, net,
-  system, text, navigator, mod)
+  system, chiffrement, text, navigator, mod)
 
 ### Chiffrement et mots de passe
 
-> **⚠ Sécurité : `chiffrer_aes` ne protège pas vos données.** Dans toutes les
-> versions publiées, jusqu'à la 2.34.0 comprise, `chiffrer_aes` et
-> `dechiffrer_aes` n'utilisent pas AES. Elles font un simple « ou exclusif »
-> (XOR) avec la clef, exactement comme `chiffrer_xor` : quelqu'un qui connaît
-> une partie du texte peut retrouver la clef, et une modification des données
-> passe inaperçue. **Ne vous en servez pas pour un secret, un mot de passe ou
-> une donnée personnelle.** Aucune version publiée ne corrige encore ce
-> problème.
->
-> **`hacher_mdp` et `cle_depuis_mdp` (`clef_depuis_mdp`) ne conviennent pas
-> non plus pour enregistrer des mots de passe**, avec ou sans sel choisi :
-> elles font un seul calcul SHA-256, si rapide qu'une personne qui vole les
-> empreintes peut essayer un très grand nombre de mots de passe.
->
-> **`sha256`, `md5` et `hmac_signer` se trompent sur des octets** avec ces
-> versions. Avec ce que rendent `lire_octets`, `octets` ou
-> `telecharger_octets`, elles calculent sur le mot « Octets(12) » et non sur le
-> contenu : **deux fichiers différents de même taille ont la même empreinte et
-> la même signature**, et un fichier modifié peut passer pour intact. Avec un
-> texte, elles sont justes.
->
-> **`hacher_mdp` et `verifier_mdp` ont le même défaut avec un mot de passe en
-> octets : n'importe quel mot de passe de même longueur est accepté.** Donnez
-> toujours le mot de passe en texte.
->
-> **Les sources ont encore tous ces défauts.** La correction est en
-> préparation, pas encore intégrée :
-> [pull request 13](https://github.com/MrAdam19/Fari/pull/13).
+> **⚠ Sécurité : de la 2.24.0 à la 2.34.0, Fari protège mal vos données et vos
+> mots de passe. Mettez à jour.** Toutes les versions publiées avant la 2.35.0
+> sont touchées. **La mise à jour ne répare pas ce qui a déjà été chiffré ou
+> enregistré** : voyez [« Que faire »](#que-faire-après-la-mise-à-jour).
 
-**Si vous vous êtes servi de `chiffrer_aes`** :
+Les **octets** sont ce que rendent `lire_octets`, `octets` ou `chiffrer_aes`. Les
+anciennes versions prenaient souvent le mot « Octets(12) », qui dit seulement
+leur nombre, à la place de leur contenu.
 
-- gardez vos originaux, vos fichiers chiffrés et la clef ;
-- considérez ces données comme non protégées, et changez les mots de passe
-  qu'elles contenaient. Les chiffrer autrement ne protège pas les copies déjà
-  faites ;
-- ne vous fiez pas à `dechiffrer_aes` pour les relire :
-  `dechiffrer_aes(chiffrer_aes(texte, clef), clef)` ne rend pas le texte, mais
-  le mot « Octets(n) » brouillé par la clef. La fonction ci-dessous relit un
-  texte chiffré, accents compris ;
-- des octets donnés à `chiffrer_aes` (une image, par exemple) sont perdus :
-  seul le mot « Octets(n) » a été chiffré. Un résultat enregistré en JSON, en
-  base64 ou dans un texte est perdu aussi, pour la même raison. Ceux écrits
-  avec `ecrire`, `ecrire_octets` ou dans une base se relisent.
+| Défaut | Versions touchées | Dans la 2.35.0 |
+|---|---|---|
+| **`chiffrer_aes` et `dechiffrer_aes`** n'utilisent pas AES, mais un « ou exclusif » (XOR) : la clef se retrouve avec une partie du texte, et une modification passe inaperçue | 2.24.0 à 2.34.0 | corrigé : AES-256-GCM |
+| **`hacher_mdp(mdp)`**, ou `cle_depuis_mdp(mdp)`, fait un seul SHA-256, trop rapide pour garder des mots de passe | 2.24.0 à 2.34.0 | corrigé : Argon2id |
+| **`hacher_mdp(mdp, sel)`**, avec un sel choisi, a le même défaut | **toutes, 2.35.0 comprise** | gardé, pour ne pas casser d'anciens programmes : **à ne pas employer pour des mots de passe** |
+| **Mot de passe en octets** : `verifier_mdp` accepte n'importe quel autre de même longueur | 2.24.0 à 2.34.0 | corrigé |
+| **Sel en octets** : le même pour tous ceux de même longueur | 2.24.0 à 2.34.0 | refusé, par une erreur |
+| **Empreintes `sha256` et `md5` d'octets** : la même pour deux fichiers différents de même taille | 2.24.0 à 2.34.0 | corrigé |
+| **Signatures `hmac_signer`**, message ou clef en octets : la même pour deux messages, ou deux clefs, de même taille | 2.24.0 à 2.34.0 | corrigé |
+| **Octets donnés à `chiffrer_aes`, `chiffrer_xor`, `base64_encoder` ou `http_post`** : contenu perdu | 2.24.0 à 2.34.0 | corrigé |
+| **Octets écrits en JSON, CSV, YAML, dans une configuration ou l'environnement** : contenu perdu | 2.24.0 à 2.34.0 | refusé, par une erreur |
+| **Octets écrits avec `ecrire`** : contenu perdu | 2.24.0 à 2.31.0 | corrigé depuis la 2.31.1 |
+| **Octets enregistrés dans une base SQL** : contenu perdu | 2.24.0 à 2.27.0 | corrigé depuis la 2.27.2 |
+| **Ensembles, `unique`, clefs de dictionnaire** : des octets différents de même taille sont confondus | 2.24.0 à 2.34.0 | corrigé |
+| **Octets donnés aux fonctions de texte** | toutes, 2.35.0 comprise | [pas encore corrigé](#défauts-connus-pas-encore-corrigés) |
 
-```
-savir relire_ancien(donnees, clef):
-    quet k <- [o por cadhuna o in octets(clef)]
-    quet r <- ""
-    quet i <- 0
-    por cadhuna o in donnees:
-        r <- r + chr(bit_xor(o, k[i % longueur(k) + 1]))
-        i <- i + 1
-    ci fine
-    rendre octets_vers_texte(octets(r, "latin-1"))
-ci fine
+Avec un texte, `sha256`, `md5` et `hmac_signer` sont justes dans toutes les
+versions.
 
-dist relire_ancien(lire_octets("secret.bin"), "ma clef")
-```
+#### Que faire après la mise à jour
 
-Une mauvaise clef ne donne pas d'erreur, seulement un texte illisible.
+1. **Mettez à jour tous les ordinateurs qui partagent les mêmes données** :
+   `fari --mettre-a-jour`, à partir de la 2.30.2 ; avant,
+   [réinstallez Fari](README.md#installation). `fari --version` doit donner
+   2.35.0 ou plus. Les versions d'avant ne lisent ni les nouvelles données
+   chiffrées, ni les nouvelles empreintes de mots de passe.
+2. **Données chiffrées** : gardez les originaux et l'ancienne clef, relisez-les
+   avec `dechiffrer_aes_ancien`, puis chiffrez-les de nouveau avec une clef
+   neuve. Changez les mots de passe qu'elles contenaient : les copies déjà faites
+   restent mal protégées. Certaines sont perdues, et une erreur le dit :
+   [lesquelles, et comment faire](CHIFFREMENT.md#données-de-la-2340-ou-davant).
+3. **Mots de passe** : employez `hacher_mdp(mdp)`, sans sel, et
+   [remplacez chaque ancienne empreinte](CHIFFREMENT.md#remplacer-les-empreintes-de-la-2340-ou-davant)
+   quand la personne se connecte. Une empreinte
+   [faite d'octets](CHIFFREMENT.md#empreintes-faites-doctets) n'accepte plus
+   rien : il faut un nouveau mot de passe.
+4. **Empreintes et signatures de fichiers** : celles faites d'octets ne prouvent
+   rien. Refaites-les à partir des fichiers d'origine.
+   `sha256(lire_octets("photo.jpg"))` donne maintenant la même valeur que la
+   commande `sha256sum photo.jpg`.
+5. **Octets dans du JSON ou un texte** : passez par `base64_encoder`, puis par
+   `base64_vers_octets` pour les relire.
 
-**Si vous avez calculé des empreintes ou des signatures d'octets** : elles ne
-prouvent rien. Refaites-les à partir des fichiers d'origine, avec la commande
-`sha256sum` du système, qui s'appelle aussi depuis Fari :
-
-```
-dist executer_commande("sha256sum photo.jpg")["sortie"]
-```
-
-Si des mots de passe ont été donnés en octets à `hacher_mdp`, remplacez ces
-empreintes : demandez à chaque personne un nouveau mot de passe.
+Les fonctions, leurs limites et le format des données sont dans
+[`CHIFFREMENT.md`](CHIFFREMENT.md). Aucun spécialiste de la sécurité n'a relu
+ce module.
 
 ### Syntaxe (résumé)
 - Déclaration : `quet x <- 42` (aussi `que` / `soit`) ; augmentée :
@@ -499,7 +483,7 @@ WAL (lisible par SQLite), un `-wal` vide peut rester à côté, et
 `AUTOINCREMENT` ajoute une table interne `__turso_internal_seq_*` visible
 dans `sqlite_master`.
 
-### État langage : Fari 2.34.0
+### État langage : Fari 2.35.0
 Types optionnels, messages d'erreur avec suggestions, slice-assign texte,
 sockets TCP/UDP, ActivityPub, GUI (dialogues + fenêtre interactive +
 layout imbriqué), Agents IA (appel simple, boucle d'outils, multi-agents
@@ -524,6 +508,29 @@ macOS ARM64 et x86-64 ;
 sous-ensemble typé (`quet x: entier`, `rend entier`, entiers typés
 64 bits) commun aux deux modes.
 Historique complet et daté : [`CHANGELOG.md`](CHANGELOG.md).
+
+### Défauts connus, pas encore corrigés
+Vérifiés avec la 2.34.0 et la 2.35.0.
+
+- **Octets donnés à une fonction de texte** : elle travaille sur le mot
+  « Octets(4) » et non sur le contenu. Cela vaut pour `majuscules`,
+  `contient`, `remplacer`, les regex, `joindre`, `encoder_url`,
+  `xml_vers_chaine`…, pour `"a" + o` et pour `"{o}"`. Convertissez d'abord :
+  `octets_vers_texte(o)`.
+- **`octets(o)`, avec des octets ou une liste** : rend les octets du texte
+  affiché (« Octets(4) », « [1, 2] »).
+- **`determinant` et `inverse_matrice`** : une liste simple (`[1, 2, 3]`) ou des
+  lignes de longueurs différentes arrêtent Fari brutalement, sans erreur que
+  `assaier` puisse attraper. `determinant("abcd")` et `determinant(5)`
+  répondent `1.0`.
+- **`fibonacci_matriciel(n)` et `fibonacci_liste(n)`** : faux au-delà du nombre
+  `fibonacci(92)`. `fibonacci(n)` est juste.
+- **`mersenne_premiers(n)`** : ne finit pas si `n` est négatif ; donne un `7` en
+  trop à partir de `n = 67`.
+- **`json_texte` et les autres fonctions JSON** : ne finissent pas avec une liste
+  ou un dictionnaire qui se contient.
+- **Ensembles, `unique` et clefs d'un dictionnaire** : deux fonctions différentes
+  y sont confondues.
 
 ### Reste à faire (idées, ordre libre)
 - Bugs de design mineurs à préciser au fil de l'eau

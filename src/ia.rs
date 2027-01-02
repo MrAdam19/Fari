@@ -258,7 +258,7 @@ fn parse_outils(outils: &Value, line: usize) -> FariResult<Vec<ToolSpec>> {
         let description = d.get("description").map(|v| v.to_display())
             .ok_or_else(|| FariError::at(format!("ia_agent(): outil '{}' sans 'description'.", nom), line))?;
         let schema = match d.get("schema") {
-            Some(v) => value_to_json(v.clone()),
+            Some(v) => value_to_json(v.clone(), "ia_agent", line)?,
             None => return Err(FariError::at(format!("ia_agent(): outil '{}' sans 'schema'.", nom), line)),
         };
         let fonction = match d.get("fonction") {
@@ -313,11 +313,12 @@ fn executer_tour_outils(
             Some(outil) => {
                 let arguments = json_to_value(bloc["input"].clone());
                 interp.call_user_func(&outil.fonction, vec![arguments], line)
+                    .and_then(|r| value_to_json(r, nom_outil, line))
             }
         };
         match sortie {
             Ok(resultat) => {
-                let resultat_json = serde_json::to_string(&value_to_json(resultat)).unwrap_or_default();
+                let resultat_json = serde_json::to_string(&resultat).unwrap_or_default();
                 resultats.push(json!({
                     "type": "tool_result",
                     "tool_use_id": bloc["id"],
@@ -730,6 +731,21 @@ mod tests {
         let arr = resultats.as_array().expect("attendu un tableau");
         assert_eq!(arr.len(), 1);
         assert!(arr[0].get("is_error").is_none(), "pas de is_error sur un succès");
+    }
+
+    /// Un outil qui rend des octets : une erreur claire pour le modèle et pour
+    /// le programme, au lieu de « Octets(4) ».
+    #[test]
+    fn executer_tour_outils_refuse_des_octets() {
+        let mut interp = Interpreter::new();
+        interp.exec_program(&crate::parser::parse("savir f(x):\n    rendre {\"photo\": octets(\"abcd\")}\nci fine\n").unwrap()).unwrap();
+        let Some(Value::Func(fonction)) = interp.env.get("f") else { panic!("f") };
+        let outils = vec![ToolSpec { nom: "f".into(), description: String::new(), schema: json!({"type": "object"}), fonction }];
+        let (resultats, erreur) = executer_tour_outils(&mut interp, &outils, &appel_outil("f"), 7);
+        let erreur = erreur.expect("une erreur");
+        assert!(erreur.message.starts_with("f() : des octets ne s'écrivent pas dans un texte (Octets(4), à [\"photo\"])."), "{}", erreur.message);
+        assert_eq!(resultats[0]["is_error"], true);
+        assert!(resultats[0]["content"].as_str().unwrap().contains("base64_encoder"));
     }
 
     #[test]

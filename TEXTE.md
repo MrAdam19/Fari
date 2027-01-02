@@ -577,6 +577,30 @@ dist [x por cadhuna x in o[1..2]]    # → [195, 169]
 dist octets_vers_texte(o[3..])       # → €
 ```
 
+Dans un ensemble, dans `unique` et comme clef d'un dictionnaire, des octets
+comptent pour leur contenu. Les clefs d'un dictionnaire sont du texte : celle
+d'octets les écrit tous, en hexadécimal.
+
+```
+quet d <- {octets("é"): 1, octets("è"): 2}
+dist d[octets("è")]                  # → 2
+dist d.clefs()                       # → ["Octets(2, c3a9)", "Octets(2, c3a8)"]
+dist longueur(unique([octets("é"), octets("è"), octets("é")]))    # → 2
+```
+
+Des octets n'ont pas de place dans un texte. `json_texte`, `ecrire_json`,
+`ecrire_csv`, `ecrire_yaml`, `config_sauvegarder` et `env_definir` les refusent
+et disent où ils sont. `base64_encoder(o)` garde leur contenu exact ;
+`octets_vers_texte(o)` convient si c'est du texte. `http_post` envoie des
+octets tels quels.
+
+```
+quet photo <- octets("é")
+dist json_texte({"nom": "Léa", "photo": photo})      # → ✦ des octets ne s'écrivent pas dans un texte (Octets(2), à ["photo"])
+dist json_texte({"photo": base64_encoder(photo)}, faux)    # → {"photo":"w6k="}
+dist base64_vers_octets("w6k=") = photo              # → vrai
+```
+
 `lire` refuse un fichier qui n'est pas dans l'encodage annoncé (rien
 n'est remplacé en silence) et propose les autres encodages ;
 `octets_vers_texte` remplace au contraire chaque octet incompréhensible
