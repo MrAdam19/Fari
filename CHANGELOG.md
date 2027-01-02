@@ -103,9 +103,13 @@ passe (`verifier_mdp` répond `faux`), et ne connaissent pas les nouveaux noms e
 - **Aucun spécialiste de la sécurité n'a relu ce code.**
 - Le chiffrement est essayé sur Linux (x86-64 et ARM64) et sur un Mac, pas sous
   Windows, où Fari lui-même ne se compile pas.
-- Les versions 2.24.4 à 2.30.1 n'ont pas de programme publié : leurs défauts ont
-  été vérifiés en lisant leur code. La 2.24.0, compilée pour l'occasion, et les
-  six versions de la 2.30.2 à la 2.34.0 ont été essayées.
+- Les versions 2.24.4 à 2.30.1 n'ont pas de programme publié. Après la sortie de
+  la 2.35.0, elles ont été compilées et essayées sur Linux x86-64 : un petit
+  programme a retrouvé chaque défaut du
+  [tableau de `Fari.md`](Fari.md#chiffrement-et-mots-de-passe) dans les versions
+  indiquées (pour les fonctions de texte, avec `majuscules` seulement). Le reste
+  de ces versions n'a pas été essayé de nouveau. La 2.24.0, compilée elle aussi,
+  et les six versions de la 2.30.2 à la 2.34.0 ont été essayées.
 
 ### Un vrai chiffrement AES
 
